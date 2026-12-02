@@ -78,6 +78,7 @@ pub mod fix_s;
 pub mod join_retrace;
 pub mod media_timing;
 pub mod num_words;
+pub mod overlap_indices;
 pub mod parse;
 pub mod pseudonymize;
 pub mod redact;

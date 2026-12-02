@@ -255,6 +255,7 @@ pub use content::{
     Group,
     InvalidEventType,
     InvalidFormLabel,
+    InvalidOverlapIndex,
     InvalidScopedLabel,
     InvalidTimedPauseSpelling,
     InvalidWordPosTag,

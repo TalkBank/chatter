@@ -93,9 +93,31 @@ endings (`EndingJudgment`): an example claimed invalid must still report
 some error, whatever its codes or places, since which diagnostics report an
 invalid file is detail; any other example must report exactly what it
 reports with LF, so a `nothing` example reports nothing under every ending.
-`just examples-check` holds every example the page
-calls valid against the newest CLAN CHECK; an acceptance CHECK disputes needs
-a reason in `spec/check-divergences.toml`.
+`just examples-check` holds every example against the newest CLAN CHECK, in
+both directions and in one CHECK pass, reading Chatter's verdict from its own
+run rather than from the claim. Each example lands in one `Standing`, an
+exhaustive match over Chatter's verdict, CHECK's verdict and what
+`spec/check-divergences.toml` records for it:
+
+| Chatter | CHECK | Recorded | Standing |
+| --- | --- | --- | --- |
+| accepts | accepts | nothing | agree |
+| rejects | rejects | nothing | agree |
+| accepts | rejects | `[[divergence]]` | recorded acceptance |
+| accepts | rejects | nothing | fails: add the rule or record the reason |
+| rejects | accepts | `[[stricter]]` | ruled stricter |
+| rejects | accepts | nothing | unruled stricter: passes only while listed in `spec/check-stricter-baseline.txt` |
+| any other pairing | | a record | fails: the record is stale |
+
+Chatter may be stricter than CHECK, but CHECK accepting is not itself a rule,
+and each stricter choice needs the maintainer's ruling. The stricter examples
+that predate that requirement are listed in `spec/check-stricter-baseline.txt`,
+grouped by the code each is rejected for under a per-code summary: the
+inventory of unruled stricter choices. It is a ratchet that only shrinks. A
+new unruled example fails; so does a listed one whose ruling is now recorded,
+that CHECK now rejects, that Chatter now accepts or that no longer exists.
+The harness writes the file: `CHATTER_STRICTER_BASELINE=shrink just
+examples-check` rewrites it from the lines that still hold and never adds one.
 
 One population serves every reader that needs "all the spec examples":
 `example_claims::every_committed_example()` admits every page and resolves

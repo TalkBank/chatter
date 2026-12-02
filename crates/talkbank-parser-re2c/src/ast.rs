@@ -289,8 +289,8 @@ pub enum ContentItem<'a> {
     /// turned an overlap marker into a WORD on that dead branch.
     OverlapPoint {
         kind: OverlapPointKind,
-        /// `⌈2` and friends; the digit written after the marker.
-        index: Option<u32>,
+        /// `⌈2` and friends: the admitted index written after the marker.
+        index: Option<talkbank_model::model::OverlapIndex>,
         /// The marker as written, borrowed from the source, so the converter
         /// can place it.
         text: &'a str,

@@ -27,7 +27,6 @@ const FAMILY: &[ErrorCode] = &[
     ErrorCode::UnbalancedCADelimiter,
     ErrorCode::UnmatchedUnderlineBegin,
     ErrorCode::UnmatchedUnderlineEnd,
-    ErrorCode::InvalidOverlapIndex,
     ErrorCode::WordOnlyRepetitionSegments,
 ];
 
@@ -97,24 +96,6 @@ const ROWS: &[Row] = &[
         utterance: "<\u{2}\u{1}x\u{2}\u{2}> [//] hello .",
         findings: &[],
     },
-    // ── Overlap index range (E373) ───────────────────────────────────
-    //
-    // The rule reads CA overlap markers (`⌈⌉`) only; a scoped `[<n]` is never
-    // collected by the traversal it walks, so a `[<n]` row would be a control
-    // that the rule never sees. The control is an IN-RANGE CA index.
-    Row {
-        what: "a CA overlap index below the legal range",
-        utterance: "\u{2308}1 hello \u{2309} .",
-        findings: &[Finding {
-            code: ErrorCode::InvalidOverlapIndex,
-            message: "1",
-        }],
-    },
-    Row {
-        what: "a CA overlap index at the top of the legal range",
-        utterance: "\u{2308}9 hello \u{2309} .",
-        findings: &[],
-    },
 ];
 
 type MarkupFinding = (ErrorCode, &'static str);
@@ -132,12 +113,11 @@ fn check_markup_spec(parser: &impl ChatParser, source: &str, expected: &[MarkupF
 /// Guards: The shared markup scan retains the established order of unmatched
 ///   underline, CA and repetition findings, with each location bound to its
 ///   authored marker or word. Replacement targets pair CA delimiters only within
-///   their replacement and do not enter the repetition-stem rule. Overlap indices retain their bounds.
+///   their replacement and do not enter the repetition-stem rule.
 /// Kind: policy
 /// Not a type: Parse admission keeps the actual words and markers together.
 ///   The paired, unpaired and interleaved bytes still determine which openings
 ///   survive, which spelling is a replacement target, and where findings point.
-///   The overlap outcomes depend on the authored digits.
 /// State: Authored fixtures are embedded and immutable. Each native parser
 ///   and admitted review observes its own input with no writable fixture.
 /// Concurrency: All parser and diagnostic state belongs to this test.

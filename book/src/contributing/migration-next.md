@@ -275,3 +275,15 @@ merge will supply or repair, replace what you did around the merge:
 `words.first()...` and an `else` branch for an empty replacement can go;
 `rest()` returns the words after the first. Code that used a `Vec` method
 through `Deref` reads the slice instead, or calls `into_vec()`.
+
+## A CA overlap index is 2 to 9 by type
+
+`OverlapIndex::new(u32)` returns `Result<OverlapIndex, InvalidOverlapIndex>`
+and admits only 2 to 9. Replace `OverlapIndex::new(2)` with
+`OverlapIndex::FIRST`, or handle the `Result` where the value comes from
+input; `OverlapIndex::next_in_cycle` numbers successive sets (9 is followed
+by 2). JSON with any other index is refused at deserialization instead of
+importing and failing validation with E373. `Validate` is no longer
+implemented for `OverlapIndex` or `OverlapPoint`: their only check moved to
+construction. A parser reading `⌈1` reports the error and builds no point,
+so no model holds index 1.

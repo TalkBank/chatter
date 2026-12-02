@@ -11,15 +11,18 @@
 // point.
 #![deny(clippy::wildcard_enum_match_arm)]
 
+use std::collections::HashMap;
+
 use super::{
-    BottomEnd, BottomId, BottomOpening, DocumentOrder, PointFacts, TopEnd, TopId, TopOpening,
+    BottomEnd, BottomId, BottomOpening, DocumentOrder, PointFacts, PointWithin, TopEnd, TopId,
+    TopOpening,
 };
 use crate::Location;
 use crate::alignment::helpers::{ContentItem, walk_content};
 use crate::indices::UtteranceIdx;
 use crate::model::{
-    BulletState, MediaTiming, OverlapPoint, OverlapPointKind, SpeakerCode, Utterance, Word,
-    WordContent,
+    BulletState, Event, MediaTiming, OtherSpokenEvent, OverlapIndex, OverlapPoint,
+    OverlapPointKind, SpeakerCode, Utterance, Word, WordContent,
 };
 
 /// One overlap point as the closing phase reads it, in document order. The
@@ -53,6 +56,64 @@ struct UtteranceContext<'a> {
     speaker: &'a SpeakerCode,
     location: Location,
     timing: Option<MediaTiming>,
+    /// Where this utterance's points start in the event sequence.
+    first_event: usize,
+}
+
+/// One step of the walk every overlap reader shares: the collection here
+/// and the region reader ([`super::region`]). Both count points in the order
+/// this walk yields them, so a point's [`DocumentOrder`] and its place
+/// within its utterance mean the same to both.
+pub(super) enum Walked<'u> {
+    /// A point standing as a content item of its own.
+    Point(&'u OverlapPoint),
+    /// A spoken word; its points, if any, are [`word_points`]. A replaced
+    /// word yields its spoken word, never the editorial replacement.
+    Word(&'u Word),
+    /// A sound event (`&=laughs`).
+    Event(&'u Event),
+    /// Another speaker's interjected word (`&*SPK:word`).
+    OtherSpokenEvent(&'u OtherSpokenEvent),
+    /// Content that carries no point and is neither a word nor an event.
+    Silent,
+}
+
+/// Walk one utterance's main-tier content in document order.
+pub(super) fn walk_utterance<'u>(utterance: &'u Utterance, f: &mut impl FnMut(Walked<'u>)) {
+    walk_content(&utterance.main.content.content, None, &mut |item| {
+        f(match item {
+            ContentItem::OverlapPoint(point) => Walked::Point(point),
+            ContentItem::Word(word) => Walked::Word(word),
+            ContentItem::ReplacedWord(replaced) => Walked::Word(&replaced.word),
+            ContentItem::Event(event) => Walked::Event(event),
+            ContentItem::OtherSpokenEvent(event) => Walked::OtherSpokenEvent(event),
+            ContentItem::Separator(_)
+            | ContentItem::Pause(_)
+            | ContentItem::Action(_)
+            | ContentItem::Freecode(_)
+            | ContentItem::OrphanAnnotation(_)
+            | ContentItem::Unreadable(_)
+            | ContentItem::InternalBullet(_)
+            | ContentItem::LongFeatureBegin(_)
+            | ContentItem::LongFeatureEnd(_)
+            | ContentItem::UnderlineBegin(_)
+            | ContentItem::UnderlineEnd(_)
+            | ContentItem::NonvocalBegin(_)
+            | ContentItem::NonvocalEnd(_)
+            | ContentItem::NonvocalSimple(_) => Walked::Silent,
+        });
+    });
+}
+
+/// The points inside one word, in its content order.
+pub(super) fn word_points(word: &Word) -> impl Iterator<Item = &OverlapPoint> {
+    word.content().iter().filter_map(|content| {
+        if let WordContent::OverlapPoint(point) = content {
+            Some(point)
+        } else {
+            None
+        }
+    })
 }
 
 impl PointsCollected {
@@ -71,37 +132,17 @@ impl PointsCollected {
                 .as_ref()
                 .and_then(BulletState::as_parsed)
                 .map(|bullet| bullet.timing),
+            first_event: self.events.len(),
         };
-        walk_content(&main.content.content, None, &mut |item| match item {
-            ContentItem::OverlapPoint(point) => self.record(&context, point),
-            ContentItem::Word(word) => self.record_word(&context, word),
-            ContentItem::ReplacedWord(replaced) => self.record_word(&context, &replaced.word),
-            ContentItem::Separator(_)
-            | ContentItem::Event(_)
-            | ContentItem::Pause(_)
-            | ContentItem::Action(_)
-            | ContentItem::OtherSpokenEvent(_)
-            | ContentItem::Freecode(_)
-            | ContentItem::OrphanAnnotation(_)
-            | ContentItem::Unreadable(_)
-            | ContentItem::InternalBullet(_)
-            | ContentItem::LongFeatureBegin(_)
-            | ContentItem::LongFeatureEnd(_)
-            | ContentItem::UnderlineBegin(_)
-            | ContentItem::UnderlineEnd(_)
-            | ContentItem::NonvocalBegin(_)
-            | ContentItem::NonvocalEnd(_)
-            | ContentItem::NonvocalSimple(_) => {}
-        });
-    }
-
-    /// The points inside one word, in its content order.
-    fn record_word(&mut self, context: &UtteranceContext<'_>, word: &Word) {
-        for content in word.content() {
-            if let WordContent::OverlapPoint(point) = content {
-                self.record(context, point);
+        walk_utterance(utterance, &mut |walked| match walked {
+            Walked::Point(point) => self.record(&context, point),
+            Walked::Word(word) => {
+                for point in word_points(word) {
+                    self.record(&context, point);
+                }
             }
-        }
+            Walked::Event(_) | Walked::OtherSpokenEvent(_) | Walked::Silent => {}
+        });
     }
 
     /// Admit one point into its arena (openings) and the event sequence.
@@ -109,6 +150,7 @@ impl PointsCollected {
         let facts = PointFacts {
             order: DocumentOrder(self.events.len()),
             utterance: context.utterance,
+            within: PointWithin(self.events.len() - context.first_event),
             speaker: context.speaker.clone(),
             index: point.index,
             location: point.location,
@@ -130,5 +172,30 @@ impl PointsCollected {
             OverlapPointKind::BottomOverlapEnd => PointEvent::BottomEnd(BottomEnd(facts)),
         };
         self.events.push(event);
+    }
+
+    /// Give the points at these document positions the proposed index, as
+    /// if it were written there. Openings live in the arenas; ends only in
+    /// the event sequence.
+    pub(super) fn reindex(&mut self, proposed: &HashMap<DocumentOrder, OverlapIndex>) {
+        if proposed.is_empty() {
+            return;
+        }
+        let apply = |facts: &mut PointFacts| {
+            if let Some(&index) = proposed.get(&facts.order) {
+                facts.index = Some(index);
+            }
+        };
+        self.tops.iter_mut().for_each(|top| apply(&mut top.0));
+        self.bottoms
+            .iter_mut()
+            .for_each(|bottom| apply(&mut bottom.0));
+        for event in &mut self.events {
+            match event {
+                PointEvent::TopEnd(end) => apply(&mut end.0),
+                PointEvent::BottomEnd(end) => apply(&mut end.0),
+                PointEvent::TopBegin(_) | PointEvent::BottomBegin(_) => {}
+            }
+        }
     }
 }

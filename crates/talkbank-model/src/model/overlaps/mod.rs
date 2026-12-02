@@ -42,6 +42,17 @@
 //! asserts nothing about where simultaneous speech stopped), and an end that
 //! closes nothing is a [`StrayEnd`] with its [`EndFault`].
 //!
+//! # Asking about a file that is not written yet
+//!
+//! [`OverlapQuery`] holds a file with its relation; [`IndexProposals`]
+//! admits indices for some of its unindexed openings, and
+//! [`IndexProposals::pair`] answers with the relation the file would have
+//! with them written in, through the same collection and pairing. Findings
+//! ([`OverlapFinding`]) are classified once, by [`FileOverlaps::findings`],
+//! for validation and for that answer. [`OverlapQuery::region_content`]
+//! reads the words and events of one region from the model, finding its
+//! marks by the same walk the collection counts them in.
+//!
 //! # The matching rule
 //!
 //! An indexed bottom considers the latest turn to use that top index,
@@ -54,8 +65,17 @@
 
 mod closings;
 mod collect;
+mod findings;
 mod pair;
+mod query;
+mod region;
 mod turns;
+
+pub use findings::OverlapFinding;
+pub use query::{IndexProposal, IndexProposals, OverlapQuery, PairingAnswer, ProposalError};
+pub use region::{RegionContent, RegionExtent, RegionItem};
+
+use std::collections::HashMap;
 
 use crate::Location;
 use crate::indices::UtteranceIdx;
@@ -74,11 +94,18 @@ const OVERLAP_HORIZON: usize = 2 * OVERLAP_REACH;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DocumentOrder(usize);
 
+/// A point's position among its own utterance's overlap points, in the
+/// order the shared walk yields them. With the utterance it finds the point
+/// again in the model without a source location.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PointWithin(usize);
+
 /// The facts every overlap point in the relation carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PointFacts {
     order: DocumentOrder,
     utterance: UtteranceIdx,
+    within: PointWithin,
     speaker: SpeakerCode,
     index: Option<OverlapIndex>,
     location: Location,
@@ -116,6 +143,14 @@ impl PointFacts {
     #[must_use]
     pub const fn location(&self) -> Location {
         self.location.or(self.utterance_location)
+    }
+
+    /// The marker's own location: where its bytes are in the source, or
+    /// [`Location::Unlocated`] for a model with no source (JSON). Unlike
+    /// [`location`](Self::location), never the utterance's.
+    #[must_use]
+    pub const fn mark_location(&self) -> Location {
+        self.location
     }
 
     /// The main tier of the point's utterance.
@@ -553,6 +588,18 @@ pub enum Region {
     OnsetOnly(OpeningId),
 }
 
+impl Region {
+    /// The opening the region begins at.
+    #[must_use]
+    pub const fn opening(&self) -> OpeningId {
+        match self {
+            Self::Closed(ClosedRegion::Top { begin, .. }) => OpeningId::Top(*begin),
+            Self::Closed(ClosedRegion::Bottom { begin, .. }) => OpeningId::Bottom(*begin),
+            Self::OnsetOnly(opening) => *opening,
+        }
+    }
+}
+
 /// A closing mark of either side.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Closing {
@@ -690,10 +737,17 @@ pub struct FileOverlaps {
 }
 
 impl FileOverlaps {
-    /// Build the relation for a file: the only way to make one.
+    /// Build the relation for a file: the only way to make one from what
+    /// the file says.
     #[must_use]
     pub fn of(file: &ChatFile) -> Self {
-        let Some(grouped) = turns::TurnsGrouped::collect(file) else {
+        Self::with_indices(file, &HashMap::new())
+    }
+
+    /// Build the relation the file would have with these indices written at
+    /// these points: the pairing query's route into the one pairing.
+    fn with_indices(file: &ChatFile, indices: &HashMap<DocumentOrder, OverlapIndex>) -> Self {
+        let Some(mut grouped) = turns::TurnsGrouped::collect(file) else {
             // A file without a single CA overlap point: the relation is
             // empty, and no speaker turn needs grouping.
             return Self {
@@ -703,6 +757,7 @@ impl FileOverlaps {
                 stray_ends: Vec::new(),
             };
         };
+        grouped.reindex(indices);
         pair::pair(grouped)
     }
 
@@ -742,6 +797,11 @@ impl FileOverlaps {
     /// Ids of the tops, in document order.
     pub fn top_ids(&self) -> impl Iterator<Item = TopId> {
         (0..self.tops.len()).map(TopId)
+    }
+
+    /// Ids of the bottoms, in document order.
+    pub fn bottom_ids(&self) -> impl Iterator<Item = BottomId> {
+        (0..self.bottoms.len()).map(BottomId)
     }
 
     /// The facts of either opening.

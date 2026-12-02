@@ -3,11 +3,13 @@
 //! A turn is a maximal run of one speaker's consecutive utterances. Pairing
 //! uses the whole turn, so a bottom may answer a top several utterances earlier.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
+use super::DocumentOrder;
 use super::collect::{PointEvent, PointsCollected};
 use crate::indices::UtteranceIdx;
-use crate::model::{ChatFile, NonEmptyVec, SpeakerCode};
+use crate::model::{ChatFile, NonEmptyVec, OverlapIndex, SpeakerCode};
 
 /// Ordinal of a speaker turn within the retained timeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +106,11 @@ impl<'file> TurnsGrouped<'file> {
             }
         }
         timeline.map(|timeline| Self { points, timeline })
+    }
+
+    /// Write proposed indices into the collected points before pairing.
+    pub(super) fn reindex(&mut self, indices: &HashMap<DocumentOrder, OverlapIndex>) {
+        self.points.reindex(indices);
     }
 
     pub(super) fn into_parts(self) -> (PointsCollected, TurnTimeline<'file>) {

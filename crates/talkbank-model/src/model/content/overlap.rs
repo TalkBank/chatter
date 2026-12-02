@@ -56,8 +56,6 @@
 //! - [Overlap Markers [>]/[<]](<https://talkbank.org/0info/manuals/CHAT.html#OverlapPrecedes_Scope>)
 
 use super::WriteChat;
-use crate::validation::{Validate, ValidationContext};
-use crate::{ErrorCode, ErrorSink, ParseError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
@@ -104,11 +102,13 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// use talkbank_model::Location;
 /// use talkbank_model::model::{OverlapIndex, OverlapPoint, OverlapPointKind};
 ///
-/// // Multiple overlaps require single-digit indices (2-9)
-/// let overlap1_begin = OverlapPoint::new(Location::Unlocated, OverlapPointKind::TopOverlapBegin, Some(OverlapIndex::new(2)));
-/// let overlap2_begin = OverlapPoint::new(Location::Unlocated, OverlapPointKind::TopOverlapBegin, Some(OverlapIndex::new(3)));
+/// // Further concurrent overlaps carry a single-digit index (2-9)
+/// let two = OverlapIndex::FIRST;
+/// let overlap1_begin = OverlapPoint::new(Location::Unlocated, OverlapPointKind::TopOverlapBegin, Some(two));
+/// let overlap2_begin = OverlapPoint::new(Location::Unlocated, OverlapPointKind::TopOverlapBegin, Some(two.next_in_cycle()));
 /// assert_eq!(overlap1_begin.to_string(), "⌈2");
 /// assert_eq!(overlap2_begin.to_string(), "⌈3");
+/// assert!(OverlapIndex::new(1).is_err());
 /// ```
 ///
 /// # CHAT Transcript Example
@@ -146,27 +146,55 @@ pub enum OverlapPointKind {
     BottomOverlapEnd,
 }
 
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    SemanticEq,
-    SpanShift,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(transparent)]
-/// Numeric disambiguator for concurrent overlap regions.
+/// Numeric disambiguator for concurrent CA overlap regions: a single digit
+/// from 2 to 9 (the range E373 enforces), admitted at construction.
+///
+/// The range lives here rather than in a later validation pass: a parser
+/// that reads `⌈1` reports E373 and builds no point, JSON input crosses the
+/// same admission, and every consumer of an [`OverlapPoint`] holds an index
+/// Chatter accepts.
+///
+/// The eight indices form a cycle ([`OverlapIndex::next_in_cycle`]) that a
+/// writer numbering successive concurrent sets can follow.
 ///
 /// Reference:
 /// - <https://talkbank.org/0info/manuals/CHAT.html#CA_Overlaps>
-pub struct OverlapIndex(u32);
+pub struct OverlapIndex(#[schemars(range(min = 2, max = 9))] u32);
+
+/// A value outside the CA overlap-index range 2 to 9.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("overlap index {0} is not a single digit from 2 to 9")]
+pub struct InvalidOverlapIndex(u32);
+
+impl InvalidOverlapIndex {
+    /// The refused value.
+    #[must_use]
+    pub const fn value(self) -> u32 {
+        self.0
+    }
+}
 
 impl OverlapIndex {
+    /// The first index, 2: the index a writer gives the first concurrent set
+    /// it numbers.
+    pub const FIRST: Self = Self(2);
+
+    /// The last index, 9.
+    pub const LAST: Self = Self(9);
+
+    /// Admit an index: only 2 to 9.
+    ///
+    /// # Errors
+    /// [`InvalidOverlapIndex`] for any other value.
+    pub const fn new(index: u32) -> Result<Self, InvalidOverlapIndex> {
+        match index {
+            2..=9 => Ok(Self(index)),
+            _ => Err(InvalidOverlapIndex(index)),
+        }
+    }
+
     /// The index value.
     ///
     /// Matches the `.get()` convention the crate already uses for scalar
@@ -176,13 +204,21 @@ impl OverlapIndex {
         self.0
     }
 
-    /// Wrap raw index value; range checks are performed by validation.
-    ///
-    /// Construction is intentionally permissive so parser paths can preserve
-    /// source values and report context-rich diagnostics later.
+    /// The index after this one in the cycle 2, 3, ..., 9, 2, ...: what a
+    /// writer numbering successive concurrent sets gives the next set.
     #[must_use]
-    pub const fn new(index: u32) -> Self {
-        Self(index)
+    pub const fn next_in_cycle(self) -> Self {
+        match self.0 {
+            9 => Self::FIRST,
+            index => Self(index + 1),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for OverlapIndex {
+    /// Wire input crosses the same range-checked admission.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::new(u32::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 
@@ -227,39 +263,6 @@ impl OverlapPoint {
             kind,
             index,
             location: location.into(),
-        }
-    }
-}
-
-impl Validate for OverlapIndex {
-    /// Enforces CHAT overlap-index range (single digit `2` through `9`).
-    fn validate(&self, context: &ValidationContext, errors: &impl ErrorSink) {
-        if !matches!(self.0, 2..=9) {
-            let location = context.field_diagnostic_location();
-            errors.report(
-                ParseError::new(
-                    ErrorCode::InvalidOverlapIndex,
-                    location,
-                    None,
-                    format!("Overlap index {} is invalid", self.0),
-                )
-                .with_suggestion("Overlap indices must be a single digit from 2 to 9"),
-            );
-        }
-    }
-}
-
-impl Validate for OverlapPoint {
-    /// Validates attached overlap index when present.
-    fn validate(&self, context: &ValidationContext, errors: &impl ErrorSink) {
-        if let Some(index) = self.index {
-            index.validate(
-                &context
-                    .clone()
-                    .with_field_location(self.location)
-                    .with_field_label("overlap_index"),
-                errors,
-            );
         }
     }
 }
@@ -321,5 +324,45 @@ impl std::fmt::Display for OverlapPoint {
     /// Formats overlap marker exactly as CHAT surface text.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.write_chat(f)
+    }
+}
+
+#[cfg(test)]
+mod overlap_index_admission {
+    use super::OverlapIndex;
+
+    /// Guards: Numeric construction and untrusted wire input admit exactly the CA range 2 to 9.
+    /// Kind: wire
+    /// Not a type: The private field carries the range forward; this pins the one admitting
+    ///   constructor's verdict on every small number and the JSON edge that crosses it.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn admission_and_wire_range() -> Result<(), Box<dyn std::error::Error>> {
+        for value in 0..=20_u32 {
+            let admitted = OverlapIndex::new(value);
+            assert_eq!(admitted.is_ok(), (2..=9).contains(&value), "{value}");
+            let wire: Result<OverlapIndex, _> = serde_json::from_str(&value.to_string());
+            assert_eq!(wire.ok(), admitted.ok(), "{value}");
+        }
+        assert_eq!(serde_json::to_string(&OverlapIndex::LAST)?, "9");
+        Ok(())
+    }
+
+    /// Guards: The writer's numbering cycle visits each index once and returns to the first.
+    /// Kind: policy
+    /// Not a type: The wrap from 9 back to 2 is the cycle a merge numbers successive sets by; the
+    ///   type admits every value the cycle produces but not the order.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn numbering_cycle_wraps_after_nine() {
+        let cycle: Vec<u32> = std::iter::successors(Some(OverlapIndex::FIRST), |index| {
+            Some(index.next_in_cycle())
+        })
+        .take(9)
+        .map(OverlapIndex::get)
+        .collect();
+        assert_eq!(cycle, [2, 3, 4, 5, 6, 7, 8, 9, 2]);
     }
 }

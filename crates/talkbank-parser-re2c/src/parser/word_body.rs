@@ -32,6 +32,9 @@ pub enum WordBodyError {
     /// An underline prefix is missing its begin/end discriminator.
     #[error("underline prefix is not followed by a begin or end marker")]
     MalformedUnderline,
+    /// An overlap point carries a digit that is not an index (2-9).
+    #[error(transparent)]
+    OverlapIndex(#[from] talkbank_model::model::InvalidOverlapIndex),
 }
 
 /// A shortening admitted only after consuming its closing delimiter.
@@ -105,7 +108,8 @@ pub fn parse_word_body(body: &str) -> Result<Vec<WordBodyItem<'_>>, WordBodyErro
             items.push(WordBodyItem::Lengthening(run));
             continue;
         }
-        if let Some((point, remainder)) = WordOverlapPoint::take_prefix(&body[i..]) {
+        if let Some(point) = WordOverlapPoint::take_prefix(&body[i..]) {
+            let (point, remainder) = point?;
             let end = body.len() - remainder.len();
             while chars.next_if(|&(offset, _)| offset < end).is_some() {}
             items.push(WordBodyItem::OverlapPoint(point));

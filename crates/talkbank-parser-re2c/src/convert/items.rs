@@ -330,10 +330,10 @@ fn replacement_to_model(parsed: &ast::ReplacementParsed<'_>) -> Replacement {
 /// re-inspect and no impossible case to invent an answer for.
 fn overlap_point(
     kind: OverlapPointKind,
-    index: Option<u32>,
+    index: Option<OverlapIndex>,
     location: talkbank_model::Location,
 ) -> OverlapPoint {
-    OverlapPoint::new(location, kind, index.map(OverlapIndex::new))
+    OverlapPoint::new(location, kind, index)
 }
 
 /// Retain every observed bullet as parsed timing or explicit rejected source.

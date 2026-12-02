@@ -15,18 +15,14 @@ use talkbank_model::ParseOutcome;
 ///
 /// **Grammar Rule:**
 /// ```text
-/// overlap_point: $ => token(prec(10, choice(
-///   seq('\u2308', optional(/[2-9]/)),  // ⌈ or ⌈2..⌈9
-///   seq('\u2309', optional(/[2-9]/)),  // ⌉ or ⌉2..⌉9
-///   seq('\u230A', optional(/[2-9]/)),  // ⌊ or ⌊2..⌊9
-///   seq('\u230B', optional(/[2-9]/))   // ⌋ or ⌋2..⌋9
-/// )))
+/// overlap_point: $ => token(prec(5, /[\u2308\u2309\u230A\u230B][1-9]?/))
 /// ```
 ///
 /// **Atomic token structure:**
 /// - Overlap markers are single atomic tokens (e.g., "⌈", "⌊2", "⌉3")
-/// - Index (2-9) is embedded in the token text, not a separate child node
-/// - Parser extracts marker kind and optional index from token text
+/// - Index is embedded in the token text, not a separate child node
+/// - Parser extracts marker kind and optional index from token text; an
+///   index outside 2-9 is reported (E373) and the token builds no point
 pub(crate) fn parse_overlap_point<'tree>(
     typed: SourceBound<'tree, '_, OverlapPointNode<'tree>>,
     errors: &impl ErrorSink,
@@ -86,11 +82,28 @@ pub(crate) fn parse_overlap_point_token<'tree>(
         }
     };
 
-    // Second character (optional): index digit 1-9
-    let index = chars
-        .next()
-        .and_then(|digit_char| digit_char.to_digit(10).map(OverlapIndex::new));
-
+    // Second character (optional): the index digit. The grammar reads 1-9;
+    // the model admits only 2-9, so `⌈1` is reported here (E373) and builds
+    // no point.
     let span = span_of(node);
+    let index = match chars.next().and_then(|digit_char| digit_char.to_digit(10)) {
+        None => None,
+        Some(digit) => match OverlapIndex::new(digit) {
+            Ok(index) => Some(index),
+            Err(refused) => {
+                errors.report(
+                    ParseError::new(
+                        ErrorCode::InvalidOverlapIndex,
+                        DiagnosticLocation::new(span),
+                        ErrorContext::new(source, span, text),
+                        format!("Overlap index {} is invalid", refused.value()),
+                    )
+                    .with_suggestion("Overlap indices must be a single digit from 2 to 9"),
+                );
+                return ParseOutcome::rejected();
+            }
+        },
+    };
+
     ParseOutcome::parsed(OverlapPoint::new(span, kind, index))
 }

@@ -1,7 +1,9 @@
 //! Diagnostics from the file's CA overlap relation.
 //!
-//! One diagnostic per unresolved opening and per stray end, read from
-//! [`FileOverlaps`], never from a second matcher:
+//! One diagnostic per [`OverlapFinding`] of the file's [`FileOverlaps`],
+//! never from a second matcher. Which openings and ends are findings, and
+//! which code each gets, is the relation's [`FileOverlaps::findings`]; the
+//! pairing query answers a converter from the same classification:
 //!
 //! - E347 (error): an indexed opening the relation leaves unresolved. The
 //!   index asserts a pairing the text then fails to show.
@@ -19,20 +21,28 @@
 
 use crate::Location;
 use crate::model::overlaps::{
-    BottomId, Closing, EndFault, FileOverlaps, OVERLAP_REACH, OpeningId, PointFacts,
-    RequiredCloseIndex, TopId, Unresolved, UnresolvedBottom, UnresolvedTop,
+    BottomId, Closing, EndFault, FileOverlaps, OVERLAP_REACH, OpeningId, OverlapFinding,
+    PointFacts, RequiredCloseIndex, TopId, Unresolved, UnresolvedBottom, UnresolvedTop,
 };
 use crate::model::{ChatFile, OverlapIndex, OverlapPoint, OverlapPointKind};
 use crate::{ErrorCode, ErrorSink, ParseError};
 
-/// Report every unresolved opening and stray end of `file`.
+/// Report every finding of `file`'s overlap relation.
 pub(super) fn check_overlaps(file: &ChatFile, errors: &impl ErrorSink) {
     let overlaps = FileOverlaps::of(file);
-    for unresolved in overlaps.unresolved() {
-        errors.report(unresolved_diagnostic(&overlaps, unresolved));
-    }
-    for stray in overlaps.stray_ends() {
-        errors.report(stray_end_diagnostic(&overlaps, stray.end(), stray.fault()));
+    for finding in overlaps.findings() {
+        let code = finding.code();
+        errors.report(match finding {
+            OverlapFinding::UnresolvedIndexed(unresolved) => {
+                unresolved_diagnostic(&overlaps, code, "indexed", unresolved)
+            }
+            OverlapFinding::UnresolvedUnindexed(unresolved) => {
+                unresolved_diagnostic(&overlaps, code, "unindexed", unresolved)
+            }
+            OverlapFinding::StrayEnd(stray) => {
+                stray_end_diagnostic(&overlaps, code, stray.end(), stray.fault())
+            }
+        });
     }
 }
 
@@ -49,15 +59,17 @@ fn speaker_of_bottom(overlaps: &FileOverlaps, id: BottomId) -> &str {
     overlaps.bottom(id).opening().facts().speaker().as_str()
 }
 
-/// E347 for an indexed opening, W347 for an unindexed one.
-fn unresolved_diagnostic(overlaps: &FileOverlaps, unresolved: Unresolved<'_>) -> ParseError {
+/// The diagnostic for an unresolved opening, under the finding's code
+/// (E347 indexed, W347 unindexed).
+fn unresolved_diagnostic(
+    overlaps: &FileOverlaps,
+    code: ErrorCode,
+    indexing: &str,
+    unresolved: Unresolved<'_>,
+) -> ParseError {
     let facts: &PointFacts = unresolved.facts();
     let speaker = facts.speaker().as_str();
     let index = facts.index();
-    let (code, indexing) = match index {
-        Some(_) => (ErrorCode::UnbalancedOverlap, "indexed"),
-        None => (ErrorCode::UnresolvedOverlapStart, "unindexed"),
-    };
     let top = marker(OverlapPointKind::TopOverlapBegin, index);
     let bottom = marker(OverlapPointKind::BottomOverlapBegin, index);
     let (message, suggestion) = match unresolved {
@@ -146,7 +158,12 @@ fn unresolved_diagnostic(overlaps: &FileOverlaps, unresolved: Unresolved<'_>) ->
 }
 
 /// E348, an invalidity like E347.
-fn stray_end_diagnostic(overlaps: &FileOverlaps, end: &Closing, fault: EndFault) -> ParseError {
+fn stray_end_diagnostic(
+    overlaps: &FileOverlaps,
+    code: ErrorCode,
+    end: &Closing,
+    fault: EndFault,
+) -> ParseError {
     let facts = end.facts();
     let speaker = facts.speaker().as_str();
     let (end_kind, opening_kind) = match end {
@@ -196,12 +213,12 @@ fn stray_end_diagnostic(overlaps: &FileOverlaps, end: &Closing, fault: EndFault)
             let message = format!(
                 "Overlap end {written} on speaker '{speaker}' needs the index of its numbered opening"
             );
-            return ParseError::at_location(ErrorCode::StrayOverlapEnd, facts.location(), message)
+            return ParseError::at_location(code, facts.location(), message)
                 .with_suggestion(suggestion);
         }
     };
     ParseError::at_location(
-        ErrorCode::StrayOverlapEnd,
+        code,
         facts.location(),
         format!("Overlap end {written} on speaker '{speaker}' {why}"),
     )

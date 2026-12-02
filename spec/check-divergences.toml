@@ -1,16 +1,27 @@
-# Examples Chatter accepts although CLAN CHECK rejects them.
+# Examples whose verdict departs from CLAN CHECK's, each with its reason.
 #
-# Accepting invalid CHAT is the worst outcome a validator can have, and CHECK
-# is a very good first approximation to validity. So every example that
-# Chatter accepts and CHECK rejects needs a stated reason here: a maintainer
-# ruling, or the CHECK parity manifest entry
-# (crates/talkbank-parser-tests/tests/check_parity/manifest.json) recording
-# the divergence. The harness test every_example_chatter_accepts_is_accepted_by_check
-# (`just examples-check`) fails on an unlisted case and on a listed example
-# that no longer is one. Examples Chatter rejects and CHECK accepts are not
-# listed: Chatter may be stricter than CHECK.
+# CHECK is a very good first approximation to validity, though not
+# authoritative. `just examples-check` (the harness test
+# every_example_agrees_with_check_or_records_why) runs the newest CHECK on
+# every example and reads Chatter's verdict from its own run. A departure in
+# either direction needs a stated reason here, in the table for its
+# direction; an example recorded twice, or a record the run does not bear
+# out, fails the check.
 #
-# [[divergence]]
+# [[divergence]]: Chatter accepts the example although CHECK rejects it.
+# Accepting invalid CHAT is the worst outcome a validator can have, so every
+# such example is recorded with a maintainer ruling or the CHECK parity
+# manifest entry (crates/talkbank-parser-tests/tests/check_parity/manifest.json)
+# that records the divergence.
+#
+# [[stricter]]: Chatter rejects the example although CHECK accepts it. Chatter
+# may be stricter than CHECK, but CHECK accepting is not itself a rule, and
+# each stricter choice needs the maintainer's ruling with its reason (or the
+# manifest's `stricter_than_check` entry that records it). Unruled stricter
+# examples that predate this table are listed in
+# spec/check-stricter-baseline.txt, which only shrinks; a new one fails.
+#
+# [[divergence]]                 # or [[stricter]]
 # example = "notation/x/y.cha"   # relative to spec/
 # reason = "ruling or manifest entry"
 

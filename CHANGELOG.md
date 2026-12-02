@@ -186,6 +186,15 @@ version and are listed under "Changed" / "Removed".
   refuses an undischarged obligation (`MergeError::UndischargedObligations`)
   and then runs complete validation as before, so no merged output is less
   valid than one from valid inputs. Merges of valid inputs are unchanged.
+- **A CA overlap index is admitted at construction.** `OverlapIndex::new`
+  returns `Result<OverlapIndex, InvalidOverlapIndex>` and admits only 2 to 9,
+  the range E373 enforces; JSON import refuses any other value. Both parsers
+  now report `⌈1` (and the other marks with index 1) when they read it, and
+  build no point for it; the validator's later range check is gone. Each
+  such mark is still flagged at its own place (E373 from Tree-sitter, an
+  unparsable-content error from re2c). `OverlapIndex::FIRST`, `LAST` and
+  `next_in_cycle` give the cycle 2, 3, ..., 9, 2 a writer numbering
+  successive concurrent sets follows.
 
 ### Added
 
@@ -244,6 +253,31 @@ version and are listed under "Changed" / "Removed".
   bullet as unreadable instead of reading the line as untimed.
   `selected_media_bullet()` is this position read as timing, so the two
   cannot choose different slots.
+- **`OverlapQuery::region_content(opening)`**: the spoken content of an
+  overlap region as the model's words and events (`RegionContent`,
+  `RegionItem`), to its closing mark (across the speaker's own lines) or,
+  for an onset-only region, to the end of its utterance (`RegionExtent`).
+  Converters compare these with their source instead of slicing CHAT text.
+- **`talkbank_transform::overlap_indices::splice_overlap_indices`** writes
+  admitted overlap-index proposals into the admitted transcript they were
+  made for, byte-exact: only the digits after each proposed mark (and its
+  region's bare end) are new, checked by the splice engine's byte gate. The
+  result is admitted again and returned with its recomputed `FileOverlaps`
+  (`OverlapSplice`); proposals for another transcript, marks not at their
+  locations and results that fail admission are refused
+  (`OverlapSpliceError`). `PointFacts::mark_location` gives a mark's own
+  location.
+- **The overlap pairing query.** `OverlapQuery::of(file)` holds a file and its
+  `FileOverlaps`; `IndexProposals::new(&query, [(opening, index), ...])`
+  admits indices for unindexed openings of that file (refusing unknown,
+  already indexed or repeated openings), and `pair()` answers how Chatter
+  would pair the file with them written in: each set settled with its
+  partners, ambiguous, or the finding it would produce. The answer comes from
+  the pairing and the finding classification validation uses
+  (`FileOverlaps::findings`, `OverlapFinding`), so it cannot disagree with
+  validation of the written file. `FileOverlaps::unsettled_unindexed` lists
+  the unindexed openings no rule settles; `bottom_ids` and `Region::opening`
+  complete the read API.
 
 ### Development
 

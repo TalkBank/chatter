@@ -195,7 +195,7 @@ fn indexed_overlaps_pair_by_index() -> Result<(), TestError> {
     assert_eq!(info.regions[0].index, None);
     assert_eq!(info.regions[0].begin_at_word, Some(0));
     assert_eq!(info.regions[0].end_at_word, Some(1));
-    assert_eq!(info.regions[1].index, Some(OverlapIndex::new(2)));
+    assert_eq!(info.regions[1].index, Some(OverlapIndex::FIRST));
     assert_eq!(info.regions[1].begin_at_word, Some(1));
     assert_eq!(info.regions[1].end_at_word, Some(2));
     Ok(())

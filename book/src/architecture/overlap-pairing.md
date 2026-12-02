@@ -33,7 +33,8 @@ flowchart TD
     B --> BS["BottomStatus: Settled{TopId, PairingEvidence} | Proposed{TopId, PreferenceRule} | Unresolved(UnresolvedBottom)"]
     BS --> EV["PairingEvidence: Indexed(OverlapIndex) | Rule(StrictRule)"]
     R --> CR["ClosedRegion: Top{TopId, TopEnd} | Bottom{BottomId, BottomEnd}"]
-    FO -->|"check_overlaps"| DG["E347 indexed unresolved (error), W347 unindexed unresolved (warning), E348 stray end (error)"]
+    FO -->|"findings()"| OF["OverlapFinding: UnresolvedIndexed | UnresolvedUnindexed | StrayEnd"]
+    OF -->|"check_overlaps"| DG["E347 indexed unresolved (error), W347 unindexed unresolved (warning), E348 stray end (error)"]
     FO -->|"inspect overlaps"| RP["file, start and stray_end records"]
 ```
 
@@ -167,6 +168,70 @@ the empty relation.
 Diagnostics point at the marker. `@Options: CA` gates none of this: the
 markers mean the same in every file that uses them. E704 no longer reads
 overlap markers; a speaker answering their own top is W347 or E347.
+
+## Asking how a file would pair
+
+A converter that writes CHAT from another format (where overlaps are
+numbered or timed) writes unindexed marks, then needs to know which of its
+sets Chatter would misread and whether an index fixes that without creating
+a finding. It asks the relation instead of re-deriving the matching rule:
+
+```mermaid
+flowchart LR
+    F["&ChatFile"] -->|"OverlapQuery::of"| Q["OverlapQuery: the file + its FileOverlaps"]
+    Q -->|"overlaps().unsettled_unindexed()"| U["unindexed openings not settled (W347 or preference only)"]
+    Q -->|"IndexProposals::new(query, (OpeningId, OverlapIndex)...)"| P["IndexProposals: each an unindexed opening of this file"]
+    P -->|"pair()"| A["PairingAnswer: FileOverlaps with the indices written in + findings()"]
+```
+
+- `IndexProposals::new` admits each proposal against the queried file: an
+  id that names no opening of it (`UnknownOpening`), an opening that already
+  has an index (`AlreadyIndexed`) or one proposed twice (`Duplicate`) is
+  refused. A proposal numbers the opening's region: when the region is
+  closed, its bare end carries the same index, as the closing rule requires.
+- `pair` collects the file's points once more, writes the proposed indices
+  into them (`TurnsGrouped::reindex`), and runs the one `pair`. With
+  `IndexProposals::none` the answer is the relation as written.
+- `PairingAnswer::findings` is `FileOverlaps::findings`, the classification
+  `check_overlaps` reports from, so the answer and validation of the written
+  result cannot disagree. The answer's ids are the queried file's (proposals
+  add no point); its locations are the unwritten file's.
+
+### Writing the indices
+
+`talkbank_transform::overlap_indices::splice_overlap_indices(&admitted,
+&proposals, &parser, name, &errors)` writes admitted proposals into the
+admitted transcript (`AdmittedSourceChat`) they were made for. For each
+proposal it inserts the digit right after the opening mark and after its
+region's bare end, through the splice engine
+(`mapped_edit_sites(..).apply_verified()`), which checks that every other
+byte is the input's. It refuses proposals made for another transcript
+(`ForeignProposals`: the query's file must be the admitted document), a mark
+whose bytes are not where its location says (`NotAnUnindexedMark`,
+`Unlocated`), and a result that does not pass parsing and full validation
+again (`Readmission`: a proposal produced E347, E348 or another error). It
+returns the new admitted transcript with its recomputed `FileOverlaps`.
+Canonical rewriting is a separate pass; nothing here re-serializes the
+model.
+
+### Reading a region's words
+
+`OverlapQuery::region_content(opening)` returns the spoken content of the
+region an opening begins (`RegionContent`), as the model's words and
+events (`RegionItem::Word`, `Event`, `OtherSpokenEvent`), so a converter
+compares those with its source instead of slicing CHAT text. A closed
+region runs from its opening mark to its closing mark, across the speaker's
+own utterances when it continues onto a later line (other speakers' lines
+in between are not part of it), `RegionExtent::ClosingMark`; an onset-only
+region runs to the end of its utterance, `RegionExtent::UtteranceEnd`. A
+word holding either mark (`butt⌈er⌉`) is part of the region, a replaced
+word contributes its spoken word, and retraced material is included.
+
+The reader finds the marks without source locations: collection records
+each point's place among its own utterance's points (`PointWithin`), and
+both collection and the reader walk an utterance with one shared function
+(`collect::walk_utterance`, with `word_points` for points inside a word),
+so they count the same points in the same order.
 
 ## `chatter inspect overlaps`
 

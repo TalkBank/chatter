@@ -70,8 +70,8 @@ fn validate_structure(
         ContentStructure::Leaf(leaf) => {
             match leaf.content {
                 LeafContent::Interposed(word) => word.validate(context, errors),
-                LeafContent::OverlapPoint(point) => point.validate(context, errors),
-                LeafContent::Pause
+                LeafContent::OverlapPoint(_)
+                | LeafContent::Pause
                 | LeafContent::Spoken
                 | LeafContent::Notation
                 | LeafContent::Unreadable(_)

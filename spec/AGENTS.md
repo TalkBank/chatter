@@ -35,7 +35,13 @@ handwritten integration test or manual grammar case.
   every claim; the example harness checks it on both parsers.
 - `spec/known-failures.toml` lists examples a parser does not yet satisfy,
   each with its reason and owner; `spec/check-divergences.toml` gives the
-  reason for each example Chatter accepts and CLAN CHECK rejects.
+  reason for each example Chatter accepts and CLAN CHECK rejects
+  (`[[divergence]]`), and the maintainer's ruling for each example Chatter
+  rejects and CHECK accepts (`[[stricter]]`).
+- A new error example must be rejected by CLAN CHECK too, or carry a recorded
+  `[[stricter]]` ruling. `spec/check-stricter-baseline.txt` lists the unruled
+  stricter examples that predate that rule; it only shrinks, and nothing is
+  ever added to it to make a new example pass (`just examples-check`).
 
 The generated artifact table in Spec System is derived from the owning
 registry. Do not keep another hand-maintained destination list here.

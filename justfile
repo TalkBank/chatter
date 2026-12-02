@@ -112,14 +112,19 @@ examples:
 check-grounding:
     cargo test --quiet -p talkbank-parser-tests --test integration clan_check_grounding -- --ignored
 
-# The same examples against the newest real CLAN CHECK: every example Chatter
-# accepts must be accepted by CHECK too, or carry a reason in
-# spec/check-divergences.toml. CHECK is not authoritative, but it is the
+# The same examples against the newest real CLAN CHECK, both directions in
+# one CHECK pass: every example Chatter accepts must be accepted by CHECK too,
+# or carry a reason under [[divergence]] in spec/check-divergences.toml; every
+# example Chatter rejects and CHECK accepts must carry the maintainer's ruling
+# under [[stricter]] there, or be listed in spec/check-stricter-baseline.txt,
+# a ratchet that only shrinks. CHECK is not authoritative, but it is the
 # first approximation every change is held to. Needs CHATTER_CLAN_RUN, the
-# file-mode CLAN wrapper; it fails, never skips, without it.
-[doc("Hold every example Chatter accepts to the newest CLAN CHECK.")]
+# file-mode CLAN wrapper; it fails, never skips, without it. With
+# CHATTER_STRICTER_BASELINE=shrink it rewrites the baseline without its
+# stale lines, never adding one.
+[doc("Hold every example to the newest CLAN CHECK, in both directions.")]
 examples-check:
-    cargo test --quiet -p talkbank-parser-tests --test integration every_example_chatter_accepts_is_accepted_by_check -- --ignored --nocapture
+    cargo test --quiet -p talkbank-parser-tests --test integration every_example_agrees_with_check_or_records_why -- --ignored --nocapture
 
 [doc("Run the spec workspace's own tests.")]
 test-spec:

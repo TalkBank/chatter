@@ -54,6 +54,7 @@ mod dependent_tier_recovery_codes_from_source;
 mod empty_dependent_tier_from_source;
 mod error_node_coverage;
 mod example_specification;
+mod examples_against_check;
 mod file_alignment_from_source;
 mod fragment_backend_agreement;
 mod fragment_corpus;

@@ -205,12 +205,7 @@ const fn opening_order(
     tops: &[TopOpening],
     bottoms: &[BottomOpening],
 ) -> DocumentOrder {
-    let opening = match region {
-        Region::Closed(ClosedRegion::Top { begin, .. }) => OpeningId::Top(*begin),
-        Region::Closed(ClosedRegion::Bottom { begin, .. }) => OpeningId::Bottom(*begin),
-        Region::OnsetOnly(opening) => *opening,
-    };
-    match opening {
+    match region.opening() {
         OpeningId::Top(TopId(position)) => tops[position].facts().order,
         OpeningId::Bottom(BottomId(position)) => bottoms[position].facts().order,
     }

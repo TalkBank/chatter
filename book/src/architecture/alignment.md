@@ -1767,7 +1767,7 @@ backends and requires them to agree.
 | E347 | Cross-utterance | Indexed opening the relation leaves unresolved (error) |
 | W347 | Cross-utterance | Unindexed opening the relation leaves unresolved (warning) |
 | E348 | Cross-utterance | Overlap end that closes no region of its speaker (error) |
-| E373 | Utterance | Invalid overlap index values (must be 2-9) |
+| E373 | Parse | Invalid overlap index values (must be 2-9); the model's `OverlapIndex` admits no other, so the parser reports it |
 
 Onset-only marking is legal and reports nothing. E704 is the timed
 self-overlap check and no longer reads overlap markers.
@@ -1941,7 +1941,7 @@ chunk 3 before the splice and 4 after it.
 
 | Consumer | Crate | Usage |
 |---|---|---|
-| Validation | `talkbank-model` | Cross-tier checks (including E714/E715 and E725 to E727), overlap rules E347, W347 and E348 from the file's overlap relation, and E373 |
+| Validation | `talkbank-model` | Cross-tier checks (including E714/E715 and E725 to E727), and overlap rules E347, W347 and E348 from the file's overlap relation |
 | LSP hover | `talkbank-lsp` | Show aligned tier items for word under cursor |
 | Word extraction | `talkbank-transform` | NLP-ready words from utterances |
 | Overlap audit | `chatter` | `chatter inspect overlaps` |

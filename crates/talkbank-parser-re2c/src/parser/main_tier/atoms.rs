@@ -58,6 +58,9 @@ pub(super) fn overlap_point<'tokens, 'a: 'tokens>()
         Token::OverlapBottomBegin(s) => overlap_item(OverlapPointKind::BottomOverlapBegin, s),
         Token::OverlapBottomEnd(s) => overlap_item(OverlapPointKind::BottomOverlapEnd, s),
     }
+    // A written index outside 2-9 builds no point; the token is refused at
+    // its place.
+    .try_map(|item, span| item.ok_or(TokenFault::at(span)))
 }
 
 /// Parse structural marker tokens (underlines, long features, nonvocals).
@@ -174,14 +177,19 @@ pub(super) fn event<'tokens, 'a: 'tokens>(
         })
 }
 
-/// Build an overlap content item, resolving the index digit once.
+/// Build an overlap content item, admitting the index digit once.
 ///
 /// The "index is the second character" rule had been written three times in
-/// the converter; recording it at construction leaves one owner.
-pub(super) fn overlap_item(kind: OverlapPointKind, raw: &str) -> ContentItem<'_> {
-    ContentItem::OverlapPoint {
+/// the converter; recording it at construction leaves one owner. `None` when
+/// a digit is written but is not an admitted index (2-9).
+pub(super) fn overlap_item(kind: OverlapPointKind, raw: &str) -> Option<ContentItem<'_>> {
+    let index = match raw.chars().nth(1).and_then(|c| c.to_digit(10)) {
+        Some(digit) => Some(talkbank_model::model::OverlapIndex::new(digit).ok()?),
+        None => None,
+    };
+    Some(ContentItem::OverlapPoint {
         kind,
-        index: raw.chars().nth(1).and_then(|c| c.to_digit(10)),
+        index,
         text: raw,
-    }
+    })
 }

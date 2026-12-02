@@ -16,86 +16,47 @@ use talkbank_parser_tests::test_error::strict_parse;
 // read-only. Native parsers retained source models computed projections and serde buffers are
 // local. There are no external writes processes network or clocks.
 
-/// Guards: E373 reports each invalid native marker exactly once at its own source position
+/// Guards: Each parser flags every CA overlap point written with index 1 at its own place,
+///   wherever the point sits, and keeps parsing to the next one.
 /// Kind: contract
-/// Not a type: Source markers retain typed overlap kind and index while actual validation computes
-///   diagnostics. JSON explicitly drops source locations and requires its own complete validation
-///   after import. Five authored forms include standalone grouped internal replacement and
-///   interposed markers. Exact shifted glyph spans and location-free imported findings require both
-///   real native producers and actual serde replay.
+/// Not a type: `OverlapIndex` admits only 2 to 9, so no model holds index 1; what remains is that
+///   each native producer turns the written digit into a diagnostic at that point's bytes rather
+///   than losing it. Five authored forms (standalone, grouped, word-internal, replacement and
+///   interposed) at a shifted source offset require both real producers.
 /// State: [committed-files-read-only]
 /// Concurrency: [fresh-source-reads]
 #[test]
-fn invalid_overlap_points_are_diagnosed_once_each_at_their_own_locations() {
-    use talkbank_model::{ChatParser, ErrorCode};
+fn invalid_overlap_points_are_flagged_each_at_their_own_locations() {
+    use talkbank_model::ChatParser;
     fn check(parser: &impl ChatParser) {
         for name in [
-            "paired-standalone-ca-points-each-retain-their-invalid-index.cha",
-            "paired-grouped-ca-points-each-retain-their-invalid-index.cha",
-            "paired-word-internal-ca-points-each-retain-their-invalid-ind.cha",
-            "replacement-word-ca-points-retain-their-invalid-indices.cha",
-            "interposed-word-ca-points-retain-their-invalid-indices.cha",
+            "paired-standalone-ca-points-are-each-flagged.cha",
+            "paired-grouped-ca-points-are-each-flagged.cha",
+            "paired-word-internal-ca-points-are-each-flagged.cha",
+            "replacement-word-ca-points-are-each-flagged.cha",
+            "interposed-word-ca-points-are-each-flagged.cha",
         ] {
             let source =
                 talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E373/{name}"));
             let source = source.as_str();
-            let expected: Vec<_> = source
+            let invalid: Vec<_> = source
                 .match_indices(['⌈', '⌉'])
-                .map(|(start, glyph)| {
-                    talkbank_model::Span::new(start + 41, start + 41 + glyph.len() + 1)
-                })
+                .map(|(start, glyph)| (start + 41, start + 41 + glyph.len() + 1))
                 .collect();
-            assert_eq!(expected.len(), 2);
+            assert_eq!(invalid.len(), 2);
             let errors = ErrorCollector::new();
-            let mut file = parser
-                .parse_chat_file(source, 41, &errors)
-                .into_option()
-                .unwrap();
-            assert!(
-                errors.is_empty(),
-                "{} {name}: {:?}",
-                parser.parser_name(),
-                errors.to_vec()
-            );
-            file.report(
-                talkbank_model::validation::ReportCoverage::complete(),
-                &errors,
-                TranscriptName::Anonymous,
-            );
-            let findings: Vec<_> = errors
-                .into_vec()
-                .into_iter()
-                .filter(|error| error.code == ErrorCode::InvalidOverlapIndex)
-                .collect();
-            assert_eq!(
-                findings.len(),
-                2,
-                "{} {name}: {findings:?}",
-                parser.parser_name()
-            );
-            let spans: Vec<_> = findings.iter().map(|error| error.location.span()).collect();
-            assert_eq!(
-                spans,
-                expected.into_iter().map(Some).collect::<Vec<_>>(),
-                "{} {name}",
-                parser.parser_name()
-            );
-            let wire = serde_json::to_value(&file).unwrap();
-            let mut restored: talkbank_model::model::ChatFile =
-                talkbank_parser_tests::test_error::json_import(&(wire).to_string()).unwrap();
-            let errors = ErrorCollector::new();
-            restored.report(
-                talkbank_model::validation::ReportCoverage::complete(),
-                &errors,
-                TranscriptName::Anonymous,
-            );
-            let findings: Vec<_> = errors
-                .into_vec()
-                .into_iter()
-                .filter(|error| error.code == ErrorCode::InvalidOverlapIndex)
-                .collect();
-            assert_eq!(findings.len(), 2, "JSON {} {name}", parser.parser_name());
-            assert!(findings.iter().all(|error| error.location.span().is_none()));
+            let _ = parser.parse_chat_file(source, 41, &errors);
+            let reported = errors.into_vec();
+            for (start, end) in invalid {
+                assert!(
+                    reported.iter().any(|error| error
+                        .location
+                        .span()
+                        .is_some_and(|span| span.start() <= start && end <= span.end())),
+                    "{} {name}: nothing flagged at {start}..{end}: {reported:?}",
+                    parser.parser_name()
+                );
+            }
         }
     }
     check(&TreeSitterParser::new().unwrap());
@@ -198,7 +159,8 @@ fn reference_indexed_overlaps_keep_kind_index_and_word_positions() {
             assert_eq!(actual.kind, kind);
             assert_eq!(
                 actual.index,
-                index.map(talkbank_model::model::OverlapIndex::new)
+                index.map(|index| talkbank_model::model::OverlapIndex::new(index)
+                    .expect("an authored index is admitted"))
             );
             assert_eq!(actual.begin_at_word, Some(begin));
             assert_eq!(actual.end_at_word, Some(end));

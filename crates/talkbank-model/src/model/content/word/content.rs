@@ -190,7 +190,9 @@ impl Validate for WordContent {
             Self::Text(text) => text.validate(context, errors),
             Self::Phonetic(form) => form.validate(context, errors),
             Self::Shortening(shortening) => shortening.validate(context, errors),
-            Self::OverlapPoint(point) => point.validate(context, errors),
+            // An overlap point's only checkable fact, its index, is admitted
+            // when the point is built.
+            Self::OverlapPoint(_) => {}
             Self::CAElement(element) => element.validate(context, errors),
             Self::CADelimiter(delimiter) => delimiter.validate(context, errors),
             Self::StressMarker(marker) => marker.validate(context, errors),

@@ -1,13 +1,14 @@
 //! Admitted word-internal overlap-point spelling and its semantic payload.
 
 use serde::{Serialize, Serializer};
-use talkbank_model::model::{OverlapIndex, OverlapPointKind};
+use talkbank_model::model::{InvalidOverlapIndex, OverlapIndex, OverlapPointKind};
 
-/// One complete lexical overlap point: a glyph and an optional ASCII 1–9.
+/// One complete overlap point: a glyph and an optional admitted index 2-9.
 ///
-/// This is lexical admission, not semantic validation: index 1 is preserved
-/// for the shared model's range diagnostic. The kind and index cannot drift
-/// from the borrowed spelling, and lowering never reparses that spelling.
+/// The lexer reads a glyph and one ASCII digit 1-9; a digit that is not an
+/// admitted [`OverlapIndex`] (only `1`) refuses the point, so the word that
+/// holds it is refused at its place. The kind and index cannot drift from the
+/// borrowed spelling, and lowering never reparses that spelling.
 ///
 /// Independently supplied semantic fields cannot forge an admitted point:
 ///
@@ -31,13 +32,19 @@ impl<'a> WordOverlapPoint<'a> {
     /// Admit a whole overlap-point spelling, with no trailing input.
     #[must_use]
     #[cfg(test)]
-    pub fn new(text: &'a str) -> Option<Self> {
-        let (point, remaining) = Self::take_prefix(text)?;
-        remaining.is_empty().then_some(point)
+    pub fn new(text: &'a str) -> Option<Result<Self, InvalidOverlapIndex>> {
+        match Self::take_prefix(text)? {
+            Ok((point, remaining)) => remaining.is_empty().then_some(Ok(point)),
+            Err(refused) => Some(Err(refused)),
+        }
     }
 
     /// Consume the longest lexical point prefix, retaining the remaining input.
-    pub(crate) fn take_prefix(source: &'a str) -> Option<(Self, &'a str)> {
+    /// `None` when the source does not start with an overlap glyph; an error
+    /// when the glyph is followed by a digit that is not an admitted index.
+    pub(crate) fn take_prefix(
+        source: &'a str,
+    ) -> Option<Result<(Self, &'a str), InvalidOverlapIndex>> {
         let glyph = source.chars().next()?;
         let kind = match glyph {
             '⌈' => OverlapPointKind::TopOverlapBegin,
@@ -48,14 +55,14 @@ impl<'a> WordOverlapPoint<'a> {
         };
         let glyph_end = glyph.len_utf8();
         let (index, end) = match source.as_bytes().get(glyph_end) {
-            Some(digit @ b'1'..=b'9') => (
-                Some(OverlapIndex::new(u32::from(*digit - b'0'))),
-                glyph_end + 1,
-            ),
+            Some(digit @ b'1'..=b'9') => match OverlapIndex::new(u32::from(*digit - b'0')) {
+                Ok(index) => (Some(index), glyph_end + 1),
+                Err(refused) => return Some(Err(refused)),
+            },
             _ => (None, glyph_end),
         };
         let (text, remaining) = source.split_at(end);
-        Some((Self { text, kind, index }, remaining))
+        Some(Ok((Self { text, kind, index }, remaining)))
     }
 
     /// The exact borrowed lexical spelling.
@@ -91,9 +98,9 @@ mod tests {
 
     /// Guards: Overlap-point admission preserves closed kind index spelling and tuple-shaped JSON.
     /// Kind: wire
-    /// Not a type: `WordOverlapPoint` privately admits a complete glyph and optional nonzero
-    ///   one-digit index before exposing kind and borrowed spelling. Four glyphs with absent or 1 2
-    ///   9 suffixes and raw malformed zero multi-digit Unicode suffixes exercise lexical admission.
+    /// Not a type: `WordOverlapPoint` privately admits a complete glyph and optional admitted
+    ///   index before exposing kind and borrowed spelling. Four glyphs with absent 2 or 9 suffixes,
+    ///   the refused 1 and raw malformed zero Unicode suffixes exercise lexical admission.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -105,10 +112,10 @@ mod tests {
             ("⌊", OverlapPointKind::BottomOverlapBegin),
             ("⌋", OverlapPointKind::BottomOverlapEnd),
         ] {
-            for (suffix, index) in [("", None), ("1", Some(1)), ("2", Some(2)), ("9", Some(9))] {
+            for (suffix, index) in [("", None), ("2", Some(2)), ("9", Some(9))] {
                 let text = format!("{glyph}{suffix}");
                 let point = WordOverlapPoint::new(&text)
-                    .ok_or("expected a complete lexical overlap point")?;
+                    .ok_or("expected a complete lexical overlap point")??;
                 assert_eq!(point.kind(), kind);
                 assert_eq!(point.index().map(OverlapIndex::get), index);
                 assert_eq!(point.text().as_ptr(), text.as_ptr());
@@ -118,8 +125,14 @@ mod tests {
                 );
             }
         }
-        for text in ["", "x", "⌈0", "⌈12", "⌈a", "⌈２", "⌈⌉"] {
+        for text in ["", "x", "⌈0", "⌈a", "⌈２", "⌈⌉"] {
             assert!(WordOverlapPoint::new(text).is_none(), "{text:?}");
+        }
+        for text in ["⌈1", "⌋1", "⌊12"] {
+            assert!(
+                matches!(WordOverlapPoint::new(text), Some(Err(_))),
+                "{text:?}"
+            );
         }
         Ok(())
     }
@@ -137,11 +150,11 @@ mod tests {
         for (source, point, remaining) in [
             ("⌈2rest", "⌈2", "rest"),
             ("⌉0rest", "⌉", "0rest"),
-            ("⌊12rest", "⌊1", "2rest"),
+            ("⌊92rest", "⌊9", "2rest"),
             ("⌋２rest", "⌋", "２rest"),
         ] {
-            let (admitted, rest) =
-                WordOverlapPoint::take_prefix(source).ok_or("expected an overlap point prefix")?;
+            let (admitted, rest) = WordOverlapPoint::take_prefix(source)
+                .ok_or("expected an overlap point prefix")??;
             assert_eq!(admitted.text(), point);
             assert_eq!(rest, remaining);
             assert_eq!(admitted.text().len() + rest.len(), source.len());

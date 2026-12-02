@@ -114,9 +114,18 @@ page. The claim rules are covered in full in
   `spec/known-failures.toml` with the reason and an owner; a listed example
   that passes fails the run until its entry is removed.
 
-Then run `just examples`, and `just examples-check` to hold every example the
-page calls valid against the newest CLAN CHECK. Adding or editing an example
-recompiles nothing.
+Then run `just examples`, and `just examples-check` to hold every example
+against the newest CLAN CHECK. Adding or editing an example recompiles
+nothing.
+
+**An error example must be rejected by CHECK too.** Run the newest CHECK on
+every new error example. If CHECK accepts it, the example claims a rule
+stricter than CHECK, which needs the maintainer's ruling: propose the rule with
+its reason, and once it is ruled, record it under `[[stricter]]` in
+`spec/check-divergences.toml` (example and reason). Otherwise rewrite the
+example so CHECK rejects it too, or drop the stricter claim. `just
+examples-check` fails on an unruled stricter example that is not in
+`spec/check-stricter-baseline.txt`, and that list is never added to.
 
 **Write the failing case first.** A new example should fail before the rule
 exists; that is what proves the file actually triggers it.
