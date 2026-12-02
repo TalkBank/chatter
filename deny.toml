@@ -58,6 +58,11 @@ wrappers = ["talkbank-chatter"]
 reason = "Only the CLI opts into the model-assisted HTTP adapter."
 
 [[bans.deny]]
+name = "talkbank-lexer-re2c"
+wrappers = ["talkbank-parser-re2c"]
+reason = "The re2c lexer is the re2c parser's first stage; every other consumer reaches its tokens through the parser's re-exports."
+
+[[bans.deny]]
 name = "talkbank-parser-re2c"
 wrappers = ["talkbank-transform", "talkbank-parser-tests"]
 reason = "Transform composes parser backends; parser-tests has a dev-only parity exception."

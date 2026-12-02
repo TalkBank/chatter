@@ -228,7 +228,7 @@ pub fn try_walk_content<'a, B>(
             | UtteranceContent::Retrace(_)
             | UtteranceContent::AnnotatedRetrace(_) => {
                 if let Some(into) = descend(item.structure(), domain).entered() {
-                    try_walk_bracketed_content(&into.content().content, domain, f)?;
+                    try_walk_bracketed_content(into.content(), domain, f)?;
                 }
             }
         }

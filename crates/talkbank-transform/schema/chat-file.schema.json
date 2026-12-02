@@ -475,10 +475,10 @@
       "properties": {
         "content": {
           "$ref": "#/$defs/BracketedContent",
-          "description": "The retraced content (words the speaker corrected)."
+          "description": "The retraced items (words the speaker corrected)."
         },
         "is_group": {
-          "description": "Whether the original CHAT had angle brackets around the content.\n`<word> [/]` = true, `word [/]` = false.\nUsed for lossless roundtrip serialization.",
+          "description": "Whether the original CHAT had angle brackets around the content:\n`<word> [/]` is true, `word [/]` false. A retrace of several items\nalways has them.",
           "type": "boolean"
         },
         "retrace_kind": {
@@ -977,10 +977,11 @@
       ]
     },
     "BracketedItems": {
-      "description": "Collection of items inside a bracketed construct.\n\nReferences:\n- <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>\n- <https://talkbank.org/0info/manuals/CHAT.html#QuotationFollows_Linker>",
+      "description": "Collection of items inside a bracketed construct.\n\nReferences:\n- <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>\n- <https://talkbank.org/0info/manuals/CHAT.html#QuotationFollows_Linker>\n\nNonempty by type: every bracketed construct encloses at least one item.",
       "items": {
         "$ref": "#/$defs/BracketedItem"
       },
+      "minItems": 1,
       "type": "array"
     },
     "Bullet": {
@@ -1374,7 +1375,7 @@
       "description": "@Comment content: bullet content whose CHAT form carries at least one non-whitespace character (a text run with one, a bullet or a picture). Blank content is refused."
     },
     "ContentAnnotation": {
-      "description": "Scoped annotation that modifies or provides information about speech content.\n\nScoped annotations in CHAT format are enclosed in square brackets and provide\ncontextual information about errors, clarifications, overlaps, and repetitions.\n\n# Annotation Types\n\n- **Error marking** (`[*]`, `[* code]`): Indicates speech errors, grammatical mistakes,\n  or phonological errors that need correction or special attention.\n\n- **Explanations** (`[= text]`): Clarifies unintelligible speech, unusual pronunciations,\n  or ambiguous utterances. Often used with `xxx` for unintelligible material.\n\n- **Retracing** (`[/]`, `[//]`, `[///]`): Marks self-corrections and repeated words.\n  Single `/` for partial repetition, double for full retracing, triple for multiple.\n\n- **Overlaps** (`[<]`, `[>]`): Marks simultaneous speech by different speakers.\n  `[<]` at overlap start, `[>]` at overlap end.\n\n# CHAT Manual Reference\n\n- [Error Coding](https://talkbank.org/0info/manuals/CHAT.html#Error_Coding)\n- [Explanation Scope](https://talkbank.org/0info/manuals/CHAT.html#Explanation_Scope)\n- [Retracing](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)\n- [Overlap Precedes Scope](https://talkbank.org/0info/manuals/CHAT.html#OverlapPrecedes_Scope)\n- [Overlap Follows Scope](https://talkbank.org/0info/manuals/CHAT.html#OverlapFollows_Scope)\n\n# Examples\n\n```\nuse talkbank_model::model::{ContentAnnotation, ScopedError, ScopedExplanation};\n\n// Error marking\nlet error = ContentAnnotation::Error(ScopedError { code: Some(\"grammar\".into()) });\n\n// Explanation\nlet explanation = ContentAnnotation::Explanation(ScopedExplanation {\n    text: \"probably said ball\".into()\n});\n```",
+      "description": "Scoped annotation that modifies or provides information about speech content.\n\nScoped annotations in CHAT format are enclosed in square brackets and provide\ncontextual information about errors, clarifications, overlaps, and repetitions.\n\n# Annotation Types\n\n- **Error marking** (`[*]`, `[* code]`): Indicates speech errors, grammatical mistakes,\n  or phonological errors that need correction or special attention.\n\n- **Explanations** (`[= text]`): Clarifies unintelligible speech, unusual pronunciations,\n  or ambiguous utterances. Often used with `xxx` for unintelligible material.\n\n- **Retracing** (`[/]`, `[//]`, `[///]`): Marks self-corrections and repeated words.\n  Single `/` for partial repetition, double for full retracing, triple for multiple.\n\n- **Overlaps** (`[<]`, `[>]`): Marks simultaneous speech by different speakers.\n  `[<]` at overlap start, `[>]` at overlap end.\n\n# CHAT Manual Reference\n\n- [Error Coding](https://talkbank.org/0info/manuals/CHAT.html#Error_Coding)\n- [Explanation Scope](https://talkbank.org/0info/manuals/CHAT.html#Explanation_Scope)\n- [Retracing](https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope)\n- [Overlap Precedes Scope](https://talkbank.org/0info/manuals/CHAT.html#OverlapPrecedes_Scope)\n- [Overlap Follows Scope](https://talkbank.org/0info/manuals/CHAT.html#OverlapFollows_Scope)\n\n# Examples\n\n```\nuse talkbank_model::model::{ContentAnnotation, ScopedError, ScopedExplanation, ScopedText};\n\n// Error marking\nlet error = ContentAnnotation::Error(ScopedError::new(Some(ScopedText::new(\"grammar\")?)));\n\n// Explanation\nlet explanation =\n    ContentAnnotation::Explanation(ScopedExplanation::new(ScopedText::new(\"probably said ball\")?));\n\n// Text that would close or break the annotation is refused.\nassert!(ScopedText::new(\"ball] [* x\").is_err());\nassert!(ScopedText::new(\"\").is_err());\n# Ok::<(), talkbank_model::model::ScopedTextRefusal>(())\n```",
       "oneOf": [
         {
           "$ref": "#/$defs/ScopedError",
@@ -5444,6 +5445,17 @@
           "$ref": "#/$defs/Severity",
           "description": "Error or warning, always the severity the code's registry kind\nimplies: an invalidity or a tool failure is an error, every other\nkind a warning."
         },
+        "speaker_timing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpeakerTimingFinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The speaker timing finding this diagnostic reports: present on E701,\nE704 and the E362 document order inversion, absent on every other\ndiagnostic."
+        },
         "suggestion": {
           "description": "Optional suggestion for how to fix",
           "type": [
@@ -6005,7 +6017,7 @@
       "type": "string"
     },
     "ReplacedWord": {
-      "description": "A spoken word paired with CHAT replacement metadata.\n\n`ReplacedWord` models the local structure:\n`spoken [: intended] [scoped-annotations...]`.\n\n# Format in CHAT\n\n```text\nactual_word [: replacement] [* error_code] [= explanation]\n```\n\n# Structure\n\n- **word**: What was actually said\n- **replacement**: What should have been said (one or more words)\n- **`scoped_annotations`**: Optional error codes, explanations, etc.\n\n# CHAT Manual Reference\n\n- [Replacement Scope](https://talkbank.org/0info/manuals/CHAT.html#Replacement_Scope)\n- [Error Coding with Replacements](https://talkbank.org/0info/manuals/CHAT.html#Error_Coding)\n\n# Examples\n\n```\nuse talkbank_model::Location;\nuse talkbank_model::model::{ReplacedWord, Replacement, ContentAnnotation, ScopedError, Word};\n\n// Simple replacement\nlet replaced = ReplacedWord::new(\n    Location::Unlocated,\n    Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!(\"doggie\"))),\n    Replacement::from_word(Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!(\"dog\"))))\n);\n\n// With error annotation\nlet replaced = ReplacedWord::new(\n    Location::Unlocated,\n    Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!(\"goed\"))),\n    Replacement::from_word(Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!(\"went\"))))\n).with_scoped_annotations(vec![\n    ContentAnnotation::Error(ScopedError { code: Some(\"grammar\".into()) })\n]);\n```\n\n**CHAT format:**\n```text\n*CHI: I doggie [: dog] .\n*CHI: he goed [: went] [* grammar] home .\n```",
+      "description": "A spoken word paired with CHAT replacement metadata.\n\n`ReplacedWord` models the local structure:\n`spoken [: intended] [scoped-annotations...]`.\n\n# Format in CHAT\n\n```text\nactual_word [: replacement] [* error_code] [= explanation]\n```\n\n# Structure\n\n- **word**: What was actually said\n- **replacement**: What should have been said (one or more words)\n- **`scoped_annotations`**: Optional error codes, explanations, etc.\n\n# CHAT Manual Reference\n\n- [Replacement Scope](https://talkbank.org/0info/manuals/CHAT.html#Replacement_Scope)\n- [Error Coding with Replacements](https://talkbank.org/0info/manuals/CHAT.html#Error_Coding)\n\n# Examples\n\n```\nuse talkbank_model::Location;\nuse talkbank_model::model::{ReplacedWord, Replacement, ContentAnnotation, ScopedError, ScopedText, Word};\n\n// Simple replacement\nlet replaced = ReplacedWord::new(\n    Location::Unlocated,\n    Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!(\"doggie\"))),\n    Replacement::from_word(Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!(\"dog\"))))\n);\n\n// With error annotation\nlet replaced = ReplacedWord::new(\n    Location::Unlocated,\n    Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!(\"goed\"))),\n    Replacement::from_word(Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!(\"went\"))))\n).with_scoped_annotations(vec![\n    ContentAnnotation::Error(ScopedError::new(Some(ScopedText::new(\"grammar\")?)))\n]);\n# Ok::<(), talkbank_model::model::ScopedTextRefusal>(())\n```\n\n**CHAT format:**\n```text\n*CHI: I doggie [: dog] .\n*CHI: he goed [: went] [* grammar] home .\n```",
       "properties": {
         "replacement": {
           "$ref": "#/$defs/Replacement",
@@ -6055,14 +6067,14 @@
       "type": "array"
     },
     "Retrace": {
-      "description": "Content that was spoken but then corrected/repeated.\n\nThe type-level distinction from `AnnotatedGroup` ensures that alignment,\nretokenization, and word extraction can branch on the enum variant\ninstead of inspecting annotation contents at runtime.\n\n# Ownership\n\n- `content`, the retraced words (what the speaker said before correcting)\n- `kind`, what kind of retrace (repetition, correction, reformulation)\n\n# Annotations are NOT a field here, deliberately\n\nA content item followed by a run of scoped markers is a left-associative\nchain: each marker scopes over everything to its left. So an annotation\nBEFORE the marker annotates the retraced material and belongs inside\n`content` (as an `Annotated<Group>`), while an annotation AFTER the marker\nannotates the retrace and belongs on an `Annotated<Retrace>` wrapper.\n\nA flat `annotations` field on this struct used to hold both, which made the\ntwo indistinguishable and silently rewrote `dog [* p:w] [/]` into\n`dog [/] [* p:w]`, a different claim about which stretch carried the error.\nSee `docs/design/2026-08-07-retrace-model-and-the-lost-marker-position.md`.",
+      "description": "Content that was spoken, then corrected or repeated: the retraced items,\nand `is_group` for the angle brackets around them. A retrace without angle\nbrackets scopes over exactly one item; reading one with more is refused.",
       "properties": {
         "content": {
           "$ref": "#/$defs/BracketedContent",
-          "description": "The retraced content (words the speaker corrected)."
+          "description": "The retraced items (words the speaker corrected)."
         },
         "is_group": {
-          "description": "Whether the original CHAT had angle brackets around the content.\n`<word> [/]` = true, `word [/]` = false.\nUsed for lossless roundtrip serialization.",
+          "description": "Whether the original CHAT had angle brackets around the content:\n`<word> [/]` is true, `word [/]` false. A retrace of several items\nalways has them.",
           "type": "boolean"
         },
         "retrace_kind": {
@@ -6110,8 +6122,8 @@
       "description": "Alternative transcription data for `[=? text]`.\n\n# Reference\n\n- [Alternative transcription scope](https://talkbank.org/0info/manuals/CHAT.html#AlternativeTranscription_Scope)",
       "properties": {
         "text": {
-          "description": "Alternative transcription text",
-          "type": "string"
+          "$ref": "#/$defs/ScopedText",
+          "description": "Alternative transcription text"
         }
       },
       "required": [
@@ -6123,11 +6135,15 @@
       "description": "Error marking data for `[*]` or `[* code]` annotations.\n\nReference: <https://talkbank.org/0info/manuals/CHAT.html#Error_Coding>",
       "properties": {
         "code": {
-          "description": "Optional error type code",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScopedText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional error type code"
         }
       },
       "type": "object"
@@ -6136,8 +6152,8 @@
       "description": "Explanation data for `[= text]` annotations.\n\nReference: <https://talkbank.org/0info/manuals/CHAT.html#Explanation_Scope>",
       "properties": {
         "text": {
-          "description": "Explanatory text",
-          "type": "string"
+          "$ref": "#/$defs/ScopedText",
+          "description": "Explanatory text"
         }
       },
       "required": [
@@ -6190,8 +6206,8 @@
       "description": "Paralinguistic annotation data for `[=! text]`.\n\n# Reference\n\n- [Paralinguistic material scope](https://talkbank.org/0info/manuals/CHAT.html#ParalinguisticMaterial_Scope)",
       "properties": {
         "text": {
-          "description": "Description of paralinguistic feature",
-          "type": "string"
+          "$ref": "#/$defs/ScopedText",
+          "description": "Description of paralinguistic feature"
         }
       },
       "required": [
@@ -6203,14 +6219,19 @@
       "description": "Percent comment data for `[% text]` annotations.\n\n# Reference\n\n- [Comment scope](https://talkbank.org/0info/manuals/CHAT.html#Comment_Scope)",
       "properties": {
         "text": {
-          "description": "Comment text",
-          "type": "string"
+          "$ref": "#/$defs/ScopedText",
+          "description": "Comment text"
         }
       },
       "required": [
         "text"
       ],
       "type": "object"
+    },
+    "ScopedText": {
+      "description": "Scoped annotation text: nonempty, no closing bracket or line break, and no space or tab at either end.",
+      "pattern": "^[^\\] \\t\\r\\n]([^\\]\\r\\n]*[^\\] \\t\\r\\n])?$",
+      "type": "string"
     },
     "ScopedUnknown": {
       "description": "Unknown annotation captured during lenient parsing.\n\n# Reference\n\n- [Scoped symbols](https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes)",
@@ -6229,6 +6250,39 @@
         "text"
       ],
       "type": "object"
+    },
+    "SelectedMedia": {
+      "description": "The interval an utterance is timed by, together with which bullet supplied\nit: the terminal slot, which has priority, or else the first internal\nbullet.\n\n[`Utterance::selected_media_bullet`] makes the borrowed form,\n[`SelectedMediaBullet`]; [`SelectedMedia::map`] turns it into the owned\n[`SelectedMediaTiming`] that speaker timing findings carry. The role is\nkept because it decides which timelines the interval joins: every\nselection joins its speaker's timeline, and only a terminal selection\njoins the document-order timeline.\n\nOn the wire the role is the `bullet` tag beside the selected value's own\nfields, for example `{\"bullet\":\"terminal\",\"start_ms\":0,\"end_ms\":1200}`.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MediaTiming",
+          "description": "The bullet in the occupied terminal slot, after the terminator.",
+          "properties": {
+            "bullet": {
+              "const": "terminal",
+              "type": "string"
+            }
+          },
+          "required": [
+            "bullet"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/MediaTiming",
+          "description": "The first internal bullet, in an utterance with no terminal slot.",
+          "properties": {
+            "bullet": {
+              "const": "internal",
+              "type": "string"
+            }
+          },
+          "required": [
+            "bullet"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "SemanticWordIndex1": {
       "description": "A 1-indexed semantic word position as used by `%gra` relations.\n\n`%gra` writes relations like `2|1|AUX` where `2` is the dependent's\n1-indexed position in the `%mor` chunk sequence and `1` is the head's\nposition. `0` is not a valid dependent position; it is the ROOT\nsentinel for `relation.head` only, represented by [`GraHeadRef::Root`].\n\nConversion: call [`Self::to_chunk_index`] to get the 0-indexed\n[`MorChunkIndex`] for slice indexing.",
@@ -6664,6 +6718,91 @@
     "SpeakerCode": {
       "description": "Interned speaker identifier used by main-tier prefixes and participant headers.\n\nSpeaker codes identify participants in:\n- main tiers (`*CHI:`)\n- participant-related headers (`@Participants`, `@ID`, `@Birth of ...`)\n\n## Memory Optimization\n\nThis type uses `Arc<str>` with interning for memory efficiency:\n- All codes are interned through a global interner\n- Standard codes (CHI, MOT, FAT, etc.) are pre-populated on first use\n- Cloning is O(1) (atomic reference count increment)\n- Multiple occurrences of the same code share a single Arc\n\nThis reduces memory usage by 10-50MB for large corpora.\n\n# Common Usage\n\n**In main tiers:**\n- `*CHI:` - Utterance by child participant\n- `*MOT:` - Utterance by mother\n- `*FAT:` - Utterance by father\n\n**In headers:**\n- `@Participants:` - Lists all speaker codes with names and roles\n- `@ID:` - Detailed participant information\n- `@Birth of SPK:` - Participant-specific metadata\n- `@Language of SPK:` - Participant language\n\n# CHAT Format Examples\n\n```text\n@Participants: CHI Target_Child, MOT Mother, FAT Father, INV Investigator\n@ID: eng|Corpus|CHI|2;06.15|male|||Target_Child|||\n@Birth of CHI: 15-JAN-2015\n*CHI: I want cookie.\n*MOT: here you go.\n*FAT: what do you say?\n*CHI: thank you!\n```\n\n# Common Codes\n\n**Family members:**\n- `CHI` - Target child (primary participant)\n- `MOT` - Mother\n- `FAT` - Father\n- `BRO` - Brother\n- `SIS` - Sister\n- `GRA` - Grandmother\n- `GRF` - Grandfather\n\n**Research roles:**\n- `INV` - Investigator/Researcher\n- `EXP` - Experimenter\n- `OBS` - Observer\n- `CAM` - Cameraman\n\n**Other:**\n- `TEA` - Teacher\n- `DOC` - Doctor\n- `NUR` - Nurse\n- `UNK` - Unknown speaker\n- `ENV` - Environment (background noise, etc.)\n\n# Format Rules (validator)\n\n- max length: 7 characters\n- reserved chars: colon (the tier delimiter) and whitespace\n- other characters remain representable for legacy and international data\n\n# References\n\n- [CHAT Manual: Speaker Codes](https://talkbank.org/0info/manuals/CHAT.html#Speaker_Codes)\n- [Main Tier Format](https://talkbank.org/0info/manuals/CHAT.html#Utterances)\n- [Participants Header](https://talkbank.org/0info/manuals/CHAT.html#Participants_Header)",
       "type": "string"
+    },
+    "SpeakerOverlap": {
+      "description": "A same-speaker overlap above [`SPEAKER_OVERLAP_TOLERANCE_MS`], in\nmilliseconds. Only [`same_speaker_overlap`] makes one, so a value always\nexceeds the tolerance. Serialized as the bare number.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "SpeakerTimingFinding": {
+      "description": "One speaker timing violation, as validation reports it.\n\n\"Previous\" is the immediately previous turn on the timeline the rule\nreads, in file order, never the latest end or start seen so far:\n\n- [`BackwardStart`](Self::BackwardStart) and\n  [`ExcessOverlap`](Self::ExcessOverlap) compare a turn with the same\n  speaker's immediately previous timed turn (terminal or internal\n  selection alike). Untimed utterances in between are skipped.\n- [`BackwardDocumentStart`](Self::BackwardDocumentStart) compares a\n  terminal selection with the immediately previous terminal selection of\n  any speaker. Internal selections are not on that timeline.\n\nA turn that violates a rule still becomes the previous turn for the next\ncomparison. One turn can produce several findings; the walk yields them in\nfile order and, for one turn, in the order document order, backward start,\noverlap.\n\nEvery variant is `#[non_exhaustive]`, so only the walk makes one; match a\nvariant with `..`. On the wire the variant is the `finding` tag:\n`backward_start`, `excess_overlap` or `backward_document_start`.",
+      "oneOf": [
+        {
+          "description": "E701: `current` starts before the same speaker's immediately previous\ntimed turn started ([`same_speaker_backward`]).",
+          "properties": {
+            "current": {
+              "$ref": "#/$defs/TimedTurn",
+              "description": "The turn that starts too early."
+            },
+            "finding": {
+              "const": "backward_start",
+              "type": "string"
+            },
+            "previous": {
+              "$ref": "#/$defs/TimedTurn",
+              "description": "The same speaker's immediately previous timed turn."
+            }
+          },
+          "required": [
+            "finding",
+            "previous",
+            "current"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "E704: the same speaker's immediately previous timed turn runs past the\nstart of `current` by more than the tolerance\n([`same_speaker_overlap`]).",
+          "properties": {
+            "current": {
+              "$ref": "#/$defs/TimedTurn",
+              "description": "The turn that starts inside it."
+            },
+            "finding": {
+              "const": "excess_overlap",
+              "type": "string"
+            },
+            "overlap_ms": {
+              "$ref": "#/$defs/SpeakerOverlap",
+              "description": "How far `previous` runs past the start of `current`."
+            },
+            "previous": {
+              "$ref": "#/$defs/TimedTurn",
+              "description": "The same speaker's immediately previous timed turn."
+            }
+          },
+          "required": [
+            "finding",
+            "previous",
+            "current",
+            "overlap_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "E362: a terminal selection starts before the immediately previous\nterminal selection of any speaker ([`document_order_backward`]).",
+          "properties": {
+            "current": {
+              "$ref": "#/$defs/TimedTurn",
+              "description": "The terminal selection that starts too early."
+            },
+            "finding": {
+              "const": "backward_document_start",
+              "type": "string"
+            },
+            "previous": {
+              "$ref": "#/$defs/TimedTurn",
+              "description": "The immediately previous terminal selection in the file."
+            }
+          },
+          "required": [
+            "finding",
+            "previous",
+            "current"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "SylBindingToModItemIndex": {
       "additionalProperties": false,
@@ -7193,6 +7332,29 @@
       },
       "required": [
         "seconds"
+      ],
+      "type": "object"
+    },
+    "TimedTurn": {
+      "description": "One timed utterance in a speaker timing finding: its position among the\nfile's utterances, its speaker and its selected interval with the role\nthat supplied it ([`Utterance::selected_media_bullet`]).\n\nOnly the walk over a parsed file makes one.",
+      "properties": {
+        "selection": {
+          "$ref": "#/$defs/SelectedMedia",
+          "description": "The selected interval and the bullet that supplied it."
+        },
+        "speaker": {
+          "$ref": "#/$defs/SpeakerCode",
+          "description": "The utterance's speaker."
+        },
+        "utterance_index": {
+          "$ref": "#/$defs/UtteranceIdx",
+          "description": "The utterance's 0-based position among the file's utterances\n(diagnostic messages number utterances from 1)."
+        }
+      },
+      "required": [
+        "utterance_index",
+        "speaker",
+        "selection"
       ],
       "type": "object"
     },
@@ -7737,6 +7899,12 @@
           "type": "object"
         }
       ]
+    },
+    "UtteranceIdx": {
+      "description": "Index of an utterance among utterances in one CHAT file, 0-based.\n\nSerialized as the bare number.",
+      "format": "uint",
+      "minimum": 0,
+      "type": "integer"
     },
     "VideoSpec": {
       "description": "Video references listed in `@Videos`.\n\nReference: <https://talkbank.org/0info/manuals/CHAT.html#Videos_Header>",
@@ -8592,8 +8760,10 @@
       "type": "object"
     },
     "WordText": {
-      "description": "Plain text within a word. It holds none of + _ ~ @ ( ) \\: a join (+, _ or ~) is its own word item, @ begins a suffix, a shortening's parentheses are its own item, and a backslash has no meaning in word text.",
-      "pattern": "^[^+_~@()\\\\]*$",
+      "description": "Plain text within a word: only characters of the word-segment class both parsers lex word text by. A join (+, _ or ~) is its own word item, @ begins a suffix, a shortening's parentheses are its own item, and terminators, brackets, CA marks, quotation marks, separators and controls are not word text.",
+      "not": {
+        "pattern": "[\\u002c\\u003b\\u003a\\u0021\\u003f\\u002e\\u0028\\u0029\\u005b\\u005d\\u007b\\u007d\\u2308\\u2309\\u230a\\u230b\\u3014\\u3015\\u005c\\u005e\\u02c8\\u02cc\\u2190\\u2192\\u2196\\u2197\\u2198\\u2199\\u21d7\\u21d8\\u003c\\u003e\\u2248\\u224b\\u0015\\u0001\\u0002\\u0003\\u0004\\u0007\\u0008\\u0009\\u000a\\u000d\\u0020\\u2039\\u203a\\u0022\\u201c\\u201d\\u2018\\u2019\\u201e\\u0040\\u002a\\u0026\\u0025\\u2021\\u002b\\u003d\\u007e\\u005f\\u221e\\u2261\\u0024\\u2051\\u2191\\u2193\\u21bb\\u2260\\u2219\\u223e\\u2906\\u2907\\u1f29\\u2047\\u00a7\\u204e\\u00b0\\u21ab\\u2206\\u2207\\u222c\\u222e\\u2581\\u2594\\u25c9\\u263a\\u264b\\u03ab]"
+      },
       "type": "string"
     }
   },

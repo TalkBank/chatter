@@ -619,7 +619,6 @@ fn media_spec_non_utf8_disk_names_refuse_instead_of_becoming_anonymous() {
     ));
 }
 
-#[cfg(unix)]
 /// Guards: Symlink admission retains link basename media identity
 /// Kind: contract
 /// Not a type: Named parse admission owns the selected transcript identity and validation policy.
@@ -635,7 +634,7 @@ fn media_spec_symlink_keeps_its_own_named_validation_context() {
     let target = workspace_root().join("spec/rules/W109/both-precomposed-control.cha");
     let directory = tempfile::tempdir().expect("isolated filesystem boundary");
     let link = directory.path().join("Schlüssel.cha");
-    std::os::unix::fs::symlink(&target, &link).expect("transcript link");
+    talkbank_repo::links::to_file(&target, &link).expect("transcript link");
     let stored = StoredTranscript::resolve(&link).expect("resolve link name");
     assert_eq!(
         stored.path(),

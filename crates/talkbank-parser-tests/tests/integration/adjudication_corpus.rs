@@ -653,13 +653,13 @@ impl<'fixture> ReferenceReplay<'fixture> {
         }
         assert!(remaining.next().is_none(), "every retained turn survives");
         let request = PendingEntry {
-            session_id: fixture
-                .path()
-                .strip_prefix(workspace_root())
-                .expect("repository fixture")
-                .to_str()
-                .expect("fixture identity")
-                .to_owned(),
+            session_id: talkbank_parser_tests::repo_paths::RelPath::under(
+                workspace_root(),
+                fixture.path(),
+            )
+            .expect("repository fixture")
+            .as_str()
+            .to_owned(),
             created_at: "2026-01-01T00:00:00Z"
                 .parse()
                 .expect("fixed audit timestamp"),

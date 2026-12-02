@@ -416,7 +416,7 @@ impl crate::validation::Validate for Replacement {
 ///
 /// ```
 /// use talkbank_model::Location;
-/// use talkbank_model::model::{ReplacedWord, Replacement, ContentAnnotation, ScopedError, Word};
+/// use talkbank_model::model::{ReplacedWord, Replacement, ContentAnnotation, ScopedError, ScopedText, Word};
 ///
 /// // Simple replacement
 /// let replaced = ReplacedWord::new(
@@ -431,8 +431,9 @@ impl crate::validation::Validate for Replacement {
 ///     Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!("goed"))),
 ///     Replacement::from_word(Word::new(Location::Unlocated, talkbank_model::WordText::from(talkbank_model::word_text!("went"))))
 /// ).with_scoped_annotations(vec![
-///     ContentAnnotation::Error(ScopedError { code: Some("grammar".into()) })
+///     ContentAnnotation::Error(ScopedError::new(Some(ScopedText::new("grammar")?)))
 /// ]);
+/// # Ok::<(), talkbank_model::model::ScopedTextRefusal>(())
 /// ```
 ///
 /// **CHAT format:**

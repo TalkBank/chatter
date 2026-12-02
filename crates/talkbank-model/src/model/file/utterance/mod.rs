@@ -31,7 +31,9 @@ pub mod serialization;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use accessors::SelectedMediaBullet;
+pub use accessors::{
+    BulletSlot, SelectedMedia, SelectedMediaBullet, SelectedMediaTiming, select_media_bullet,
+};
 pub use builder::{DependentLowering, LoweredTiers, UnheldRecovery};
 pub use core::{Utterance, UtteranceTiers};
 pub use language_switch::LanguageSwitchRewrite;

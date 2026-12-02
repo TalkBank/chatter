@@ -4,23 +4,6 @@
 
 use super::*;
 
-/// Parser-local admission for a container's required material.
-///
-/// A tier body may be empty, but completing an enclosed construct may not use
-/// that empty success. Only this checked constructor issues the value consumed
-/// by the group/quotation builders; the native AST representation is unchanged.
-struct EnclosedContents<'a>(Vec<ContentItem<'a>>);
-
-impl<'a> EnclosedContents<'a> {
-    fn new(items: Vec<ContentItem<'a>>) -> Option<Self> {
-        (!items.is_empty()).then_some(Self(items))
-    }
-
-    fn into_items(self) -> Vec<ContentItem<'a>> {
-        self.0
-    }
-}
-
 /// Build the recursive contents parser.
 ///
 /// Returns a parser that produces `Vec<ContentItem>`, the content items
@@ -31,7 +14,9 @@ pub fn contents_parser<'tokens, 'a: 'tokens>(
     recursive(|contents| {
         let enclosed = contents
             .clone()
-            .try_map(|items, span| EnclosedContents::new(items).ok_or(TokenFault::at(span)));
+            // A container encloses at least one item: admitted here, once, as
+            // the nonempty run the AST and the model both carry.
+            .try_map(|items, span| NonEmptyVec::try_from(items).map_err(|_| TokenFault::at(span)));
         // Admit each delimiter pair once, before folding any annotations.
         let group = select! { Token::LessThan(open) => open }
             .then(enclosed.clone())
@@ -42,7 +27,7 @@ pub fn contents_parser<'tokens, 'a: 'tokens>(
                     Enclosure::new(source, open, close).map_err(|_| TokenFault::at(span))?;
                 // A bare group remains bare; the sink-bearing dispatcher reports
                 // its missing annotation before lowering.
-                Ok(Chain::Group(enclosure, contents.into_items(), Vec::new())
+                Ok(Chain::Group(enclosure, contents, Vec::new())
                     .fold(annotations)
                     .into_content_item())
             });
@@ -57,7 +42,7 @@ pub fn contents_parser<'tokens, 'a: 'tokens>(
                     Enclosure::new(source, open, close).map_err(|_| TokenFault::at(span))?;
                 Ok(Chain::Quotation(Quotation {
                     enclosure,
-                    contents: contents.into_items(),
+                    contents,
                     annotations: Vec::new(),
                 })
                 .fold(annotations)
@@ -72,7 +57,7 @@ pub fn contents_parser<'tokens, 'a: 'tokens>(
                     Enclosure::new(source, open, close).map_err(|_| TokenFault::at(span))?;
                 Ok(ContentItem::PhoGroup(EnclosedGroup {
                     enclosure,
-                    contents: contents.into_items(),
+                    contents,
                 }))
             });
 
@@ -84,7 +69,7 @@ pub fn contents_parser<'tokens, 'a: 'tokens>(
                     Enclosure::new(source, open, close).map_err(|_| TokenFault::at(span))?;
                 Ok(ContentItem::SinGroup(EnclosedGroup {
                     enclosure,
-                    contents: contents.into_items(),
+                    contents,
                 }))
             });
 

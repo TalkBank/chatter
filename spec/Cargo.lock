@@ -848,6 +848,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "symlink"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7973cce6668464ea31f176d85b13c7ab3bba2cb3b77a2ed26abd7801688010a"
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -894,6 +900,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "talkbank-lexer-re2c"
+version = "0.35.0"
+dependencies = [
+ "serde",
+ "strum",
+ "talkbank-build",
+ "tracing",
 ]
 
 [[package]]
@@ -944,15 +960,16 @@ dependencies = [
  "serde",
  "strum",
  "talkbank-build",
+ "talkbank-lexer-re2c",
  "talkbank-model",
  "thiserror",
- "tracing",
 ]
 
 [[package]]
 name = "talkbank-repo"
 version = "0.0.0"
 dependencies = [
+ "symlink",
  "thiserror",
 ]
 

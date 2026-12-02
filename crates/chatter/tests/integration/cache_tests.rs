@@ -207,6 +207,8 @@ fn force_clears_rows_whatever_spelling_the_argument_used() -> Result<(), TestErr
 /// State: [chatter-cache-tests-state]
 /// Concurrency: [chatter-cache-tests-isolation]
 #[test]
+// Reason: the paths are command-line arguments for the child, spelled as the host spells them.
+#[allow(clippy::disallowed_methods)]
 fn test_force_flag_clears_cache_for_every_input_path() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
     let dir = tempdir()?;

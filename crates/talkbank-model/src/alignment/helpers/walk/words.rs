@@ -396,7 +396,7 @@ pub(super) fn container_steps<'a, B>(
         && let Some(into) = descend(structure, mode.tier()).entered()
     {
         let inner = into.scope_in(scope);
-        walk_bracketed_words(&into.content().content, mode, inner, f)?;
+        walk_bracketed_words(into.content(), mode, inner, f)?;
     }
     f(BoundedWordStep::Boundary)?;
     ControlFlow::Continue(())
@@ -439,7 +439,7 @@ pub fn walk_words_mut<'a>(
             | UtteranceContent::Retrace(_)
             | UtteranceContent::AnnotatedRetrace(_) => {
                 if let Some(content) = descend_mut(item.container_mut(), domain) {
-                    walk_bracketed_words_mut(content.content.as_mut_slice(), domain, f);
+                    walk_bracketed_words_mut(content, domain, f);
                 }
             }
             UtteranceContent::Event(_)

@@ -54,12 +54,6 @@ fn classify(fragment: &str) -> Result<Vec<(Shape, usize)>, TestError> {
         .iter()
         .map(|item| {
             let structure = item.structure();
-            if let ContentStructure::Retrace(retrace) = structure {
-                assert!(
-                    !retrace.inner().content.content.is_empty(),
-                    "retraced source remains reachable"
-                );
-            }
             let label = match structure {
                 ContentStructure::Word(WordRef::Bare(_)) => Shape::Word,
                 ContentStructure::Word(WordRef::Annotated(_)) => Shape::AnnotatedWord,

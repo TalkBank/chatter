@@ -166,14 +166,6 @@ mod tests {
             std::fs::read_to_string(published.destination()).unwrap(),
             EXPECTED
         );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-        }
         drop(published);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), EXPECTED);
     }
@@ -206,7 +198,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     /// Guards: Dangling output symlinks retain their exact target without publication
     /// Kind: contract
     /// Not a type: The immutable fixture graph retains its NameMap, admitted source/CST/model and
@@ -222,7 +213,7 @@ mod tests {
         let output = golden();
         let destination = vacant_destination();
         let target = vacant_destination();
-        std::os::unix::fs::symlink(&target, &destination).unwrap();
+        talkbank_repo::links::to_file(&target, &destination).unwrap();
         assert!(matches!(
             PendingOutput::stage(output, &destination),
             Err(PublicationError::Destination)

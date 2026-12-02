@@ -12,11 +12,96 @@ just gate
 ```
 
 This runs the checks used by per-push CI, including doctests, both Rust
-workspaces, generated-artifact currency, and the book. Wait for GitHub Actions
-on the exact pushed commit before announcing it as ready. Release-only checks
-(the feature-off build) run separately through `just release-lint`. That recipe first checks app versions
-and the changelog section/link, before formatting checks and compiler checks, so a
-missing release entry fails before compilation.
+workspaces, generated-artifact currency, and the book. It also runs three
+checks aimed at the platforms the developer host is not:
+
+- `just cross-build` compiles, links and lints (Clippy, same flags as
+  `just clippy`) the root workspace for `x86_64-unknown-linux-gnu` (without
+  the desktop app) and `x86_64-pc-windows-gnu` through `cargo-zigbuild` and
+  `zig`. It fails, never skips, when either tool or a Rust target is missing,
+  and prints how to install it. It builds tests but cannot run them, and
+  `windows-gnu` is not the `msvc` target CI uses.
+- `just platform-allowlist` fails on platform-conditional `cfg`, `unsafe` or
+  `extern "ABI"` in any Rust file not named in `scripts/platform-allowlist.txt`,
+  and on an entry under which nothing offends any more. The list only shrinks.
+- `just check-feature-off` builds `talkbank-transform` with default features
+  off.
+
+Wait for GitHub Actions on the exact pushed commit before announcing it as
+ready. `just release-lint` is a quicker subset (app versions and the changelog
+section, formatting, Clippy for both workspaces, the feature-off build); it
+checks app versions first, so a missing release entry fails before
+compilation.
+
+## How CI spends its time
+
+Every CI job calls `just` recipes, so it runs the same commands as `just gate`
+(`just ci-gate-sync` fails when they differ). The Rust work in `ci.yml` is
+split into parallel jobs, and the run takes as long as its longest job:
+
+| Job | Runs | Cache key |
+|-----|------|-----------|
+| Rust build + test (root workspace) | `just fmt-check`, `cargo build --workspace --all-targets`, `just test-workspace`, `just test-doc` | `rust-test` |
+| Clippy (root workspace) + proc-macro UI suite | `just clippy`, `just test-ui` | `clippy-root` |
+| Spec workspace tests | `just test-spec` | `spec-test` |
+| Clippy (spec workspace) | `just clippy-spec` | `clippy-spec` |
+| Rust build + test | Passes only when all four jobs above passed | none |
+
+Branch protection requires a check named "Rust build + test", so the last job
+keeps that name and reports the result of the other four.
+`release-lint.yml` runs `just release-lint` the same way, as three parallel
+jobs: root Clippy, spec Clippy, and app versions with formatting and the
+feature-off build. Its Clippy jobs reuse the `clippy-root` and `clippy-spec`
+caches that `ci.yml` saves on `main`. `just ci-gate-sync` fails if those jobs
+stop calling exactly the recipes `just release-lint` calls.
+
+```mermaid
+flowchart LR
+    push["Push"] --> test["Build + test"]
+    push --> clippy["Clippy + UI suite"]
+    push --> spect["Spec tests"]
+    push --> specc["Spec Clippy"]
+    push --> other["wasm32, book, grammar, policy jobs"]
+    test --> required["Rust build + test (required check)"]
+    clippy --> required
+    spect --> required
+    specc --> required
+```
+
+What decides the time:
+
+- **One crate is the floor.** `talkbank-parser-re2c` contains a generated
+  lexer of about 59,000 lines. On a hosted runner it takes over four minutes
+  to compile, or even to check, and nothing else can start until it is done.
+  So every job that compiles it takes at least that long, whatever the job
+  layout. The macOS runner is the slowest (about five minutes for that crate),
+  so the macOS leg sets the time for Cross-platform.
+- **Dependencies are cached, workspace crates are not.** rust-cache restores
+  each job's compiled dependencies. It does not keep the workspace's own
+  crates, because Cargo decides freshness by file modification time and a
+  checkout gives every file the time of the checkout. Setting files back to
+  their commit times would not help: a commit made before the cache was saved
+  would look up to date, and its tests would run against artifacts built from
+  other source.
+- **Only `main` and `candidate/**` save caches.** Pull requests and tags restore
+  `main`'s caches and save nothing. A cache saved by a pull request or a tag
+  can be read only by that same pull request or tag, and it takes space in the
+  repository's cache allowance, pushing out the caches every push needs. The
+  variable that controls this is named `SAVE_CACHE`. rust-cache adds every
+  variable whose name starts with `CARGO` or `RUST` to the cache key, and this
+  value differs between branches, so a name with one of those prefixes would
+  stop pull requests from finding `main`'s cache.
+- **A dependency change starts cold.** The cache key includes every
+  `Cargo.toml` and lockfile, so a release bump or a dependency update rebuilds
+  the dependencies that changed. Expect that first run to take two to three
+  times as long.
+- **Pushes are never queued or cancelled.** Each push's run is grouped by
+  commit. Only a pull request's older run is cancelled when the request is
+  updated.
+
+To get per-step times for a run, use
+`gh run view <run-id> --json jobs` and compare each step's `startedAt` with
+its `completedAt`.
 
 ## Generated artifact drift
 
@@ -80,35 +165,62 @@ drift CI would have caught). The procedure:
 2. Write the `## [X.Y.Z]` CHANGELOG section and its comparison link. The
    app-version check requires them; it does not write release notes for you.
 3. Format, run `just release-lint` and `just gate`, then squash the commits
-   since the last push into one release commit whose message is the
-   CHANGELOG section. Verify that the squashed tree retains the checked content
-   and, with maintainer authorization for that candidate, push and wait for CI
-   on that commit. Reuse the receipt when its checked inputs are unchanged;
-   a squash alone is not a reason to rerun the gate. Push rarely; preserve
-   already-published commits instead of rewriting history at release time.
-4. With release authorization, `just release-tag X.Y.Z` tags and pushes
-   `vX.Y.Z`, refusing on a dirty tree, an unpushed HEAD, any version-copy
-   drift, a missing CHANGELOG
-   section, or CI/Cross-platform not yet green on the exact tagged commit.
+   since the last push onto `origin/main` into one release commit whose
+   message is the CHANGELOG section. Verify that the squashed tree retains the
+   checked content. Reuse the receipt when its checked inputs are unchanged;
+   a squash alone is not a reason to rerun the gate.
+4. With maintainer authorization for that candidate, push it to a candidate
+   branch, not to `main`: `git push origin HEAD:candidate/X.Y.Z`. CI,
+   Cross-platform and release-lint all run on that push. Wait until all three
+   are green on that commit. A red run is fixed by a new squash pushed to the
+   same candidate branch; `main` has not moved, so nothing public is red.
+5. Fast-forward `main` to the same commit: `git push origin HEAD:main`. No new
+   commit is made, so the candidate's runs apply to it unchanged.
+6. With release authorization, `just release-tag X.Y.Z` tags and pushes
+   `vX.Y.Z`, refusing on a dirty tree, HEAD not equal to `origin/main`, any
+   version-copy drift, a missing CHANGELOG section, or CI, Cross-platform or
+   release-lint without a successful run on the exact tagged commit. Runs are
+   matched by commit, not branch, so the candidate branch's runs count; the
+   newest completed run of each workflow decides, so a run on `main` that has
+   finished red refuses the tag.
 
-After the tag: `release-tag-dispatch.yml` dispatches `release.yml` for that
-tag, which builds, runs the desktop publication job, publishes and then adds
-the app banner; verify the release page carries the CLI archives, the LSP
-standalone artifacts, the desktop installers and the CHANGELOG notes before
-announcing.
+```mermaid
+flowchart LR
+    squash["Squash onto origin/main"] --> candidate["Push to candidate/X.Y.Z"]
+    candidate --> checks{"CI, Cross-platform, release-lint green on this commit?"}
+    checks -->|No| fix["Fix, squash again"] --> candidate
+    checks -->|Yes| main["Fast-forward main to the same commit"]
+    main --> tag["just release-tag X.Y.Z"]
+    tag --> lint["release-tag-dispatch: release-lint on the tag"]
+    lint -->|Passed| release["release.yml builds and publishes"]
+```
+
+Why a candidate branch: `main` used to be the first place a release commit
+was built for Linux and Windows, so a release commit that failed there was
+already public, and the fixes followed it onto `main` one push at a time.
+
+After the tag: `release-tag-dispatch.yml` runs `release-lint.yml` on the
+tagged commit and, only if it passes, dispatches `release.yml` for that tag.
+The dependency lives in the dispatcher because `release.yml` is generated by
+cargo-dist and never edited by hand. `release.yml` itself can still be
+dispatched by hand (`workflow_dispatch`), which bypasses that lint; do so only
+to re-run a release whose tag has already passed it. The release workflow
+builds, runs the desktop publication job, publishes and then adds the app
+banner; verify the release page carries the CLI archives, the LSP standalone
+artifacts, the desktop installers and the CHANGELOG notes before announcing.
 
 ### Workflows that actually exist in this repo
 
 | Workflow | Purpose | Notes |
 |----------|---------|-------|
-| `.github/workflows/ci.yml` | Main build/test/book CI | Primary shared signal on pushes and PRs |
-| `.github/workflows/cross-platform.yml` | Cross-platform build coverage | Supplements the main CI workflow |
+| `.github/workflows/ci.yml` | Main build/test/book CI | Runs on pushes to `main` and `candidate/**` and on PRs, with the Rust work split into parallel jobs (see [How CI spends its time](#how-ci-spends-its-time)); required green for `just release-tag` |
+| `.github/workflows/cross-platform.yml` | Build and test on Linux, macOS and Windows | Runs on pushes to `main` and `candidate/**`, nightly and on demand; required green for `just release-tag` |
 | `.github/workflows/crates-io-foundation.yml` | First-wave crates.io readiness | Checks foundation-crate metadata, package surfaces, hold-backs, and publish order |
-| `.github/workflows/release-tag-dispatch.yml` | Tag trigger | On a version tag push, dispatches `release.yml` for that tag |
+| `.github/workflows/release-tag-dispatch.yml` | Tag trigger | On a version tag push, runs `release-lint.yml` and, only if it passes, dispatches `release.yml` for that tag |
 | `.github/workflows/release.yml` | cargo-dist release automation | Generated by dist (`dist generate`; never hand-edit). Builds CLI artifacts, calls the desktop publish job, then publishes the draft in its announce step |
 | `.github/workflows/release-desktop.yml` | Desktop installer release automation | dist publish job: creates the draft with dist's announcement title and CHANGELOG body, builds and uploads the installers and updater bundles, and verifies the candidate; `workflow_dispatch` runs build-only |
 | `.github/workflows/release-app-banner.yml` | Release page banner | dist post-announce job: prepends the desktop app banner to the published release notes |
-| `.github/workflows/release-lint.yml` | Release-time lint | `just release-lint`: clippy over both workspaces plus the feature-off build. Runs on a version tag and on `workflow_dispatch`, never per push |
+| `.github/workflows/release-lint.yml` | Release-time lint on Linux | The recipes of `just release-lint` (clippy over both workspaces plus the feature-off build) as three parallel jobs. Runs on pushes to `candidate/**`, when called by the tag dispatcher, and on `workflow_dispatch`; required green for `just release-tag` |
 | `.github/workflows/clippy-rolling.yml` | New-stable clippy lints | Weekly scheduled clippy, so a new stable's lints surface within days |
 
 ### Current release stance
@@ -292,8 +404,9 @@ around it rather than to the fix.
    per-push checks locally; still inspect hosted CI on the exact pushed commit.
    The pre-push hook refuses a
    push without the stamp; the stamp hashes tree content, so a gate run on
-   uncommitted changes stays valid once the same bytes are committed. Clippy
-   and the feature-off build are `just release-lint`, run before a release.
+   uncommitted changes stays valid once the same bytes are committed. The gate
+   includes Clippy, the feature-off build and the Linux and Windows
+   cross-build.
 5. **Releasing:** use the candidate-bound procedure above. A content-preserving
    squash reuses its valid receipt; changed checked inputs require another gate.
    Push and tag only with their respective maintainer authorization, and preserve

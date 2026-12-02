@@ -634,8 +634,9 @@ selects the backend with one generic bound, including cross-target setups
 tree-sitter's C runtime is undesirable). No facade or cfg-gated dispatch
 module is required merely to express that generic bound. Target-specific
 dependency selection still belongs to the consumer. The `wasm` job in
-`ci.yml` is configured to run `just wasm-check` for `talkbank-model` and
-`talkbank-parser-re2c` on pushes and pull requests targeting `main`.
+`ci.yml` is configured to run `just wasm-check` for `talkbank-model`,
+`talkbank-lexer-re2c` and `talkbank-parser-re2c` on pushes and pull requests
+targeting `main`.
 That is a compilation check for `wasm32-unknown-unknown`, not execution in a
 browser or a current successful CI receipt.
 
@@ -741,7 +742,7 @@ Used by the LSP and the default CLI validation path.
 
 ## Re2cParser
 
-- **Crate:** `talkbank-parser-re2c`
+- **Crates:** `talkbank-parser-re2c`, with its lexer in `talkbank-lexer-re2c`
 - **Technology:** [re2c](https://re2c.org/) DFA lexer + [chumsky](https://docs.rs/chumsky/1.0.0-alpha.8) parser combinators
 - **Grammar:** Independently maintained re2c conditions and chumsky combinators,
   reviewed against the shared syntax contracts; not generated from `grammar.js`
@@ -752,6 +753,60 @@ Used by the LSP and the default CLI validation path.
   1.0 readiness. Exact diagnostic identity is not a requirement.
 
 Used for parser parity testing and performance benchmarking.
+
+### The lexer is a crate of its own
+
+The DFA that `re2rust` generates from `lexer.re` is one function of tens of
+thousands of lines, and type-checking it dominates the backend's compile
+time. It lives, with `lexer.re`, its generated includes, the start
+conditions and the `Token` types, in `talkbank-lexer-re2c`, so Cargo
+compiles it once and apart from the parser: editing the parser, and building
+the parser's unit tests, reuse the compiled lexer. The parser re-exports the
+lexer's `lexer` and `token` modules and its `lex` and `lex_line` functions,
+so their paths under `talkbank_parser_re2c` are unchanged.
+
+```mermaid
+flowchart LR
+    re["lexer.re + generated includes"] -->|"re2rust (pinned), committed"| dfa["src/generated/lexer.rs"]
+    subgraph lexer["talkbank-lexer-re2c"]
+        dfa --> tokens["Lexer, StartCondition, Token"]
+    end
+    subgraph parser["talkbank-parser-re2c"]
+        combinators["chumsky combinators"] --> convert["conversion to the model"]
+    end
+    tokens --> combinators
+    convert --> model["talkbank-model"]
+```
+
+Every token payload's constructor is private to the lexer crate, so a token
+the parser receives was produced by a lexer rule; the parser cannot fabricate
+one.
+
+The lexer depends on no workspace crate, the model included. A lexer
+recognizes lexical facts; what they mean in the CHAT model is the parser's
+decision. So the tokens carry the lexer's own vocabulary: a `ByteRange` for
+a position inside a payload, `GemMarker` for the gem marker written (`@Bg`,
+`@Eg`, `@G`), `ColonTab` for the colon and tab a rule matched, `LabelGap`
+for what lay between a qualified header's label and its speaker code, and
+`WordPrefix` for a word's category prefix. The parser maps each to the
+model once, in `src/lexical.rs`, by an exhaustive match with no catch-all,
+so a variant added on either side fails to compile until it is placed. The
+written separator maps totally: the lexer's `sep` definition carries a
+`colon` tag, every rule that matches `sep` hands its token constructor that
+position, and only those constructors make a `ColonTab`, which therefore
+carries no text and needs no admission; the parser maps it to the model's
+`WrittenSeparator::lexed`. `sep` matches a colon, a tab and then only spaces
+and tabs, exactly the set the model's `WrittenSeparator::admit` accepts. The parser also keeps the other readings of tokens against the model:
+how a lexed header routes to a model header kind (`HeaderRoute::of`), and
+how a postcode is lowered. Because the lexer does not wait for the model to
+compile, Cargo starts the long DFA build as soon as its few external
+dependencies are ready.
+
+The lexer's build script passes the digest of its source tree to the
+parser's build script through Cargo `links` metadata, and the parser folds
+it into its own `SOURCE_FINGERPRINT`. A change to the lexer therefore still
+invalidates the validation caches keyed on the re2c parser, without either
+build script reading a sibling directory.
 
 ### Native linker admission
 
@@ -1068,9 +1123,10 @@ preserving the preceding participants. The parser builds shared entries directly
 the native `LocatedHeader` carries the resulting model header without a
 duplicate native participant AST or conversion. Every re2c header line is
 lowered once, in the line parser: the lexer's prefix token carries its rule
-family (`HeaderPrefixFamily`: a known header with its required written
-separator, a gem marker whose separator is optional, or the catch-all), a
-known header maps to the model's kind (`LexedHeader::route`), malformed
+family (`HeaderPrefixFamily`: a known header with its required colon and
+tab, a gem marker whose colon and tab are optional, or the catch-all), a
+known header maps to the model's kind (the parser's `HeaderRoute::of`), the
+colon and tab map to the model's written separator, malformed
 content is refused, the content's exact source slice goes through the
 model's one emptiness decision, and the kind's own constructor builds the
 header. Because only a gem can lack its separator, no branch has to

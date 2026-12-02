@@ -16,8 +16,8 @@ use crate::{ErrorCode, ErrorSink, ParseError};
 ///
 /// Words may NOT contain:
 /// - Whitespace (spaces, tabs, newlines)
-/// - Bullet markers (U+0015 / byte 0x15)
-/// - Other control characters
+/// - Other control characters (a bullet marker, U+0015, cannot reach here:
+///   word text admission refuses it)
 ///
 /// NOTE: Validates `cleaned_text`, NOT `raw_text`. Raw text may contain formatting markers
 /// (underline U+0001, U+0002, etc.) that are parsed into word content structure.
@@ -43,19 +43,9 @@ pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
         );
     }
 
-    // Check for bullet marker (unit separator U+0015)
-    if cleaned.as_bytes().contains(&0x15) {
-        errors.report(
-            ParseError::at_location(
-                ErrorCode::IllegalCharactersInWord,
-                word.location,
-                "Word contains illegal bullet marker (U+0015)",
-            )
-            .with_suggestion(
-                "Bullet markers should not be part of word text. This is likely a parser bug.",
-            ),
-        );
-    }
+    // A bullet marker (U+0015) cannot be word text: `WordText` admission
+    // refuses every character outside the word-segment class, which excludes
+    // it, so no check is needed here.
 
     // Check for the %mor tier delimiter `|` (CLAN CHECK 48, bare-pipe shape;
     // spec/rules/E243/a-bare-pipe-as-a-word.cha): it has no meaning in main-tier word text.
@@ -72,21 +62,8 @@ pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
         );
     }
 
-    // A repetition annotation is typed syntax, not a slash Word. Free-text
-    // comments do not enter word validation; embedded slashes are a separate
-    // policy and are not rejected by this standalone-token rule.
-    if cleaned == "/" {
-        errors.report(
-            ParseError::at_location(
-                ErrorCode::IllegalCharactersInWord,
-                word.location,
-                "Standalone slash is not a spoken word",
-            )
-            .with_suggestion(
-                "Use [/] for repetition; a bare slash does not encode a CHAT annotation.",
-            ),
-        );
-    }
+    // A slash's place in a word (a lone `/` included) is
+    // [`super::marks::MarkPlacement`]'s, read in the prosodic walk.
 
     // Unicode punctuation is not the CHAT trailing-off terminator `+...`.
     // Keep the parsed Word and its source span intact: validation is not repair.
@@ -105,8 +82,7 @@ pub(crate) fn check_word_characters(word: &Word, errors: &impl ErrorSink) {
 
     // Check for other control characters (excluding those that are part of CHAT syntax)
     for (idx, ch) in cleaned.char_indices() {
-        if ch.is_control() && ch != '\u{0015}' {
-            // Already checked bullet separately
+        if ch.is_control() {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::IllegalCharactersInWord,
@@ -330,6 +306,9 @@ pub(crate) fn illegal_untranscribed_marker(word: &Word) -> Option<UntranscribedS
 pub(crate) struct ProsodicWord<'a> {
     word: &'a Word,
     spoken: SpokenExtent,
+    /// Where the word's slashes and hyphens stand (E243), read in the same
+    /// walk.
+    marks: super::marks::MarkPlacement,
     primary_stress_count: usize,
     secondary_stress_count: usize,
 }
@@ -449,7 +428,9 @@ impl<'a> ProsodicWord<'a> {
         let mut spoken = SpokenExtent::Absent;
         let mut primary_stress_count = 0;
         let mut secondary_stress_count = 0;
+        let mut marks = super::marks::MarkPlacement::of(word);
         for (index, part) in word.lexical_parts().enumerate() {
+            marks.push(part.leaf());
             if let Some(text) = part.contribution().pronounced_text() {
                 let these = SpokenCharacters::of(text);
                 match &mut spoken {
@@ -478,6 +459,7 @@ impl<'a> ProsodicWord<'a> {
         Self {
             word,
             spoken,
+            marks,
             primary_stress_count,
             secondary_stress_count,
         }
@@ -490,10 +472,12 @@ impl<'a> ProsodicWord<'a> {
         let Self {
             word,
             spoken,
+            marks,
             primary_stress_count,
             secondary_stress_count,
         } = self;
         let content = word.content();
+        marks.finish(word, errors);
 
         // E247: Only one primary stress per word
         if primary_stress_count > 1 {

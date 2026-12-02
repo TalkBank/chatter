@@ -250,6 +250,8 @@ fn text_export_writes_each_files_label_as_shown() {
 /// State: [src-tauri-tauri-command-runtime-state]
 /// Concurrency: [src-tauri-tauri-command-runtime-isolation]
 #[test]
+// Reason: the desktop protocol carries absolute host paths as the host spells them; the test spells them the same way.
+#[allow(clippy::disallowed_methods)]
 fn export_refuses_source_aliases_in_both_formats() {
     for format in [ExportFormat::Json, ExportFormat::Text] {
         let directory = tempfile::tempdir().expect("export directory");
@@ -259,10 +261,9 @@ fn export_refuses_source_aliases_in_both_formats() {
         let hard_link = directory.path().join("report.json");
         std::fs::hard_link(&input, &hard_link).expect("hard link");
         let mut aliases = vec![input.clone(), hard_link];
-        #[cfg(unix)]
         {
             let symlink = directory.path().join("report.txt");
-            std::os::unix::fs::symlink(&input, &symlink).expect("symlink");
+            talkbank_repo::links::to_file(&input, &symlink).expect("symlink");
             aliases.push(symlink);
         }
         let other = directory.path().join("other.cha");
@@ -303,6 +304,8 @@ fn export_refuses_source_aliases_in_both_formats() {
 }
 
 /// A text export request for `results`, written to `path`.
+// Reason: the desktop protocol carries absolute host paths as the host spells them; the test spells them the same way.
+#[allow(clippy::disallowed_methods)]
 fn text_request(
     results: String,
     path: &std::path::Path,
@@ -375,6 +378,8 @@ fn text_export_preserves_rendering_and_refuses_malformed_input_before_writing() 
 /// State: [src-tauri-tauri-command-runtime-state]
 /// Concurrency: [src-tauri-tauri-command-runtime-isolation]
 #[test]
+// Reason: the desktop protocol carries absolute host paths as the host spells them; the test spells them the same way.
+#[allow(clippy::disallowed_methods)]
 fn export_replaces_reports_only_with_admitted_sources() {
     use chatter_desktop_lib::errors::ExportError;
     use talkbank_transform::report_destination::ReportDestinationError;
@@ -442,6 +447,8 @@ fn export_replaces_reports_only_with_admitted_sources() {
 /// State: [src-tauri-tauri-command-runtime-state]
 /// Concurrency: [src-tauri-tauri-command-runtime-isolation]
 #[test]
+// Reason: the desktop protocol carries absolute host paths as the host spells them; the test spells them the same way.
+#[allow(clippy::disallowed_methods)]
 fn export_write_failure_preserves_reports() {
     const CHILD_DIRECTORY: &str = "CHATTER_EXPORT_LIMIT_TEST_DIRECTORY";
     match std::env::var_os(CHILD_DIRECTORY) {
@@ -538,6 +545,8 @@ fn export_write_failure_preserves_reports() {
 /// State: [src-tauri-tauri-command-runtime-state]
 /// Concurrency: [src-tauri-tauri-command-runtime-isolation]
 #[test]
+// Reason: the desktop protocol carries absolute host paths as the host spells them; the test spells them the same way.
+#[allow(clippy::disallowed_methods)]
 fn export_publication_preserves_links_and_permissions() {
     use std::os::unix::fs::PermissionsExt;
     for format in [ExportFormat::Json, ExportFormat::Text] {
@@ -548,7 +557,7 @@ fn export_publication_preserves_links_and_permissions() {
         std::fs::write(&report, "previous report").unwrap();
         std::fs::set_permissions(&report, std::fs::Permissions::from_mode(0o640)).unwrap();
         std::fs::hard_link(&report, &sibling).unwrap();
-        std::os::unix::fs::symlink(&report, &link).unwrap();
+        talkbank_repo::links::to_file(&report, &link).unwrap();
         tauri::async_runtime::block_on(chatter_desktop_lib::commands::export_results(
             chatter_desktop_lib::protocol::commands::ExportResultsRequest {
                 results: "[]".into(),

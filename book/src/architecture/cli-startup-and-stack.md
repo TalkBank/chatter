@@ -121,10 +121,11 @@ flowchart TD
 The former repair writer compared two independently supplied source strings.
 The associated owner removes that source equality comparison and mismatch branch.
 Source freshness remains external. Publication re-observes source identity and
-bytes around staging, and replacement also checks destination metadata.
-Native contracts exercise writes, inode replacement, no-clobber collisions,
-macOS deny-delete ACLs and Unix kernel file-size termination. These remain
-local filesystem guarantees with their documented platform scope.
+bytes around staging, and replacement also checks that the destination name
+still holds the admitted file. Portable contracts exercise writes, inode
+replacement under an open reader, no-clobber collisions and the absence of any
+leftover stage after a refusal. These remain local filesystem guarantees, the
+same on every platform.
 
 The repair post-check reads a normalized media header from the reparsed
 candidate only if a targeted W109 edit needs it. Every W109 edit in that

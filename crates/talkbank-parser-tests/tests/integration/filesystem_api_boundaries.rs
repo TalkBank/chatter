@@ -149,7 +149,6 @@ mod discovery {
     }
 
     /// A link cycle is walked once, and a linked transcript is found.
-    #[cfg(unix)]
     /// Guards: Following directory links terminates a native cycle without duplicate discoveries.
     /// Kind: contract
     /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
@@ -166,7 +165,7 @@ mod discovery {
         let root = dir.path();
         std::fs::create_dir_all(root.join("sub")).unwrap();
         std::fs::write(root.join("sub/a.cha"), "").unwrap();
-        std::os::unix::fs::symlink(root, root.join("sub/loop")).unwrap();
+        talkbank_repo::links::to_directory(root, root.join("sub/loop")).unwrap();
         let walk = walk_transcripts(root);
         assert!(walk.failures().is_empty(), "{:?}", walk.failures());
         assert_eq!(walk.found().len(), 1);
@@ -174,7 +173,6 @@ mod discovery {
 
     /// `Links::Skip` neither walks into a linked directory nor keeps a
     /// linked file; `Links::Follow` does both.
-    #[cfg(unix)]
     /// Guards: The selected link policy controls both linked directories and linked file entries.
     /// Kind: contract
     /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
@@ -194,8 +192,8 @@ mod discovery {
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("x.cha"), "").unwrap();
         std::fs::write(root.join("own.cha"), "").unwrap();
-        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
-        std::os::unix::fs::symlink(outside.join("x.cha"), root.join("y.cha")).unwrap();
+        talkbank_repo::links::to_directory(&outside, root.join("linked")).unwrap();
+        talkbank_repo::links::to_file(outside.join("x.cha"), root.join("y.cha")).unwrap();
         let skipped = walk_files(&root, Links::Skip, is_chat_transcript_path);
         let skipped: Vec<_> = skipped.found().iter().map(FoundFile::relative).collect();
         assert_eq!(skipped, [Path::new("own.cha")]);
@@ -217,7 +215,6 @@ mod discovery {
 
     /// Root policy applies before directory lookup, including spellings that
     /// would make the operating system follow a final directory link.
-    #[cfg(unix)]
     /// Guards: Root link admission precedes enumeration and predicate effects.
     /// Kind: contract
     /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
@@ -236,7 +233,7 @@ mod discovery {
         std::fs::create_dir(&target).unwrap();
         std::fs::write(target.join("a.cha"), "").unwrap();
         let linked = dir.path().join("linked");
-        std::os::unix::fs::symlink(&target, &linked).unwrap();
+        talkbank_repo::links::to_directory(&target, &linked).unwrap();
         for root in [linked.clone(), linked.join(""), linked.join(".")] {
             let calls = std::cell::Cell::new(0);
             let skipped = walk_files(&root, Links::Skip, |_| {
@@ -256,7 +253,7 @@ mod discovery {
             ("dangling", dir.path().join("missing")),
         ] {
             let root = dir.path().join(name);
-            std::os::unix::fs::symlink(target, &root).unwrap();
+            talkbank_repo::links::to_file(target, &root).unwrap();
             let skipped = walk_files(&root, Links::Skip, |_| panic!("skipped root"));
             assert!(skipped.found().is_empty());
             assert!(skipped.failures().is_empty());
@@ -269,7 +266,6 @@ mod discovery {
     /// A dangling link is a failure whatever its name: a link to an
     /// unmounted subcorpus (`Eng -> /unavailable/Eng`) hides every
     /// transcript under it, so it can never vanish from a run in silence.
-    #[cfg(unix)]
     /// Guards: Dangling native links retain failure evidence independent of transcript suffix.
     /// Kind: contract
     /// Not a type: FoundTranscript and StoredTranscript retain observed stored locations.
@@ -284,8 +280,8 @@ mod discovery {
     fn a_dangling_link_fails_whatever_its_name() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        std::os::unix::fs::symlink(root.join("gone/Eng"), root.join("Eng")).unwrap();
-        std::os::unix::fs::symlink(root.join("gone.cha"), root.join("a.cha")).unwrap();
+        talkbank_repo::links::to_directory(root.join("gone/Eng"), root.join("Eng")).unwrap();
+        talkbank_repo::links::to_file(root.join("gone.cha"), root.join("a.cha")).unwrap();
         let walk = walk_transcripts(root);
         let mut failed: Vec<_> = walk
             .failures()
@@ -381,10 +377,9 @@ mod resolved_identity {
         let transcript = directory.path().join("basic-conversation.cha");
         std::fs::write(&transcript, b"").unwrap();
         let mut paths = vec![transcript.clone()];
-        #[cfg(unix)]
         {
             let link = directory.path().join("linked.cha");
-            std::os::unix::fs::symlink(&transcript, &link).unwrap();
+            talkbank_repo::links::to_file(&transcript, &link).unwrap();
             paths.push(link);
         }
         for path in paths {
@@ -424,14 +419,13 @@ mod resolved_identity {
             direct
         );
         assert!(direct.as_path().is_absolute());
-        #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(root.join("corpus"), root.join("linked")).unwrap();
+            talkbank_repo::links::to_directory(root.join("corpus"), root.join("linked")).unwrap();
             assert_eq!(
                 ResolvedPath::of_file(&root.join("linked/a.cha")).unwrap(),
                 direct
             );
-            std::os::unix::fs::symlink(root.join("corpus/a.cha"), root.join("corpus/b.cha"))
+            talkbank_repo::links::to_file(root.join("corpus/a.cha"), root.join("corpus/b.cha"))
                 .unwrap();
             let link = ResolvedPath::of_file(&root.join("corpus/b.cha")).unwrap();
             assert_ne!(link, direct, "a link keeps its own name");

@@ -283,8 +283,43 @@ it does not recognise.
   serialized text, not in the file. No byte offsets are on the wire: for
   original byte ranges, use the Rust diagnostic API and retain the producing
   source snapshot. LSP ranges use zero-based UTF-16 positions.
+- A speaker timing diagnostic (E701, E704, and the E362 document order
+  inversion) also carries `speaker_timing`, the finding it reports, as
+  described below. No other diagnostic carries it.
 - The `note` field on invalid file records is human-facing
   guidance and may be added or omitted between releases.
+
+### Speaker timing findings
+
+The three speaker timing diagnostics name both utterances they compare, so
+a program never parses their messages:
+
+```json
+"speaker_timing": {
+  "finding": "excess_overlap",
+  "previous": {"utterance_index": 0, "speaker": "CHI",
+               "selection": {"bullet": "terminal", "start_ms": 1000, "end_ms": 4000}},
+  "current": {"utterance_index": 1, "speaker": "CHI",
+              "selection": {"bullet": "terminal", "start_ms": 500, "end_ms": 1200}},
+  "overlap_ms": 3500
+}
+```
+
+- `finding` is `backward_start` (E701), `excess_overlap` (E704) or
+  `backward_document_start` (E362). Only `excess_overlap` has `overlap_ms`,
+  always above the 500 ms tolerance.
+- `utterance_index` is the 0-based position among the file's utterances;
+  messages number utterances from 1.
+- `selection.bullet` says which bullet timed the utterance: `terminal` (the
+  bullet after the terminator) or `internal` (the first internal bullet, in
+  an utterance with no terminal bullet).
+- `previous` is the immediately previous timed utterance of the same speaker
+  for `backward_start` and `excess_overlap`, and the immediately previous
+  terminal bullet of any speaker for `backward_document_start`; never the
+  latest end seen so far.
+- The model JSON's `ParseError` carries the same object (see the JSON
+  Schema). Rust callers read the same findings, without validating, from
+  `ChatFile::speaker_timing_findings()`.
 - Exit code `0` means all files validated successfully; exit code
   `1` means at least one file failed or an I/O error occurred.
 
@@ -301,7 +336,8 @@ diagnostic (errors and warnings alike), and prints its summary to stdout:
 Contract notes:
 
 - `file`, `code`, `severity`, `message`, `line` and `column` are stable, and
-  every record has all six.
+  every record has all six. A speaker timing diagnostic's record also has
+  `speaker_timing`, as described above.
 - `severity` is `"Error"` or `"Warning"`, spelled as the `--format json`
   records spell it. A warning does not fail its file; filter on `severity`
   to read errors only.

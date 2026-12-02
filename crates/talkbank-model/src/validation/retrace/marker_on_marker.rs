@@ -58,7 +58,7 @@ pub(super) fn report_if_marker_on_marker(retrace: &Retrace, errors: &impl ErrorS
     // Exactly one item, and that item is itself a retrace in either form. Two
     // items means the marker has material of its own, which is the legitimate
     // shape and by far the common one.
-    let [only] = retrace.content.content.as_slice() else {
+    let [only] = retrace.content.items() else {
         // Two or more items means the marker has material of its own, which is
         // the legitimate shape and by far the common one.
         return;

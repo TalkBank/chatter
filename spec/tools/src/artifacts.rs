@@ -477,12 +477,11 @@ mod tests {
         std::fs::write(&path, [0xff])?;
         let changed = artifact.check(&sources)?;
         assert_eq!(std::fs::read(&path)?, [0xff]);
-        #[cfg(unix)]
         {
             let elsewhere = repo.path().join("elsewhere.txt");
             std::fs::write(&elsewhere, "hello")?;
             std::fs::remove_file(&path)?;
-            std::os::unix::fs::symlink(&elsewhere, &path)?;
+            talkbank_repo::links::to_file(&elsewhere, &path)?;
             let Err(error) = artifact.check(&sources) else {
                 anyhow::bail!("linked output was accepted as current");
             };
@@ -494,11 +493,10 @@ mod tests {
     }
 
     /// Guards: Named-file publication preserves unchanged mtimes, other producers and the old
-    ///   hard-link bytes. A stale generated file retains its permissions on replacement, and a
-    ///   read-only destination keeps its previous bytes.
+    ///   hard-link bytes. A read-only destination keeps its previous bytes.
     /// Kind: journey
     /// Not a type: A staged file admits one installation. The native rename must replace only the
-    ///   selected directory entry, carry the old mode on Unix and leave its hard-link sibling
+    ///   selected directory entry and leave its hard-link sibling
     ///   holding the original bytes. An explicit read-only permission must refuse replacement
     ///   without leaving a stage. A byte-identical file must keep its actual mtime.
     /// State: One temporary output tree holds an unrelated file, a fixed timestamp and
@@ -534,11 +532,6 @@ mod tests {
         std::fs::write(&current, "stale")?;
         let previous = root.join("previous.rs");
         std::fs::hard_link(&current, &previous)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&current, std::fs::Permissions::from_mode(0o640))?;
-        }
         let writable = std::fs::metadata(&current)?.permissions();
         let mut readonly = writable.clone();
         readonly.set_readonly(true);
@@ -555,14 +548,6 @@ mod tests {
         assert_eq!(artifact.write(&ArtifactSources::new(repo.path()))?, 1);
         assert_eq!(std::fs::read_to_string(&current)?, "generated\n");
         assert_eq!(std::fs::read_to_string(previous)?, "stale");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(&current)?.permissions().mode() & 0o777,
-                0o640
-            );
-        }
         assert_eq!(
             std::fs::read_to_string(root.join("other.rs"))?,
             "another producer"
@@ -632,12 +617,11 @@ mod tests {
         std::fs::write(&precious, "human work")?;
         assert!(artifact.write(&sources).is_err());
         assert_eq!(std::fs::read_to_string(&precious)?, "human work");
-        #[cfg(unix)]
         {
             std::fs::remove_file(nested.join(crate::owned_output::HUMAN_AUTHORED_MARKER))?;
             let outside = repo.path().join("outside.txt");
             std::fs::write(&outside, "outside")?;
-            std::os::unix::fs::symlink(&outside, nested.join("linked.txt"))?;
+            talkbank_repo::links::to_file(&outside, nested.join("linked.txt"))?;
             assert!(artifact.write(&sources).is_err());
             assert_eq!(std::fs::read_to_string(&precious)?, "human work");
             assert_eq!(std::fs::read_to_string(outside)?, "outside");

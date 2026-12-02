@@ -66,7 +66,7 @@
 // a content enum means a future variant compiles clean and answers wrong.
 // Added per file as each is cleaned; `audit_content_catch_alls` lists the rest.
 #![deny(clippy::wildcard_enum_match_arm)]
-use crate::model::{BracketedContent, Retrace, Word};
+use crate::model::{BracketedItem, Retrace, Word};
 
 use crate::{ErrorCode, ErrorSink};
 
@@ -75,10 +75,10 @@ pub(super) fn report_if_no_words_retraced(retrace: &Retrace, errors: &impl Error
     // Content holding an unreadable stretch may hold words the parser could
     // not read, so "no words" is unknowable there, not a finding (the
     // stretch's E316 already marks it).
-    if contains_word(&retrace.content)
+    if contains_word(retrace.content.items())
         || retrace
             .content
-            .content
+            .items()
             .iter()
             .any(|item| item.structure().holds_unreadable())
     {
@@ -104,10 +104,7 @@ pub(super) fn report_if_no_words_retraced(retrace: &Retrace, errors: &impl Error
 /// The recursion itself lives on [`ContentStructure::any_word`], because three
 /// validators grew the same walk with three different word predicates within a
 /// week. That divergence is what silently disabled E377 inside `‹...›`.
-fn contains_word(content: &BracketedContent) -> bool {
+fn contains_word(content: &[BracketedItem]) -> bool {
     let any = |_: &Word| true;
-    content
-        .content
-        .iter()
-        .any(|item| item.structure().any_word(&any))
+    content.iter().any(|item| item.structure().any_word(&any))
 }

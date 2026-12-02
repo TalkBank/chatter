@@ -354,10 +354,14 @@ fn postcodes_after_terminator() {
 fn angle_bracket_group() {
     // <I want> [//] is a group retrace (complete), not a plain group
     let mt = super::ast_main_tier("*CHI:\t<I want> [//] I need cookies .\n").unwrap();
-    let has_retrace = mt
-        .tier_body
-        .contents
-        .iter()
-        .any(|c| matches!(c, ContentItem::Retrace(r) if r.is_group()));
+    let has_retrace = mt.tier_body.contents.iter().any(|c| {
+        matches!(
+            c,
+            ContentItem::Retrace(Retrace {
+                body: RetraceBody::Enclosed(..),
+                ..
+            })
+        )
+    });
     assert!(has_retrace, "got {:?}", mt.tier_body.contents);
 }

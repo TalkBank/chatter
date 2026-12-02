@@ -623,7 +623,7 @@ fn lex_filler_prefix() {
         tokens.iter().any(|t| matches!(
             t,
             Token::Word {
-                prefix: Some(talkbank_parser_re2c::token::WordPrefix::Filler),
+                prefix: Some(talkbank_parser_re2c::token::WordPrefix::AmpersandDash),
                 body: "um",
                 ..
             }
@@ -704,7 +704,7 @@ fn lex_zero() {
         matches!(
             tokens[3],
             Token::Word {
-                prefix: Some(talkbank_parser_re2c::token::WordPrefix::Omission),
+                prefix: Some(talkbank_parser_re2c::token::WordPrefix::Zero),
                 body: "she",
                 ..
             }

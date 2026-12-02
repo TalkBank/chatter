@@ -197,15 +197,17 @@ fn publish_summary(directory: &Path, payload: &[u8]) -> Result<PathBuf> {
         Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(error) => return Err(error).with_context(|| format!("observing {}", path.display())),
     };
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    if existing.is_none() {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o666));
-    }
-    let mut stage = builder
+    // Created through std's own `OpenOptions`, so a new file gets ordinary
+    // new-file permissions on every platform; a replacement copies the
+    // existing file's permissions below.
+    let mut stage = tempfile::Builder::new()
         .prefix(".mining-")
-        .tempfile_in(directory)
+        .make_in(directory, |stage| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(stage)
+        })
         .with_context(|| format!("staging {}", path.display()))?;
     stage
         .write_all(payload)

@@ -237,6 +237,8 @@ fn main() -> anyhow::Result<()> {
 
             let score = line_score + tier_score + node_score + speaker_score + mor_bonus;
 
+            // Reason: the report gives the host path for a person to open, never as a key.
+            #[allow(clippy::disallowed_methods)]
             let candidate = Candidate {
                 path: path.to_string_lossy().to_string(),
                 language,

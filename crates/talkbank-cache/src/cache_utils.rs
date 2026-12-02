@@ -11,7 +11,18 @@ use talkbank_model::ResolvedPath;
 /// The text of the `file_path` column for `path`: what path-prefix
 /// maintenance and the missing-file purge read. Keys never use it.
 pub(crate) fn column(path: &ResolvedPath) -> String {
-    path.as_path().to_string_lossy().into_owned()
+    column_text(path.as_path())
+}
+
+/// The one spelling of a resolved host path in the `file_path` column, also
+/// used for the prefix a maintenance scope compares it with. Both sides are
+/// the same host's absolute paths, written and read by this function alone,
+/// so the host separator is consistent within one database; the cache key,
+/// which must not depend on it, is [`CacheKey`].
+// Reason: the column holds host-rendered text for prefix maintenance, never an identity.
+#[allow(clippy::disallowed_methods)]
+pub(crate) fn column_text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }
 
 /// Which family of rows a key belongs to: a validation verdict or a
@@ -64,8 +75,8 @@ impl KeyNamespace {
 /// every persistent row into a silent miss. This is blake3 over a written-down
 /// encoding: for each path component a kind tag (1 prefix, 2 root, 3 `.`,
 /// 4 `..`, 5 name), then for a prefix or name its length as a little-endian
-/// `u64` and its bytes (the raw bytes on Unix, the UTF-16 code units as
-/// little-endian bytes on Windows); then a 0 byte, the namespace label's
+/// `u64` and its bytes (UTF-8 for a Unicode name, on every platform; see
+/// [`os_bytes`]); then a 0 byte, the namespace label's
 /// length and bytes. The path comes from a [`ResolvedPath`] (its directory
 /// resolved by the operating system, its name as stored), so every spelling
 /// of one file shares a key; hashing its components keeps native path
@@ -93,7 +104,7 @@ impl CacheKey {
             match component {
                 Component::Prefix(prefix) => {
                     hasher.update(&[1]);
-                    hash_bytes(&mut hasher, &os_bytes(prefix.as_os_str()));
+                    hash_bytes(&mut hasher, os_bytes(prefix.as_os_str()));
                 }
                 Component::RootDir => {
                     hasher.update(&[2]);
@@ -106,7 +117,7 @@ impl CacheKey {
                 }
                 Component::Normal(name) => {
                     hasher.update(&[5]);
-                    hash_bytes(&mut hasher, &os_bytes(name));
+                    hash_bytes(&mut hasher, os_bytes(name));
                 }
             }
         }
@@ -127,23 +138,14 @@ fn hash_bytes(hasher: &mut blake3::Hasher, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
-/// A path component's bytes, in an encoding that is specified per platform
-/// rather than left to the standard library's unspecified internal one.
-#[cfg(unix)]
-fn os_bytes(part: &std::ffi::OsStr) -> std::borrow::Cow<'_, [u8]> {
-    use std::os::unix::ffi::OsStrExt;
-    std::borrow::Cow::Borrowed(part.as_bytes())
-}
-
-#[cfg(windows)]
-fn os_bytes(part: &std::ffi::OsStr) -> std::borrow::Cow<'_, [u8]> {
-    use std::os::windows::ffi::OsStrExt;
-    std::borrow::Cow::Owned(part.encode_wide().flat_map(u16::to_le_bytes).collect())
-}
-
-#[cfg(not(any(unix, windows)))]
-fn os_bytes(part: &std::ffi::OsStr) -> std::borrow::Cow<'_, [u8]> {
-    std::borrow::Cow::Owned(part.to_string_lossy().into_owned().into_bytes())
+/// A path component's bytes: its UTF-8 bytes when it is Unicode, which is
+/// every name on every platform in practice, and the standard library's
+/// encoded bytes otherwise. One function on every platform. A non-Unicode
+/// name's encoded bytes are only promised to be comparable within one Rust
+/// version and target; a toolchain change there can only turn a row into a
+/// miss, never make two names share a key.
+fn os_bytes(part: &std::ffi::OsStr) -> &[u8] {
+    part.as_encoded_bytes()
 }
 
 /// When a row was written, in whole seconds since the Unix epoch: the
@@ -246,9 +248,9 @@ mod key_tests {
     }
 
     /// The key is pinned: a change to the algorithm or encoding fails here,
-    /// and must come with a new `KEY_SCHEME`. Unix here; Windows below.
-    #[cfg(unix)]
-    /// Guards: Unix cache-key encoding preserves the adopted stable digest.
+    /// and must come with a new `KEY_SCHEME`. A root-relative path has no
+    /// prefix on any platform, so the same digest holds everywhere.
+    /// Guards: Cache-key encoding preserves the adopted stable digest on every platform.
     /// Kind: boundary
     /// Not a type: `CacheKey` is privately produced from an admitted `ResolvedPath` and closed
     ///   parser-qualified `KeyNamespace`. Its stable component encoding remains an external storage
@@ -261,30 +263,9 @@ mod key_tests {
         assert_eq!(key("/corpus/a.cha", VALIDATION).as_str(), PINNED_KEY,);
     }
 
-    /// Value recorded when the scheme was introduced.
-    #[cfg(unix)]
+    /// Value recorded when the scheme was introduced; the UTF-8 encoding of
+    /// a Unicode name kept it.
     const PINNED_KEY: &str = "8a4e235e0f0592f5a4432d6deac9f7e0432572351c8850956e305f9d76a50624";
-
-    /// The Windows encoding is pinned too (prefix `C:`, names as UTF-16
-    /// little-endian bytes), so a change to it fails on the Windows CI job.
-    /// The digest was computed from the specified byte sequence by hand,
-    /// with the same arithmetic reproducing the Unix pin above.
-    #[cfg(windows)]
-    /// Guards: Windows prefix and UTF-16 path encoding preserve their platform wire digest.
-    /// Kind: boundary
-    /// Not a type: CacheKey is privately produced from an admitted ResolvedPath and closed
-    ///   parser-qualified KeyNamespace. Its stable component encoding remains an external storage
-    ///   contract. On native Windows the supplied C-drive corpus path must match its independently
-    ///   pinned component digest.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn the_windows_key_is_pinned() {
-        assert_eq!(
-            key(r"C:\corpus\a.cha", VALIDATION).as_str(),
-            "e69f45aa745d10e15b600d60aaf3b2691a6f8cc3d6f4f40c8963ded4162f16d4",
-        );
-    }
 
     /// One file is one key however it is spelled, because the key is of
     /// its resolved path; a trailing separator does not change the encoding.

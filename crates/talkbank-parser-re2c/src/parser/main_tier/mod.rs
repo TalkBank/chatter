@@ -22,6 +22,7 @@
 //! layers' own items (re-exported here) are in scope throughout.
 
 use chumsky::prelude::*;
+use talkbank_model::model::NonEmptyVec;
 use talkbank_model::model::OverlapPointKind;
 
 use crate::ast::*;

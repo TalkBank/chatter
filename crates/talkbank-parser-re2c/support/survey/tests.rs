@@ -225,12 +225,11 @@ fn survey_publication_requires_every_selected_source() -> Result<(), Failure> {
         "failed publication removes its stage"
     );
 
-    #[cfg(unix)]
     {
         let target = root.join("transcript.json");
         std::fs::write(&target, REFERENCE)?;
         let alias = root.join("alias.cha");
-        std::os::unix::fs::symlink(&target, &alias)?;
+        talkbank_repo::links::to_file(&target, &alias)?;
         assert!(run(&alias, &target).is_err());
         assert_eq!(std::fs::read_to_string(target)?, REFERENCE);
     }

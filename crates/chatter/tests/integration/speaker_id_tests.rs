@@ -55,12 +55,11 @@ fn speaker_id_chat_output_preserves_input_aliases() -> Result<(), TestError> {
     fs::create_dir_all(hard_link.parent().expect("link directory"))?;
     fs::hard_link(&donor, &hard_link)?;
     let destinations = vec![donor.clone(), hard_link];
-    #[cfg(unix)]
     let destinations = {
         let mut destinations = destinations;
         let symlink = dir.path().join("symbolic").join("donor.cha");
         fs::create_dir_all(symlink.parent().expect("link directory"))?;
-        std::os::unix::fs::symlink(&donor, &symlink)?;
+        talkbank_repo::links::to_file(&donor, &symlink)?;
         destinations.push(symlink);
         destinations
     };

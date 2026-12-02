@@ -84,16 +84,16 @@ fn media_spec_discovery_preserves_named_admission_and_consumes_each_location_onc
     std::fs::write(root.join(EXPLICIT_NAME), SOURCE).expect("explicit-extension control");
     physical.sort();
     let mut followed = physical.clone();
-    #[cfg(unix)]
     {
         let outside = directory.path().join("outside");
         std::fs::create_dir_all(&outside).expect("linked fixture directory");
         std::fs::write(outside.join(NAME), SOURCE).expect("authored linked control");
         std::fs::create_dir_all(root.join("links")).expect("link parent");
-        std::os::unix::fs::symlink(&outside, root.join("external")).expect("directory link");
-        std::os::unix::fs::symlink(root.join(NAME), root.join("links").join(NAME))
+        talkbank_repo::links::to_directory(&outside, root.join("external"))
+            .expect("directory link");
+        talkbank_repo::links::to_file(root.join(NAME), root.join("links").join(NAME))
             .expect("file link retains its own location");
-        std::os::unix::fs::symlink(&root, root.join("sub/loop"))
+        talkbank_repo::links::to_directory(&root, root.join("sub/loop"))
             .expect("cycle back to the already visited root");
         followed.extend([
             Path::new("external").join(NAME),

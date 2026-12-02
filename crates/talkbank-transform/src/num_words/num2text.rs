@@ -117,8 +117,9 @@ fn try_expand_currency(word: &str, lang: &str) -> Option<String> {
 /// Expand a digit string to its word-form equivalent in the given language.
 ///
 /// Handles:
-/// - Pure digit strings ("42" → "forty-two")
-/// - Dash-separated digit groups ("21-22" → "twenty-one twenty-two")
+/// - Pure digit strings ("42" → "forty two"; English compounds take a space,
+///   as the CHAT manual asks, since CHAT reserves the hyphen for morphemes)
+/// - Dash-separated digit groups ("21-22" → "twenty one twenty two")
 /// - Currency-prefixed numbers ("$12" → "twelve dollars")
 /// - Dutch whole-token suffix ordinals, ranks 1..=1000 ("29e" → "negenentwintigste")
 ///
@@ -298,8 +299,9 @@ mod tests {
     /// Kind: policy
     /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
     ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
-    ///   establish the dictionary spelling or language policy. One five ten and ninety-nine have
-    ///   specific lexical outputs independent of numeric admission.
+    ///   establish the dictionary spelling or language policy. One five ten and ninety nine have
+    ///   specific lexical outputs independent of numeric admission, the last spaced as the CHAT
+    ///   manual asks rather than hyphenated.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -307,7 +309,7 @@ mod tests {
         assert_eq!(expand_number("5", "eng"), "five");
         assert_eq!(expand_number("1", "eng"), "one");
         assert_eq!(expand_number("10", "eng"), "ten");
-        assert_eq!(expand_number("99", "eng"), "ninety-nine");
+        assert_eq!(expand_number("99", "eng"), "ninety nine");
     }
 
     /// Guards: English hundreds use the hundred composition unit.
@@ -872,15 +874,16 @@ mod tests {
     /// Kind: policy
     /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
     ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
-    ///   establish the dictionary spelling or language policy. Thirteenth first twenty-first and
-    ///   third spellings remain externally chosen lexical policy.
+    ///   establish the dictionary spelling or language policy. Thirteenth first twenty first and
+    ///   third spellings remain externally chosen lexical policy, the compound spaced as the CHAT
+    ///   manual asks rather than hyphenated.
     /// State: none
     /// Concurrency: none
     #[test]
     fn expand_number_handles_english_ordinals() {
         assert_eq!(expand_number("13th", "eng"), "thirteenth");
         assert_eq!(expand_number("1st", "eng"), "first");
-        assert_eq!(expand_number("21st", "eng"), "twenty-first");
+        assert_eq!(expand_number("21st", "eng"), "twenty first");
         assert_eq!(expand_number("3rd", "eng"), "third");
     }
 

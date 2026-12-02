@@ -1,23 +1,27 @@
 name: Cross-platform
 
-# Cross-platform health check for the Rust build. Runs on push to main
-# and nightly via cron. Kept separate from the primary CI workflow so
-# platform-specific transient issues (Windows runner flakiness, macOS
-# keychain prompts, GitHub-hosted runner image churn) don't block the
-# main CI badge. The primary CI on Ubuntu remains the merge gate; this
-# workflow is a leading indicator for distribution readiness.
+# Cross-platform build and test on Linux, macOS and Windows. Runs on push to
+# main, on push to a release candidate branch (`candidate/**`), nightly via
+# cron, and on demand. Kept separate from the primary CI workflow so its badge
+# reports the Ubuntu merge checks alone. It is not optional for a release:
+# `just release-tag` refuses unless this workflow is green on the exact commit,
+# and the release flow gets it green on the candidate branch before main moves
+# (book: CI and release).
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'candidate/**']
   schedule:
     # 11:00 UTC daily. Catches dependency drift on macOS / Windows
     # toolchains without waiting for the next push.
     - cron: '0 11 * * *'
   workflow_dispatch: {}
 
+# One group per commit, never cancelled: grouping by ref alone held a push's
+# run behind the nightly run (or an earlier push) on the same branch, and let a
+# third run cancel the pending second. See ci.yml.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 permissions:
@@ -26,6 +30,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: short
+  # Only `main` (pushes and the nightly run) and release candidates write the
+  # caches; see ci.yml for why, and for why the name avoids the CARGO and RUST
+  # prefixes.
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/candidate/') }}
 
 jobs:
   rust:
@@ -71,6 +79,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: cross-platform-${{ matrix.os }}
+          save-if: ${{ env.SAVE_CACHE }}
 
       - name: cargo build
         run: cargo build --workspace --all-targets --locked
@@ -80,4 +89,4 @@ jobs:
         run: just test-workspace
 
       - name: cargo test --doc --workspace
-        run: cargo test --doc --workspace --locked
+        run: just test-doc

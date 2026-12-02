@@ -46,7 +46,7 @@ use crate::ContentStructure;
 use crate::alignment::helpers::domain::TierDomain;
 use crate::alignment::helpers::rules::annotations_have_alignment_ignore;
 use crate::model::{
-    BracketedContent, ContainerMut, ContentAnnotation, GroupKind, GroupRef, PhoGroup, SinGroup,
+    BracketedItem, ContainerMut, ContentAnnotation, GroupKind, GroupRef, PhoGroup, SinGroup,
 };
 
 use super::measurement::{
@@ -220,14 +220,14 @@ impl AtomicUnit<'_> {
 /// annotated retrace.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Entered<'a> {
-    content: &'a BracketedContent,
+    content: &'a [BracketedItem],
     scope_annotations: &'a [ContentAnnotation],
 }
 
 impl<'a> Entered<'a> {
     /// The content to descend into.
     #[inline]
-    pub(super) const fn content(self) -> &'a BracketedContent {
+    pub(super) const fn content(self) -> &'a [BracketedItem] {
         self.content
     }
 
@@ -298,7 +298,7 @@ pub(super) fn descend_for<'a, D: TraversalDomain>(
     let domain = D::DOMAIN;
     let into = |group: GroupRef<'a>| {
         Descent::Into(Entered {
-            content: group.content(),
+            content: group.content().content.as_slice(),
             scope_annotations: group.scoped_annotations(),
         })
     };
@@ -329,7 +329,7 @@ pub(super) fn descend_for<'a, D: TraversalDomain>(
         // Rule and rationale: `retrace_verdict`.
         ContentStructure::Retrace(retrace) => match retrace_verdict(domain) {
             EntryDecision::Enter => Descent::Into(Entered {
-                content: &retrace.inner().content,
+                content: retrace.inner().content.items(),
                 // A retrace opens no code-switch scope; see `Entered`.
                 scope_annotations: &[],
             }),
@@ -354,7 +354,7 @@ pub(super) fn descend_for<'a, D: TraversalDomain>(
 pub(super) fn descend_mut(
     container: Option<ContainerMut<'_>>,
     domain: Option<TierDomain>,
-) -> Option<&mut BracketedContent> {
+) -> Option<&mut [BracketedItem]> {
     match container? {
         ContainerMut::Group(group) => {
             let (kind, annotations, content) = group.into_parts();
@@ -364,12 +364,12 @@ pub(super) fn descend_mut(
                 GroupKind::Angle | GroupKind::Quotation => annotation_verdict(annotations, domain),
             };
             match verdict {
-                EntryDecision::Enter => Some(content),
+                EntryDecision::Enter => Some(content.content.as_mut_slice()),
                 EntryDecision::Excluded => None,
             }
         }
         ContainerMut::Retrace(content) => match retrace_verdict(domain) {
-            EntryDecision::Enter => Some(content),
+            EntryDecision::Enter => Some(content.items_mut()),
             EntryDecision::Excluded => None,
         },
     }

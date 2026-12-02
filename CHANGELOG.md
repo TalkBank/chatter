@@ -7,6 +7,160 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Before 1.0, breaking changes to the CLI or library APIs bump the minor
 version and are listed under "Changed" / "Removed".
 
+## [Unreleased]
+
+### Changed
+
+- **In-place rewrites are portable and no longer carry file metadata.** `fix
+  --apply`, in-place experimental transforms, `format --output` over an
+  existing file, report outputs and the TOML records Chatter rewrites all use
+  one route on every platform: the complete new bytes are written beside the
+  target as `<name><random>.chatter-tmp`, synchronized, and renamed over it.
+  The new file keeps the old file's ordinary permissions. It no longer carries
+  extended attributes, ACLs, owner or group, timestamps or file flags, on any
+  platform (previously macOS, Linux and Windows each copied their own set, and
+  other platforms refused to replace an existing file).
+- **Nothing is left behind when a replacement is refused.** The temporary file
+  is removed and the target is untouched. Only a process killed mid-write can
+  leave the visible `.chatter-tmp` file.
+- **Hard-linked targets are replaced at their own name.** A repair or `format
+  --output` whose target has other hard links used to be refused; now the
+  named file is replaced and the other links keep the old bytes. Symlinked
+  targets are still refused, as before (report outputs still write through a
+  symlink to its regular target, as before). Files with platform file flags
+  are no longer refused up front; the operating system decides.
+- **Validation cache keys are the same on every platform.** A path component
+  is keyed by its UTF-8 bytes (non-Unicode names by the standard library's
+  encoded bytes); Windows used UTF-16. The key scheme is now
+  `blake3-components-2`, so existing cache rows are retired and rebuilt once
+  on every platform.
+- **Directory walks recognize a directory reached twice by its resolved
+  path** on every platform (Unix used device and inode). A directory reachable
+  under two different resolved paths, such as through a bind mount, is now
+  walked under each.
+- **`talkbank-llm` response-cache writes** use the same replacement route and
+  no longer synchronize the containing directory on Unix.
+  `CacheError::PublishedNotDurable` is removed.
+- The re2c backend's generated lexer and its tokens are a new crate,
+  `talkbank-lexer-re2c`, compiled once and apart from `talkbank-parser-re2c`.
+  The parser re-exports `lexer`, `token`, `lex` and `lex_line` at their
+  existing paths, so library code needs no change. Its `SOURCE_FINGERPRINT`
+  now also covers the lexer crate's source, so validation caches keyed on it
+  are invalidated once.
+- `talkbank-lexer-re2c` depends on no workspace crate: its tokens carry
+  lexical types in place of model types, and the parser maps them to the
+  model. In `talkbank_parser_re2c::token`, `HeaderPrefixFamily` carries a
+  `GemMarker` (`Bg`, `Eg`, `G`) in place of `GemKind` and a `ColonTab` in
+  place of `WrittenSeparator`;
+  `SeparatedPrefixToken::written_separator` and `participant_gap` are
+  `colon_tab` and `label_gap` (a `LabelGap`: `Whitespace`, or `Glued` with
+  a `ByteRange`); `PauseLexeme::span` is `extent`, a `ByteRange`;
+  `WordPrefix::category` is removed, and its variants are named for their
+  spelling: `AmpersandDash` (`&-`), `AmpersandTilde` (`&~`), `AmpersandPlus`
+  (`&+`) and `Zero` (`0`). A `ColonTab` carries no text: the lexer's
+  separator rule tags its colon, so every rule that matched one builds its
+  token totally, and `PrefixToken`'s separator search is gone.
+- **Validation: a slash or hyphen out of place in a word is E243.** A slash
+  may not end a word's written text (`the sound /f/`, `dog/`), stand beside
+  another slash, or open a part after a join or a phonological fragment
+  (`ice+/cream`, `&+/f`). A hyphen may not open a word, a part after a join
+  or a shortening (`recog -nition`, `ice+-cream`, `(-n)ition`), follow
+  another hyphen, or stand before a join, a shortening's closing parenthesis,
+  an apostrophe or a suffix. CLAN CHECK rejects these shapes (its errors 11,
+  19, 48, 65, 66 and 67); Chatter accepted them. `and/or`, `/f`, `re-do` and
+  `recog-` stay legal. Chatter is stricter than CHECK on a hyphen opening a
+  filler, nonword or omitted word (`&--uh`, `0-ing`), on two slashes between
+  letters (`and//or`) and on a slash ending a filler, nonword or fragment.
+  See the E243 rule page.
+- **API: word text admits only the parsers' word-segment class.**
+  `WordText::new`, `WrittenWordText::new`, `word_text!` and JSON import
+  refuse text holding any character both parsers refuse in a word segment
+  (`[`, `<`, `.`, `?`, `,`, `:`, `&`, `⌈`, quotation marks, separators,
+  controls), where they used to admit it and write it out as other syntax.
+  `WordTextRefusal::Delimiter` and `WordTextRefusal::Backslash` become
+  `WordTextRefusal::Reserved(char)`. `LexicalPart` and `LexicalPartRefusal`
+  are removed: `Word::joined` takes `WrittenWordText`. The JSON Schema states
+  the class (`WordText` is `not` the registry's forbidden pattern). See the
+  migration guide.
+- **API: a bracketed construct encloses at least one item, by type.**
+  `BracketedContent::new` takes `NonEmptyVec<BracketedItem>`, and
+  `BracketedItems` wraps one, so an empty group, quotation, phonological or
+  sign group, or retrace group (`<>`, `""`) cannot be built, and JSON with an
+  empty `content` list is refused (the schema says `minItems: 1`). Removed:
+  `BracketedContent::is_empty`, `BracketedItems::is_empty`, `take` and
+  `retain`, and `is_empty` on `Group`, `PhoGroup`, `SinGroup` and
+  `Quotation`; their `len` returns `NonZeroUsize`. Added
+  `BracketedItems::first`, `rest` and `into_non_empty`, and
+  `NonEmptyVec::map` and `map_ref`.
+- **API: a retrace's group-ness is its content's shape.** `Retrace.is_group`
+  and `Retrace::as_group` are removed. `Retrace.content` is a
+  `RetraceContent`: `Single(BracketedItem)` for `dog [/]`, `Group(
+  BracketedContent)` for `<a b> [/]`, so a bare retrace of several items (which
+  was written as a retrace of its last item) cannot be built.
+  `Retrace::new` takes a `RetraceContent`. `RetraceContent::items`,
+  `items_mut`, `first`, `rest` and `into_items` read either form.
+  `ContainerMut::Retrace` carries `&mut RetraceContent`, and
+  `ContentStructure::enclosed` returns the item slice. The JSON shape is
+  unchanged (`content` plus `is_group`); reading `is_group: false` with more
+  than one item is refused.
+- **API: scoped annotation text is admitted.** `ScopedExplanation`,
+  `ScopedParalinguistic`, `ScopedAlternative` and `ScopedPercentComment` hold
+  a private `ScopedText`, and `ScopedError` a private `Option<ScopedText>`;
+  build them with `::new` and read them with `text()` or `code()`.
+  `ScopedText::new` admits what the grammar's `annotation_content` admits
+  (nonempty, no `]` or line break, no space or tab at either end), so a built
+  `[= text]` can no longer hold a `]` that closes it early. Both parsers and
+  JSON import go through it; the JSON shape is unchanged.
+- `ParseError` has a new crate-private field, so its `Debug` output gains
+  `speaker_timing: None`. `UtteranceIdx` now implements `Serialize` and
+  `JsonSchema`.
+- English compound numbers are written with a space (`twenty five`), as the
+  CHAT manual asks; French and Catalan are unchanged.
+
+### Added
+
+- `WrittenSeparator::lexed`, the total constructor for a separator a lexer
+  rule matched by a pattern admitting exactly what `WrittenSeparator::admit`
+  accepts. The re2c parser maps the lexer's `ColonTab` to it, so a header
+  line can no longer be refused for a separator the model declined, a path
+  no input reached.
+- Speaker timing findings as typed values. `ChatFile::speaker_timing_findings()`
+  (also on every `ReadChatFile`: a parse, its view, an admitted file) yields a
+  `SpeakerTimingFinding` for each E701 (`BackwardStart`), E704
+  (`ExcessOverlap`) and E362 document order (`BackwardDocumentStart`)
+  diagnostic, naming both utterances as `TimedTurn` values (`UtteranceIdx`,
+  speaker, selected interval). Validation reads the same walk, so the
+  findings are exactly those diagnostics; no verdict, code or message
+  changes.
+- `ParseError::speaker_timing()` returns the finding a speaker timing
+  diagnostic reports, and `chatter validate --format json`, `--audit` and
+  model JSON write it as a `speaker_timing` object. The JSON Schema gains
+  `SpeakerTimingFinding`, `TimedTurn`, `SelectedMedia`, `SpeakerOverlap` and
+  `UtteranceIdx`.
+- The rules as public functions in `talkbank_model::validation`:
+  `same_speaker_backward`, `same_speaker_overlap` (with the 500 ms
+  tolerance; returns `SpeakerOverlap`) and `document_order_backward`, each
+  over two `&MediaTiming` values. Validation calls these functions.
+- The same rules as bounds, for tools that choose a time rather than judge
+  one: `same_speaker_start_floor(previous)` is the earliest start a
+  following same-speaker turn may have, and `same_speaker_end_ceiling(current)`
+  the latest end the previous one may have, without a finding.
+- The bullet selection rule as one public function, `select_media_bullet`,
+  over `BulletSlot` values, returning `SelectedMedia` (`Terminal` or
+  `Internal`). `Utterance::selected_media_bullet()` is now public and calls
+  it; `Utterance::media_bullet()` is unchanged.
+
+### Development
+
+- Repository- and spec-relative paths that identify an example, a page, a
+  gate's policy entry or a fixture are one type, `RelPath` in
+  `talkbank-parser-tests`, spelled with `/` on every platform and made only
+  from a host path's components or a validating parse. `Path::to_string_lossy`
+  is a disallowed method; the remaining uses that render a host path for a
+  person or a wire format are allowed one by one with a reason.
+- Symbolic-link tests run on every platform through
+  `talkbank_repo::links`, the one place that creates a link.
+
 ## [0.35.0] - 2026-12-01
 
 This pre-1.0 minor release changes what Chatter accepts, what its commands

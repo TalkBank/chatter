@@ -290,14 +290,6 @@ async fn committed_evidence_precedes_publication_and_carries_actual_edits() {
         .await
         .unwrap();
     assert_eq!(digest, blake3::hash(EXPECTED.as_bytes()).to_hex().as_str());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&receipt).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-    }
     database.close().await.unwrap();
 }
 

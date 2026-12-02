@@ -38,5 +38,5 @@ mod write;
 pub use types::{
     CodeSwitchSpan, ContentAnnotation, InvalidOverlapMarkerIndex, OverlapMarkerIndex,
     ScopedAlternative, ScopedError, ScopedExplanation, ScopedOverlapFollows, ScopedOverlapPrecedes,
-    ScopedParalinguistic, ScopedPercentComment, ScopedUnknown,
+    ScopedParalinguistic, ScopedPercentComment, ScopedText, ScopedTextRefusal, ScopedUnknown,
 };

@@ -192,15 +192,16 @@ flowchart LR
     h --> key["CacheKey<br/>(64 hex digits)"]
 ```
 
-A name's bytes are the raw `OsStr` bytes on Unix and the UTF-16 code units
-as little-endian bytes on Windows. The length prefixes keep `ab` + `c` and
+A name's bytes are its UTF-8 bytes when it is Unicode, the same on every
+platform, and the standard library's encoded `OsStr` bytes otherwise (the raw
+bytes on Unix). The length prefixes keep `ab` + `c` and
 `a` + `bc` apart. The path is already resolved, so every spelling of a file
 is one path; hashing its components, not the display string, keeps native path equality
 beyond that (Windows `/` and `\` share a key) and keeps distinct non-Unicode
 names distinct. Symlinks are not resolved and filename Unicode is not
 normalized here; the stored-name resolution before it settles which name a
-transcript has. Unit tests pin one key's exact digits on Unix and one on
-Windows, so a change to either encoding fails.
+transcript has. A unit test pins one root-relative key's exact digits, which
+are the same on every platform, so a change to the encoding fails.
 
 The key is a specified hash (blake3), not `std`'s `DefaultHasher`, whose
 algorithm Rust does not promise to keep: every repository tracks stable Rust,
@@ -208,7 +209,7 @@ and a toolchain update must not be able to turn the persistent cache into
 misses with nothing to say so.
 
 **The key scheme is part of the version.** `rules_version::KEY_SCHEME`
-(`+keys.blake3-components-1`) is folded into every `RulesVersion`, so a change
+(`+keys.blake3-components-2`; scheme 1 encoded Windows names as UTF-16) is folded into every `RulesVersion`, so a change
 to `CacheKey`'s encoding is a version change: rows written under another
 scheme carry another version and are not served by this identity. They are
 eligible for generation and age cleanup on writable validation open.

@@ -79,7 +79,14 @@ const _: fn() = || {
     let _admitted: fn(talkbank_model::ErrorFreeChatFile) -> std::vec::IntoIter<Line> =
         talkbank_model::ErrorFreeChatFile::into_lines;
     assert_consumer_api!(TierContentItems, UtteranceContent);
-    assert_consumer_api!(BracketedItems, BracketedItem);
+    // A bracketed construct encloses at least one item, so its items have no
+    // `take` that would leave it empty.
+    let _read_bracketed: fn(&BracketedItems) -> &[BracketedItem] = BracketedItems::as_slice;
+    let _edit_bracketed: fn(&mut BracketedItems) -> &mut [BracketedItem] =
+        BracketedItems::as_mut_slice;
+    let _consume_bracketed: fn(BracketedItems) -> Vec<BracketedItem> = BracketedItems::into_vec;
+    let _keep_bracketed: fn(BracketedItems) -> NonEmptyVec<BracketedItem> =
+        BracketedItems::into_non_empty;
     assert_consumer_api!(ParticipantEntries, ParticipantEntry);
     assert_consumer_api!(LanguageCodes, LanguageCode);
     let _read_multiple: fn(&MultipleLanguageCodes) -> &[LanguageCode] =

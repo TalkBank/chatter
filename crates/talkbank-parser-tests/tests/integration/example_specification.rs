@@ -310,7 +310,7 @@ fn with_ending(
             // One directory per example, holding the file under the name it
             // is validated as, so a transcript name survives the copy.
             let file_name = path.file_name().ok_or("an example path has a file name")?;
-            let copy = scratch.join(example.name()).join(file_name);
+            let copy = example.name().on_disk_under(scratch).join(file_name);
             if let Some(parent) = copy.parent() {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
@@ -381,7 +381,12 @@ fn every_example_satisfies_its_claim_on_both_parsers() -> Result<(), String> {
             Ok(ExampleRow {
                 path: example
                     .example()
-                    .subject(&named_scratch.path().join(example.page().as_path()))
+                    .subject(
+                        &example
+                            .page()
+                            .as_rel_path()
+                            .on_disk_under(named_scratch.path()),
+                    )
                     .map_err(|error| error.to_string())?,
                 example,
             })
@@ -643,7 +648,7 @@ fn example_specification_default_validation_keeps_warnings() -> Result<(), Strin
 #[serde(deny_unknown_fields)]
 struct CheckDivergence {
     /// The example, relative to `spec/`.
-    example: PathBuf,
+    example: ExampleName,
     /// Why accepting it is right although CHECK rejects it: the ruling, or
     /// the CHECK parity manifest entry that records the divergence.
     reason: String,
@@ -710,7 +715,12 @@ fn every_example_chatter_accepts_is_accepted_by_check() -> Result<(), String> {
             Ok((
                 example
                     .example()
-                    .subject(&named_scratch.path().join(example.page().as_path()))
+                    .subject(
+                        &example
+                            .page()
+                            .as_rel_path()
+                            .on_disk_under(named_scratch.path()),
+                    )
                     .map_err(|error| error.to_string())?,
                 example.profile(),
             ))
@@ -742,7 +752,7 @@ fn every_example_chatter_accepts_is_accepted_by_check() -> Result<(), String> {
         };
         let check = crate::check_validity_parity::run_check_on(&wrapper, &[], file)
             .map_err(|error| format!("{}: {error}", named.display()))?;
-        let listed = divergences.remove(named.as_ref());
+        let listed = divergences.remove(named);
         match (chatter_accepts, check.accepted(), listed) {
             (true, true, None) | (false, false, None) => agreed += 1,
             (false, true, None) => stricter += 1,
@@ -872,7 +882,12 @@ fn every_kept_stretch_writes_back_as_written_on_both_parsers() -> Result<(), Str
     {
         let path = example
             .example()
-            .subject(&named_scratch.path().join(example.page().as_path()))
+            .subject(
+                &example
+                    .page()
+                    .as_rel_path()
+                    .on_disk_under(named_scratch.path()),
+            )
             .map_err(|error| error.to_string())?;
         let source = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
         let named = example.name().display().to_string();
@@ -993,7 +1008,12 @@ fn a_reported_parse_error_never_imports_as_valid_json_on_either_parser() -> Resu
     {
         let path = example
             .example()
-            .subject(&named_scratch.path().join(example.page().as_path()))
+            .subject(
+                &example
+                    .page()
+                    .as_rel_path()
+                    .on_disk_under(named_scratch.path()),
+            )
             .map_err(|error| error.to_string())?;
         let source = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
         inputs.push((example.name().display().to_string(), source));
@@ -1133,7 +1153,12 @@ fn first_recovery_on_both_parsers() -> Result<Vec<(String, FirstRecovery, FirstR
     {
         let path = example
             .example()
-            .subject(&named_scratch.path().join(example.page().as_path()))
+            .subject(
+                &example
+                    .page()
+                    .as_rel_path()
+                    .on_disk_under(named_scratch.path()),
+            )
             .map_err(|error| error.to_string())?;
         let source = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
         compared.push((
@@ -1295,9 +1320,14 @@ fn parsing_continues_past_every_example_error_on_both_parsers() -> Result<(), St
         }
         let path = example
             .example()
-            .subject(&named_scratch.path().join(example.page().as_path()))
+            .subject(
+                &example
+                    .page()
+                    .as_rel_path()
+                    .on_disk_under(named_scratch.path()),
+            )
             .map_err(|error| error.to_string())?;
-        let added = with_later_error(&path, &scratch.path().join(example.name()))?;
+        let added = with_later_error(&path, &example.name().on_disk_under(scratch.path()))?;
         cases.push((example, added));
     }
     let files: Vec<(PathBuf, RuleProfile)> = cases

@@ -319,9 +319,9 @@ pub enum Links {
     Skip,
 }
 
-/// Root metadata is usable only after applying the walk's link policy.
+/// The root is walked only after applying the walk's link policy.
 enum RootTraversal {
-    Selected(std::fs::Metadata),
+    Selected,
     SkippedLink,
 }
 
@@ -338,7 +338,7 @@ impl RootTraversal {
         };
         match metadata.file_type().is_symlink() {
             true => Ok(Self::SkippedLink),
-            false => Ok(Self::Selected(metadata)),
+            false => Ok(Self::Selected),
         }
     }
 }
@@ -358,7 +358,7 @@ impl RootTraversal {
 /// held transcripts. Walk the corpus directory, not the volume root.
 ///
 /// The type of each entry comes from its directory listing; only a followed
-/// link, and each directory (for its identity), costs a `stat`.
+/// link costs a `stat`, and each directory is resolved once for its identity.
 /// Link policy applies to the named root and visited entries, not the root's
 /// ancestors. This path-based walk is not protection against concurrent replacement.
 pub fn walk_files(root: &Path, links: Links, keep: impl Fn(&Path) -> bool) -> Walk {
@@ -370,14 +370,9 @@ pub fn walk_files(root: &Path, links: Links, keep: impl Fn(&Path) -> bool) -> Wa
     let policy = WalkPolicy { links, keep: &keep };
     match RootTraversal::admit(root, links) {
         Ok(RootTraversal::SkippedLink) => {}
-        Ok(RootTraversal::Selected(metadata)) => walk_directory(
-            root,
-            Path::new(""),
-            &metadata,
-            &policy,
-            &mut visited,
-            &mut walk,
-        ),
+        Ok(RootTraversal::Selected) => {
+            walk_directory(root, Path::new(""), &policy, &mut visited, &mut walk)
+        }
         Err(error) => walk.failures.push(WalkFailure {
             path: root.to_path_buf(),
             error,
@@ -642,36 +637,23 @@ pub(crate) fn resolve_transcripts(
     (DistinctTranscripts::new(resolved), failures)
 }
 
-/// What identifies a directory across the different paths that reach it:
-/// device and inode on Unix (from metadata the walk already has), the fully
-/// resolved path elsewhere.
-#[cfg(unix)]
-type DirectoryIdentity = (u64, u64);
-#[cfg(not(unix))]
-type DirectoryIdentity = std::path::PathBuf;
+/// What identifies a directory across the different paths that reach it: its
+/// fully resolved path, the same on every platform. Only
+/// [`DirectoryIdentity::of`] makes one.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct DirectoryIdentity(std::path::PathBuf);
 
-#[cfg(unix)]
-fn directory_identity(
-    _path: &Path,
-    metadata: &std::fs::Metadata,
-) -> std::io::Result<DirectoryIdentity> {
-    use std::os::unix::fs::MetadataExt;
-    Ok((metadata.dev(), metadata.ino()))
-}
-
-#[cfg(not(unix))]
-fn directory_identity(
-    path: &Path,
-    _metadata: &std::fs::Metadata,
-) -> std::io::Result<DirectoryIdentity> {
-    std::fs::canonicalize(path)
+impl DirectoryIdentity {
+    fn of(directory: &Path) -> std::io::Result<Self> {
+        std::fs::canonicalize(directory).map(Self)
+    }
 }
 
 /// What one directory entry is, for the walk: a directory to descend into
-/// (with its metadata, for its identity), a file to offer to `keep`, or
+/// (its identity is taken when it is walked), a file to offer to `keep`, or
 /// nothing the walk will touch.
 enum EntryKind {
-    Directory(std::fs::Metadata),
+    Directory,
     File(RegularFileKind),
     Refused(std::io::Error),
     Ignored,
@@ -692,12 +674,10 @@ struct WalkPolicy<'a, K> {
     keep: &'a K,
 }
 
-/// One directory of [`walk_files`]: `directory` is `root.join(relative)`,
-/// and `metadata` is its metadata.
+/// One directory of [`walk_files`]: `directory` is `root.join(relative)`.
 fn walk_directory<K: Fn(&Path) -> bool>(
     directory: &Path,
     relative: &Path,
-    metadata: &std::fs::Metadata,
     policy: &WalkPolicy<'_, K>,
     visited: &mut std::collections::HashSet<DirectoryIdentity>,
     walk: &mut Walk,
@@ -705,7 +685,7 @@ fn walk_directory<K: Fn(&Path) -> bool>(
     let fail = |walk: &mut Walk, path: std::path::PathBuf, error| {
         walk.failures.push(WalkFailure { path, error })
     };
-    match directory_identity(directory, metadata) {
+    match DirectoryIdentity::of(directory) {
         Ok(identity) => {
             // Reached before, through another path or a link cycle.
             if !visited.insert(identity) {
@@ -738,13 +718,7 @@ fn walk_directory<K: Fn(&Path) -> bool>(
             }
         };
         let kind = if file_type.is_dir() {
-            match entry.metadata() {
-                Ok(metadata) => EntryKind::Directory(metadata),
-                Err(error) => {
-                    fail(walk, directory.join(&name), error);
-                    continue;
-                }
-            }
+            EntryKind::Directory
         } else if file_type.is_symlink() {
             match policy.links {
                 Links::Skip => EntryKind::Ignored,
@@ -754,7 +728,7 @@ fn walk_directory<K: Fn(&Path) -> bool>(
                 // directory (an unmounted volume's subcorpus) may hold any
                 // number of transcripts.
                 Links::Follow => match std::fs::metadata(directory.join(&name)) {
-                    Ok(metadata) if metadata.is_dir() => EntryKind::Directory(metadata),
+                    Ok(metadata) if metadata.is_dir() => EntryKind::Directory,
                     Ok(metadata) => EntryKind::file(metadata.file_type()),
                     Err(error) => {
                         fail(walk, directory.join(&name), error);
@@ -766,10 +740,9 @@ fn walk_directory<K: Fn(&Path) -> bool>(
             EntryKind::file(file_type)
         };
         match kind {
-            EntryKind::Directory(metadata) => walk_directory(
+            EntryKind::Directory => walk_directory(
                 &directory.join(&name),
                 &relative.join(&name),
-                &metadata,
                 policy,
                 visited,
                 walk,

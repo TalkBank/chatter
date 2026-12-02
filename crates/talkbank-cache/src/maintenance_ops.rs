@@ -61,7 +61,7 @@ fn push_scope(builder: &mut sqlx::QueryBuilder<sqlx::Sqlite>, scope: &CacheScope
     match scope {
         CacheScope::All => {}
         CacheScope::Under(prefix) => {
-            let range = PrefixRange::new(&prefix.as_path().to_string_lossy());
+            let range = PrefixRange::new(&crate::cache_utils::column_text(prefix.as_path()));
             builder
                 .push(" WHERE file_path = ")
                 .push_bind(range.exact)

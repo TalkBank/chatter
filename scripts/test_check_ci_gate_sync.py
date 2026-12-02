@@ -62,6 +62,47 @@ class GateRecipesTests(unittest.TestCase):
             self.recipes("suite:\n    cargo test\n")
 
 
+class SplitRecipeDriftTests(unittest.TestCase):
+    def test_reports_a_recipe_missing_from_the_split_and_one_extra(self) -> None:
+        """
+        Guards: A workflow that splits a recipe into jobs must call exactly that recipe's calls.
+        Kind: policy
+        Not a type: the two lists live in a justfile and a workflow YAML file, external texts no
+          Python type spans; the check reads both. The case drops `clippy-spec` from the
+          workflow and adds `test-doc`, and both directions must be reported, while a matching
+          split, including a recipe named as a dependency, reports nothing.
+        State: none
+        Concurrency: none
+        """
+        justfile = (
+            "release-lint: app-sync-check\n"
+            "    just clippy\n"
+            "    just clippy-spec\n"
+        )
+        drift = check_ci_gate_sync.split_recipe_drift(
+            justfile,
+            "release-lint",
+            "release-lint.yml",
+            frozenset({"app-sync-check", "clippy", "test-doc"}),
+        )
+        self.assertEqual(
+            drift,
+            [
+                "release-lint.yml: `just release-lint` runs `just clippy-spec` and no job here does",
+                "release-lint.yml: runs `just test-doc`, which `just release-lint` does not",
+            ],
+        )
+        self.assertEqual(
+            check_ci_gate_sync.split_recipe_drift(
+                justfile,
+                "release-lint",
+                "release-lint.yml",
+                frozenset({"app-sync-check", "clippy", "clippy-spec"}),
+            ),
+            [],
+        )
+
+
 class ListedPackagesTests(unittest.TestCase):
     def test_reads_package_lines_and_skips_comments_and_blanks(self) -> None:
         """

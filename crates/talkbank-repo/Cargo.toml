@@ -7,6 +7,7 @@ description = "Runtime checkout admission for Chatter's tests and development to
 publish = false
 
 [dependencies]
+symlink = "0.1"
 thiserror = "2"
 
 [dev-dependencies]

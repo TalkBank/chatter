@@ -52,7 +52,7 @@ fn assert_parity_fixture_rejected(fixture: &str, code: &str) -> Result<(), TestE
     let text = combined_output(&output);
     assert!(
         text.contains(code),
-        "expected {code} (surviving recovery node) in `{fixture}`, got:\n{text}"
+        "expected {code} in `{fixture}`, got:\n{text}"
     );
     Ok(())
 }
@@ -130,8 +130,8 @@ fn malformed_begin_header_is_rejected_via_cli() -> Result<(), TestError> {
 }
 
 /// A scoped code split across a newline (`[% comment` then a continuation line
-/// `continued]`) leaves an ERROR node in the main-tier content. CLAN CHECK 106.
-/// Guards: newline-split scoped code reaches CLI as E316
+/// `continued]`) is not admissible annotation text. CLAN CHECK 106.
+/// Guards: newline-split scoped code reaches CLI as E375
 /// Kind: journey
 /// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
 ///   validity; the real worker must still carry the intended finding to CLI streams. Actual
@@ -140,7 +140,7 @@ fn malformed_begin_header_is_rejected_via_cli() -> Result<(), TestError> {
 /// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn code_spanning_a_newline_is_rejected_via_cli() -> Result<(), TestError> {
-    assert_parity_fixture_rejected("CHECK_106_code_spans_newline.cha", "E316")
+    assert_parity_fixture_rejected("CHECK_106_code_spans_newline.cha", "E375")
 }
 
 /// A postcode (`[+ trn]`) placed after the final time bullet leaves an ERROR

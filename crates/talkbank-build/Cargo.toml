@@ -16,6 +16,7 @@ readme = "README.md"
 toml = { workspace = true }
 
 [dev-dependencies]
+talkbank-repo = { path = "../talkbank-repo" }
 tempfile = { workspace = true }
 
 [lints]

@@ -84,6 +84,8 @@ pub fn run_overlap_audit(
         );
 
         if let Some(writer) = report {
+            // Reason: the report records the host path as text for the reader, never as a key.
+            #[allow(clippy::disallowed_methods)]
             let file = path.to_string_lossy();
             let positions = SourceIndex::new(&source);
             let mut writer = writer.record(&Record::File(FileRecord {

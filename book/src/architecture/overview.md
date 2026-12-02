@@ -50,6 +50,9 @@ qualification.
 - `talkbank-parser` lowers tree-sitter syntax into that model.
   `talkbank-parser-re2c` uses its own native lexer/combinators and lowers into
   the same model type. Shared type does not imply identical recovery values.
+  Its generated lexer and tokens are the separate `talkbank-lexer-re2c`, which
+  only the re2c parser depends on, and which depends on no workspace crate:
+  its tokens carry lexical facts, and the parser maps them to the model.
 - `talkbank-transform` owns higher-level parsing/validation/conversion,
   transformation and runner workflows. Its default `validation-runner`
   feature adds the shared cache and channel dependencies.
@@ -95,6 +98,7 @@ flowchart TD
     H --> X
     X --> P["talkbank-parser"]
     X --> R["talkbank-parser-re2c"]
+    R --> LX["talkbank-lexer-re2c"]
     X -.->|"validation-runner feature"| C["talkbank-cache"]
     X --> M["talkbank-model"]
     C --> M

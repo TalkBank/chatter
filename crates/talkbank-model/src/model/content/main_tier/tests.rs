@@ -100,7 +100,10 @@ fn generate_wor_tier_extracts_words_from_groups() -> Result<(), String> {
 
     let group = Group::new(
         crate::Location::Unlocated,
-        BracketedContent::new(vec![BracketedItem::Word(Box::new(timed))]),
+        BracketedContent::new(crate::model::NonEmptyVec::new(
+            BracketedItem::Word(Box::new(timed)),
+            [],
+        )),
     );
 
     let main = MainTier::new(

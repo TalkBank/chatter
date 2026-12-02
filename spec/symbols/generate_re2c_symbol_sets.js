@@ -43,7 +43,7 @@ function main() {
     + '// Regenerate with just symbols-gen, then regenerate the native lexer.\n'
     + definitions.join('\n') + '\n';
   emitGenerated(repoRoot, process.argv.slice(2), [
-    ['crates/talkbank-parser-re2c/src/generated_symbol_sets.re', content],
+    ['crates/talkbank-lexer-re2c/src/generated_symbol_sets.re', content],
   ]);
 }
 

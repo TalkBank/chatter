@@ -28,7 +28,7 @@ pub enum Chain<'a> {
     /// A bracketed group (its brackets, its contents), with its annotations.
     Group(
         Enclosure<'a>,
-        Vec<ContentItem<'a>>,
+        NonEmptyVec<ContentItem<'a>>,
         Vec<ScopedAnnotationParsed<'a>>,
     ),
     /// A quotation, with its annotations.

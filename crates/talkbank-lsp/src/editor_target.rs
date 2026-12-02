@@ -114,10 +114,13 @@ mod tests {
     }
 
     fn one_word() -> BracketedContent {
-        BracketedContent::new(vec![BracketedItem::Word(Box::new(Word::new(
-            located(1, 6),
-            talkbank_model::WordText::from(talkbank_model::word_text!("hello")),
-        )))])
+        BracketedContent::new(talkbank_model::model::NonEmptyVec::new(
+            BracketedItem::Word(Box::new(Word::new(
+                located(1, 6),
+                talkbank_model::WordText::from(talkbank_model::word_text!("hello")),
+            ))),
+            [],
+        ))
     }
 
     /// What the editor targets, per structural category.

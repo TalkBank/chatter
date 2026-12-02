@@ -1,6 +1,5 @@
 ---
 source: crates/talkbank-parser/src/parser/chat_file_parser/header_dispatch/tests.rs
-assertion_line: 188
 expression: result
 ---
 Err(
@@ -30,6 +29,7 @@ Err(
                 suggestion: Some(
                     "Check header formatting, the line may be malformed or in the wrong position",
                 ),
+                speaker_timing: None,
             },
         ],
     },

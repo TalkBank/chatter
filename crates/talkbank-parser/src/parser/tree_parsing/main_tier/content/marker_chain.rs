@@ -47,8 +47,8 @@ use talkbank_model::Span;
 use talkbank_model::model::RetraceKind;
 
 use crate::model::{
-    Action, Annotated, BracketedContent, ContentAnnotation, Event, Group, Quotation, ReplacedWord,
-    Retrace, UtteranceContent, Word,
+    Action, Annotated, ContentAnnotation, Event, Group, Quotation, ReplacedWord, Retrace,
+    RetraceContent, UtteranceContent, Word,
 };
 
 use super::super::annotations::ParsedAnnotation;
@@ -225,7 +225,7 @@ fn annotate(current: Chain, annotation: ContentAnnotation, span: Span) -> Chain 
 /// at.
 fn retrace(current: Chain, kind: RetraceKind, span: Span, marker_span: Span) -> Chain {
     // A bare group hands its brackets to the retrace, which is exactly what
-    // `Retrace::is_group` records. Nesting it instead would serialize
+    // `RetraceContent::Group` is. Nesting it instead would serialize
     // `<<a b>> [/]`, adding a bracket pair the transcriber did not write.
     //
     // SHARED SEMANTICS, written twice. `talkbank-parser-re2c`'s
@@ -233,18 +233,14 @@ fn retrace(current: Chain, kind: RetraceKind, span: Span, marker_span: Span) -> 
     // crate's own AST type, so no constructor can own it for both. Drift here
     // is silent and corrupts output, so the enforcement is the cross-parser
     // test `equivalence_marker_chain`; change one of these two and run it.
-    let built = if let Chain::Core(MarkerSeed::Group(group)) = current {
-        // A BARE group hands its brackets to the retrace, which is what
-        // `Retrace::is_group` records. Tested here rather than reported by the
+    let content = if let Chain::Core(MarkerSeed::Group(group)) = current {
+        // A BARE group hands its brackets to the retrace: the retrace's
+        // content is that group. Tested here rather than reported by the
         // converter, because this is the only caller for which it matters.
-        Retrace::new(span, marker_span, group.content, kind).as_group()
+        RetraceContent::Group(group.content)
     } else {
-        Retrace::new(
-            span,
-            marker_span,
-            BracketedContent::new(vec![convert_to_group_content(current.into_content())]),
-            kind,
-        )
+        RetraceContent::Single(convert_to_group_content(current.into_content()))
     };
+    let built = Retrace::new(span, marker_span, content, kind);
     Chain::Retrace(Box::new(built))
 }

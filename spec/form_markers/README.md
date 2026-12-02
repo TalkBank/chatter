@@ -11,7 +11,7 @@ set: the `@` suffix a word can carry (`gumma@c`, `b@l`, `word@z:rtfd`).
 | Site | File |
 |------|------|
 | The `FormType` enum, its per-variant docs, `from_payload`, `to_chat_marker`, the E203 suggestion | `crates/talkbank-model/src/generated/form_markers.rs` |
-| The re2c lexer's marker code set | `crates/talkbank-parser-re2c/src/generated_form_markers.re` |
+| The re2c lexer's marker code set | `crates/talkbank-lexer-re2c/src/generated_form_markers.re` |
 | The book's marker table | `book/src/chat-format/generated/form-markers.md` |
 
 ```bash

@@ -54,7 +54,7 @@ fn minimal_request() -> JudgmentRequest {
 /// Guards: Published responses survive the destruction and reopening of their owning cache.
 /// Kind: contract
 /// Not a type: `ExclusiveCache` admits one OS-locked owner and `PreparedSnapshot` consumes staged
-///   published and durability states before committing memory. These tests observe the real
+///   published states before committing memory. These tests observe the real
 ///   filesystem/lock effects left outside that graph; HTTP retry/decoder policies use the separate
 ///   finite attempt double. The real cache file must yield k1=v1 under a fresh owner after the
 ///   original handle drops.
@@ -82,7 +82,7 @@ fn cache_roundtrips_across_reopen() -> Result<(), Box<dyn std::error::Error>> {
 /// Guards: A missing cache data file admits an initially empty response store.
 /// Kind: contract
 /// Not a type: `ExclusiveCache` admits one OS-locked owner and `PreparedSnapshot` consumes staged
-///   published and durability states before committing memory. These tests observe the real
+///   published states before committing memory. These tests observe the real
 ///   filesystem/lock effects left outside that graph; HTTP retry/decoder policies use the separate
 ///   finite attempt double. The actual absent path must open and return no row for the supplied
 ///   missing key.
@@ -104,7 +104,7 @@ fn missing_cache_file_is_an_empty_cache() -> Result<(), Box<dyn std::error::Erro
 /// Guards: Corrupt persistent data cannot be admitted as an empty successful cache.
 /// Kind: contract
 /// Not a type: `ExclusiveCache` admits one OS-locked owner and `PreparedSnapshot` consumes staged
-///   published and durability states before committing memory. These tests observe the real
+///   published states before committing memory. These tests observe the real
 ///   filesystem/lock effects left outside that graph; HTTP retry/decoder policies use the separate
 ///   finite attempt double. The literal not-json bytes must produce `CacheError` Corrupt from the
 ///   filesystem-backed constructor.
@@ -128,7 +128,7 @@ fn corrupt_cache_file_is_a_hard_error() -> Result<(), Box<dyn std::error::Error>
 /// Guards: An identical cached judgment suppresses the second actual HTTP request.
 /// Kind: journey
 /// Not a type: `ExclusiveCache` admits one OS-locked owner and `PreparedSnapshot` consumes staged
-///   published and durability states before committing memory. These tests observe the real
+///   published states before committing memory. These tests observe the real
 ///   filesystem/lock effects left outside that graph; HTTP retry/decoder policies use the separate
 ///   finite attempt double. Both calls must yield the supplied true merge judgment while the
 ///   loopback server observes exactly one request.
@@ -170,7 +170,7 @@ fn second_judge_call_is_served_from_cache() -> Result<(), Box<dyn std::error::Er
 ///   retry.
 /// Kind: contract
 /// Not a type: `ExclusiveCache` admits one OS-locked owner and `PreparedSnapshot` consumes staged
-///   published and durability states before committing memory. These tests observe the real
+///   published states before committing memory. These tests observe the real
 ///   filesystem/lock effects left outside that graph; HTTP retry/decoder policies use the separate
 ///   finite attempt double. Replacing the destination with a real directory must refuse the write,
 ///   preserve old bytes and memory, then permit a successful restored-path retry and reopen.
@@ -222,7 +222,7 @@ fn failed_put_preserves_memory_and_existing_disk_entries() -> Result<(), Box<dyn
 /// Guards: Exclusive cache ownership applies across handles and independent processes.
 /// Kind: contract
 /// Not a type: `ExclusiveCache` admits one OS-locked owner and `PreparedSnapshot` consumes staged
-///   published and durability states before committing memory. These tests observe the real
+///   published states before committing memory. These tests observe the real
 ///   filesystem/lock effects left outside that graph; HTTP retry/decoder policies use the separate
 ///   finite attempt double. The actual held OS lock must reject the second local and subprocess
 ///   opener, then permit admission after owner destruction.
@@ -264,7 +264,7 @@ fn a_second_cache_owner_is_rejected_until_the_first_drops() -> Result<(), Box<dy
 /// Guards: Concurrent publication cannot discard another writer's committed entry.
 /// Kind: contract
 /// Not a type: `ExclusiveCache` admits one OS-locked owner and `PreparedSnapshot` consumes staged
-///   published and durability states before committing memory. These tests observe the real
+///   published states before committing memory. These tests observe the real
 ///   filesystem/lock effects left outside that graph; HTTP retry/decoder policies use the separate
 ///   finite attempt double. Sixteen actual synchronized writers must produce the exact serialized
 ///   key/value map and retain every entry after reopen.

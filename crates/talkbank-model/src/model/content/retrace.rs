@@ -35,7 +35,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
 
-use crate::model::content::bracketed::BracketedContent;
+use crate::model::NonEmptyVec;
+use crate::model::content::bracketed::{BracketedContent, BracketedItem};
 
 /// Content that was spoken but then corrected/repeated.
 ///
@@ -60,38 +61,175 @@ use crate::model::content::bracketed::BracketedContent;
 /// two indistinguishable and silently rewrote `dog [* p:w] [/]` into
 /// `dog [/] [* p:w]`, a different claim about which stretch carried the error.
 /// See `docs/design/2026-08-07-retrace-model-and-the-lost-marker-position.md`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, SemanticEq, SpanShift)]
+#[serde(try_from = "RetraceWire", into = "RetraceWire")]
 pub struct Retrace {
-    /// The retraced content (words the speaker corrected).
-    pub content: BracketedContent,
+    /// What the marker scopes over: one bare item, or a group in angle
+    /// brackets. Which of the two is the content's shape, so a bare retrace
+    /// of several items cannot be built.
+    pub content: RetraceContent,
     /// The CHAT meaning of the written marker.
-    ///
-    /// The wire property distinguishes this vocabulary from the former
-    /// `kind`, where `reformulation` referred to a different marker.
-    #[serde(rename = "retrace_kind")]
     pub kind: RetraceKind,
-    /// Whether the original CHAT had angle brackets around the content.
-    /// `<word> [/]` = true, `word [/]` = false.
-    /// Used for lossless roundtrip serialization.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_group: bool,
     /// Source span for diagnostics.
-    #[serde(skip, default = "crate::Location::unlocated")]
-    #[schemars(skip)]
     #[semantic_eq(skip)]
     pub location: crate::Location,
     /// The marker's own bytes in the source (`[/]`, `[//]`, `[///]`,
     /// `[/-]`). `location` is the content through this marker, so it cannot
     /// say where the marker alone is; a diagnostic about the marker (E370)
     /// reports here. Unlocated for a retrace built without a source.
-    #[serde(skip, default = "crate::Location::unlocated")]
-    #[schemars(skip)]
     #[semantic_eq(skip)]
     pub marker_location: crate::Location,
 }
 
+/// What a retrace marker scopes over: the two forms CHAT writes. Closed, so
+/// group-ness is the content's shape rather than a flag beside it, and a
+/// retrace of several items always wears its angle brackets.
+#[derive(Clone, Debug, PartialEq, SemanticEq, SpanShift)]
+pub enum RetraceContent {
+    /// `dog [/]`, `<a b> [?] [/]`: the one item the marker scopes over,
+    /// written without brackets of the retrace's own.
+    Single(BracketedItem),
+    /// `<a b> [/]`: the items inside the angle brackets the retrace wears.
+    Group(BracketedContent),
+}
+
+impl RetraceContent {
+    /// The retraced items, in order: one for [`Self::Single`].
+    #[must_use]
+    pub fn items(&self) -> &[BracketedItem] {
+        match self {
+            Self::Single(item) => std::slice::from_ref(item),
+            Self::Group(content) => content.content.as_slice(),
+        }
+    }
+
+    /// The first retraced item, which both forms have.
+    #[must_use]
+    pub fn first(&self) -> &BracketedItem {
+        match self {
+            Self::Single(item) => item,
+            Self::Group(content) => content.content.first(),
+        }
+    }
+
+    /// The retraced items after the first: none for [`Self::Single`].
+    #[must_use]
+    pub fn rest(&self) -> &[BracketedItem] {
+        match self {
+            Self::Single(_) => &[],
+            Self::Group(content) => content.content.rest(),
+        }
+    }
+
+    /// The retraced items for element mutation; a slice, so neither form
+    /// can change its number of items through it.
+    pub fn items_mut(&mut self) -> &mut [BracketedItem] {
+        match self {
+            Self::Single(item) => std::slice::from_mut(item),
+            Self::Group(content) => content.content.as_mut_slice(),
+        }
+    }
+
+    /// The retraced items, owned: nonempty in both forms.
+    #[must_use]
+    pub fn into_items(self) -> NonEmptyVec<BracketedItem> {
+        match self {
+            Self::Single(item) => NonEmptyVec::new(item, []),
+            Self::Group(content) => content.content.into_non_empty(),
+        }
+    }
+}
+
+impl crate::model::WriteChat for RetraceContent {
+    fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
+        match self {
+            Self::Single(item) => item.write_chat(w),
+            Self::Group(content) => {
+                w.write_char('<')?;
+                content.write_chat(w)?;
+                w.write_char('>')
+            }
+        }
+    }
+}
+
+/// Content that was spoken, then corrected or repeated: the retraced items,
+/// and `is_group` for the angle brackets around them. A retrace without angle
+/// brackets scopes over exactly one item; reading one with more is refused.
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "Retrace")]
+struct RetraceWire {
+    /// The retraced items (words the speaker corrected).
+    content: BracketedContent,
+    /// The CHAT meaning of the written marker.
+    ///
+    /// The wire property distinguishes this vocabulary from the former
+    /// `kind`, where `reformulation` referred to a different marker.
+    #[serde(rename = "retrace_kind")]
+    kind: RetraceKind,
+    /// Whether the original CHAT had angle brackets around the content:
+    /// `<word> [/]` is true, `word [/]` false. A retrace of several items
+    /// always has them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_group: bool,
+}
+
+/// Why a JSON retrace is not a retrace.
+#[derive(Debug, thiserror::Error)]
+#[error("a retrace without angle brackets scopes over exactly one item, not {0}")]
+pub struct BareRetraceOfSeveralItems(std::num::NonZeroUsize);
+
+impl TryFrom<RetraceWire> for Retrace {
+    type Error = BareRetraceOfSeveralItems;
+
+    fn try_from(wire: RetraceWire) -> Result<Self, Self::Error> {
+        let content = if wire.is_group {
+            RetraceContent::Group(wire.content)
+        } else {
+            let count = wire.content.content.len();
+            let (first, mut rest) = wire.content.content.into_non_empty().into_first_and_rest();
+            match rest.next() {
+                None => RetraceContent::Single(first),
+                Some(_) => return Err(BareRetraceOfSeveralItems(count)),
+            }
+        };
+        Ok(Self {
+            content,
+            kind: wire.kind,
+            location: crate::Location::Unlocated,
+            marker_location: crate::Location::Unlocated,
+        })
+    }
+}
+
+impl From<Retrace> for RetraceWire {
+    fn from(retrace: Retrace) -> Self {
+        let (content, is_group) = match retrace.content {
+            RetraceContent::Single(item) => {
+                (BracketedContent::new(NonEmptyVec::new(item, [])), false)
+            }
+            RetraceContent::Group(content) => (content, true),
+        };
+        Self {
+            content,
+            kind: retrace.kind,
+            is_group,
+        }
+    }
+}
+
+/// The schema is the wire's.
+impl JsonSchema for Retrace {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        RetraceWire::schema_name()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        RetraceWire::json_schema(generator)
+    }
+}
+
 impl Retrace {
-    /// Create a new retrace with the given content and kind.
+    /// Create a new retrace over `content`, of kind `kind`.
     ///
     /// `location` is the whole retrace (content and marker); `marker_location`
     /// is the `[/]`-style marker alone. A programmatic retrace passes
@@ -99,23 +237,15 @@ impl Retrace {
     pub fn new(
         location: impl Into<crate::Location>,
         marker_location: impl Into<crate::Location>,
-        content: BracketedContent,
+        content: RetraceContent,
         kind: RetraceKind,
     ) -> Self {
         Self {
             content,
             kind,
-            is_group: false,
             location: location.into(),
             marker_location: marker_location.into(),
         }
-    }
-
-    /// Mark as originally having angle brackets (`<content> [/]`).
-    #[must_use]
-    pub const fn as_group(mut self) -> Self {
-        self.is_group = true;
-        self
     }
 }
 
@@ -187,13 +317,7 @@ impl crate::model::WriteChat for RetraceKind {
 
 impl crate::model::WriteChat for Retrace {
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        if self.is_group {
-            w.write_char('<')?;
-        }
         self.content.write_chat(w)?;
-        if self.is_group {
-            w.write_char('>')?;
-        }
         // Write retrace marker
         w.write_char(' ')?;
         self.kind.write_chat(w)?;
@@ -218,5 +342,59 @@ impl Validate for Retrace {
 impl Validate for RetraceKind {
     fn validate(&self, _context: &ValidationContext, _errors: &impl ErrorSink) {
         // Marker-level validation is performed at retrace-structure validation time.
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::{Retrace, RetraceContent, RetraceKind};
+    use crate::model::{BracketedContent, BracketedItem, NonEmptyVec, Word};
+
+    fn word(text: crate::WordTextLiteral) -> BracketedItem {
+        BracketedItem::Word(Box::new(Word::new(
+            crate::Location::Unlocated,
+            crate::WordText::from(text),
+        )))
+    }
+
+    /// Guards: JSON keeps its `content` plus `is_group` shape, reads each retrace form back as
+    ///   written, and refuses a bare retrace of several items, which the writer would have
+    ///   emitted as a retrace of its last item.
+    /// Kind: wire
+    /// Not a type: `RetraceContent` makes the bad pairing unrepresentable in Rust; the JSON
+    ///   bytes still arrive as two independent fields and are paired at this admission.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn json_reads_each_form_and_refuses_a_bare_retrace_of_several_items()
+    -> Result<(), serde_json::Error> {
+        let unlocated = crate::Location::Unlocated;
+        let group = Retrace::new(
+            unlocated,
+            unlocated,
+            RetraceContent::Group(BracketedContent::new(NonEmptyVec::new(
+                word(crate::word_text!("a")),
+                [word(crate::word_text!("b"))],
+            ))),
+            RetraceKind::Repetition,
+        );
+        let single = Retrace::new(
+            unlocated,
+            unlocated,
+            RetraceContent::Single(word(crate::word_text!("a"))),
+            RetraceKind::Repetition,
+        );
+        for retrace in [&group, &single] {
+            let wire = serde_json::to_value(retrace)?;
+            assert_eq!(
+                wire.get("is_group").is_some(),
+                matches!(retrace.content, RetraceContent::Group(_))
+            );
+            assert_eq!(&serde_json::from_value::<Retrace>(wire)?, retrace);
+        }
+        let mut bare_pair = serde_json::to_value(&group)?;
+        bare_pair["is_group"] = false.into();
+        assert!(serde_json::from_value::<Retrace>(bare_pair).is_err());
+        Ok(())
     }
 }

@@ -60,7 +60,18 @@ GATED_WORKFLOWS = (
     "book.yml",
     "crates-io-foundation.yml",
     "cross-platform.yml",
+    "release-lint.yml",
 )
+
+#: Workflows that run ONE recipe's steps as parallel jobs, by that recipe.
+#:
+#: `release-lint.yml` runs what `just release-lint` runs, split across jobs so
+#: the release candidate waits for the longest part instead of their sum. The
+#: split is a second list of the same recipes, so it is checked: the workflow
+#: must call exactly the recipes the recipe body calls, no more and no fewer.
+SPLIT_RECIPES: dict[str, str] = {
+    "release-lint.yml": "release-lint",
+}
 
 #: Workflow steps that still run a raw command, recorded so they cannot grow.
 #:
@@ -166,6 +177,41 @@ def workflow_jobs(path: Path) -> list[tuple[str, list[str]]]:
     return jobs
 
 
+def recipe_bodies(text: str) -> dict[str, tuple[list[str], str]]:
+    """Every recipe in a justfile source, as name -> (dependencies, body)."""
+    bodies: dict[str, tuple[list[str], str]] = {}
+    for match in re.finditer(
+        r"^([a-z][a-z0-9-]*)\s*(\*?[A-Za-z_]*)?:([^\n]*)\n((?:    [^\n]*\n|\n)*)",
+        text,
+        re.M,
+    ):
+        name, deps, body = match.group(1), match.group(3), match.group(4)
+        bodies[name] = (deps.split(), body)
+    return bodies
+
+
+def split_recipe_drift(
+    justfile: str, recipe: str, workflow: str, called: frozenset[str]
+) -> list[str]:
+    """How the recipes `workflow` calls differ from the ones `recipe` calls.
+
+    Direct calls only, both sides: the workflow splits the recipe's own list
+    into jobs, and anything those recipes call in turn is theirs to call.
+    """
+    definition = recipe_bodies(justfile).get(recipe)
+    if definition is None:
+        return [f"{workflow}: splits `just {recipe}`, which the justfile lacks"]
+    deps, body = definition
+    expected = frozenset(_JUST_CALL.findall(body)) | frozenset(deps)
+    return [
+        f"{workflow}: `just {recipe}` runs `just {name}` and no job here does"
+        for name in sorted(expected - called)
+    ] + [
+        f"{workflow}: runs `just {name}`, which `just {recipe}` does not"
+        for name in sorted(called - expected)
+    ]
+
+
 @dataclass(frozen=True, init=False)
 class GateRecipes:
     """The completed transitive closure admitted from one justfile source."""
@@ -177,15 +223,7 @@ class GateRecipes:
 
     @staticmethod
     def _closure(text: str) -> frozenset[str]:
-        bodies: dict[str, tuple[list[str], str]] = {}
-        for match in re.finditer(
-            r"^([a-z][a-z0-9-]*)\s*(\*?[A-Za-z_]*)?:([^\n]*)\n((?:    [^\n]*\n|\n)*)",
-            text,
-            re.M,
-        ):
-            name, deps, body = match.group(1), match.group(3), match.group(4)
-            bodies[name] = (deps.split(), body)
-
+        bodies = recipe_bodies(text)
         first = bodies.pop("gate", None)
         if first is None:
             raise SystemExit("justfile has no `gate` recipe; this checker is stale")
@@ -238,9 +276,9 @@ def main() -> int:
 
     gate = gate_recipes().names()
     failures: list[str] = []
-    ci_recipes: set[str] = set()
     raw: set[str] = set()
     raw_detail: dict[str, int] = {}
+    per_workflow: dict[str, set[str]] = {}
 
     for name in GATED_WORKFLOWS:
         path = WORKFLOWS / name
@@ -253,7 +291,7 @@ def main() -> int:
                 continue
             called = _JUST_CALL.findall(body)
             if called:
-                ci_recipes.update(called)
+                per_workflow.setdefault(name, set()).update(called)
                 continue
             if PROVISIONING.match(stripped):
                 continue
@@ -261,9 +299,22 @@ def main() -> int:
             raw.add(f"{name}:{first}")
             raw_detail[f"{name}:{first}"] = line
 
+    ci_recipes: set[str] = set().union(*per_workflow.values())
+
+    justfile_text = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
+    for workflow, recipe in SPLIT_RECIPES.items():
+        failures.extend(
+            split_recipe_drift(
+                justfile_text,
+                recipe,
+                workflow,
+                frozenset(per_workflow.get(workflow, set())),
+            )
+        )
+
     # The Tauri system libraries are named in exactly one place. Every
     # workflow, not just the gated ones: the workflow that broke was
-    # `release-lint.yml`, which GATED_WORKFLOWS does not list.
+    # `release-lint.yml`, which GATED_WORKFLOWS did not list then.
     owner = REPO_ROOT / TAURI_DEPS_OWNER
     if not owner.exists():
         failures.append(

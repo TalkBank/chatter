@@ -330,11 +330,13 @@ impl<T> Annotated<T> {
     /// ```
     /// use talkbank_model::model::{
     ///     Action, Annotated, AnnotatedContentAnnotations, ContentAnnotation,
-    ///     NoScopedAnnotations, ScopedExplanation,
+    ///     NoScopedAnnotations, ScopedExplanation, ScopedText,
     /// };
     ///
     /// let annotations = AnnotatedContentAnnotations::try_from(vec![
-    ///     ContentAnnotation::Explanation(ScopedExplanation { text: "whining".into() }),
+    ///     ContentAnnotation::Explanation(ScopedExplanation::new(
+    ///         ScopedText::new("whining").expect("admitted text"),
+    ///     )),
     /// ])?;
     /// let annotated = Annotated::new(talkbank_model::Location::Unlocated, Action::new(talkbank_model::Location::Unlocated), annotations);
     /// assert_eq!(annotated.scoped_annotations.len(), 1);

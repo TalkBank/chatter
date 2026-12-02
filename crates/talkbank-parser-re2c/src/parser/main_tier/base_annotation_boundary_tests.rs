@@ -4,7 +4,7 @@ use super::*;
 
 /// Guards: language precode lowering preserves the lexeme extent and rejects foreign source or empty payload.
 /// Kind: boundary
-/// Not a type: raw token payloads and source views enter the lower-level combinator before a located language precode exists.
+/// Not a type: lexed token payloads and source views enter the lower-level combinator before a located language precode exists; the empty payload is a lexed `[*]` marker's, since only the lexer constructs payloads.
 /// State: [re2c-compiled-in-inputs]
 /// Concurrency: [immutable-input-owned-models]
 #[test]
@@ -33,11 +33,17 @@ fn language_precode_admission_keeps_location_and_refuses_invalid_evidence()
             .into_result()
             .is_err()
     );
-    let malformed = [Token::Langcode(crate::token::Extracted::from_lexed(
-        "", spelling,
-    ))];
+    // An empty code with a located lexeme: no precode rule emits one, so take
+    // the empty payload of a lexed `[*]` marker.
+    let empty = "[*]";
+    let lexed_empty = crate::lex_line(empty, crate::lexer::COND_MAIN_CONTENT);
+    let Some((Token::ErrorMarkerAnnotation(marker), _)) = lexed_empty.tokens().first() else {
+        return Err(format!("expected an error marker, got {:?}", lexed_empty.tokens()).into());
+    };
+    assert_eq!(marker.text(), "");
+    let malformed = [Token::Langcode(*marker)];
     assert!(
-        language_precode(SourceText::new(REFERENCE))
+        language_precode(SourceText::new(empty))
             .parse(malformed.as_slice())
             .into_result()
             .is_err()

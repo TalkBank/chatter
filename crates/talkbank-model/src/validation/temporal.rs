@@ -4,6 +4,37 @@
 //! - E701: Per-speaker start-time monotonicity. The retained CHECK Error 83
 //!   specimen corresponds to the separate document-order E362 check.
 //! - E704 (Error 133): Per-speaker overlap with 500ms tolerance
+//! - E362, document order: a terminal bullet starting before the previous
+//!   terminal bullet, whoever spoke either.
+//!
+//! # One walk, two readers
+//!
+//! The three rules are decided in one walk over the file's utterances, which
+//! yields each violation as a typed [`SpeakerTimingFinding`]. Two readers
+//! consume that same walk:
+//!
+//! - [`ChatFile::speaker_timing_findings`] hands the findings to a library
+//!   caller as values.
+//! - Validation turns each finding into its diagnostic and attaches the
+//!   finding to it ([`ParseError::speaker_timing`]), so the JSON output
+//!   carries it too.
+//!
+//! Neither reader decides anything itself, so the findings a caller reads and
+//! the diagnostics validation reports cannot disagree. Each rule is one public
+//! predicate over [`MediaTiming`] ([`same_speaker_backward`],
+//! [`same_speaker_overlap`], [`document_order_backward`]), and the walk calls
+//! those predicates, so a caller that compares two intervals of its own uses
+//! the validator's rule rather than a copy of it.
+//!
+//! ```mermaid
+//! flowchart LR
+//!     U[utterances in file order] --> S[selected bullet per utterance]
+//!     S --> W[walk: previous turn per speaker, previous terminal turn]
+//!     W --> P[predicates over MediaTiming]
+//!     P --> F[SpeakerTimingFinding]
+//!     F --> A[ChatFile::speaker_timing_findings]
+//!     F --> D[diagnostic carrying the finding]
+//! ```
 //!
 //! Cross-speaker overlap (CLAN Error 84, the `+c0` strict-timeline mode) is
 //! deliberately NOT implemented here: CLAN only fires error 84 when the user
@@ -21,9 +52,16 @@
 // a content enum means a future variant compiles clean and answers wrong.
 // Added per file as each is cleaned; `audit_content_catch_alls` lists the rest.
 #![deny(clippy::wildcard_enum_match_arm)]
-use crate::model::file::SelectedMediaBullet;
-use crate::model::{Bullet, ChatFile, SpeakerCode, Utterance, UtteranceContent, Word};
-use crate::{DiagnosticLocation, ErrorContext, ErrorSink, ParseError, Span};
+use crate::model::{
+    ChatFile, MediaTiming, SelectedMedia, SelectedMediaBullet, SelectedMediaTiming, SpeakerCode,
+    Utterance, UtteranceContent, Word,
+};
+use crate::{
+    DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, Location, ParseError, Span,
+    UtteranceIdx,
+};
+use schemars::JsonSchema;
+use serde::Serialize;
 use std::collections::HashMap;
 
 // Import error codes
@@ -38,113 +76,511 @@ use crate::codes::temporal::{E701, E704};
 /// exercise it alongside a 501-ms overlap, which produces E704.
 pub const SPEAKER_OVERLAP_TOLERANCE_MS: u64 = 500;
 
+/// Whether `current` starts before `previous` starts: E701, when `previous`
+/// is the same speaker's immediately previous selected interval.
+///
+/// The rule compares starts only; an interval that starts at the same moment
+/// as its predecessor is not backward.
+#[must_use]
+pub const fn same_speaker_backward(previous: &MediaTiming, current: &MediaTiming) -> bool {
+    current.start_ms < previous.start_ms
+}
+
+/// Whether `current` starts before `previous` starts: the E362 document order
+/// inversion, when both are terminal bullets and `previous` is the
+/// immediately previous terminal bullet in the file, whoever spoke it.
+#[must_use]
+pub const fn document_order_backward(previous: &MediaTiming, current: &MediaTiming) -> bool {
+    current.start_ms < previous.start_ms
+}
+
+/// How far `previous` runs past the start of `current`, when that is more
+/// than [`SPEAKER_OVERLAP_TOLERANCE_MS`]: E704, when `previous` is the same
+/// speaker's immediately previous selected interval.
+///
+/// The overlap is `previous.end_ms - current.start_ms`. An overlap of at most
+/// the tolerance, and an interval that starts at or after its predecessor's
+/// end, give `None`. The tolerance is the one constant; no caller chooses
+/// another.
+///
+/// ```
+/// use talkbank_model::MediaTiming;
+/// use talkbank_model::validation::same_speaker_overlap;
+///
+/// let previous = MediaTiming::new(0, 2_000);
+/// assert!(same_speaker_overlap(&previous, &MediaTiming::new(1_500, 3_000)).is_none());
+/// let overlap = same_speaker_overlap(&previous, &MediaTiming::new(1_499, 3_000));
+/// assert_eq!(overlap.map(|overlap| overlap.milliseconds()), Some(501));
+/// ```
+#[must_use]
+pub const fn same_speaker_overlap(
+    previous: &MediaTiming,
+    current: &MediaTiming,
+) -> Option<SpeakerOverlap> {
+    let milliseconds = previous.end_ms.saturating_sub(current.start_ms);
+    if milliseconds > SPEAKER_OVERLAP_TOLERANCE_MS {
+        Some(SpeakerOverlap(milliseconds))
+    } else {
+        None
+    }
+}
+
+/// The earliest start a same-speaker turn following `previous` may have
+/// without either rule firing: neither [`same_speaker_backward`] (start before
+/// `previous` starts) nor [`same_speaker_overlap`] (more than the tolerance
+/// before `previous` ends).
+///
+/// A tool that chooses or moves a start, rather than judging one, reads this
+/// bound instead of restating the two rules: for every `current`,
+/// `current.start_ms < same_speaker_start_floor(previous)` exactly when one
+/// of the two predicates fires.
+///
+/// ```
+/// use talkbank_model::MediaTiming;
+/// use talkbank_model::validation::{
+///     same_speaker_backward, same_speaker_overlap, same_speaker_start_floor,
+/// };
+///
+/// let previous = MediaTiming::new(1_000, 4_000);
+/// let floor = same_speaker_start_floor(&previous);
+/// assert_eq!(floor, 3_500);
+/// for start in [0, 999, 1_000, 3_499, 3_500, 9_000] {
+///     let current = MediaTiming::new(start, start + 100);
+///     let fires = same_speaker_backward(&previous, &current)
+///         || same_speaker_overlap(&previous, &current).is_some();
+///     assert_eq!(start < floor, fires);
+/// }
+/// // A short interval: its start is the binding bound.
+/// assert_eq!(same_speaker_start_floor(&MediaTiming::new(1_000, 1_200)), 1_000);
+/// ```
+#[must_use]
+pub const fn same_speaker_start_floor(previous: &MediaTiming) -> u64 {
+    let overlap_floor = previous.end_ms.saturating_sub(SPEAKER_OVERLAP_TOLERANCE_MS);
+    if overlap_floor > previous.start_ms {
+        overlap_floor
+    } else {
+        previous.start_ms
+    }
+}
+
+/// The latest end the same speaker's immediately previous turn may have
+/// without [`same_speaker_overlap`] firing against `current`.
+///
+/// For every `previous`, `previous.end_ms > same_speaker_end_ceiling(current)`
+/// exactly when [`same_speaker_overlap`] returns a value. It bounds the
+/// overlap rule only: whether `previous` starts after `current` is
+/// [`same_speaker_backward`]'s question, about starts.
+///
+/// ```
+/// use talkbank_model::MediaTiming;
+/// use talkbank_model::validation::{same_speaker_end_ceiling, same_speaker_overlap};
+///
+/// let current = MediaTiming::new(3_000, 5_000);
+/// let ceiling = same_speaker_end_ceiling(&current);
+/// assert_eq!(ceiling, 3_500);
+/// for end in [2_000, 3_500, 3_501, 6_000] {
+///     let previous = MediaTiming::new(1_000, end);
+///     assert_eq!(end > ceiling, same_speaker_overlap(&previous, &current).is_some());
+/// }
+/// ```
+#[must_use]
+pub const fn same_speaker_end_ceiling(current: &MediaTiming) -> u64 {
+    current
+        .start_ms
+        .saturating_add(SPEAKER_OVERLAP_TOLERANCE_MS)
+}
+
+/// A same-speaker overlap above [`SPEAKER_OVERLAP_TOLERANCE_MS`], in
+/// milliseconds. Only [`same_speaker_overlap`] makes one, so a value always
+/// exceeds the tolerance. Serialized as the bare number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
+#[serde(transparent)]
+pub struct SpeakerOverlap(u64);
+
+impl SpeakerOverlap {
+    /// The overlap in milliseconds, always above the tolerance.
+    #[must_use]
+    pub const fn milliseconds(self) -> u64 {
+        self.0
+    }
+}
+
+/// One timed utterance in a speaker timing finding: its position among the
+/// file's utterances, its speaker and its selected interval with the role
+/// that supplied it ([`Utterance::selected_media_bullet`]).
+///
+/// Only the walk over a parsed file makes one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct TimedTurn {
+    /// The utterance's 0-based position among the file's utterances
+    /// (diagnostic messages number utterances from 1).
+    #[serde(rename = "utterance_index")]
+    idx: UtteranceIdx,
+    /// The utterance's speaker.
+    speaker: SpeakerCode,
+    /// The selected interval and the bullet that supplied it.
+    selection: SelectedMediaTiming,
+}
+
+impl TimedTurn {
+    /// The utterance's 0-based position among the file's utterances.
+    #[must_use]
+    pub const fn idx(&self) -> UtteranceIdx {
+        self.idx
+    }
+
+    /// The utterance's speaker.
+    #[must_use]
+    pub const fn speaker(&self) -> &SpeakerCode {
+        &self.speaker
+    }
+
+    /// The selected interval and the bullet that supplied it.
+    #[must_use]
+    pub const fn selection(&self) -> SelectedMediaTiming {
+        self.selection
+    }
+
+    /// The selected interval, whichever bullet supplied it.
+    #[must_use]
+    pub fn timing(&self) -> MediaTiming {
+        self.selection.into_inner()
+    }
+
+    /// The 1-based utterance number diagnostic messages use.
+    fn number(&self) -> usize {
+        self.idx.raw() + 1
+    }
+}
+
+/// One speaker timing violation, as validation reports it.
+///
+/// "Previous" is the immediately previous turn on the timeline the rule
+/// reads, in file order, never the latest end or start seen so far:
+///
+/// - [`BackwardStart`](Self::BackwardStart) and
+///   [`ExcessOverlap`](Self::ExcessOverlap) compare a turn with the same
+///   speaker's immediately previous timed turn (terminal or internal
+///   selection alike). Untimed utterances in between are skipped.
+/// - [`BackwardDocumentStart`](Self::BackwardDocumentStart) compares a
+///   terminal selection with the immediately previous terminal selection of
+///   any speaker. Internal selections are not on that timeline.
+///
+/// A turn that violates a rule still becomes the previous turn for the next
+/// comparison. One turn can produce several findings; the walk yields them in
+/// file order and, for one turn, in the order document order, backward start,
+/// overlap.
+///
+/// Every variant is `#[non_exhaustive]`, so only the walk makes one; match a
+/// variant with `..`. On the wire the variant is the `finding` tag:
+/// `backward_start`, `excess_overlap` or `backward_document_start`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(tag = "finding", rename_all = "snake_case")]
+pub enum SpeakerTimingFinding {
+    /// E701: `current` starts before the same speaker's immediately previous
+    /// timed turn started ([`same_speaker_backward`]).
+    #[non_exhaustive]
+    BackwardStart {
+        /// The same speaker's immediately previous timed turn.
+        previous: TimedTurn,
+        /// The turn that starts too early.
+        current: TimedTurn,
+    },
+    /// E704: the same speaker's immediately previous timed turn runs past the
+    /// start of `current` by more than the tolerance
+    /// ([`same_speaker_overlap`]).
+    #[non_exhaustive]
+    ExcessOverlap {
+        /// The same speaker's immediately previous timed turn.
+        previous: TimedTurn,
+        /// The turn that starts inside it.
+        current: TimedTurn,
+        /// How far `previous` runs past the start of `current`.
+        #[serde(rename = "overlap_ms")]
+        overlap: SpeakerOverlap,
+    },
+    /// E362: a terminal selection starts before the immediately previous
+    /// terminal selection of any speaker ([`document_order_backward`]).
+    #[non_exhaustive]
+    BackwardDocumentStart {
+        /// The immediately previous terminal selection in the file.
+        previous: TimedTurn,
+        /// The terminal selection that starts too early.
+        current: TimedTurn,
+    },
+}
+
+impl SpeakerTimingFinding {
+    /// The earlier turn the rule compared against.
+    #[must_use]
+    pub const fn previous(&self) -> &TimedTurn {
+        match self {
+            Self::BackwardStart { previous, .. }
+            | Self::ExcessOverlap { previous, .. }
+            | Self::BackwardDocumentStart { previous, .. } => previous,
+        }
+    }
+
+    /// The turn that violates the rule; its diagnostic points at its bullet.
+    #[must_use]
+    pub const fn current(&self) -> &TimedTurn {
+        match self {
+            Self::BackwardStart { current, .. }
+            | Self::ExcessOverlap { current, .. }
+            | Self::BackwardDocumentStart { current, .. } => current,
+        }
+    }
+
+    /// The code of the diagnostic validation reports for this finding.
+    #[must_use]
+    pub const fn code(&self) -> ErrorCode {
+        match self {
+            Self::BackwardStart { .. } => E701,
+            Self::ExcessOverlap { .. } => E704,
+            Self::BackwardDocumentStart { .. } => ErrorCode::TimestampBackwards,
+        }
+    }
+}
+
+impl ChatFile {
+    /// Every speaker timing violation in this file, in file order: the
+    /// findings behind its E701, E704 and E362 document order diagnostics.
+    ///
+    /// Validation reads the same walk and turns each finding into its
+    /// diagnostic, so these are exactly the diagnostics validation reports
+    /// for those three rules, as values. Any parsed file can be asked,
+    /// including one with other errors. See [`SpeakerTimingFinding`] for what
+    /// "previous" means for each rule.
+    pub fn speaker_timing_findings(&self) -> impl Iterator<Item = SpeakerTimingFinding> + '_ {
+        speaker_timing_walk(self, |_| {}).map(|located| located.finding)
+    }
+}
+
+/// The one walk: each timed utterance advances the timelines it belongs to,
+/// and each comparison that fails yields its finding with the location its
+/// diagnostic points at. `observe_turn` sees every utterance, timed or not,
+/// before its findings, so validation can bind other per-utterance scans to
+/// this pass.
+fn speaker_timing_walk<'file>(
+    file: &'file ChatFile,
+    mut observe_turn: impl FnMut(&'file Utterance),
+) -> impl Iterator<Item = LocatedFinding> {
+    let mut timelines = Timelines::default();
+    file.utterances()
+        .enumerate()
+        .flat_map(move |(index, utterance)| {
+            observe_turn(utterance);
+            TurnView::observe(UtteranceIdx::new(index), utterance)
+                .map(|current| timelines.advance(current))
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
+}
+
 /// Observe the document in one pass, reporting terminal start inversions
 /// immediately and retaining the speaker findings for their reporting phase.
 pub(crate) fn observe_temporal_constraints<'file>(
     file: &'file ChatFile,
     errors: &impl ErrorSink,
-    mut observe_turn: impl FnMut(&'file Utterance),
-) -> SpeakerTimingFindings<'file> {
-    let mut timelines = Timelines::default();
-    for (index, utterance) in file.utterances().enumerate() {
-        observe_turn(utterance);
-        if let Some(timed) = TimedTurn::observe(index, utterance) {
-            timelines.advance(timed, errors);
+    observe_turn: impl FnMut(&'file Utterance),
+) -> SpeakerTimingFindings {
+    let mut retained = SpeakerTimingFindings::default();
+    for located in speaker_timing_walk(file, observe_turn) {
+        match &located.finding {
+            SpeakerTimingFinding::BackwardDocumentStart { .. } => {
+                errors.report(located.into_diagnostic());
+            }
+            SpeakerTimingFinding::BackwardStart { .. } => retained.backward.push(located),
+            SpeakerTimingFinding::ExcessOverlap { .. } => retained.overlaps.push(located),
         }
     }
-    timelines.findings
+    retained
 }
 
-/// One utterance's speaker, document position and selected interval.
-/// Admit these together while the original utterance is available.
-struct TimedTurn<'file> {
+/// Speaker findings retained from the walk, ready for ordered reporting.
+#[derive(Default)]
+pub(crate) struct SpeakerTimingFindings {
+    backward: Vec<LocatedFinding>,
+    overlaps: Vec<LocatedFinding>,
+}
+
+impl SpeakerTimingFindings {
+    /// Report backward starts before overlaps, preserving the order in each group.
+    pub(crate) fn report(self, errors: &impl ErrorSink) {
+        for located in self.backward.into_iter().chain(self.overlaps) {
+            errors.report(located.into_diagnostic());
+        }
+    }
+}
+
+/// One timed utterance as the walk holds it: borrowed, with the selected
+/// bullet still in hand for its location.
+#[derive(Clone, Copy)]
+struct TurnView<'file> {
+    idx: UtteranceIdx,
     speaker: &'file SpeakerCode,
-    utterance_number: usize,
     selected: SelectedMediaBullet<'file>,
 }
 
-impl<'file> TimedTurn<'file> {
-    fn observe(index: usize, utterance: &'file Utterance) -> Option<Self> {
+impl<'file> TurnView<'file> {
+    fn observe(idx: UtteranceIdx, utterance: &'file Utterance) -> Option<Self> {
         Some(Self {
+            idx,
             speaker: &utterance.main.speaker,
-            utterance_number: index + 1,
             selected: utterance.selected_media_bullet()?,
         })
     }
+
+    fn timing(self) -> MediaTiming {
+        self.selected.into_inner().timing
+    }
+
+    /// The owned turn a finding carries.
+    fn turn(self) -> TimedTurn {
+        TimedTurn {
+            idx: self.idx,
+            speaker: self.speaker.clone(),
+            selection: self.selected.timing(),
+        }
+    }
 }
 
-/// One selected utterance bullet. Its number includes intervening untimed
-/// utterances, and is used in diagnostics.
-#[derive(Clone, Copy)]
-struct BulletOccurrence<'file> {
-    utterance_number: usize,
-    bullet: &'file Bullet,
-}
-
-/// Each selected interval advances its applicable sequences before the
-/// comparisons. The retained speaker pair is independent of document order.
+/// The two timelines a selected interval can join: its speaker's, and, for a
+/// terminal selection, the document's. Each holds its immediately previous
+/// turn, which every new turn replaces whether or not it violated a rule.
 #[derive(Default)]
 struct Timelines<'file> {
-    previous_terminal: Option<&'file Bullet>,
-    by_speaker: HashMap<&'file SpeakerCode, BulletOccurrence<'file>>,
-    findings: SpeakerTimingFindings<'file>,
-}
-
-/// Measured violations from the same document, ready for ordered reporting.
-#[derive(Default)]
-pub(crate) struct SpeakerTimingFindings<'file> {
-    backward: Vec<BackwardStart<'file>>,
-    overlaps: Vec<TimingOverlap<'file>>,
+    previous_terminal: Option<TurnView<'file>>,
+    by_speaker: HashMap<&'file SpeakerCode, TurnView<'file>>,
 }
 
 impl<'file> Timelines<'file> {
-    fn advance(&mut self, timed: TimedTurn<'file>, errors: &impl ErrorSink) {
-        let TimedTurn {
-            speaker,
-            utterance_number,
-            selected,
-        } = timed;
-        let (bullet, previous_terminal) = match selected {
-            SelectedMediaBullet::Terminal(bullet) => {
-                (bullet, self.previous_terminal.replace(bullet))
-            }
-            SelectedMediaBullet::Internal(bullet) => (bullet, None),
+    /// Advance both timelines past `current`, and return its findings in
+    /// reporting order: document order, backward start, overlap.
+    fn advance(&mut self, current: TurnView<'file>) -> [Option<LocatedFinding>; 3] {
+        let previous_terminal = match current.selected {
+            SelectedMedia::Terminal(_) => self.previous_terminal.replace(current),
+            SelectedMedia::Internal(_) => None,
         };
-        let current = BulletOccurrence {
-            utterance_number,
-            bullet,
-        };
-        let previous_speaker = self.by_speaker.insert(speaker, current);
+        let previous_speaker = self.by_speaker.insert(current.speaker, current);
+        let at = current.selected.into_inner().location;
 
-        if let Some(previous) = previous_terminal {
-            super::bullet::check_document_order(previous, bullet, errors);
-        }
-        if let Some(previous) = previous_speaker {
-            let comparison = SpeakerComparison {
-                speaker,
-                previous,
-                current,
-            };
-            if let Some(backward) = comparison.backward_start() {
-                self.findings.backward.push(backward);
+        let document = previous_terminal
+            .filter(|previous| document_order_backward(&previous.timing(), &current.timing()))
+            .map(|previous| LocatedFinding {
+                finding: SpeakerTimingFinding::BackwardDocumentStart {
+                    previous: previous.turn(),
+                    current: current.turn(),
+                },
+                at,
+            });
+        let Some(previous) = previous_speaker else {
+            return [document, None, None];
+        };
+        let backward =
+            same_speaker_backward(&previous.timing(), &current.timing()).then(|| LocatedFinding {
+                finding: SpeakerTimingFinding::BackwardStart {
+                    previous: previous.turn(),
+                    current: current.turn(),
+                },
+                at,
+            });
+        let overlap = same_speaker_overlap(&previous.timing(), &current.timing()).map(|overlap| {
+            LocatedFinding {
+                finding: SpeakerTimingFinding::ExcessOverlap {
+                    previous: previous.turn(),
+                    current: current.turn(),
+                    overlap,
+                },
+                at,
             }
-            if let Some(overlap) = comparison.excess_overlap() {
-                self.findings.overlaps.push(overlap);
-            }
-        }
+        });
+        [document, backward, overlap]
     }
 }
 
-impl SpeakerTimingFindings<'_> {
-    /// Report backward starts before overlaps, preserving the order in each group.
-    pub(crate) fn report(self, errors: &impl ErrorSink) {
-        for backward in self.backward {
-            errors.report(backward.into_diagnostic());
-        }
-        for overlap in self.overlaps {
-            errors.report(overlap.into_diagnostic());
-        }
+/// A finding and the location of its current turn's selected bullet, where
+/// its diagnostic points. The location stays here, out of the public
+/// finding: it is a source span, and the finding names utterances by
+/// position.
+struct LocatedFinding {
+    finding: SpeakerTimingFinding,
+    at: Location,
+}
+
+impl LocatedFinding {
+    /// The diagnostic validation reports for this finding, carrying it.
+    fn into_diagnostic(self) -> ParseError {
+        let Self { finding, at } = self;
+        let diagnostic = match &finding {
+            SpeakerTimingFinding::BackwardStart { previous, current } => {
+                let speaker = current.speaker.as_str();
+                let previous_number = previous.number();
+                let current_number = current.number();
+                let previous_start = previous.timing().start_ms;
+                let current_start = current.timing().start_ms;
+                ParseError::new(
+                    E701,
+                    DiagnosticLocation::from(at),
+                    bullet_context(current.timing()),
+                    format!(
+                        "Same-speaker start time not monotonic: speaker '{speaker}' utterance {current_number} \
+                         starts at {current_start}ms but their utterance {previous_number} started at {previous_start}ms",
+                    ),
+                )
+                .with_suggestion(format!(
+                    "Adjust bullet to start at or after {previous_start}ms"
+                ))
+            }
+            SpeakerTimingFinding::ExcessOverlap {
+                previous,
+                current,
+                overlap,
+            } => {
+                let speaker = current.speaker.as_str();
+                let previous_number = previous.number();
+                let current_number = current.number();
+                let previous_end = previous.timing().end_ms;
+                let current_start = current.timing().start_ms;
+                let overlap = overlap.milliseconds();
+                // The overlap exceeds the tolerance, so the previous end does too.
+                ParseError::new(
+                    E704,
+                    DiagnosticLocation::from(at),
+                    bullet_context(current.timing()),
+                    format!(
+                        "Speaker '{speaker}' overlaps with self: utterance {previous_number} ends at {previous_end}ms \
+                         but utterance {current_number} starts at {current_start}ms ({overlap}ms overlap exceeds {SPEAKER_OVERLAP_TOLERANCE_MS}ms tolerance)",
+                    ),
+                )
+                .with_suggestion(format!(
+                    "Adjust bullet to start at or after {}ms (tolerating {}ms overlap)",
+                    previous_end - SPEAKER_OVERLAP_TOLERANCE_MS,
+                    SPEAKER_OVERLAP_TOLERANCE_MS
+                ))
+            }
+            SpeakerTimingFinding::BackwardDocumentStart { previous, current } => {
+                ParseError::at_location(
+                    ErrorCode::TimestampBackwards,
+                    at,
+                    format!(
+                        "Media bullet timestamp {}ms comes before previous timestamp {}ms (timestamps must increase monotonically)",
+                        current.timing().start_ms,
+                        previous.timing().start_ms
+                    ),
+                )
+                .with_suggestion("Ensure media bullets are in chronological order within the same media file")
+            }
+        };
+        diagnostic.with_speaker_timing(finding)
     }
+}
+
+fn bullet_context(timing: MediaTiming) -> ErrorContext {
+    let text = format!("{}_{}", timing.start_ms, timing.end_ms);
+    let span = Span::new(0, text.len());
+    ErrorContext::new(text.clone(), span, text)
 }
 
 /// Returns whether utterance content includes at least one transcribed word,
@@ -173,120 +609,12 @@ fn word_is_transcribed(word: &Word) -> bool {
     word.untranscribed().is_none() && !word.cleaned_text().is_empty()
 }
 
-/// Inserting the current selection returned the prior one for this speaker.
-#[derive(Clone, Copy)]
-struct SpeakerComparison<'file> {
-    speaker: &'file SpeakerCode,
-    previous: BulletOccurrence<'file>,
-    current: BulletOccurrence<'file>,
-}
-
-impl<'file> SpeakerComparison<'file> {
-    const fn backward_start(self) -> Option<BackwardStart<'file>> {
-        if self.current.bullet.timing.start_ms < self.previous.bullet.timing.start_ms {
-            Some(BackwardStart(self))
-        } else {
-            None
-        }
-    }
-
-    const fn excess_overlap(self) -> Option<TimingOverlap<'file>> {
-        let milliseconds = self
-            .previous
-            .bullet
-            .timing
-            .end_ms
-            .saturating_sub(self.current.bullet.timing.start_ms);
-        if milliseconds > SPEAKER_OVERLAP_TOLERANCE_MS {
-            Some(TimingOverlap {
-                comparison: self,
-                milliseconds,
-            })
-        } else {
-            None
-        }
-    }
-}
-
-/// A selected speaker interval starts before that speaker's predecessor.
-struct BackwardStart<'file>(SpeakerComparison<'file>);
-
-impl BackwardStart<'_> {
-    fn into_diagnostic(self) -> ParseError {
-        let SpeakerComparison {
-            speaker,
-            previous,
-            current,
-        } = self.0;
-        let speaker = speaker.as_ref();
-        let previous_number = previous.utterance_number;
-        let current_number = current.utterance_number;
-        let previous_start = previous.bullet.timing.start_ms;
-        let current_start = current.bullet.timing.start_ms;
-        ParseError::new(
-            E701,
-            DiagnosticLocation::from(current.bullet.location),
-            bullet_context(current.bullet),
-            format!(
-                "Same-speaker start time not monotonic: speaker '{speaker}' utterance {current_number} \
-                 starts at {current_start}ms but their utterance {previous_number} started at {previous_start}ms",
-            ),
-        )
-        .with_suggestion(format!(
-            "Adjust bullet to start at or after {previous_start}ms"
-        ))
-    }
-}
-
-/// The measured overlap exceeded the tolerance. This proves that the
-/// previous end can be reduced by that tolerance when forming a suggestion.
-struct TimingOverlap<'file> {
-    comparison: SpeakerComparison<'file>,
-    milliseconds: u64,
-}
-
-impl TimingOverlap<'_> {
-    fn into_diagnostic(self) -> ParseError {
-        let SpeakerComparison {
-            speaker,
-            previous,
-            current,
-        } = self.comparison;
-        let speaker = speaker.as_ref();
-        let previous_number = previous.utterance_number;
-        let current_number = current.utterance_number;
-        let previous_end = previous.bullet.timing.end_ms;
-        let current_start = current.bullet.timing.start_ms;
-        let overlap = self.milliseconds;
-        ParseError::new(
-            E704,
-            DiagnosticLocation::from(current.bullet.location),
-            bullet_context(current.bullet),
-            format!(
-                "Speaker '{speaker}' overlaps with self: utterance {previous_number} ends at {previous_end}ms \
-                 but utterance {current_number} starts at {current_start}ms ({overlap}ms overlap exceeds {SPEAKER_OVERLAP_TOLERANCE_MS}ms tolerance)",
-            ),
-        )
-        .with_suggestion(format!(
-            "Adjust bullet to start at or after {}ms (tolerating {}ms overlap)",
-            previous_end - SPEAKER_OVERLAP_TOLERANCE_MS,
-            SPEAKER_OVERLAP_TOLERANCE_MS
-        ))
-    }
-}
-
-fn bullet_context(bullet: &Bullet) -> ErrorContext {
-    let text = format!("{}_{}", bullet.timing.start_ms, bullet.timing.end_ms);
-    let span = Span::new(0, text.len());
-    ErrorContext::new(text.clone(), span, text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::has_transcribed_content;
     use crate::model::{
-        BracketedContent, BracketedItem, Group, Retrace, RetraceKind, UtteranceContent, Word,
-        WordCategory,
+        BracketedContent, BracketedItem, Group, Retrace, RetraceContent, RetraceKind,
+        UtteranceContent, Word, WordCategory,
     };
 
     // Canonical timing integration contracts live in talkbank-parser-tests.
@@ -345,12 +673,14 @@ mod tests {
     #[test]
     fn retraced_words_are_transcribed_content() {
         let retraced = Retrace {
-            content: BracketedContent::new(vec![BracketedItem::Word(Box::new(Word::new(
-                crate::Location::Unlocated,
-                crate::WordText::from(crate::word_text!("dog")),
-            )))]),
+            content: RetraceContent::Group(BracketedContent::new(crate::model::NonEmptyVec::new(
+                BracketedItem::Word(Box::new(Word::new(
+                    crate::Location::Unlocated,
+                    crate::WordText::from(crate::word_text!("dog")),
+                ))),
+                [],
+            ))),
             kind: RetraceKind::Retracing,
-            is_group: true,
             location: crate::Location::Unlocated,
             marker_location: crate::Location::Unlocated,
         };
@@ -379,10 +709,13 @@ mod tests {
     #[test]
     fn words_nested_inside_a_bracketed_group_are_transcribed_content() {
         let inner = Group {
-            content: BracketedContent::new(vec![BracketedItem::Word(Box::new(Word::new(
-                crate::Location::Unlocated,
-                crate::WordText::from(crate::word_text!("dog")),
-            )))]),
+            content: BracketedContent::new(crate::model::NonEmptyVec::new(
+                BracketedItem::Word(Box::new(Word::new(
+                    crate::Location::Unlocated,
+                    crate::WordText::from(crate::word_text!("dog")),
+                ))),
+                [],
+            )),
             location: crate::Location::Unlocated,
             trailing_space: None,
         };
@@ -390,7 +723,10 @@ mod tests {
             // A nested group carrying no annotations, which is what this test
             // means and could not say until `BracketedItem::Group` existed: it
             // used to build an ANNOTATED group with an empty list.
-            content: BracketedContent::new(vec![BracketedItem::Group(inner)]),
+            content: BracketedContent::new(crate::model::NonEmptyVec::new(
+                BracketedItem::Group(inner),
+                [],
+            )),
             location: crate::Location::Unlocated,
             trailing_space: None,
         };

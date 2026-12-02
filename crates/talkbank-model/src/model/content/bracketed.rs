@@ -11,6 +11,7 @@ use super::{
     NonvocalSimple, OtherSpokenEvent, OverlapPoint, Pause, ReplacedWord, Separator,
     UnderlineMarker, Word, WriteChat,
 };
+use crate::model::NonEmptyVec;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::ops::Deref;
@@ -269,18 +270,15 @@ pub struct BracketedContent {
 }
 
 impl BracketedContent {
-    /// Wraps bracket-internal items as bracketed payload content.
+    /// Wraps bracket-internal items as bracketed payload content. A
+    /// bracketed construct encloses at least one item, so the items are
+    /// nonempty by type: `<>`, `""` and an empty retrace group cannot be
+    /// built.
     #[must_use]
-    pub fn new(content: Vec<BracketedItem>) -> Self {
+    pub fn new(content: NonEmptyVec<BracketedItem>) -> Self {
         Self {
-            content: content.into(),
+            content: BracketedItems(content),
         }
-    }
-
-    /// Returns `true` when the payload has no items.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.content.is_empty()
     }
 
     /// The first freecode of content that holds freecodes and nothing else.
@@ -289,8 +287,7 @@ impl BracketedContent {
     /// stand anywhere in a group, first included. It is not material: a
     /// group whose every item is a freecode encloses nothing. This is the
     /// one answer to "does this group hold anything", for the validation
-    /// that reports such a group; empty content has no freecode and
-    /// answers `None`.
+    /// that reports such a group.
     #[must_use]
     pub fn only_freecodes(&self) -> Option<&super::Freecode> {
         let mut first = None;
@@ -335,7 +332,7 @@ impl BracketedContent {
 
     /// Returns number of bracket-internal items.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> std::num::NonZeroUsize {
         self.content.len()
     }
 }
@@ -343,13 +340,10 @@ impl BracketedContent {
 impl WriteChat for BracketedContent {
     /// Serializes bracket-internal content only (without surrounding bracket chars).
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
-        let Some((first, remaining)) = self.content.split_first() else {
-            return Ok(());
-        };
         // The container owns separators. A first item has no predecessor,
         // including when it is a timing bullet on an invalid main tier.
-        first.write_chat(w)?;
-        for item in remaining {
+        self.content.first().write_chat(w)?;
+        for item in self.content.rest() {
             w.write_char(' ')?;
             item.write_chat(w)?;
         }
@@ -362,39 +356,84 @@ impl WriteChat for BracketedContent {
 /// References:
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 /// - <https://talkbank.org/0info/manuals/CHAT.html#QuotationFollows_Linker>
+///
+/// Nonempty by type: every bracketed construct encloses at least one item.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(transparent)]
 #[schemars(transparent)]
-pub struct BracketedItems(Vec<BracketedItem>);
-
-crate::collection_newtype_ops!(BracketedItems, BracketedItem);
+pub struct BracketedItems(NonEmptyVec<BracketedItem>);
 
 impl BracketedItems {
-    /// Wraps an owned bracket-item vector.
+    /// Wraps a nonempty run of bracket items.
     #[must_use]
-    pub const fn new(items: Vec<BracketedItem>) -> Self {
+    pub const fn new(items: NonEmptyVec<BracketedItem>) -> Self {
         Self(items)
     }
 
-    /// Returns `true` when no bracket items are present.
+    /// Borrows the items.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub fn as_slice(&self) -> &[BracketedItem] {
+        self.0.as_slice()
+    }
+
+    /// The first item, which every bracketed construct has.
+    #[must_use]
+    pub fn first(&self) -> &BracketedItem {
+        self.0.first()
+    }
+
+    /// How many items there are: at least one.
+    #[must_use]
+    pub const fn len(&self) -> std::num::NonZeroUsize {
+        self.0.nonzero_len()
+    }
+
+    /// Every item after the first.
+    #[must_use]
+    pub fn rest(&self) -> &[BracketedItem] {
+        &self.0.as_slice()[1..]
+    }
+
+    /// Borrows the items for element mutation. A slice, so the run cannot
+    /// be emptied through it.
+    pub fn as_mut_slice(&mut self) -> &mut [BracketedItem] {
+        self.0.as_mut_slice()
+    }
+
+    /// Replace the items with `rewrite` of them, in place, keeping them
+    /// nonempty.
+    pub(crate) fn rewrite(
+        &mut self,
+        rewrite: impl FnOnce(NonEmptyVec<BracketedItem>) -> NonEmptyVec<BracketedItem>,
+    ) {
+        self.0.rewrite(rewrite);
+    }
+
+    /// Consumes the wrapper and returns the nonempty items.
+    #[must_use]
+    pub fn into_non_empty(self) -> NonEmptyVec<BracketedItem> {
+        self.0
+    }
+
+    /// Consumes the wrapper and returns the owned items.
+    #[must_use]
+    pub fn into_vec(self) -> Vec<BracketedItem> {
+        self.0.into_vec()
     }
 }
 
 impl Deref for BracketedItems {
-    type Target = Vec<BracketedItem>;
+    type Target = [BracketedItem];
 
-    /// Borrows the underlying bracketed-item vector.
+    /// Borrows the items as a slice.
     fn deref(&self) -> &Self::Target {
-        &self.0
+        self.0.as_slice()
     }
 }
 
-impl From<Vec<BracketedItem>> for BracketedItems {
-    /// Wraps bracketed items without copying.
-    fn from(items: Vec<BracketedItem>) -> Self {
+impl From<NonEmptyVec<BracketedItem>> for BracketedItems {
+    /// Wraps nonempty bracketed items without copying.
+    fn from(items: NonEmptyVec<BracketedItem>) -> Self {
         Self(items)
     }
 }
@@ -405,7 +444,7 @@ impl<'a> IntoIterator for &'a BracketedItems {
 
     /// Iterates immutably over bracketed items.
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
+        self.0.as_slice().iter()
     }
 }
 
@@ -415,7 +454,7 @@ impl<'a> IntoIterator for &'a mut BracketedItems {
 
     /// Iterates mutably over bracketed items.
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut()
+        self.0.as_mut_slice().iter_mut()
     }
 }
 
@@ -425,7 +464,7 @@ impl IntoIterator for BracketedItems {
 
     /// Consumes the wrapper and yields owned bracketed items.
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        self.0.into_vec().into_iter()
     }
 }
 

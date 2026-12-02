@@ -434,7 +434,7 @@ mod tests {
                 "A phonetic word leaf requires an @u suffix",
             ),
             (
-                r#"{"content":[{"type":"text","content":"tʃɛ:"}],"form_type":"u"}"#,
+                r#"{"content":[{"type":"text","content":"tʃɛ"}],"form_type":"u"}"#,
                 "An @u word must contain one opaque phonetic leaf",
             ),
         ];
@@ -591,14 +591,14 @@ mod tests {
 
         let mut phonetic = Word::from_marked_content(
             crate::Location::Unlocated,
-            WordContents::single(WordContent::Text(WordText::from(crate::word_text!("tʃɛ:")))),
+            WordContents::single(WordContent::Text(WordText::from(crate::word_text!("tʃɛ")))),
             None,
             Some(WordSuffix::Form(FormType::U)),
         );
-        assert_eq!(phonetic.cleaned_text(), "tʃɛ:");
-        phonetic.replace_simple_text(WordText::from(crate::word_text!("ŋ:")));
-        assert_eq!(phonetic.cleaned_text(), "ŋ:");
-        assert_eq!(phonetic.to_chat(), "ŋ:@u");
+        assert_eq!(phonetic.cleaned_text(), "tʃɛ");
+        phonetic.replace_simple_text(WordText::from(crate::word_text!("ŋa")));
+        assert_eq!(phonetic.cleaned_text(), "ŋa");
+        assert_eq!(phonetic.to_chat(), "ŋa@u");
         Ok(())
     }
 }

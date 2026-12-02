@@ -152,7 +152,7 @@ pub fn walk_content_mut<'a>(
             | UtteranceContent::Retrace(_)
             | UtteranceContent::AnnotatedRetrace(_) => {
                 if let Some(content) = descend_mut(item.container_mut(), domain) {
-                    walk_bracketed_content_mut(content.content.as_mut_slice(), domain, f);
+                    walk_bracketed_content_mut(content, domain, f);
                 }
             }
         }
@@ -250,7 +250,7 @@ fn walk_bracketed_content_mut<'a>(
             | BracketedItem::Retrace(_)
             | BracketedItem::AnnotatedRetrace(_) => {
                 if let Some(content) = descend_mut(item.container_mut(), domain) {
-                    walk_bracketed_content_mut(content.content.as_mut_slice(), domain, f);
+                    walk_bracketed_content_mut(content, domain, f);
                 }
             }
         }
@@ -320,7 +320,7 @@ fn visit_code_switch_structure<'a>(
         f(span);
     }
     if let Some(enclosed) = structure.enclosed() {
-        for item in &enclosed.content {
+        for item in enclosed {
             visit_code_switch_structure(item.structure(), f);
         }
     }

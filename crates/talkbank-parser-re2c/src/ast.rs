@@ -14,6 +14,7 @@ use talkbank_model::dependent_tier::{
 };
 use talkbank_model::generated::dependent_tier_labels::StandardDependentTierKind;
 use talkbank_model::generated::phon_tier_labels::PhonTierKind;
+use talkbank_model::model::NonEmptyVec;
 use talkbank_model::model::OverlapPointKind;
 use talkbank_model::model::RetraceKind;
 
@@ -414,7 +415,7 @@ impl<'a> ContentItem<'a> {
 pub struct EnclosedGroup<'a> {
     #[serde(skip)]
     pub enclosure: Enclosure<'a>,
-    pub contents: Vec<ContentItem<'a>>,
+    pub contents: NonEmptyVec<ContentItem<'a>>,
 }
 
 /// What a retrace marker scopes over: the two shapes the chain fold builds,
@@ -424,7 +425,7 @@ pub struct EnclosedGroup<'a> {
 pub enum RetraceBody<'a> {
     /// `<a b> [/]`: a bare group handed its brackets to the retrace (the
     /// model's `is_group`); the extent runs from the opening bracket.
-    Enclosed(Enclosure<'a>, Vec<ContentItem<'a>>),
+    Enclosed(Enclosure<'a>, NonEmptyVec<ContentItem<'a>>),
     /// `word [/]`, `<a b> [?] [/]`, `“a” [/]`: the one item the marker
     /// scopes over, whose own extent starts the retrace's. Only admitted
     /// marker-chain content can occupy this position.
@@ -457,20 +458,12 @@ pub struct Retrace<'a> {
     pub annotations: Vec<ScopedAnnotationParsed<'a>>,
 }
 
-impl Retrace<'_> {
-    /// Whether this retrace originated from a `<group> [/]` (angle brackets).
-    #[must_use]
-    pub const fn is_group(&self) -> bool {
-        matches!(self.body, RetraceBody::Enclosed(..))
-    }
-}
-
 /// grammar.js: `group_with_annotations`
 #[derive(Debug, Clone, Serialize)]
 pub struct Group<'a> {
     /// The `<` and `>` as written.
     pub enclosure: Enclosure<'a>,
-    pub contents: Vec<ContentItem<'a>>,
+    pub contents: NonEmptyVec<ContentItem<'a>>,
     pub annotations: Vec<ScopedAnnotationParsed<'a>>,
 }
 
@@ -479,7 +472,7 @@ pub struct Group<'a> {
 pub struct Quotation<'a> {
     /// The two quotation marks as written.
     pub enclosure: Enclosure<'a>,
-    pub contents: Vec<ContentItem<'a>>,
+    pub contents: NonEmptyVec<ContentItem<'a>>,
     /// Markers attached to the quotation, retained by the ordered chain fold.
     pub annotations: Vec<ScopedAnnotationParsed<'a>>,
 }
@@ -583,7 +576,7 @@ mod children_tests {
     }
 
     fn retrace(
-        content: Vec<ContentItem<'_>>,
+        content: NonEmptyVec<ContentItem<'_>>,
     ) -> Result<ContentItem<'_>, Box<dyn std::error::Error>> {
         Ok(ContentItem::Retrace(Retrace {
             body: RetraceBody::Enclosed(enclosure("<>")?, content),
@@ -622,12 +615,12 @@ mod children_tests {
     #[test]
     fn every_container_yields_its_children() -> Result<(), Box<dyn std::error::Error>> {
         let cases: Vec<(&str, ContentItem<'_>)> = vec![
-            ("Retrace", retrace(vec![marker()])?),
+            ("Retrace", retrace(NonEmptyVec::new(marker(), []))?),
             (
                 "Group",
                 ContentItem::Group(Group {
                     enclosure: enclosure("<>")?,
-                    contents: vec![marker()],
+                    contents: NonEmptyVec::new(marker(), []),
                     annotations: vec![],
                 }),
             ),
@@ -635,7 +628,7 @@ mod children_tests {
                 "Quotation",
                 ContentItem::Quotation(Quotation {
                     enclosure: enclosure("\u{201C}\u{201D}")?,
-                    contents: vec![marker()],
+                    contents: NonEmptyVec::new(marker(), []),
                     annotations: vec![],
                 }),
             ),
@@ -643,14 +636,14 @@ mod children_tests {
                 "PhoGroup",
                 ContentItem::PhoGroup(EnclosedGroup {
                     enclosure: enclosure("‹›")?,
-                    contents: vec![marker()],
+                    contents: NonEmptyVec::new(marker(), []),
                 }),
             ),
             (
                 "SinGroup",
                 ContentItem::SinGroup(EnclosedGroup {
                     enclosure: enclosure("〔〕")?,
-                    contents: vec![marker()],
+                    contents: NonEmptyVec::new(marker(), []),
                 }),
             ),
         ];
@@ -681,14 +674,14 @@ mod children_tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let group_enclosure = enclosure("<>")?;
         let cases = [
-            Chain::Group(group_enclosure, vec![marker()], vec![]),
+            Chain::Group(group_enclosure, NonEmptyVec::new(marker(), []), vec![]),
             Chain::Quotation(Quotation {
                 enclosure: enclosure("“”")?,
-                contents: vec![marker()],
+                contents: NonEmptyVec::new(marker(), []),
                 annotations: vec![],
             }),
             Chain::Wrapped(Retrace {
-                body: RetraceBody::Enclosed(group_enclosure, vec![marker()]),
+                body: RetraceBody::Enclosed(group_enclosure, NonEmptyVec::new(marker(), [])),
                 kind: RetraceKind::Retracing,
                 marker: RetraceMarker::new(
                     crate::source_text::SourceText::new("[//]").whole_slice(),
@@ -761,7 +754,7 @@ mod children_tests {
     fn descent_reaches_content_inside_a_pho_group() -> Result<(), Box<dyn std::error::Error>> {
         let nested = ContentItem::PhoGroup(EnclosedGroup {
             enclosure: enclosure("‹›")?,
-            contents: vec![retrace(vec![])?],
+            contents: NonEmptyVec::new(retrace(NonEmptyVec::new(marker(), []))?, []),
         });
         let found = nested
             .children()

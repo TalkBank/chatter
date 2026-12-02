@@ -1,6 +1,5 @@
 ---
 source: crates/talkbank-parser/src/parser/chat_file_parser/single_item/tests/utterance.rs
-assertion_line: 212
 expression: result
 ---
 Err(
@@ -28,6 +27,7 @@ Err(
                 labels: [],
                 message: "Expected source_file root",
                 suggestion: None,
+                speaker_timing: None,
             },
         ],
     },

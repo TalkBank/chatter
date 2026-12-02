@@ -4,7 +4,7 @@
 
 mod adjacent;
 
-use crate::model::{BracketedContent, BracketedItem, Utterance, UtteranceContent, Word};
+use crate::model::{BracketedItem, Utterance, UtteranceContent, Word};
 use crate::{ErrorCode, ErrorSink, ParseError};
 
 /// The byte offset where a located closing code ends. Only a located item
@@ -45,7 +45,7 @@ struct CodeSpacing<'a> {
     /// Where a freecode starts: a freecode also takes a space after a
     /// preceding code (`[: chirp][^ c]`).
     freecode_start: Option<usize>,
-    enclosed: Option<&'a BracketedContent>,
+    enclosed: Option<&'a [BracketedItem]>,
 }
 
 trait CodeSpacingSource {
@@ -154,7 +154,7 @@ fn check_code_sequence(items: &[impl CodeSpacingSource], errors: &impl ErrorSink
             );
         }
         if let Some(enclosed) = spacing.enclosed {
-            check_code_sequence(enclosed.content.as_slice(), errors);
+            check_code_sequence(enclosed, errors);
         }
         previous = spacing.end;
     }

@@ -28,6 +28,11 @@ book_tools_root := justfile_directory() + "/.tooling/book-tools"
 spec_run := "cargo run --quiet --manifest-path " + justfile_directory() + "/spec/Cargo.toml --bin"
 book_tools_bin := book_tools_root + "/bin"
 
+# The Clippy lint flags, one owner for `clippy`, `clippy-spec` and
+# `cross-build`, so the host and cross-target lints cannot disagree. Staged for
+# 0.35.0; see the comment on `clippy` for when the four staging flags go.
+clippy_lints := "-D warnings -A clippy::pedantic -A clippy::nursery -D clippy::redundant_clone -D clippy::implicit_clone"
+
 # Default: list available recipes.
 default:
     @just --list --justfile {{ justfile() }}
@@ -72,9 +77,17 @@ test-workspace: (_test "pre-push")
 # compile, which is what the inner loop skips.
 # Depends on `test-workspace` at the STRICT tier, not on `test`: this is what `gate`
 # runs, so an absent input must fail here rather than print a skip.
-test-all: test-workspace test-spec
-    cargo test --doc --workspace
-    cargo test -p talkbank-derive --features ui-tests --tests ui_tests
+test-all: test-workspace test-spec test-doc test-ui
+
+# The root workspace's doctests. Their own recipe so CI's jobs and `test-all`
+# name one command.
+test-doc:
+    cargo test --doc --workspace --locked
+
+# The trybuild proc-macro UI suite, `#[ignore]`d without its feature because it
+# spawns a cargo build per fixture.
+test-ui:
+    cargo test -p talkbank-derive --features ui-tests --tests ui_tests --locked
 
 # The spec workspace, which `--workspace` above does not reach.
 #
@@ -191,7 +204,7 @@ coverage-html:
 # workspace rustdoc-clean (the state established 2026-06-13).
 doc-check:
     RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
-    cargo test --doc --workspace
+    just test-doc
 
 # Lint the root workspace in one pass. Production strictness and test-only
 # allowances live in source. The separate spec workspace uses clippy-spec;
@@ -219,8 +232,8 @@ clippy:
     # and are being cleared after the release; the two clone lints those
     # groups own stay denied. Everything else is an error: rustc warnings,
     # Clippy's default groups, and every lint the tables deny. Remove the
-    # four staging flags when the cleanup lands.
-    cargo clippy --workspace --all-targets --locked -- -D warnings -A clippy::pedantic -A clippy::nursery -D clippy::redundant_clone -D clippy::implicit_clone
+    # four staging flags from `clippy_lints` when the cleanup lands.
+    cargo clippy --workspace --all-targets --locked -- {{ clippy_lints }}
 
 # Format BOTH workspaces.
 #
@@ -326,12 +339,13 @@ grammar-test:
 
 # Clippy over the spec workspace, which `just clippy` does not reach.
 clippy-spec:
-    # Staged like `clippy` above; remove the four flags with it.
-    cargo clippy --manifest-path spec/Cargo.toml --all-targets --locked -- -D warnings -A clippy::pedantic -A clippy::nursery -D clippy::redundant_clone -D clippy::implicit_clone
+    # Same `clippy_lints` as `clippy` above.
+    cargo clippy --manifest-path spec/Cargo.toml --all-targets --locked -- {{ clippy_lints }}
 
-# The model and re2c parser must keep compiling for wasm32 (no C toolchain).
+# The model, re2c lexer and re2c parser must keep compiling for wasm32 (no C
+# toolchain).
 wasm-check:
-    cargo check -p talkbank-model -p talkbank-parser-re2c --target wasm32-unknown-unknown --locked
+    cargo check -p talkbank-model -p talkbank-lexer-re2c -p talkbank-parser-re2c --target wasm32-unknown-unknown --locked
 
 # The CLAN bridge's Windows executable-path admission, compiled from the real
 # C source against deterministic Win32 doubles on any host. This is a contract
@@ -385,6 +399,21 @@ install-hooks:
     @scripts/report-displaced-hooks.sh
     @echo "hooks installed: pre-push now requires a gate stamp (see just gate)"
 
+# Compile, link and lint the root workspace for Linux (x86_64-unknown-linux-gnu,
+# without the desktop app) and Windows (x86_64-pc-windows-gnu) from any host,
+# through cargo-zigbuild and zig. Catches platform-only compile and lint errors
+# before a push; it builds the tests but cannot run them. Fails, never skips,
+# when cargo-zigbuild, zig or a Rust target is missing. See scripts/cross-build.sh.
+cross-build:
+    bash scripts/cross-build.sh {{ clippy_lints }}
+
+# Platform-conditional code, `unsafe` and FFI only in the files that
+# scripts/platform-allowlist.txt names (AGENTS.md, Portability). The list is a
+# ratchet: a listed file that no longer offends fails too. Seconds.
+platform-allowlist:
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python -m unittest discover -s scripts -p test_check_platform_allowlist.py
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/check_platform_allowlist.py
+
 # Assert CI and the gate cannot describe different checks.
 ci-gate-sync:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/test_check_ci_gate_sync.py
@@ -396,7 +425,9 @@ ci-gate-sync:
 # compiled the same code four or five times (tests, clippy, a feature-off
 # build in its own target dir, and a second cargo workspace for spec/, each
 # a separate cargo unit sharing no artifacts): 10 to 13 minutes, run nine
-# times in one day. The feature-off build is release-time (`release-lint`).
+# times in one day. The feature-off build was moved out to `release-lint`
+# then, and came back on 2026-12-01 with the cross-build, because a check that
+# runs only at release time fails only after the release commit is public.
 # Clippy came back into the gate on 2026-11-24, once the strict lint baseline
 # (2026-11-20) was clean: a standard counts only when a tool fails on it, and
 # Clippy shares the build cache the tests then reuse. Selected CI workflows share recipes checked by ci-gate-sync;
@@ -451,6 +482,12 @@ gate:
     just strict-lints-check
     just clippy
     just clippy-spec
+    # The platforms this host is not: platform-only code compiled and linted
+    # for Linux and Windows, the allowlist ratchet for such code, and the
+    # build CI's release-lint makes with default features off.
+    just platform-allowlist
+    just cross-build
+    just check-feature-off
     just app-sync-check
     just doc-dates
     just test-rubric
@@ -483,10 +520,11 @@ gate:
 release-verifier-test:
     node --test scripts/release/*.test.mjs
 
-# RELEASE-TIME LINT. Run before the release squash, never per push: each of
-# these is a separate cargo unit that recompiles the workspace, and a finding
-# in any of them is a defect to fix in the same session, not a gate on daily
-# work. `release-lint.yml` runs the same recipe on a tag.
+# RELEASE-TIME LINT, a quick subset of `gate` run before the release squash.
+# `release-lint.yml` runs the same recipes natively on Linux, on the release
+# candidate branch and again on the tag before the release build is dispatched,
+# as three parallel jobs (Clippy root, Clippy spec, and the rest); a recipe
+# added here must be added to one of those jobs too.
 release-lint:
     just app-sync-check
     just fmt-check
@@ -695,7 +733,7 @@ verify-vendored-lexer:
         echo "error: re2rust $actual is installed; expected exactly $expected from re2c-version.toml" >&2
         exit 1
     fi
-    cd {{ justfile_directory() }}/crates/talkbank-parser-re2c
+    cd {{ justfile_directory() }}/crates/talkbank-lexer-re2c
     regenerated="$(mktemp)"
     trap 'rm -f "$regenerated"' EXIT
     re2rust --no-unsafe -W -Wno-nondeterministic-tags --input-encoding utf8 --utf8 \

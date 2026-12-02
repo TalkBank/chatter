@@ -75,7 +75,7 @@ fn check_scopes(
         let ContentStructure::Retrace(retrace) = first.structure() else {
             panic!("{backend} {expected:?}: first item must be the retrace");
         };
-        let [material] = retrace.inner().content.content.as_slice() else {
+        let [material] = retrace.inner().content.items() else {
             panic!("{backend} {expected:?}: keep the scoped seed intact");
         };
         let shape = material.structure();
@@ -279,14 +279,14 @@ macro_rules! placed_walker {
                             r.location,
                             None,
                             Some(r.marker_location),
-                            &r.content.content,
+                            r.content.items(),
                         ),
                         $content::AnnotatedRetrace(a) => Placed::container(
                             "annotated retrace",
                             a.location,
                             Some(a.inner.location),
                             Some(a.inner.marker_location),
-                            &a.inner.content.content,
+                            a.inner.content.items(),
                         ),
                         _ => return None,
                     })

@@ -178,7 +178,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     /// Guards: A source-tree symlink cannot admit bytes outside its owned root.
     /// Kind: boundary
     /// Not a type: `SourceFingerprint` owns a finished deterministic digest after recursive
@@ -192,7 +191,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         let outside = tempfile::tempdir()?;
         fs::write(outside.path().join("parser.rs"), "outside source")?;
-        std::os::unix::fs::symlink(outside.path(), root.path().join("sibling"))?;
+        talkbank_repo::links::to_directory(outside.path(), root.path().join("sibling"))?;
         assert!(SourceFingerprint::read_tree(root.path()).is_err());
         Ok(())
     }

@@ -443,12 +443,9 @@ fn json_lines_admission_rejects_corruption_before_record_selection() -> Result<(
         );
     }
     fn output(bytes: &[u8]) -> Output {
-        #[cfg(unix)]
-        use std::os::unix::process::ExitStatusExt;
-        #[cfg(windows)]
-        use std::os::windows::process::ExitStatusExt;
         Output {
-            status: std::process::ExitStatus::from_raw(0),
+            // The default status is success on every platform.
+            status: std::process::ExitStatus::default(),
             stdout: bytes.to_vec(),
             stderr: Vec::new(),
         }

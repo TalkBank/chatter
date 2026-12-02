@@ -68,9 +68,32 @@ pub(crate) fn main_tier_to_model(
         mt.tier_body
             .postcodes
             .iter()
-            .map(|postcode| postcode.to_model(source, errors))
+            .map(|postcode| postcode_to_model(postcode, source, errors))
             .collect(),
     )
+}
+
+/// Lower a lexed postcode at its own bytes in `source`, or report the
+/// recoverable lexical match there when it has no content.
+fn postcode_to_model(
+    postcode: &crate::token::PostcodeToken<'_>,
+    source: crate::source_text::SourceText<'_>,
+    errors: &(impl ErrorSink + ?Sized),
+) -> Postcode {
+    let value = Postcode::from_lexed(
+        locate(source, postcode.lexeme()),
+        postcode.text(),
+        postcode.lexeme(),
+    );
+    if value.text().is_none() {
+        errors.report(talkbank_model::ParseError::new(
+            talkbank_model::ErrorCode::InvalidPostcode,
+            diagnostic_location(source, postcode.lexeme()),
+            None,
+            "Postcode is missing required content",
+        ));
+    }
+    value
 }
 
 // ═══════════════════════════════════════════════════════════════

@@ -8,59 +8,58 @@ const FIX_SOURCE: &str =
 #[cfg(unix)]
 const TRANSFORM_SOURCE: &str = include_str!("../../../../corpus/reference/annotation/retrace.cha");
 
-/// Guards: Refused linked repair retains both names while a later safe repair completes
+/// Guards: A refused repair (read-only file) leaves its bytes, does not stop a later admitted
+///   file in the same batch, and the later file gets its exact authored repair
 /// Kind: journey
-/// Not a type: SourceSnapshot alone constructs PreparedNormalization through its actual
-///   normalization operation. SourceFix privately retains the exact planning snapshot and
-///   PostCheckedFix produced by fixed diagnosis and post-checking. Publication consumes those
-///   associated owners. The former independently supplied snapshot/fix pairing and WrongSource
-///   runtime comparison are removed. Destination and completed staging remain private consuming
-///   capabilities.  Actual CLI completion must retain refusal status one zero applied summary and
-///   both hardlinked file bytes. Supported native metadata platforms additionally run a later safe
-///   file in the same batch and preserve its exact authored repair.
-/// State: One owned directory holds the authored E241 source its hardlink and a later independent
-///   input. Real selected CLI children qualify single-file refusal and on supported metadata
-///   platforms mixed-batch continuation plus exact repaired bytes.
-/// Concurrency: Both command phases reuse the same owned hardlink fixture. The existing selected
-///   CLI helper supplies isolated cache configuration. Parent environment and other files are
-///   untouched.
+/// Not a type: SourceFix privately retains the exact planning snapshot and PostCheckedFix, and
+///   publication consumes those owners. The read-only bit is the filesystem's, observed at
+///   admission; batch continuation after one refusal is the command's exit policy.
+/// State: One owned directory holds the authored E241 source twice, one copy read-only. Real
+///   selected CLI children qualify single-file refusal, mixed-batch continuation and exact
+///   repaired bytes. The read-only bit is cleared before the directory is removed.
+/// Concurrency: The existing selected CLI helper supplies isolated cache configuration. Parent
+///   environment and other files are untouched.
 #[test]
 fn refused_repair_does_not_stop_a_later_admitted_file() {
     let directory = tempfile::tempdir().unwrap();
     let refused = directory.path().join("refused.cha");
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     let accepted = directory.path().join("accepted.cha");
     fs::write(&refused, FIX_SOURCE).unwrap();
-    fs::hard_link(&refused, directory.path().join("alias.cha")).unwrap();
+    let writable = fs::metadata(&refused).unwrap().permissions();
+    let mut readonly = writable.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&refused, readonly).unwrap();
     let first = chatter_cmd()
         .arg("fix")
         .arg(&refused)
         .arg("--apply")
         .output()
         .unwrap();
+    fs::write(&accepted, FIX_SOURCE).unwrap();
+    let batch = chatter_cmd()
+        .arg("fix")
+        .arg(&refused)
+        .arg(&accepted)
+        .arg("--apply")
+        .output()
+        .unwrap();
+    let names = {
+        let mut names: Vec<String> = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    fs::set_permissions(&refused, writable).unwrap();
     assert_eq!(first.status.code(), Some(1), "{first:?}");
-    assert_eq!(fs::read_to_string(&refused).unwrap(), FIX_SOURCE);
-    assert_eq!(
-        fs::read_to_string(directory.path().join("alias.cha")).unwrap(),
-        FIX_SOURCE
-    );
     assert!(String::from_utf8_lossy(&first.stdout).contains("0 fix(es) applied"));
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    {
-        fs::write(&accepted, FIX_SOURCE).unwrap();
-        let result = chatter_cmd()
-            .arg("fix")
-            .arg(&refused)
-            .arg(&accepted)
-            .arg("--apply")
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(1), "{result:?}");
-        assert_eq!(fs::read_to_string(&refused).unwrap(), FIX_SOURCE);
-        let expected = FIX_SOURCE.replace("I said xx today", "I said xxx today");
-        assert_ne!(expected, FIX_SOURCE);
-        assert_eq!(fs::read_to_string(&accepted).unwrap(), expected);
-    }
+    assert_eq!(batch.status.code(), Some(1), "{batch:?}");
+    assert_eq!(fs::read_to_string(&refused).unwrap(), FIX_SOURCE);
+    let expected = FIX_SOURCE.replace("I said xx today", "I said xxx today");
+    assert_ne!(expected, FIX_SOURCE);
+    assert_eq!(fs::read_to_string(&accepted).unwrap(), expected);
+    assert_eq!(names, ["accepted.cha", "refused.cha"]);
 }
 
 #[cfg(unix)]

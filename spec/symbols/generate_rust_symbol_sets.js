@@ -36,6 +36,11 @@ function renderRust(categories) {
 pub const fn is_word_segment_rest_char(character: char) -> bool {
     !matches!(character, ${restForbidden.map(rustCharPattern).join(' | ')})
 }`);
+  // The same class as a JSON Schema character class, so the schema for word
+  // text states exactly what \`is_word_segment_rest_char\` refuses.
+  rows.push(`/// JSON Schema pattern for a character word text may not hold: the
+/// complement of [\`is_word_segment_rest_char\`].
+pub const WORD_SEGMENT_FORBIDDEN_PATTERN: &str = ${rustLiteral(`[${jsonSchemaClassBody(restForbidden)}]`)};`);
   const eventForbidden = [...new Set([
     ...categories.event_segment_forbidden_symbols,
     ...categories.event_segment_forbidden_common_symbols,

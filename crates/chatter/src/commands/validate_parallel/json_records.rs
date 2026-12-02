@@ -232,6 +232,8 @@ pub(crate) fn refusal_record<'a>(
 }
 
 /// A path as the records carry it.
+// Reason: the JSON records carry the host path as text for the reader, never as a key.
+#[allow(clippy::disallowed_methods)]
 pub(crate) fn wire_path(path: &Path) -> Cow<'_, str> {
     path.to_string_lossy()
 }

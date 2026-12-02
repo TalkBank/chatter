@@ -40,17 +40,6 @@ pub enum CacheError {
         /// Canonical path already owned by another handle.
         path: PathBuf,
     },
-    /// Replacement is visible in memory and on disk, but directory sync failed.
-    #[error(
-        "cache replacement is visible at {path}, but durability could not be confirmed: {source}"
-    )]
-    PublishedNotDurable {
-        /// Destination where the replacement is already visible.
-        path: PathBuf,
-        /// Failure while confirming directory durability.
-        #[source]
-        source: std::io::Error,
-    },
     /// Reading or writing the cache file failed.
     #[error("cache io on {path}: {source}")]
     Io {
@@ -121,18 +110,13 @@ impl ResponseCache {
     }
 
     /// Persist a replacement snapshot, then make it visible to lookups.
-    /// Before rename, failures preserve disk and memory. A post-rename directory
-    /// sync failure returns `PublishedNotDurable`: the new entry is visible,
-    /// while crash durability remains unconfirmed.
+    /// Failures preserve disk and memory. The file is synchronized before the
+    /// rename; directory crash durability is not promised, on any platform.
     ///
     /// # Errors
     ///
-    /// Returns [`CacheError`] when the snapshot cannot be staged or published, or
-    /// `PublishedNotDurable` when it is visible but its directory sync failed.
+    /// Returns [`CacheError`] when the snapshot cannot be staged or published.
     pub fn put(&self, key: &str, body: String) -> Result<(), CacheError> {
-        PreparedSnapshot::new(self, key, body)
-            .stage()?
-            .publish()?
-            .confirm_durability()
+        PreparedSnapshot::new(self, key, body).stage()?.publish()
     }
 }

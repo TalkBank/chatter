@@ -27,3 +27,16 @@ doc-valid-idents = [
     "CAfont",
     "..",
 ]
+
+# Identities, lookup keys and comparisons of paths are typed and always use
+# `/` (the repository- and spec-relative ones are
+# `talkbank_parser_tests::repo_paths::RelPath`): `Path::to_string_lossy`
+# renders the host separator and replaces non-UTF-8 bytes, so a key built from
+# it differs by platform and can merge two names. A use that only renders a
+# path for a person or a wire format carries a scoped
+# `#[allow(clippy::disallowed_methods)]` with its reason. (`Path::display` is
+# not listed: it is the ordinary way to put a path in a message, and listing it
+# would flag hundreds of those. A key built from `display` is just as wrong.)
+disallowed-methods = [
+    { path = "std::path::Path::to_string_lossy", reason = "a path key must be typed (RelPath or ResolvedPath); lossy host text differs by platform. For a message, use display, or allow with a reason" },
+]

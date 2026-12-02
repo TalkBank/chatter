@@ -27,8 +27,9 @@ use super::builder::ParseErrorBuilder;
 /// derives the severity from the code again.
 // Deserialize reads the fields below and ignores the wire's `severity`, which
 // is re-derived from the code: a record written before a reclassification is
-// read at today's severity rather than refused. The one reader today is model
-// JSON import, which checks the shape of an utterance's `alignments` and then
+// read at today's severity rather than refused. It also ignores the wire's
+// `speaker_timing`, which only the walk over a parsed file may make. The one
+// reader today is model JSON import, which checks the shape of an utterance's `alignments` and then
 // discards them.
 #[derive(Clone, Debug, PartialEq, Error, Deserialize)]
 #[non_exhaustive]
@@ -55,9 +56,40 @@ pub struct ParseError {
     pub message: String,
     /// Optional suggestion for how to fix
     pub suggestion: Option<String>,
+    /// The speaker timing finding this diagnostic reports, for the three
+    /// diagnostics speaker timing produces (E701, E704 and the E362 document
+    /// order inversion); `None` for every other diagnostic. Crate-private,
+    /// and set only where speaker timing turns a finding into its diagnostic
+    /// (span translation carries it along unchanged), so it
+    /// always names the finding that produced this diagnostic. Reading JSON
+    /// leaves it `None`: a finding is made only by the walk over a parsed
+    /// file, never from a claim on the wire.
+    #[serde(skip_deserializing)]
+    pub(crate) speaker_timing: Option<Box<crate::validation::SpeakerTimingFinding>>,
 }
 
 impl ParseError {
+    /// The speaker timing finding this diagnostic reports, when it is one of
+    /// the diagnostics speaker timing produces (E701, E704, or the E362
+    /// document order inversion). The same finding
+    /// [`ChatFile::speaker_timing_findings`](crate::model::ChatFile::speaker_timing_findings)
+    /// yields for the file.
+    #[must_use]
+    pub fn speaker_timing(&self) -> Option<&crate::validation::SpeakerTimingFinding> {
+        self.speaker_timing.as_deref()
+    }
+
+    /// Attach the finding this diagnostic reports. Only speaker timing calls
+    /// this, on the diagnostic it built from `finding`.
+    #[must_use]
+    pub(crate) fn with_speaker_timing(
+        mut self,
+        finding: crate::validation::SpeakerTimingFinding,
+    ) -> Self {
+        self.speaker_timing = Some(Box::new(finding));
+        self
+    }
+
     /// The severity this diagnostic reports, derived from its code's kind
     /// ([`DiagnosticKind::severity`](super::DiagnosticKind::severity)): an
     /// invalidity or a tool failure is an error, every other kind a warning.
@@ -104,6 +136,7 @@ impl ParseError {
             labels: Vec::new(),
             message: message.into(),
             suggestion: None,
+            speaker_timing: None,
         }
     }
 
@@ -379,6 +412,11 @@ struct ParseErrorWire<'a> {
     /// Optional suggestion for how to fix
     #[serde(skip_serializing_if = "Option::is_none")]
     suggestion: &'a Option<String>,
+    /// The speaker timing finding this diagnostic reports: present on E701,
+    /// E704 and the E362 document order inversion, absent on every other
+    /// diagnostic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speaker_timing: Option<&'a crate::validation::SpeakerTimingFinding>,
 }
 
 impl<'a> ParseErrorWire<'a> {
@@ -392,6 +430,7 @@ impl<'a> ParseErrorWire<'a> {
             labels,
             message,
             suggestion,
+            speaker_timing,
         } = error;
         Self {
             code: *code,
@@ -401,6 +440,7 @@ impl<'a> ParseErrorWire<'a> {
             labels,
             message,
             suggestion,
+            speaker_timing: speaker_timing.as_deref(),
         }
     }
 }

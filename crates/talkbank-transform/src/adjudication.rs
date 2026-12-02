@@ -380,8 +380,8 @@ impl PendingAdjudications {
     pub fn write(&self, path: &Path) -> Result<(), AdjudicationError> {
         let serialized =
             toml::to_string_pretty(self).map_err(|e| AdjudicationError::Toml(e.to_string()))?;
-        crate::atomic_file::PreparedFile::prepare(path, serialized.as_bytes())
-            .and_then(crate::atomic_file::PreparedFile::publish)
+        crate::file_replacement::FileReplacement::with_contents(path, serialized.as_bytes())
+            .and_then(crate::file_replacement::FileReplacement::publish)
             .map_err(|source| AdjudicationError::FileIo {
                 path: path.to_path_buf(),
                 source,

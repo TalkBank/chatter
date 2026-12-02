@@ -423,6 +423,15 @@ impl ObservedArtifact {
                 );
                 assert_ne!(fs::read(&path).unwrap(), PREVIOUS);
                 assert_eq!(fs::read(&sibling).unwrap(), PREVIOUS, "{:?}", self.artifact);
+                // Only the published output remains: no stage beside it.
+                assert_eq!(
+                    fs::read_dir(self.fixture.directory.path().join("outputs"))
+                        .unwrap()
+                        .count(),
+                    1,
+                    "{:?}",
+                    self.artifact
+                );
                 fs::remove_file(sibling).unwrap();
             }
             #[cfg(unix)]
@@ -447,7 +456,8 @@ impl ObservedArtifact {
     }
 }
 
-/// Guards: Every native artifact writer replaces its destination without truncating sibling aliases
+/// Guards: Every native artifact writer replaces its destination without truncating sibling
+///   aliases, and leaves no stage beside it
 /// Kind: contract
 /// Not a type: ArtifactFixture consumes into PreparedArtifact with its exact child command target
 ///   and closed fault state. Observation consumes that owner into ObservedArtifact. Only completed

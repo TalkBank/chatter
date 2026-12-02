@@ -1,6 +1,5 @@
 ---
 source: crates/talkbank-parser/src/parser/chat_file_parser/single_item/tests/word/helpers.rs
-assertion_line: 12
 expression: result
 ---
 Err(
@@ -30,6 +29,7 @@ Err(
                 suggestion: Some(
                     "Valid form markers: @b @c @d @f @fp @g @i @k @l @ls @n @o @p @q @sas @si @sl @t @u @wp @x @z:<label>",
                 ),
+                speaker_timing: None,
             },
         ],
     },

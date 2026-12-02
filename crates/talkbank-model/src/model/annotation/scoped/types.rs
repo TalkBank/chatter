@@ -40,15 +40,19 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// # Examples
 ///
 /// ```
-/// use talkbank_model::model::{ContentAnnotation, ScopedError, ScopedExplanation};
+/// use talkbank_model::model::{ContentAnnotation, ScopedError, ScopedExplanation, ScopedText};
 ///
 /// // Error marking
-/// let error = ContentAnnotation::Error(ScopedError { code: Some("grammar".into()) });
+/// let error = ContentAnnotation::Error(ScopedError::new(Some(ScopedText::new("grammar")?)));
 ///
 /// // Explanation
-/// let explanation = ContentAnnotation::Explanation(ScopedExplanation {
-///     text: "probably said ball".into()
-/// });
+/// let explanation =
+///     ContentAnnotation::Explanation(ScopedExplanation::new(ScopedText::new("probably said ball")?));
+///
+/// // Text that would close or break the annotation is refused.
+/// assert!(ScopedText::new("ball] [* x").is_err());
+/// assert!(ScopedText::new("").is_err());
+/// # Ok::<(), talkbank_model::model::ScopedTextRefusal>(())
 /// ```
 #[derive(
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
@@ -234,7 +238,21 @@ pub enum CodeSwitchSpan {
 )]
 pub struct ScopedError {
     /// Optional error type code
-    pub code: Option<smol_str::SmolStr>,
+    code: Option<ScopedText>,
+}
+
+impl ScopedError {
+    /// `[*]` with no code, or `[* code]`.
+    #[must_use]
+    pub const fn new(code: Option<ScopedText>) -> Self {
+        Self { code }
+    }
+
+    /// The error code, if one was written.
+    #[must_use]
+    pub const fn code(&self) -> Option<&ScopedText> {
+        self.code.as_ref()
+    }
 }
 
 /// Explanation data for `[= text]` annotations.
@@ -245,7 +263,21 @@ pub struct ScopedError {
 )]
 pub struct ScopedExplanation {
     /// Explanatory text
-    pub text: smol_str::SmolStr,
+    text: ScopedText,
+}
+
+impl ScopedExplanation {
+    /// The payload, admitted.
+    #[must_use]
+    pub const fn new(text: ScopedText) -> Self {
+        Self { text }
+    }
+
+    /// The admitted text.
+    #[must_use]
+    pub const fn text(&self) -> &ScopedText {
+        &self.text
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, JsonSchema, SemanticEq, SpanShift)]
@@ -390,7 +422,21 @@ pub struct ScopedOverlapFollows {
 )]
 pub struct ScopedParalinguistic {
     /// Description of paralinguistic feature
-    pub text: smol_str::SmolStr,
+    text: ScopedText,
+}
+
+impl ScopedParalinguistic {
+    /// The payload, admitted.
+    #[must_use]
+    pub const fn new(text: ScopedText) -> Self {
+        Self { text }
+    }
+
+    /// The admitted text.
+    #[must_use]
+    pub const fn text(&self) -> &ScopedText {
+        &self.text
+    }
 }
 
 /// Alternative transcription data for `[=? text]`.
@@ -403,7 +449,21 @@ pub struct ScopedParalinguistic {
 )]
 pub struct ScopedAlternative {
     /// Alternative transcription text
-    pub text: smol_str::SmolStr,
+    text: ScopedText,
+}
+
+impl ScopedAlternative {
+    /// The payload, admitted.
+    #[must_use]
+    pub const fn new(text: ScopedText) -> Self {
+        Self { text }
+    }
+
+    /// The admitted text.
+    #[must_use]
+    pub const fn text(&self) -> &ScopedText {
+        &self.text
+    }
 }
 
 /// Percent comment data for `[% text]` annotations.
@@ -416,7 +476,21 @@ pub struct ScopedAlternative {
 )]
 pub struct ScopedPercentComment {
     /// Comment text
-    pub text: smol_str::SmolStr,
+    text: ScopedText,
+}
+
+impl ScopedPercentComment {
+    /// The payload, admitted.
+    #[must_use]
+    pub const fn new(text: ScopedText) -> Self {
+        Self { text }
+    }
+
+    /// The admitted text.
+    #[must_use]
+    pub const fn text(&self) -> &ScopedText {
+        &self.text
+    }
 }
 
 /// Unknown annotation captured during lenient parsing.
@@ -468,5 +542,155 @@ impl ScopedUnknown {
                 self.marker, self.text
             )
         }
+    }
+}
+
+/// The text of a scoped annotation (`[= text]`, `[=! text]`, `[=? text]`,
+/// `[% text]`) or an error code (`[* code]`), admitted by the grammar's
+/// `annotation_content` class: nonempty, no `]` (it would close the
+/// annotation), no line break, and no space or tab at either end (the parsers
+/// read those as the separator). Both parsers and JSON import build it
+/// through [`ScopedText::new`], so a built annotation writes back as itself.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, SemanticEq, SpanShift)]
+#[serde(transparent)]
+pub struct ScopedText(smol_str::SmolStr);
+
+/// Why text cannot be scoped annotation text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ScopedTextRefusal {
+    /// The text is empty.
+    #[error("scoped annotation text cannot be empty")]
+    Empty,
+    /// The text holds `]` or a line break, which end the annotation.
+    #[error("scoped annotation text cannot contain {0:?}: it ends the annotation")]
+    Reserved(char),
+    /// The text begins or ends with a space or tab, which the parsers read
+    /// as the separator rather than as text.
+    #[error("scoped annotation text cannot begin or end with a space or tab")]
+    Padded,
+}
+
+impl ScopedText {
+    /// Admit `text` as scoped annotation text.
+    ///
+    /// # Errors
+    /// [`ScopedTextRefusal`] when `text` is empty, holds `]` or a line break,
+    /// or begins or ends with a space or tab.
+    pub fn new(text: impl AsRef<str>) -> Result<Self, ScopedTextRefusal> {
+        let text = text.as_ref();
+        let edge = |character: Option<char>| matches!(character, Some(' ' | '\t'));
+        if text.is_empty() {
+            return Err(ScopedTextRefusal::Empty);
+        }
+        if let Some(reserved) = text.chars().find(|c| matches!(c, ']' | '\r' | '\n')) {
+            return Err(ScopedTextRefusal::Reserved(reserved));
+        }
+        if edge(text.chars().next()) || edge(text.chars().next_back()) {
+            return Err(ScopedTextRefusal::Padded);
+        }
+        Ok(Self(smol_str::SmolStr::from(text)))
+    }
+
+    /// The admitted text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for ScopedText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for ScopedText {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for ScopedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<&str> for ScopedText {
+    type Error = ScopedTextRefusal;
+
+    fn try_from(text: &str) -> Result<Self, Self::Error> {
+        Self::new(text)
+    }
+}
+
+/// JSON import admits exactly what [`ScopedText::new`] admits.
+impl<'de> Deserialize<'de> for ScopedText {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::new(text).map_err(serde::de::Error::custom)
+    }
+}
+
+/// The schema states the same class as the grammar's `annotation_content`.
+impl JsonSchema for ScopedText {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ScopedText".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "description": "Scoped annotation text: nonempty, no closing bracket or line break, and no space or tab at either end.",
+            "pattern": "^[^\\] \\t\\r\\n]([^\\]\\r\\n]*[^\\] \\t\\r\\n])?$"
+        })
+    }
+}
+
+#[cfg(test)]
+mod scoped_text_admission {
+    use super::{ContentAnnotation, ScopedText, ScopedTextRefusal};
+
+    /// Guards: scoped annotation text is admitted by the grammar's `annotation_content` class on
+    ///   every route, so a built `[= text]` cannot hold a `]` that would close it early and write
+    ///   back as different annotations.
+    /// Kind: wire
+    /// Not a type: `ScopedText` carries the proof once admitted; this checks the run-time
+    ///   admission and the external JSON bytes, which arrive as strings.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn scoped_text_refuses_what_the_grammar_refuses() -> Result<(), serde_json::Error> {
+        for (text, refusal) in [
+            ("", ScopedTextRefusal::Empty),
+            ("ball] [* x", ScopedTextRefusal::Reserved(']')),
+            ("two\nlines", ScopedTextRefusal::Reserved('\n')),
+            (" ball", ScopedTextRefusal::Padded),
+            ("ball\t", ScopedTextRefusal::Padded),
+        ] {
+            assert_eq!(ScopedText::new(text), Err(refusal), "{text:?}");
+            let wire = format!(
+                r#"{{"type":"explanation","text":{}}}"#,
+                serde_json::to_string(text)?
+            );
+            assert!(
+                serde_json::from_str::<ContentAnnotation>(&wire).is_err(),
+                "{wire}"
+            );
+        }
+        for text in ["ball", "probably said ball", "s:r", "a [b"] {
+            assert_eq!(
+                ScopedText::new(text).map(|t| t.to_string()),
+                Ok(text.to_owned())
+            );
+        }
+        let read: ContentAnnotation =
+            serde_json::from_str(r#"{"type":"explanation","text":"ball"}"#)?;
+        assert_eq!(
+            serde_json::to_string(&read)?,
+            r#"{"type":"explanation","text":"ball"}"#
+        );
+        Ok(())
     }
 }

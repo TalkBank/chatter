@@ -35,15 +35,18 @@ impl FileTarget {
             .map(|file| StagedWrite { file, target: self })
     }
 
-    fn stage_file(&self, contents: &[u8]) -> Result<NamedTempFile> {
-        let mut builder = Builder::new();
-        #[cfg(unix)]
-        if matches!(self.installation, Installation::Create) {
-            use std::os::unix::fs::PermissionsExt;
-            // Match ordinary file creation. The kernel still applies the umask.
-            builder.permissions(fs::Permissions::from_mode(0o666));
-        }
-        let mut file = builder.prefix(".artifact-").tempfile_in(self.parent()?)?;
+    fn stage_file(&self, contents: &[u8]) -> Result<NamedTempFile<fs::File>> {
+        // Created through std's own `OpenOptions`, so a new file gets ordinary
+        // new-file permissions on every platform (the umask on Unix); a
+        // replacement copies the target's permissions below.
+        let mut file = Builder::new()
+            .prefix(".artifact-")
+            .make_in(self.parent()?, |path| {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)
+            })?;
         file.write_all(contents)?;
 
         if matches!(self.installation, Installation::Replace) {
@@ -67,7 +70,7 @@ impl FileTarget {
 /// A fully written and synchronized sibling. The temporary file remains owned
 /// until publication succeeds, including when the installation syscall fails.
 pub(super) struct StagedWrite {
-    file: NamedTempFile,
+    file: NamedTempFile<fs::File>,
     target: FileTarget,
 }
 

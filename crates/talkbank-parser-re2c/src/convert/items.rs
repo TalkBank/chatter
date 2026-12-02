@@ -56,21 +56,14 @@ pub(crate) fn content_item_to_model(
         ast::ContentItem::Unreadable(stretch) => UtteranceContent::Unreadable(stretch.clone()),
         ast::ContentItem::Retrace(r) => {
             let kind = r.kind;
-            let content: Vec<BracketedItem> = r
-                .body
-                .items()
-                .map(|i| chain::content_ref_to_bracketed(i, source))
-                .collect();
+            let content = chain::retraced_content(&r.body, source);
             let retrace_location = talkbank_model::Location::Located(retrace_span(r));
-            let mut retrace = Retrace::new(
+            let retrace = Retrace::new(
                 retrace_location,
                 talkbank_model::Location::Located(r.marker.span()),
-                BracketedContent::new(content),
+                content,
                 kind,
             );
-            if r.is_group() {
-                retrace = retrace.as_group();
-            }
             // These are the annotations written AFTER the marker, which is
             // exactly what an `Annotated<Retrace>` wrapper means. `classify.rs`
             // splits the run at the marker's index, so the ones written before
@@ -89,11 +82,7 @@ pub(crate) fn content_item_to_model(
             }
         }
         ast::ContentItem::Group(g) => {
-            let content: Vec<BracketedItem> = g
-                .contents
-                .iter()
-                .map(|i| content_item_to_bracketed(i, source))
-                .collect();
+            let content = g.contents.map_ref(|i| content_item_to_bracketed(i, source));
             let group_location = talkbank_model::Location::Located(g.enclosure.span());
             let group = Group::new(group_location, BracketedContent::new(content));
             let scoped = annotations_to_scoped(&g.annotations);
@@ -154,22 +143,18 @@ pub(crate) fn content_item_to_model(
             }
         }
         ast::ContentItem::PhoGroup(group) => {
-            let items: Vec<BracketedItem> = group
+            let items = group
                 .contents
-                .iter()
-                .map(|i| content_item_to_bracketed(i, source))
-                .collect();
+                .map_ref(|i| content_item_to_bracketed(i, source));
             UtteranceContent::PhoGroup(PhoGroup::new(
                 talkbank_model::Location::Located(group.enclosure.span()),
                 BracketedContent::new(items),
             ))
         }
         ast::ContentItem::SinGroup(group) => {
-            let items: Vec<BracketedItem> = group
+            let items = group
                 .contents
-                .iter()
-                .map(|i| content_item_to_bracketed(i, source))
-                .collect();
+                .map_ref(|i| content_item_to_bracketed(i, source));
             UtteranceContent::SinGroup(SinGroup::new(
                 talkbank_model::Location::Located(group.enclosure.span()),
                 BracketedContent::new(items),
@@ -190,9 +175,7 @@ impl ModelQuotation {
     fn from_parsed(quotation: &ast::Quotation<'_>, source: SourceText<'_>) -> Self {
         let content = quotation
             .contents
-            .iter()
-            .map(|item| content_item_to_bracketed(item, source))
-            .collect();
+            .map_ref(|item| content_item_to_bracketed(item, source));
         let quotation_location = talkbank_model::Location::Located(quotation.enclosure.span());
         let model = Quotation::new(quotation_location, BracketedContent::new(content));
         match AnnotatedContentAnnotations::new(annotations_to_scoped(&quotation.annotations)) {
@@ -439,22 +422,18 @@ pub(crate) fn content_item_to_bracketed(
         ast::ContentItem::NonvocalSimple(marker) => BracketedItem::NonvocalSimple(marker.clone()),
 
         ast::ContentItem::PhoGroup(group) => {
-            let items: Vec<BracketedItem> = group
+            let items = group
                 .contents
-                .iter()
-                .map(|i| content_item_to_bracketed(i, source))
-                .collect();
+                .map_ref(|i| content_item_to_bracketed(i, source));
             BracketedItem::PhoGroup(PhoGroup::new(
                 talkbank_model::Location::Located(group.enclosure.span()),
                 BracketedContent::new(items),
             ))
         }
         ast::ContentItem::SinGroup(group) => {
-            let items: Vec<BracketedItem> = group
+            let items = group
                 .contents
-                .iter()
-                .map(|i| content_item_to_bracketed(i, source))
-                .collect();
+                .map_ref(|i| content_item_to_bracketed(i, source));
             BracketedItem::SinGroup(SinGroup::new(
                 talkbank_model::Location::Located(group.enclosure.span()),
                 BracketedContent::new(items),

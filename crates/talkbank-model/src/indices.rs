@@ -4,7 +4,12 @@
 //! utterance positions with per-utterance word positions.
 
 /// Index of an utterance among utterances in one CHAT file, 0-based.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+///
+/// Serialized as the bare number.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, schemars::JsonSchema,
+)]
+#[serde(transparent)]
 pub struct UtteranceIdx(usize);
 
 impl UtteranceIdx {

@@ -256,17 +256,11 @@ fn sanitize_refuses_to_overwrite_its_own_input() -> Result<(), TestError> {
     enum Alias {
         Direct,
         HardLink,
-        #[cfg(unix)]
         Symlink,
     }
     let harness = CliHarness::new()?;
     let input = SourceFixture::write(&harness, "source.cha", BASIC)?;
-    for alias in [
-        Alias::Direct,
-        Alias::HardLink,
-        #[cfg(unix)]
-        Alias::Symlink,
-    ] {
+    for alias in [Alias::Direct, Alias::HardLink, Alias::Symlink] {
         let path = match alias {
             Alias::Direct => Cow::Borrowed(input.path.as_path()),
             Alias::HardLink => {
@@ -274,10 +268,9 @@ fn sanitize_refuses_to_overwrite_its_own_input() -> Result<(), TestError> {
                 std::fs::hard_link(&input.path, &path)?;
                 Cow::Owned(path)
             }
-            #[cfg(unix)]
             Alias::Symlink => {
                 let path = harness.home_dir().join("symlink.cha");
-                std::os::unix::fs::symlink(&input.path, &path)?;
+                talkbank_repo::links::to_file(&input.path, &path)?;
                 Cow::Owned(path)
             }
         };

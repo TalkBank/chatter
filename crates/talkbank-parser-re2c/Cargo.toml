@@ -14,16 +14,17 @@ readme = "README.md"
 [dependencies]
 # Workspace crates
 talkbank-model = { workspace = true }
+# The generated re2c lexer and its tokens, a crate of its own so the DFA
+# compiles once and apart from this parser.
+talkbank-lexer-re2c = { workspace = true }
 
 # Error handling and diagnostics
 thiserror = { workspace = true }
 
-# Parsing and Lexing
+# Parsing
 chumsky = "=1.0.0-alpha.8"
-strum = { version = "0.28", features = ["derive"] }
-
-# Logging
-tracing = { workspace = true }
+# `EnumCount` on the lexer's `TokenDiscriminants`.
+strum = "0.28"
 
 # Domain types
 indexmap = { workspace = true }

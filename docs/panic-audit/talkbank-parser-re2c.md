@@ -8,15 +8,9 @@ The package inherits workspace lints but also has module-level allowances.
 
 ## Generated lexer
 
-The [lexer module](../../crates/talkbank-parser-re2c/src/lib.rs) allows
-`panic`, `unwrap_used` and `expect_used` around the included DFA.
-Its comment describes an internal-error terminal state as unreachable by
-construction; that rationale is not by itself proof over all lexer inputs.
-
-Ordinary builds copy the committed vendored lexer into `OUT_DIR`; they do
-not regenerate it. [build.rs](../../crates/talkbank-parser-re2c/build.rs)
-owns that copy and documents explicit pinned-tool regeneration. Review the
-generator and generated artifact together when changing this boundary.
+The generated DFA lexer is the separate package
+[talkbank-lexer-re2c](talkbank-lexer-re2c.md); its allowances are reviewed
+there. This package only re-exports the lexer's modules.
 
 ## Other allowances
 

@@ -92,7 +92,7 @@ const VERSION_PART_SEPARATOR: &str = "+rules.";
 /// is kept, as for any version change) instead of leaving them on disk,
 /// unreachable, under the current version. Bump it whenever
 /// `cache_utils::CacheKey`'s algorithm or encoding changes.
-pub(crate) const KEY_SCHEME: &str = "+keys.blake3-components-1";
+pub(crate) const KEY_SCHEME: &str = "+keys.blake3-components-2";
 
 /// Separator preceding the caller-supplied parser/grammar fingerprint folded
 /// in by [`RulesVersion::current_with_rule_selection`]. Placed immediately

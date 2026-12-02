@@ -1,20 +1,21 @@
 //! CHAT publication boundary. No existing destination is opened for writing.
 //!
-//! Admission -> fully written, metadata-preserved and synchronized staging ->
-//! atomic publication. These are ordinary local-filesystem guarantees, not a
-//! compare-and-swap against concurrent writers or directory crash durability.
+//! Admission -> fully written staging -> atomic publication, through
+//! `talkbank_transform::file_replacement`: the bytes are written beside the
+//! destination as `<name><random>.chatter-tmp`, synchronized, and renamed. A
+//! new output never clobbers a file that appears in the meantime; an existing
+//! one keeps its permissions. The same code runs on every platform, so nothing
+//! else of the old file (extended attributes, ACLs, owner, timestamps, file
+//! flags) is carried over, and a refused publication leaves no stage. These are
+//! ordinary local-filesystem guarantees, not a compare-and-swap against
+//! concurrent writers or directory crash durability.
 
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use talkbank_transform::Rewrite;
+use talkbank_transform::file_replacement::FileReplacement;
 use talkbank_transform::source_edit::{EditedSource, NotReproducible, SourceBoundEdit};
-use tempfile::NamedTempFile;
-
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-#[cfg_attr(target_os = "linux", path = "publication/linux.rs")]
-#[cfg_attr(windows, path = "publication/windows.rs")]
-mod metadata;
 
 /// Publication failures remain distinct from parser/content failures.
 #[derive(Debug, thiserror::Error)]
@@ -25,40 +26,56 @@ pub(super) enum PublicationError {
     UnsupportedTarget,
     #[error("publication refuses a read-only output file")]
     ReadOnly,
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    #[error("publication refuses multiply-linked output files")]
-    MultipleLinks,
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    #[error("publication refuses unsupported output file flags")]
-    FileFlags,
     #[error("output changed before publication")]
     Changed,
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    #[error("output metadata could not be preserved")]
-    MetadataPreservation,
-    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-    #[error(
-        "existing-output metadata preservation is not qualified on this platform; use a new output path"
-    )]
-    UnsupportedPlatform,
     #[error(transparent)]
     Io(#[from] io::Error),
 }
 
 type Result<T> = std::result::Result<T, PublicationError>;
 
-/// A destination admitted under the metadata-preserving replacement policy.
-/// Only `admit` constructs it; there is no public raw-parts constructor.
+/// A destination admitted for publication. Only `admit` constructs it; there
+/// is no raw-parts constructor.
 enum Destination {
     New(PathBuf),
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    Replace(Box<metadata::ExistingFile>),
+    Replace(ExistingFile),
+}
+
+/// An existing regular, writable file, named directly (not through a
+/// symlink: today's policy refuses symlinked outputs), with the identity
+/// observed at admission. The retained handle keeps that identity comparable
+/// until publication.
+struct ExistingFile {
+    path: PathBuf,
+    identity: same_file::Handle,
+}
+
+impl ExistingFile {
+    /// `path`'s `symlink_metadata` already showed a writable regular file.
+    /// Opening follows symlinks, so the path is observed again after the
+    /// open: a symlink swapped in between the two observations is refused.
+    fn admit(path: PathBuf) -> Result<Self> {
+        let identity = same_file::Handle::from_file(fs::File::open(&path)?)?;
+        let existing = Self { path, identity };
+        existing.unchanged()?;
+        Ok(existing)
+    }
+
+    /// The name still holds the admitted regular file.
+    fn unchanged(&self) -> Result<()> {
+        if !fs::symlink_metadata(&self.path)?.is_file()
+            || same_file::Handle::from_path(&self.path)? != self.identity
+        {
+            return Err(PublicationError::Changed);
+        }
+        Ok(())
+    }
 }
 
 /// Completed staging; it cannot be constructed from incomplete output bytes.
-/// `Destination::stage` is its only constructor, after write, metadata and sync.
+/// `Destination::stage` is its only constructor, after the write.
 struct StagedOutput {
-    file: NamedTempFile,
+    replacement: FileReplacement,
     destination: Destination,
 }
 
@@ -91,16 +108,7 @@ impl Destination {
                 if attributes.permissions().readonly() {
                     return Err(PublicationError::ReadOnly);
                 }
-                #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-                {
-                    metadata::ExistingFile::admit(resolved, attributes)
-                        .map(Box::new)
-                        .map(Self::Replace)
-                }
-                #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-                {
-                    Err(PublicationError::UnsupportedPlatform)
-                }
+                ExistingFile::admit(resolved).map(Self::Replace)
             }
         }
     }
@@ -108,61 +116,37 @@ impl Destination {
     fn path(&self) -> &Path {
         match self {
             Self::New(path) => path,
-            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            Self::Replace(existing) => existing.path(),
+            Self::Replace(existing) => &existing.path,
         }
     }
 
     fn stage(self, text: &str) -> Result<StagedOutput> {
-        let parent = self.path().parent().ok_or(PublicationError::OutputPath)?;
-        let mut builder = tempfile::Builder::new();
-        builder.prefix(".chatter-output-");
-        // Match ordinary new-file permissions (subject to umask). Replacement
-        // stages stay private until the old metadata has been copied.
-        #[cfg(unix)]
-        match &self {
-            Self::New(_) => {
-                use std::os::unix::fs::PermissionsExt;
-                builder.permissions(fs::Permissions::from_mode(0o666));
-            }
-            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            Self::Replace(_) => {}
-        }
-        let file = builder.tempfile_in(parent)?;
-        #[cfg(windows)]
-        let file = match &self {
-            Self::New(_) => file,
-            Self::Replace(existing) => existing.prepare_stage(file)?,
-        };
-        let mut file = file;
-        file.write_all(text.as_bytes())?;
-        match &self {
-            Self::New(_) => {}
-            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-            Self::Replace(existing) => existing.preserve_on(file.as_file())?,
-        }
-        file.as_file().sync_all()?;
         Ok(StagedOutput {
-            file,
+            replacement: FileReplacement::with_contents(self.path(), text.as_bytes())?,
             destination: self,
         })
     }
 }
 
 impl StagedOutput {
+    fn path(&self) -> &Path {
+        self.destination.path()
+    }
+
     fn publish(self) -> Result<PublishedOutput> {
-        let Self { file, destination } = self;
+        let Self {
+            replacement,
+            destination,
+        } = self;
         match destination {
             Destination::New(path) => {
-                file.persist_noclobber(&path).map_err(|error| error.error)?;
+                replacement.publish_new()?;
                 Ok(PublishedOutput(path))
             }
-            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             Destination::Replace(existing) => {
-                let path = existing.recheck()?;
-                talkbank_transform::file_replacement::FileReplacement::prepare(file, &path)?
-                    .publish()?;
-                Ok(PublishedOutput(path))
+                existing.unchanged()?;
+                replacement.publish()?;
+                Ok(PublishedOutput(existing.path))
             }
         }
     }
@@ -307,7 +291,7 @@ impl<'source> StagedReplacement<'source> {
     }
 
     fn publish(self) -> Result<PublishedOutput> {
-        self.source.recheck(self.output.destination.path())?;
+        self.source.recheck(self.output.path())?;
         self.output.publish()
     }
 }
@@ -328,6 +312,16 @@ pub(super) fn publish_transform(edit: super::debug::PreparedTransform) -> Result
 mod tests {
     use super::*;
 
+    /// The sorted names in `directory`, to show that no stage remains.
+    fn names(directory: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
     /// Guards: Source byte identity remains current before and after replacement staging
     /// Kind: contract
     /// Not a type: SourceSnapshot alone constructs PreparedNormalization through its actual
@@ -339,8 +333,8 @@ mod tests {
     ///   Native handle identity must distinguish equal bytes at a replaced inode and retain
     ///   before/after-staging rejection with unchanged current bytes.
     /// State: An owned temporary directory and retained native snapshot handles qualify actual byte
-    ///   overwrites and equal-byte inode replacement. Supported metadata platforms additionally
-    ///   exercise real staging before and after controlled source changes.
+    ///   overwrites and equal-byte inode replacement, then real staging before and after
+    ///   controlled source changes; the refused stage must not remain.
     /// Concurrency: Competing writes and renames occur on the test thread within its owned
     ///   directory. Each fresh snapshot observes the newly selected native file, without global
     ///   state.
@@ -362,20 +356,18 @@ mod tests {
             Err(PublicationError::Changed)
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), "original");
-        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-        {
-            let source = SourceSnapshot::read(&path).unwrap();
-            fs::write(&path, "changed before staging").unwrap();
-            assert!(matches!(
-                StagedReplacement::stage(&source, "edit"),
-                Err(PublicationError::Changed)
-            ));
-            let source = SourceSnapshot::read(&path).unwrap();
-            let staged = StagedReplacement::stage(&source, "edit").unwrap();
-            fs::write(&path, "changed after staging").unwrap();
-            assert!(matches!(staged.publish(), Err(PublicationError::Changed)));
-            assert_eq!(fs::read_to_string(&path).unwrap(), "changed after staging");
-        }
+        let source = SourceSnapshot::read(&path).unwrap();
+        fs::write(&path, "changed before staging").unwrap();
+        assert!(matches!(
+            StagedReplacement::stage(&source, "edit"),
+            Err(PublicationError::Changed)
+        ));
+        let source = SourceSnapshot::read(&path).unwrap();
+        let staged = StagedReplacement::stage(&source, "edit").unwrap();
+        fs::write(&path, "changed after staging").unwrap();
+        assert!(matches!(staged.publish(), Err(PublicationError::Changed)));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "changed after staging");
+        assert_eq!(names(directory.path()), ["input.cha", "old.cha"]);
     }
 
     /// Guards: A destination created after staging retains the competing writer bytes
@@ -404,9 +396,9 @@ mod tests {
         fs::write(&path, b"other writer").unwrap();
         assert!(staged.publish().is_err());
         assert_eq!(fs::read(&path).unwrap(), b"other writer");
+        assert_eq!(names(directory.path()), ["output.cha"]);
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     /// Guards: Replacing the destination inode preserves both competing and original files
     /// Kind: contract
     /// Not a type: SourceSnapshot alone constructs PreparedNormalization through its actual
@@ -414,11 +406,11 @@ mod tests {
     ///   PostCheckedFix produced by fixed diagnosis and post-checking. Publication consumes those
     ///   associated owners. The former independently supplied snapshot/fix pairing and WrongSource
     ///   runtime comparison are removed. Destination and completed staging remain private consuming
-    ///   capabilities.  The OS can replace a destination after staging. Native metadata
-    ///   re-observation must refuse publication and preserve the competing file and renamed
-    ///   original.
+    ///   capabilities.  The OS can replace a destination after staging. Identity
+    ///   re-observation must refuse publication, preserve the competing file and renamed
+    ///   original, and leave no stage.
     /// State: An owned directory retains the admitted original its renamed path a newly created
-    ///   competing inode and a staged replacement. Real native metadata and both file reads qualify
+    ///   competing inode and a staged replacement. Real file identity and both file reads qualify
     ///   refusal and preservation.
     /// Concurrency: The test performs its controlled rename and replacement within its own
     ///   directory. Every handle and cleanup guard is local.
@@ -439,53 +431,6 @@ mod tests {
             fs::read(directory.path().join("kept-old.cha")).unwrap(),
             b"old output"
         );
-    }
-
-    #[cfg(target_os = "macos")]
-    /// Guards: Native deny delete ACL refuses late replacement and preserves original bytes
-    /// Kind: contract
-    /// Not a type: SourceSnapshot alone constructs PreparedNormalization through its actual
-    ///   normalization operation. SourceFix privately retains the exact planning snapshot and
-    ///   PostCheckedFix produced by fixed diagnosis and post-checking. Publication consumes those
-    ///   associated owners. The former independently supplied snapshot/fix pairing and WrongSource
-    ///   runtime comparison are removed. Destination and completed staging remain private consuming
-    ///   capabilities.  Actual macOS ACL inheritance and rename denial remain OS behavior after
-    ///   staged metadata admission. The owned directory ACLs must be cleared before temporary
-    ///   cleanup and the original bytes must survive permission failure.
-    /// State: An owned directory native original and staged replacement require actual macOS deny-
-    ///   delete ACL behavior. Child chmod establishes the ACL and removes all owned file ACLs
-    ///   before final assertions so cleanup remains possible.
-    /// Concurrency: ACL mutation and chmod children target only test-owned files. Cleanup runs
-    ///   before outcome assertions and does not change parent permissions or shared paths.
-    #[test]
-    fn late_rename_failure_keeps_original_bytes() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("output.cha");
-        fs::write(&path, b"old output").unwrap();
-        let status = std::process::Command::new("/bin/chmod")
-            .args(["+a", "everyone deny delete"])
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let staged = Destination::admit(&path)
-            .unwrap()
-            .stage("complete staged replacement")
-            .unwrap();
-        let result = staged.publish();
-        // The copied deny-delete ACL can prevent best-effort stage cleanup.
-        // Remove only ACLs within this test-owned directory before assertions.
-        for entry in fs::read_dir(directory.path()).unwrap() {
-            let status = std::process::Command::new("/bin/chmod")
-                .arg("-N")
-                .arg(entry.unwrap().path())
-                .status()
-                .unwrap();
-            assert!(status.success());
-        }
-        assert!(
-            matches!(result, Err(PublicationError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied)
-        );
-        assert_eq!(fs::read(&path).unwrap(), b"old output");
+        assert_eq!(names(directory.path()), ["kept-old.cha", "output.cha"]);
     }
 }

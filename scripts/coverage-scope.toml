@@ -39,9 +39,16 @@
 path = "crates/talkbank-parser/src/"
 class = "language"
 
-# re2c backend: lexer driver, parser, conversion, fragment APIs.
+# re2c backend: parser, conversion, fragment APIs.
 [[entry]]
 path = "crates/talkbank-parser-re2c/src/"
+class = "language"
+
+# re2c backend: the lexer's input boundary, start conditions and tokens. The
+# generated DFA is compiled from its copy in OUT_DIR, outside this tree, as
+# it was before the lexer had a crate of its own.
+[[entry]]
+path = "crates/talkbank-lexer-re2c/src/"
 class = "language"
 
 # The shared model, alignment, validation and CHAT/JSON writing.

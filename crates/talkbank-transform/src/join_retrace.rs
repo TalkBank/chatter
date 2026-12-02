@@ -54,7 +54,7 @@ use std::ops::ControlFlow;
 
 use talkbank_model::alignment::helpers::{WordItem, try_walk_words};
 use talkbank_model::model::{
-    BracketedContent, BracketedItem, Bullet, Line, MainTier, RetraceKind, TierContent, Utterance,
+    BracketedItem, Bullet, Line, MainTier, RetraceContent, RetraceKind, TierContent, Utterance,
     UtteranceContent,
 };
 
@@ -180,7 +180,7 @@ fn join_policy_allows(u: &Utterance, v: &Utterance, scope: RetraceJoinScope) -> 
 /// Material belongs only to repetition admission, borrowed from its actual source.
 enum JoinRequirement<'a> {
     SameSpeaker,
-    RepeatedWords(&'a BracketedContent),
+    RepeatedWords(&'a RetraceContent),
 }
 
 impl<'a> JoinRequirement<'a> {
@@ -252,13 +252,13 @@ fn plain_word(item: &BracketedItem) -> Option<&talkbank_model::Word> {
 /// Every prefix item must be a top-level plain word. Successor word order and
 /// container descent come from the shared walker. Once matched or refused,
 /// no remaining successor subtree is visited.
-fn leading_words_match_prefix(main: &MainTier, prefix: &BracketedContent) -> bool {
+fn leading_words_match_prefix(main: &MainTier, prefix: &RetraceContent) -> bool {
     enum PrefixDecision {
         Matched,
         Refused,
     }
-    let mut remaining = prefix.content.iter();
-    let Some(mut expected) = remaining.next().and_then(plain_word) else {
+    let mut remaining = prefix.rest().iter();
+    let Some(mut expected) = plain_word(prefix.first()) else {
         return false;
     };
     let decision = try_walk_words(&main.content.content, None, &mut |item| {

@@ -3,7 +3,7 @@
 
 use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{
-    Annotated, BracketedItem, ContentAnnotation, UtteranceContent, WriteChat,
+    Annotated, BracketedItem, ContentAnnotation, RetraceContent, UtteranceContent, WriteChat,
 };
 use talkbank_model::{Location, Span};
 
@@ -50,13 +50,10 @@ impl Host {
                     panic!("expected annotated retrace, got {item:?}");
                 };
                 check_wrapper(wrapper.as_ref(), self.spelling(), source);
-                assert!(
-                    !wrapper.inner.is_group,
-                    "no invented group around the retrace"
-                );
+                // One bare word: no invented group around the retrace.
                 assert!(matches!(
-                    wrapper.inner.content.content.as_slice(),
-                    [BracketedItem::Word(_)]
+                    &wrapper.inner.content,
+                    RetraceContent::Single(BracketedItem::Word(_))
                 ));
             }
         }

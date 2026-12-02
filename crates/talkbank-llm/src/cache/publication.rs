@@ -6,9 +6,10 @@
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::Write;
 use std::path::Path;
 use std::sync::MutexGuard;
+
+use talkbank_transform::file_replacement::FileReplacement;
 
 use super::{CacheError, CachePath, ResponseCache};
 
@@ -117,66 +118,40 @@ impl<'cache> PreparedSnapshot<'cache> {
         }
     }
 
-    /// Write and flush a same-directory temporary file before permitting rename.
-    pub(super) fn stage(self) -> Result<DurableSnapshot<'cache>, CacheError> {
+    /// Write the complete snapshot beside the cache file before permitting rename.
+    pub(super) fn stage(self) -> Result<StagedSnapshot<'cache>, CacheError> {
         let bytes = serde_json::to_vec(&self.next).map_err(|error| CacheError::Corrupt {
             path: self.owner.path.0.clone(),
             reason: error.to_string(),
         })?;
-        let mut file = tempfile::NamedTempFile::new_in(parent_of(self.owner.path()))
+        let replacement = FileReplacement::with_contents(self.owner.path(), &bytes)
             .map_err(|error| self.owner.io_error(error))?;
-        file.write_all(&bytes)
-            .map_err(|error| self.owner.io_error(error))?;
-        file.as_file()
-            .sync_all()
-            .map_err(|error| self.owner.io_error(error))?;
-        Ok(DurableSnapshot {
+        Ok(StagedSnapshot {
             prepared: self,
-            file,
+            replacement,
         })
     }
 }
 
-/// A fully written, flushed temporary file, still holding the memory lock.
-pub(super) struct DurableSnapshot<'cache> {
+/// A fully written stage beside the cache file, still holding the memory lock.
+pub(super) struct StagedSnapshot<'cache> {
     prepared: PreparedSnapshot<'cache>,
-    file: tempfile::NamedTempFile,
+    replacement: FileReplacement,
 }
 
-impl<'cache> DurableSnapshot<'cache> {
-    /// Publish to disk first, then update memory to the same visible snapshot.
-    pub(super) fn publish(self) -> Result<PublishedSnapshot<'cache>, CacheError> {
-        let Self { mut prepared, file } = self;
-        file.persist(prepared.owner.path())
-            .map_err(|error| prepared.owner.io_error(error.error))?;
+impl StagedSnapshot<'_> {
+    /// Publish to disk first (synchronized file, then rename), then update
+    /// memory to the same visible snapshot. A refused rename removes the
+    /// stage and leaves disk and memory as they were.
+    pub(super) fn publish(self) -> Result<(), CacheError> {
+        let Self {
+            mut prepared,
+            replacement,
+        } = self;
+        replacement
+            .publish()
+            .map_err(|error| prepared.owner.io_error(error))?;
         *prepared.current = prepared.next;
-        Ok(PublishedSnapshot {
-            owner: prepared.owner,
-            _current: prepared.current,
-        })
-    }
-}
-
-/// Disk and memory agree; directory durability may still need confirmation.
-pub(super) struct PublishedSnapshot<'cache> {
-    owner: &'cache ExclusiveCache,
-    _current: MutexGuard<'cache, BTreeMap<String, String>>,
-}
-
-impl PublishedSnapshot<'_> {
-    /// On Unix, persist the directory entry after the atomic replacement.
-    /// Windows has no portable directory-fsync API in `std`; the file itself
-    /// was flushed before replacement, but no directory-durability claim is made.
-    pub(super) fn confirm_durability(self) -> Result<(), CacheError> {
-        #[cfg(unix)]
-        File::open(parent_of(self.owner.path()))
-            .and_then(|parent| parent.sync_all())
-            .map_err(|source| CacheError::PublishedNotDurable {
-                path: self.owner.path.0.clone(),
-                source,
-            })?;
-        #[cfg(not(unix))]
-        let _ = self.owner;
         Ok(())
     }
 }

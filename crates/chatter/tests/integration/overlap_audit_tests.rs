@@ -70,7 +70,6 @@ fn overlap_audit_discovery_failure_does_not_create_report() {
     assert!(!report.exists());
 }
 
-#[cfg(unix)]
 /// Guards: dangling report symlink refuses without creating target or replacing link
 /// Kind: contract
 /// Not a type: Audit publication requires a completed source-derived report and no-clobber
@@ -83,7 +82,7 @@ fn overlap_audit_refuses_symlink_without_touching_target() {
     let dir = tempfile::tempdir().unwrap();
     let report = dir.path().join("report.jsonl");
     let missing_target = dir.path().join("absent.jsonl");
-    std::os::unix::fs::symlink(&missing_target, &report).unwrap();
+    talkbank_repo::links::to_file(&missing_target, &report).unwrap();
     let result = audit(&[&fixture()], &report);
     assert!(!result.status.success());
     assert!(!missing_target.exists());

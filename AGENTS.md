@@ -88,6 +88,58 @@ architecture permits recurs for the life of the project.
 - Every review checks for typestate opportunities explicitly. A fix that could
   have been a type is not finished.
 
+## Portability: one behaviour on every platform
+
+Chatter runs on macOS, Linux and Windows, and nothing it does is
+platform-specific. The local gate builds on one platform, so a line that
+compiles or behaves differently elsewhere is a defect that CI finds only
+after a push.
+
+- **No platform-conditional code** (`cfg(target_os ...)`, `cfg(windows)`,
+  `cfg(unix)`, `cfg(target_family ...)`) outside the allowlist: `send2clan`
+  (it drives the CLAN application) and the desktop app shell
+  (`apps/chatter-desktop`). Everywhere else use `std` and portable crates.
+  Existing exceptions are debt to remove, not precedent.
+  `scripts/platform-allowlist.txt` lists the permanent entries and the current
+  debt, and `just platform-allowlist` (in the gate) fails on anything
+  unlisted and on a listed file that no longer offends: remove its entry in
+  the commit that removes its last platform line.
+- **No `unsafe` and no FFI outside the same allowlist.** The workspace denies
+  `unsafe_code`; a scoped `#[allow(unsafe_code)]` does not satisfy this rule.
+- **Paths that identify things are typed and written with `/`.** A
+  repository-relative path (an example page, a spec file, a fixture) is a
+  value built from its components. Identity, lookup keys and comparisons never
+  come from `Path::to_string_lossy`, `Path::display` or concatenated path
+  strings; those are for messages. This is the typed-model rule applied to
+  paths.
+- **Files are written portably:** a temporary file in the destination
+  directory, renamed over the target. No per-platform metadata preservation.
+- **Tests use portable behaviour only:** no pseudo-terminals, Unix modes, raw
+  descriptors or OS-specific timestamps, unless the code under test is on the
+  allowlist.
+- **Until the exceptions are gone, cross-build before every push:**
+  `just cross-build` (in the gate) builds and lints the workspace for
+  `x86_64-unknown-linux-gnu` (without the desktop app) and
+  `x86_64-pc-windows-gnu` through `cargo-zigbuild` and `zig`, and fails if
+  either is missing. A cross-build catches compile, link and lint errors
+  only; Linux and Windows tests run in CI, on the release candidate branch
+  before `main` moves.
+- **Use a best-of-class crate before writing infrastructure.** Before writing
+  code that is not CHAT domain logic (file writing, paths, locking, caching,
+  concurrency, retries, formats, CLI, HTTP, terminal or platform calls),
+  look for a crate, in this order: [blessed.rs](https://blessed.rs/crates),
+  the hand-curated directory (it lists `tempfile` for temporary files); then
+  [lib.rs](https://lib.rs) and crates.io search (`cargo search`, `cargo
+  info`); then the candidate's docs.rs page and source, read for its
+  limitations. Use the best maintained, portable option. Write it ourselves
+  only when none fits, and say why in the commit message.
+
+Current exceptions to remove: in-place file publication with per-platform
+metadata preservation (`crates/chatter/src/commands/publication/` and
+`crates/talkbank-transform/src/file_replacement/`), the platform-conditional
+code in `talkbank-cache`, `talkbank-llm` and the report and receipt writers,
+and the terminal and closed-stdout test helpers.
+
 ## Scope and safety
 
 - **Non-goal: identical errors across backends.** It is unimportant for re2c
@@ -169,9 +221,12 @@ Before an authorized push, run `just gate` on final content. Reuse its receipt
 only while the checked inputs/tooling remain valid. `just test` omits doctests
 and cannot replace the gate. Never run concurrent cargo-family commands in the
 same workspace. Clippy (both workspaces, `-D warnings`) is part of `just gate`
-and per-push CI; the feature-off build belongs to `just release-lint`. Release sequence: `just fmt`,
-`just release-lint`, `just gate`, reviewed squash of unpublished work, authorized
-push, verified CI, then `just release-tag X.Y.Z`.
+and per-push CI, as are the feature-off build and the Linux and Windows
+cross-build. Release sequence: `just fmt`, `just release-lint`, `just gate`,
+reviewed squash of unpublished work onto `origin/main`, then, with
+authorization, push it to `candidate/X.Y.Z` (never first to `main`), wait for
+CI, Cross-platform and release-lint green on that commit, fast-forward `main`
+to the same commit, and `just release-tag X.Y.Z`.
 
 ## Task references
 
@@ -198,6 +253,7 @@ references above own those. Read the one for the tree you are editing.
 | `crates/talkbank-model/` | [AGENTS.md](crates/talkbank-model/AGENTS.md) | The typed AST, locations, validation context, alignment owners, what cannot be tested here |
 | `crates/talkbank-parser/` | [AGENTS.md](crates/talkbank-parser/AGENTS.md) | Typed CST traversal, `span_of`, fragment rebasing, zero unlocated values |
 | `crates/talkbank-parser-re2c/` | [AGENTS.md](crates/talkbank-parser-re2c/AGENTS.md) | Second backend, compatibility mandate, located and unlocated items |
+| `crates/talkbank-lexer-re2c/` | [AGENTS.md](crates/talkbank-lexer-re2c/AGENTS.md) | The re2c backend's generated lexer as its own crate; sealed token constructors |
 | `crates/talkbank-parser-tests/` | [AGENTS.md](crates/talkbank-parser-tests/AGENTS.md) | Where tests live, the gates and ratchets, how a ceiling is lowered |
 | `crates/talkbank-transform/` | [AGENTS.md](crates/talkbank-transform/AGENTS.md) | Pipelines, checked rewrites, splice, pseudonymizer, shared rendering |
 | `crates/chatter/` | [AGENTS.md](crates/chatter/AGENTS.md) | CLI surface, exit codes, stdout, the program thread, the TUI as reference |

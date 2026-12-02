@@ -67,8 +67,8 @@ pub use form_label::{FormLabel, InvalidFormLabel};
 pub use language::WordLanguageMarker;
 pub use lexical::{LexicalContribution, WordLeaf, WordLexicalPart, WordLexicalParts};
 pub use parts::{
-    EmptyWordPart, Join, LexicalPart, LexicalPartRefusal, Linkage, PartIndex, PartMaterial,
-    WordComposition, WordPart, WordParts, WordPartsRefusal,
+    EmptyWordPart, Join, Linkage, PartIndex, PartMaterial, WordComposition, WordPart, WordParts,
+    WordPartsRefusal,
 };
 pub use pos_tag::{InvalidWordPosTag, WordPosTag};
 pub use stretch::UntranscribedStretch;

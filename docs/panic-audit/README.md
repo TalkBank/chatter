@@ -67,7 +67,8 @@ dependencies separately. No unshipped audit script is required by this guide.
 | Crate | Selected review boundary | Notes |
 |-------|------------------------|-------|
 | [talkbank-parser](talkbank-parser.md) | CST/source admission | distinguish test attributes from production |
-| [talkbank-parser-re2c](talkbank-parser-re2c.md) | lexer and conversion allowances | generated and handwritten boundaries |
+| [talkbank-lexer-re2c](talkbank-lexer-re2c.md) | generated DFA allowances | generated boundary |
+| [talkbank-parser-re2c](talkbank-parser-re2c.md) | conversion allowances | handwritten boundaries |
 | [talkbank-model](talkbank-model.md) | overlap index admission | removed unwrap pattern |
 | [talkbank-transform](talkbank-transform.md) | embedded JSON initialization | runtime parsing of embedded bytes |
 | [chatter](chatter.md) | decoding and serialization | source-bound invariants |

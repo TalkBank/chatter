@@ -240,6 +240,8 @@ impl CandidateWritePlan {
         Ok(Self(candidates))
     }
 
+    // Reason: the candidate list records host paths for a reviewer to open, never as keys.
+    #[allow(clippy::disallowed_methods)]
     fn write(self) -> anyhow::Result<Vec<UnreviewedCandidate>> {
         use std::io::Write;
         let mut results = Vec::with_capacity(self.0.len());

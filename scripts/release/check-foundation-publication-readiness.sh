@@ -24,6 +24,7 @@ first_wave=(
     talkbank-model
     talkbank-cache
     talkbank-parser
+    talkbank-lexer-re2c
     talkbank-parser-re2c
     talkbank-transform
     send2clan

@@ -143,6 +143,8 @@ pub fn run_linker_audit(
             continue;
         }
 
+        // Reason: the file path is printed for a person, never compared.
+        #[allow(clippy::disallowed_methods)]
         let file_str = path.to_string_lossy();
         let mut file_has_linker = false;
         let mut file_anomalies: usize = 0;

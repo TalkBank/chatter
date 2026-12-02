@@ -1294,7 +1294,6 @@ fn test_to_json_prune_refuses_an_empty_input() -> Result<(), TestError> {
 /// `--prune` never reaches through a link in the output tree: a linked
 /// directory `json/shared -> elsewhere` keeps `elsewhere/x.json`, and the
 /// empty-directory climb removes nothing outside `--output-dir`.
-#[cfg(unix)]
 /// Guards: Pruning preserves linked external files and directories.
 /// Kind: boundary
 /// Not a type: CliHarness/TestProgram retain admitted program identity and cache isolation.
@@ -1317,8 +1316,8 @@ fn test_to_json_prune_does_not_follow_links_out_of_the_output_tree() -> Result<(
     let elsewhere = dir.path().join("elsewhere");
     fs::create_dir_all(elsewhere.join("nested"))?;
     fs::write(elsewhere.join("nested/x.json"), "{}")?;
-    std::os::unix::fs::symlink(&elsewhere, output_dir.join("shared"))?;
-    std::os::unix::fs::symlink(elsewhere.join("nested/x.json"), output_dir.join("y.json"))?;
+    talkbank_repo::links::to_directory(&elsewhere, output_dir.join("shared"))?;
+    talkbank_repo::links::to_file(elsewhere.join("nested/x.json"), output_dir.join("y.json"))?;
 
     crate::common::chatter_cmd()
         .args(["convert", "to-json"])
@@ -1348,7 +1347,6 @@ fn test_to_json_prune_does_not_follow_links_out_of_the_output_tree() -> Result<(
 
 /// Conversion may use an explicitly selected linked output root, but pruning
 /// must leave its target's orphan files and directories intact.
-#[cfg(unix)]
 /// Guards: A linked output root permits conversion while withholding pruning authority.
 /// Kind: boundary
 /// Not a type: CliHarness/TestProgram retain admitted program identity and cache isolation.
@@ -1370,7 +1368,7 @@ fn test_to_json_prune_does_not_follow_a_linked_output_root() -> Result<(), TestE
     let protected = elsewhere.join("nested/orphan.json");
     fs::write(&protected, "{\"preserve\":true}")?;
     let output_link = dir.path().join("json");
-    std::os::unix::fs::symlink(&elsewhere, &output_link)?;
+    talkbank_repo::links::to_directory(&elsewhere, &output_link)?;
 
     for output_dir in [
         output_link.clone(),
@@ -1991,11 +1989,10 @@ fn test_json_conversion_refuses_source_aliases() -> Result<(), TestError> {
         let hard_link = dir.path().join(format!("{command}-hard-link"));
         fs::hard_link(input, &hard_link)?;
         let outputs = vec![input.clone(), hard_link];
-        #[cfg(unix)]
         let outputs = {
             let mut outputs = outputs;
             let symlink = dir.path().join(format!("{command}-symlink"));
-            std::os::unix::fs::symlink(input, &symlink)?;
+            talkbank_repo::links::to_file(input, &symlink)?;
             outputs.push(symlink);
             outputs
         };
@@ -2044,18 +2041,13 @@ fn test_to_json_directory_refuses_population_aliases() -> Result<(), TestError> 
     #[derive(Clone, Copy)]
     enum Alias {
         HardLink,
-        #[cfg(unix)]
         Symlink,
     }
     enum Refresh {
         Incremental,
         Force,
     }
-    let aliases = [
-        Alias::HardLink,
-        #[cfg(unix)]
-        Alias::Symlink,
-    ];
+    let aliases = [Alias::HardLink, Alias::Symlink];
     for alias in aliases {
         for target in ["a.cha", "b.cha"] {
             for refresh in [Refresh::Incremental, Refresh::Force] {
@@ -2071,8 +2063,7 @@ fn test_to_json_directory_refuses_population_aliases() -> Result<(), TestError> 
                 let output = outputs.join("a.json");
                 match alias {
                     Alias::HardLink => fs::hard_link(inputs.join(target), &output)?,
-                    #[cfg(unix)]
-                    Alias::Symlink => std::os::unix::fs::symlink(inputs.join(target), &output)?,
+                    Alias::Symlink => talkbank_repo::links::to_file(inputs.join(target), &output)?,
                 }
                 let mut command = crate::common::chatter_cmd();
                 command

@@ -101,6 +101,7 @@
 - [Coding Standards (Extended)](contributing/coding-standards-extended.md)
 - [Toward Chatter 1.0](contributing/one-zero-readiness.md)
 - [CI and Release](contributing/ci-and-release.md)
+- [Migrating to the next release](contributing/migration-next.md)
 - [Migrating to 0.35](contributing/migration-0.35.md)
 - [Migrating to 0.34](contributing/migration-0.34.md)
 - [Migrating to 0.33](contributing/migration-0.33.md)

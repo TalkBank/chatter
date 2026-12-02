@@ -64,9 +64,9 @@ fn validate_structure(
                 GroupRef::Angle(angle) => angle.validate_recovery(errors),
                 GroupRef::Quotation(_) | GroupRef::Pho(_) | GroupRef::Sin(_) => {}
             }
-            group.content()
+            group.content().content.as_slice()
         }
-        ContentStructure::Retrace(retrace) => &retrace.inner().content,
+        ContentStructure::Retrace(retrace) => retrace.inner().content.items(),
         ContentStructure::Leaf(leaf) => {
             match leaf.content {
                 LeafContent::Interposed(word) => word.validate(context, errors),
@@ -81,7 +81,7 @@ fn validate_structure(
             return;
         }
     };
-    for item in &content.content {
+    for item in content {
         validate_structure(item.structure(), context, errors);
     }
 }

@@ -84,7 +84,6 @@ fn w109_fix_preserves_stored_name_and_unrelated_bytes() -> Result<(), TestError>
 }
 
 /// APFS lookup aliases must not change which stored-name side needs repair.
-#[cfg(target_os = "macos")]
 /// Guards: available normalization aliases and directory discovery preserve stored-side warnings
 /// Kind: contract
 /// Not a type: Stored-name admission retains actual directory-entry identity independently of

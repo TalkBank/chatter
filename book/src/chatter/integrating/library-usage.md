@@ -139,6 +139,12 @@ automatic repair of existing speech. The caller remains responsible for the
 intended pronunciation; unsupported input is preserved exactly rather than
 partially rewritten or assigned a guessed pronunciation.
 
+English compound numbers are written with a space (`twenty five`,
+`twenty first`), not a hyphen: the CHAT manual (section 8.8.4, "Numbers and
+Titles") reserves the hyphen for morphemicization. A digit-leading compound
+keeps the hyphens of its source word, so `17-year-old` becomes
+`seventeen-year-old`.
+
 English ordinal composition supports 0-9999 and retains British-style
 conjunctions without prose commas. Larger suffix-bearing ordinals are preserved,
 including their original suffix: `10001st` must not become `10001th`.
@@ -148,7 +154,7 @@ English decade expansion requires a multiple of ten in one of these domains:
 | Input domain | Examples | Generated words |
 | --- | --- | --- |
 | Shorthand 0-90 | `0s`, `80s`, `90s` | `zeros`, `eighties`, `nineties` |
-| Full-year 1100-2990 | `1100s`, `1950s`, `2990s` | `eleven hundreds`, `nineteen fifties`, `twenty-nine nineties` |
+| Full-year 1100-2990 | `1100s`, `1950s`, `2990s` | `eleven hundreds`, `nineteen fifties`, `twenty nine nineties` |
 
 Other suffix forms, such as `21s`, `100s`, `2001s`, and `3000s`, remain
 unchanged. This deliberately avoids inventing phrases such as “twenty-ones”

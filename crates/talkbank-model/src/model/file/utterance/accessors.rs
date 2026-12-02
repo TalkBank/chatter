@@ -33,19 +33,121 @@ use crate::model::dependent_tier::{
     PhointRelation, PhointTier, PhonCompanion, PhonRelation, PhonSource, PhonologyTierRef,
     PhosylRelation, SinTier, SitTier, SourceTier, SpaTier, SylTier, WorTier,
 };
-use crate::model::{Bullet, BulletState, PhoItem, UtteranceContent};
+use crate::model::{Bullet, BulletState, MediaTiming, PhoItem, UtteranceContent};
 
-/// A parsed interval selected under the utterance’s terminal priority.
-pub(crate) enum SelectedMediaBullet<'a> {
-    Terminal(&'a Bullet),
-    Internal(&'a Bullet),
+/// The interval an utterance is timed by, together with which bullet supplied
+/// it: the terminal slot, which has priority, or else the first internal
+/// bullet.
+///
+/// [`Utterance::selected_media_bullet`] makes the borrowed form,
+/// [`SelectedMediaBullet`]; [`SelectedMedia::map`] turns it into the owned
+/// [`SelectedMediaTiming`] that speaker timing findings carry. The role is
+/// kept because it decides which timelines the interval joins: every
+/// selection joins its speaker's timeline, and only a terminal selection
+/// joins the document-order timeline.
+///
+/// On the wire the role is the `bullet` tag beside the selected value's own
+/// fields, for example `{"bullet":"terminal","start_ms":0,"end_ms":1200}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, schemars::JsonSchema)]
+#[serde(tag = "bullet", rename_all = "snake_case")]
+pub enum SelectedMedia<T> {
+    /// The bullet in the occupied terminal slot, after the terminator.
+    Terminal(T),
+    /// The first internal bullet, in an utterance with no terminal slot.
+    Internal(T),
 }
 
-impl<'a> SelectedMediaBullet<'a> {
-    const fn bullet(self) -> &'a Bullet {
+/// A parsed bullet selected under the utterance's terminal priority,
+/// borrowed from the utterance.
+pub type SelectedMediaBullet<'a> = SelectedMedia<&'a Bullet>;
+
+/// The selected bullet's interval, owned, with the role that supplied it.
+pub type SelectedMediaTiming = SelectedMedia<MediaTiming>;
+
+impl<T> SelectedMedia<T> {
+    /// The selected value, whichever bullet supplied it.
+    pub fn into_inner(self) -> T {
         match self {
-            Self::Terminal(bullet) | Self::Internal(bullet) => bullet,
+            Self::Terminal(value) | Self::Internal(value) => value,
         }
+    }
+
+    /// Transform the selected value, keeping the role that supplied it.
+    pub fn map<U>(self, transform: impl FnOnce(T) -> U) -> SelectedMedia<U> {
+        match self {
+            Self::Terminal(value) => SelectedMedia::Terminal(transform(value)),
+            Self::Internal(value) => SelectedMedia::Internal(transform(value)),
+        }
+    }
+}
+
+impl SelectedMediaBullet<'_> {
+    /// The selected bullet's interval, owned, with the role that supplied it.
+    #[must_use]
+    pub fn timing(self) -> SelectedMediaTiming {
+        self.map(|bullet| bullet.timing)
+    }
+}
+
+/// One bullet position as the selection rule sees it: a bullet whose timing
+/// was read, or one whose source was there but could not be read as timing.
+///
+/// The second case matters to the rule: an occupied terminal slot that could
+/// not be read selects nothing and never lets an internal bullet stand in for
+/// it, and an unreadable first internal bullet is not skipped in favour of a
+/// later one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BulletSlot<T> {
+    /// The bullet's timing was read.
+    Parsed(T),
+    /// Bullet source was present but could not be read as timing.
+    Rejected,
+}
+
+impl<'a> BulletSlot<&'a Bullet> {
+    /// The slot a parsed or rejected bullet occupies in an utterance.
+    const fn of(state: &'a BulletState) -> Self {
+        match state.as_parsed() {
+            Some(bullet) => Self::Parsed(bullet),
+            None => Self::Rejected,
+        }
+    }
+}
+
+/// The selection rule for the bullet an utterance is timed by, the only copy
+/// of it: the terminal slot when it is occupied, otherwise the first internal
+/// bullet; the chosen slot must have been read, or nothing is selected.
+///
+/// `terminal` is the terminal slot (`None` when the utterance has none) and
+/// `internal` the internal bullets in source order.
+/// [`Utterance::selected_media_bullet`] calls this with the utterance's own
+/// bullets; a caller holding only timings it read itself calls it with
+/// [`MediaTiming`] values and gets a [`SelectedMediaTiming`].
+///
+/// ```
+/// use talkbank_model::{BulletSlot, MediaTiming, SelectedMedia, select_media_bullet};
+///
+/// let internal = [MediaTiming::new(0, 900), MediaTiming::new(900, 1_800)];
+/// let parsed = internal.map(BulletSlot::Parsed);
+/// assert_eq!(
+///     select_media_bullet(None, parsed),
+///     Some(SelectedMedia::Internal(MediaTiming::new(0, 900)))
+/// );
+/// // An occupied terminal slot has priority, and when it could not be read
+/// // nothing stands in for it.
+/// assert_eq!(select_media_bullet(Some(BulletSlot::Rejected), parsed), None);
+/// ```
+pub fn select_media_bullet<T>(
+    terminal: Option<BulletSlot<T>>,
+    internal: impl IntoIterator<Item = BulletSlot<T>>,
+) -> Option<SelectedMedia<T>> {
+    match terminal {
+        Some(BulletSlot::Parsed(bullet)) => Some(SelectedMedia::Terminal(bullet)),
+        Some(BulletSlot::Rejected) => None,
+        None => match internal.into_iter().next() {
+            Some(BulletSlot::Parsed(bullet)) => Some(SelectedMedia::Internal(bullet)),
+            Some(BulletSlot::Rejected) | None => None,
+        },
     }
 }
 
@@ -223,21 +325,28 @@ impl Utterance {
     /// `main.content.bullet` to distinguish absence from rejected source.
     pub fn media_bullet(&self) -> Option<&Bullet> {
         self.selected_media_bullet()
-            .map(SelectedMediaBullet::bullet)
+            .map(SelectedMediaBullet::into_inner)
     }
 
-    /// Retain the selected interval's source role for temporal validation.
-    pub(crate) fn selected_media_bullet(&self) -> Option<SelectedMediaBullet<'_>> {
+    /// Return the record's media bullet with the role that supplied it.
+    ///
+    /// The same selection as [`media_bullet`](Self::media_bullet), and the
+    /// one speaker timing uses: the occupied terminal slot's bullet when it
+    /// parsed ([`SelectedMedia::Terminal`]); the first internal bullet, when
+    /// it parsed, only if there is no terminal slot
+    /// ([`SelectedMedia::Internal`]); otherwise `None`. A rejected occupied
+    /// slot never promotes an internal bullet.
+    #[must_use]
+    pub fn selected_media_bullet(&self) -> Option<SelectedMediaBullet<'_>> {
         let content = &self.main.content;
-        match &content.bullet {
-            Some(terminal) => terminal.as_parsed().map(SelectedMediaBullet::Terminal),
-            None => content
+        select_media_bullet(
+            content.bullet.as_ref().map(BulletSlot::of),
+            content
                 .content
                 .iter()
-                .find_map(UtteranceContent::as_internal_bullet)
-                .and_then(BulletState::as_parsed)
-                .map(SelectedMediaBullet::Internal),
-        }
+                .filter_map(UtteranceContent::as_internal_bullet)
+                .map(BulletSlot::of),
+        )
     }
 
     // ---------------------------------------------------------------------

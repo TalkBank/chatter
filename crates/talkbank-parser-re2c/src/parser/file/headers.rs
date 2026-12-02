@@ -2,9 +2,11 @@
 //! lowers the line to the shared model once.
 //!
 //! The lexer's rule names the header ([`HeaderPrefixFamily`], whose known
-//! headers map once to the model's kind through [`LexedHeader::route`]) and
-//! carries its separator evidence: required for every rule that matched a
-//! colon and tab, optional only for the gem markers. The content's text, the
+//! headers map once to the model's kind through [`HeaderRoute::of`]) and
+//! carries the colon and tab it matched: required for every rule that
+//! matched them, optional only for the gem markers. Each maps to the model's
+//! written separator once, totally, at the lexical boundary
+//! ([`crate::lexical`]), when the line's kind is decided. The content's text, the
 //! exact source bytes after the separator, is classified once by the model's
 //! one emptiness decision ([`HeaderContent::classify`]), with no allocation:
 //! the content tokens tile the source contiguously (every lexer rule starts
@@ -15,15 +17,18 @@
 //! content builds the header through the model's own constructors for the
 //! kind.
 
+mod route;
+
 use crate::ast::LocatedHeader;
+use crate::lexical;
 use crate::token::{
-    Declaration, HeaderPrefixFamily, HeaderPrefixToken, HeaderRoute, LexedHeader, ParticipantGap,
-    SeparatedPrefixToken, Token,
+    HeaderPrefixFamily, HeaderPrefixToken, LexedHeader, SeparatedPrefixToken, Token,
 };
 use chumsky::Parser as _;
+use route::{Declaration, HeaderRoute};
 use talkbank_model::model::{
     BlankContent, ChatOptionFlags, CommentContent, GemKind, Header, HeaderContent, HeaderText,
-    PlainKind, QualifiedKind, RecoveryText, SpeakerCode, StructuredKind, TextKind,
+    ParticipantGap, PlainKind, QualifiedKind, RecoveryText, SpeakerCode, StructuredKind, TextKind,
     WrittenSeparator,
 };
 use talkbank_model::{ErrorCode, ErrorSink};
@@ -163,21 +168,26 @@ impl Line<'_, '_> {
 const MALFORMED: &str = talkbank_model::model::MALFORMED_HEADER_CONTENT;
 
 impl<'a> ContentHeaderPrefix<'a> {
+    /// The line's kind, decided once per line: the lexer's header family,
+    /// gem marker, colon and tab, and label gap mapped to the model's.
     fn line_kind(&self) -> LineKind<'a> {
         let qualified = |kind, prefix: &SeparatedPrefixToken<'a>| {
             LineKind::Qualified(
                 kind,
                 prefix.text(),
-                prefix.written_separator(),
-                prefix.participant_gap(),
+                lexical::written_separator(prefix.colon_tab()),
+                lexical::participant_gap(prefix.label_gap()),
             )
         };
         match self {
             Self::Named(prefix) => match prefix.family() {
-                HeaderPrefixFamily::Separated(header, separator) => {
-                    Self::separated_kind(header, separator)
+                HeaderPrefixFamily::Separated(header, colon_tab) => {
+                    LineKind::separated(header, lexical::written_separator(colon_tab))
                 }
-                HeaderPrefixFamily::Gem(gem, separator) => LineKind::Gem(gem, separator),
+                HeaderPrefixFamily::Gem(marker, colon_tab) => LineKind::Gem(
+                    lexical::gem_kind(marker),
+                    colon_tab.map(lexical::written_separator),
+                ),
                 HeaderPrefixFamily::Unknown => LineKind::Unsupported,
             },
             Self::BirthOf(prefix) => qualified(QualifiedKind::Birth, prefix),
@@ -186,22 +196,12 @@ impl<'a> ContentHeaderPrefix<'a> {
         }
     }
 
-    /// The model meaning of a known header written with its separator.
-    const fn separated_kind(header: LexedHeader, separator: WrittenSeparator) -> LineKind<'a> {
-        match header.route() {
-            HeaderRoute::Text(kind) => LineKind::Text(kind, separator),
-            HeaderRoute::Structured(kind) => LineKind::Structured(kind, separator),
-            HeaderRoute::Declaration(declaration) => LineKind::Declaration(declaration),
-            HeaderRoute::Unsupported => LineKind::Unsupported,
-        }
-    }
-
     pub(super) fn parse_line(
         self,
         cursor: &mut super::super::TokenCursor<'_, 'a>,
         errors: &impl ErrorSink,
     ) -> Result<LocatedHeader<'a>, super::super::located::ReportedRegionFailure> {
-        let prefix = self;
+        let kind = self.line_kind();
         let lexed = cursor.owner();
         let header_start = cursor.position();
         cursor.advance();
@@ -211,7 +211,7 @@ impl<'a> ContentHeaderPrefix<'a> {
         }
         // A value may begin on a continuation line; that continuation is
         // whitespace before the value, never part of it.
-        if let LeadingContinuation::BeforeValue = prefix.line_kind().leading_continuation()
+        if let LeadingContinuation::BeforeValue = kind.leading_continuation()
             && let Some(Token::Continuation(_)) = cursor.peek().map(|next| next.token())
         {
             cursor.advance();
@@ -233,8 +233,20 @@ impl<'a> ContentHeaderPrefix<'a> {
             header_line,
             source: lexed.source_text(),
         };
-        let header = prefix.lower(&line, errors);
+        let header = kind.lower(&line, errors);
         Ok(line.header_line.locate_header(header))
+    }
+}
+
+impl<'a> LineKind<'a> {
+    /// The model meaning of a known header written with its separator.
+    const fn separated(header: LexedHeader, separator: WrittenSeparator) -> Self {
+        match HeaderRoute::of(header) {
+            HeaderRoute::Text(kind) => Self::Text(kind, separator),
+            HeaderRoute::Structured(kind) => Self::Structured(kind, separator),
+            HeaderRoute::Declaration(declaration) => Self::Declaration(declaration),
+            HeaderRoute::Unsupported => Self::Unsupported,
+        }
     }
 
     /// The one lowering: the line's kind, then malformed content refused,
@@ -246,9 +258,9 @@ impl<'a> ContentHeaderPrefix<'a> {
     /// line, and tree-sitter refuses a body with an ERROR node in or beside
     /// it the same way, so both keep the line as an unknown header with the
     /// same reason.
-    fn lower(&self, line: &Line<'_, 'a>, errors: &impl ErrorSink) -> Header {
+    fn lower(self, line: &Line<'_, 'a>, errors: &impl ErrorSink) -> Header {
         let content = HeaderContent::classify(line.text);
-        match self.line_kind() {
+        match self {
             LineKind::Declaration(declaration) => lower_declaration(declaration, line, errors),
             LineKind::Text(..)
             | LineKind::Structured(..)
@@ -290,7 +302,7 @@ impl<'a> ContentHeaderPrefix<'a> {
 }
 
 /// A structured header with content, read by its own grammar. No content
-/// token is malformed: [`ContentHeaderPrefix::lower`] refused that line first.
+/// token is malformed: [`LineKind::lower`] refused that line first.
 fn lower_structured(
     kind: StructuredKind,
     text: HeaderText<'_>,

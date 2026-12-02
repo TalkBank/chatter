@@ -954,9 +954,11 @@ join the batch-continuation journey while retaining both native command
 executions and their original platform coverage. Two test functions, two
 temporary directories, two initial source writes and one hardlink setup are
 removed. Three low-level filesystem contracts now stage literal adapter bytes,
-removing their unrelated full CHAT normalization pipelines. Actual macOS ACL
-failure and Unix SIGXFSZ termination remain focused native contracts. The kernel
-signal assertion uses the platform's `libc::SIGXFSZ` constant.
+removing their unrelated full CHAT normalization pipelines. The former macOS ACL
+failure, Unix SIGXFSZ termination and per-platform metadata-preservation
+contracts were deleted with the per-platform publication code they tested;
+publication is now one portable route, and its refusal contracts assert that
+no stage remains.
 
 The following rewrite audit replaces twelve functions with eight retained
 contracts and adds one in-memory source-origin contract. `SourceFixture` keeps

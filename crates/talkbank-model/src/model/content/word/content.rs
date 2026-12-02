@@ -209,12 +209,14 @@ impl Validate for WordContent {
 /// A plain text segment within a word.
 ///
 /// Wraps a [`RecoveryText`]. Every route in (a parser, a producer, JSON)
-/// refuses text holding a join (`+`, `_`, `~`): a join is its own word item
-/// ([`WordContent::CompoundMarker`], [`WordContent::LinkageMarker`],
-/// [`WordContent::CliticBoundary`]), so text cannot carry one in and
-/// [`super::Word::parts`] reads every join from structure. Checked
-/// construction also refuses empty text; JSON keeps an empty text as the
-/// explicit recovery state, which validation reports.
+/// admits only characters of the registry's word-segment class, the class
+/// both parsers lex word text by, so a built word holds exactly what a parsed
+/// one can. In particular it refuses a join (`+`, `_`, `~`): a join is its
+/// own word item ([`WordContent::CompoundMarker`],
+/// [`WordContent::LinkageMarker`], [`WordContent::CliticBoundary`]), so text
+/// cannot carry one in and [`super::Word::parts`] reads every join from
+/// structure. Checked construction also refuses empty text; JSON keeps an
+/// empty text as the explicit recovery state, which validation reports.
 ///
 /// # Reference
 ///
@@ -232,55 +234,14 @@ pub enum WordTextRefusal {
     /// The text holds a join, which is a word item of its own.
     #[error("word text cannot contain {:?}: a join is its own word item", .0.as_char())]
     Join(super::Join),
-    /// The text holds `@` (a form or language suffix starts there), `(` or
-    /// `)` (a shortening's parentheses are its own item).
-    #[error("word text cannot contain {0:?}: it marks word structure")]
-    Delimiter(char),
-    /// The text holds a backslash, which has no meaning in CHAT word text.
-    #[error("word text cannot contain a backslash")]
-    Backslash,
+    /// The text holds a character the registry's word-segment class refuses:
+    /// one that marks word structure (`@`, `(`, `)`), ends or annotates a
+    /// word (`.`, `?`, `[`, `<`, `,`), a CA mark, a quotation mark, a
+    /// separator or a control. The class is the one both parsers lex word
+    /// text by.
+    #[error("word text cannot contain {0:?}: it is not a word-segment character")]
+    Reserved(char),
 }
-
-/// The characters, besides the joins, that mark word structure and so are
-/// never word text: `@` begins a suffix, and a shortening's parentheses are
-/// part of its item. Every word text, a `@u` word's included, is free of
-/// them, since the parsers read each as structure.
-const WORD_STRUCTURE_DELIMITERS: [u8; 3] = *b"@()";
-
-/// The backslash, which has no meaning in CHAT word text.
-const BACKSLASH: u8 = b'\\';
-
-/// Ties [`WORD_STRUCTURE_DELIMITERS`] and the backslash to the registry: the
-/// word-segment classes both parsers lex word text by refuse each, so parsed
-/// text never holds one and refusing them refuses nothing a parser makes.
-const _: () = {
-    assert!(
-        !crate::generated::symbol_sets::is_word_segment_rest_char('\\'),
-        "the registry's word-segment class refuses a backslash after a segment's start"
-    );
-    let starts = crate::generated::symbol_sets::WORD_SEGMENT_FORBIDDEN_START_SYMBOLS;
-    let mut start = 0;
-    let mut refused = false;
-    while start < starts.len() {
-        let symbol = starts[start].as_bytes();
-        refused |= symbol.len() == 1 && symbol[0] == b'\\';
-        start += 1;
-    }
-    assert!(
-        refused,
-        "the registry's word-segment class refuses a backslash at a segment's start"
-    );
-    let mut at = 0;
-    while at < WORD_STRUCTURE_DELIMITERS.len() {
-        assert!(
-            !crate::generated::symbol_sets::is_word_segment_rest_char(
-                WORD_STRUCTURE_DELIMITERS[at] as char
-            ),
-            "the registry's word-segment class refuses every structure delimiter"
-        );
-        at += 1;
-    }
-};
 
 impl From<crate::model::EmptyText> for WordTextRefusal {
     fn from(_: crate::model::EmptyText) -> Self {
@@ -288,11 +249,51 @@ impl From<crate::model::EmptyText> for WordTextRefusal {
     }
 }
 
+/// The scalar value starting at byte `at` of the UTF-8 text `bytes`, with
+/// its encoded length. A `const fn` because the admission it serves runs in
+/// constants too; `str::chars` is not available there.
+///
+/// `bytes` is a `&str`'s bytes and `at` a character boundary, so the lead
+/// byte gives the length and the scalar is valid; `None` cannot occur and is
+/// refused rather than assumed away.
+const fn scalar_at(bytes: &[u8], at: usize) -> Option<(char, usize)> {
+    /// The six payload bits of a continuation byte.
+    const fn payload(byte: u8) -> u32 {
+        (byte as u32) & 0x3F
+    }
+    let lead = bytes[at] as u32;
+    let (value, length) = if lead < 0x80 {
+        (lead, 1)
+    } else if lead < 0xE0 {
+        (((lead & 0x1F) << 6) | payload(bytes[at + 1]), 2)
+    } else if lead < 0xF0 {
+        (
+            ((lead & 0x0F) << 12) | (payload(bytes[at + 1]) << 6) | payload(bytes[at + 2]),
+            3,
+        )
+    } else {
+        (
+            ((lead & 0x07) << 18)
+                | (payload(bytes[at + 1]) << 12)
+                | (payload(bytes[at + 2]) << 6)
+                | payload(bytes[at + 3]),
+            4,
+        )
+    };
+    match char::from_u32(value) {
+        Some(scalar) => Some((scalar, length)),
+        None => None,
+    }
+}
+
 /// The one admission of word text, shared by [`WordText::new`] at run time
-/// and [`WordTextLiteral::new`] in a constant: nonempty, and no byte a join,
-/// a structure delimiter or a backslash. Every refused character is ASCII, so a byte
-/// test finds it in UTF-8 text. Returns the text with its nonempty proof, so
-/// nothing re-checks it.
+/// and [`WordTextLiteral::new`] in a constant: nonempty, and every character
+/// in the registry's word-segment class
+/// ([`crate::generated::symbol_sets::is_word_segment_rest_char`]), the class
+/// both parsers lex word text by. So a built word holds exactly the text a
+/// parsed one can, and text holding `[`, `<`, `.`, `⌈` or `&` is refused
+/// here rather than written out as something else. Returns the text with its
+/// nonempty proof, so nothing re-checks it.
 const fn admit_word_text(text: &str) -> Result<crate::model::NonEmptyStr<'_>, WordTextRefusal> {
     let Ok(text) = crate::model::NonEmptyStr::new(text) else {
         return Err(WordTextRefusal::Empty);
@@ -300,20 +301,22 @@ const fn admit_word_text(text: &str) -> Result<crate::model::NonEmptyStr<'_>, Wo
     let bytes = text.as_str().as_bytes();
     let mut at = 0;
     while at < bytes.len() {
-        if let Some(join) = super::Join::of_byte(bytes[at]) {
-            return Err(WordTextRefusal::Join(join));
+        let Some((scalar, length)) = scalar_at(bytes, at) else {
+            return Err(WordTextRefusal::Reserved(char::REPLACEMENT_CHARACTER));
+        };
+        if !crate::generated::symbol_sets::is_word_segment_rest_char(scalar) {
+            // A join is ASCII, and named as the join it is.
+            let join = if scalar.is_ascii() {
+                super::Join::of_byte(scalar as u8)
+            } else {
+                None
+            };
+            return Err(match join {
+                Some(join) => WordTextRefusal::Join(join),
+                None => WordTextRefusal::Reserved(scalar),
+            });
         }
-        if bytes[at] == BACKSLASH {
-            return Err(WordTextRefusal::Backslash);
-        }
-        let mut delimiter = 0;
-        while delimiter < WORD_STRUCTURE_DELIMITERS.len() {
-            if bytes[at] == WORD_STRUCTURE_DELIMITERS[delimiter] {
-                return Err(WordTextRefusal::Delimiter(bytes[at] as char));
-            }
-            delimiter += 1;
-        }
-        at += 1;
+        at += length;
     }
     Ok(text)
 }
@@ -333,10 +336,11 @@ const fn admit_word_text(text: &str) -> Result<crate::model::NonEmptyStr<'_>, Wo
 /// const BAD: talkbank_model::WordTextLiteral = talkbank_model::word_text!("ice+cream");
 /// ```
 ///
-/// A backslash is not word text either:
+/// Nor is any character outside the word-segment class, such as a
+/// bracket:
 ///
 /// ```compile_fail
-/// const BAD: talkbank_model::WordTextLiteral = talkbank_model::word_text!("ca\\fe");
+/// const BAD: talkbank_model::WordTextLiteral = talkbank_model::word_text!("dog[");
 /// ```
 ///
 /// and the run-time admission, which JSON import uses, refuses it the same way:
@@ -344,7 +348,8 @@ const fn admit_word_text(text: &str) -> Result<crate::model::NonEmptyStr<'_>, Wo
 /// ```
 /// use talkbank_model::{WordText, WordTextRefusal};
 ///
-/// assert_eq!(WordText::new("ca\\fe"), Err(WordTextRefusal::Backslash));
+/// assert_eq!(WordText::new("ca\\fe"), Err(WordTextRefusal::Reserved('\\')));
+/// assert_eq!(WordText::new("dog."), Err(WordTextRefusal::Reserved('.')));
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WordTextLiteral(crate::model::NonEmptyStr<'static>);
@@ -396,9 +401,8 @@ impl From<crate::model::AsciiLowercaseText> for WordText {
 }
 
 /// The proof behind `From<AsciiLowercaseText> for WordText`: every ASCII
-/// lowercase letter is admitted word text (no join, no structure delimiter)
-/// and in the registry's word-segment classes. A change refusing one fails
-/// the build.
+/// lowercase letter is admitted word text. A registry change refusing one
+/// fails the build.
 const _: () = {
     let letters = crate::model::AsciiLowercase::ALL;
     let mut at = 0;
@@ -410,8 +414,7 @@ const _: () = {
             panic!("an ASCII letter is UTF-8");
         };
         assert!(
-            admit_word_text(spelled).is_ok()
-                && crate::generated::symbol_sets::is_word_segment_rest_char(letter),
+            admit_word_text(spelled).is_ok(),
             "an ASCII lowercase letter must be admissible word text"
         );
         at += 1;
@@ -439,40 +442,18 @@ impl<'de> Deserialize<'de> for WordText {
     }
 }
 
-/// Every character [`WordText::new`] refuses, from the constants the
-/// admission itself reads: the joins, the structure delimiters and the
-/// backslash.
-fn refused_in_word_text() -> impl Iterator<Item = char> {
-    super::Join::ALL
-        .iter()
-        .map(|join| join.as_char())
-        .chain(WORD_STRUCTURE_DELIMITERS.iter().map(|&byte| byte as char))
-        .chain(std::iter::once(BACKSLASH as char))
-}
-
 /// The schema admits what JSON import admits: the empty recovery string, or
-/// any string free of every character the admission refuses.
+/// a string holding no character outside the registry's word-segment class,
+/// the class the admission reads.
 impl JsonSchema for WordText {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "WordText".into()
     }
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        // Inside a regular-expression class only these four need escaping.
-        let mut class = String::new();
-        for refused in refused_in_word_text() {
-            if matches!(refused, '\\' | ']' | '^' | '-') {
-                class.push('\\');
-            }
-            class.push(refused);
-        }
-        let listed: Vec<String> = refused_in_word_text().map(String::from).collect();
         schemars::json_schema!({
             "type": "string",
-            "description": format!(
-                "Plain text within a word. It holds none of {}: a join (+, _ or ~) is its own word item, @ begins a suffix, a shortening's parentheses are its own item, and a backslash has no meaning in word text.",
-                listed.join(" ")
-            ),
-            "pattern": format!("^[^{class}]*$")
+            "description": "Plain text within a word: only characters of the word-segment class both parsers lex word text by. A join (+, _ or ~) is its own word item, @ begins a suffix, a shortening's parentheses are its own item, and terminators, brackets, CA marks, quotation marks, separators and controls are not word text.",
+            "not": { "pattern": crate::generated::symbol_sets::WORD_SEGMENT_FORBIDDEN_PATTERN }
         })
     }
 }
@@ -1269,16 +1250,18 @@ mod word_text_admission_tests {
     use super::{WordText, WordTextRefusal};
     use crate::model::content::word::Join;
 
-    /// Guards: Word text refuses each join by run-time admission and by JSON import, while JSON
-    ///   keeps an empty text as the explicit recovery state (owed item 2 of the word-parts design:
-    ///   only the parsers guarded this before).
+    /// Guards: Word text refuses each join and every other character outside the parsers'
+    ///   word-segment class by run-time admission and by JSON import, while JSON keeps an empty
+    ///   text as the explicit recovery state (a built word once held `[`, `.` or `<` that the
+    ///   writer then wrote as other syntax).
     /// Kind: wire
     /// Not a type: `WordText` has one admission shared with its compile-time literal; this is the
     ///   run-time route and the external JSON bytes, which arrive as strings before any proof.
     /// State: none
     /// Concurrency: none
     #[test]
-    fn word_text_refuses_joins_on_every_route() -> Result<(), Box<dyn std::error::Error>> {
+    fn word_text_refuses_non_segment_characters_on_every_route()
+    -> Result<(), Box<dyn std::error::Error>> {
         for (text, join) in [
             ("ice+cream", Join::Compound),
             ("Santa_Claus", Join::Linkage),
@@ -1290,8 +1273,30 @@ mod word_text_admission_tests {
         assert_eq!(WordText::new(""), Err(WordTextRefusal::Empty));
         let recovered: WordText = serde_json::from_str("\"\"")?;
         assert_eq!(&*recovered, "");
-        let read: WordText = serde_json::from_str("\"tʃɛ:\"")?;
-        assert_eq!(&*read, "tʃɛ:");
+        // Outside the word-segment class: a character that marks structure,
+        // ends or annotates a word, a CA mark, a separator. A `@u` word's
+        // `tʃɛ:` is a phonetic form, never word text.
+        for (text, refused) in [
+            ("dog[", '['),
+            ("<dog", '<'),
+            ("3.5", '.'),
+            ("dog?", '?'),
+            ("1,000", ','),
+            ("\u{2308}dog", '\u{2308}'),
+            ("&dog", '&'),
+            ("dog@q", '@'),
+            ("(dog", '('),
+            ("ca\\fe", '\\'),
+            ("two words", ' '),
+            ("t\u{283}\u{25B}:", ':'),
+        ] {
+            assert_eq!(WordText::new(text), Err(WordTextRefusal::Reserved(refused)));
+            let wire = serde_json::to_string(text)?;
+            assert!(serde_json::from_str::<WordText>(&wire).is_err(), "{text}");
+        }
+        for admitted in ["and/or", "re-do", "'cause", "caf\u{E9}", "\u{4F60}\u{597D}"] {
+            assert_eq!(&*WordText::new(admitted)?, admitted);
+        }
         Ok(())
     }
 }

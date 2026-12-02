@@ -481,8 +481,9 @@ impl Evidence {
     /// difference over a short set reports codes as undemonstrated that simply
     /// were not read.
     fn read(tree: &ReadTree) -> Result<Self, String> {
-        let registry_text = tree
-            .read_text(&RelPath::new(REGISTRY_PATH))
+        let registry_text = RelPath::parse(REGISTRY_PATH)
+            .map_err(crate::gate::TreeError::from)
+            .and_then(|path| tree.read_text(&path))
             .map_err(|err| format!("FAIL: cannot read the code registry: {err}"))?;
         let registry = CodeRegistry::parse(&registry_text)
             .map_err(|err| format!("FAIL: the code registry does not parse: {err}"))?;
@@ -565,8 +566,9 @@ fn recorded_codes(list: &str, entries: &[&str]) -> Result<BTreeSet<ErrorCode>, S
 /// When a page or the known-failures file cannot be read or admitted, or a
 /// page is misplaced or for an unregistered code.
 fn fired_codes(tree: &ReadTree, registry: &CodeRegistry) -> Result<BTreeSet<ErrorCode>, String> {
-    let known_text = tree
-        .read_text(&RelPath::new(KNOWN_FAILURES))
+    let known_text = RelPath::parse(KNOWN_FAILURES)
+        .map_err(crate::gate::TreeError::from)
+        .and_then(|path| tree.read_text(&path))
         .map_err(|err| format!("FAIL: cannot read {KNOWN_FAILURES}: {err}"))?;
     let known =
         KnownFailures::parse(KNOWN_FAILURES, &known_text).map_err(|why| format!("FAIL: {why}"))?;

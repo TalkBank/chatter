@@ -361,7 +361,8 @@ impl OverrideFile {
     pub fn write(&self, path: &Path) -> Result<(), OverrideFileError> {
         let serialized =
             toml::to_string_pretty(self).map_err(|e| OverrideFileError::Toml(e.to_string()))?;
-        crate::atomic_file::PreparedFile::prepare(path, serialized.as_bytes())?.publish()?;
+        crate::file_replacement::FileReplacement::with_contents(path, serialized.as_bytes())?
+            .publish()?;
         Ok(())
     }
 

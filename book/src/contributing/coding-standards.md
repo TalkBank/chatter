@@ -33,6 +33,20 @@
 
 ## Dependencies
 
+**Use a best-of-class crate before writing infrastructure.** Before writing
+code that is not CHAT domain logic (file writing, paths, locking, caching,
+concurrency, retries, formats, CLI, HTTP, terminal or platform calls), look for
+a crate, in this order:
+
+1. [blessed.rs](https://blessed.rs/crates), the hand-curated directory of
+   recommended crates (it lists `tempfile` for temporary files);
+2. [lib.rs](https://lib.rs) and crates.io search (`cargo search`,
+   `cargo info`);
+3. the candidate's docs.rs page and source, read for its limitations.
+
+Use the best maintained, portable option. Write it ourselves only when none
+fits, and say why in the commit message.
+
 Preferred crates:
 - `clap`: CLI argument parsing
 - `serde`: serialization
@@ -41,6 +55,8 @@ Preferred crates:
 - `tracing`: structured logging
 - `rayon` / `crossbeam`, concurrency
 - `smallvec`: small-buffer optimization
+- `atomic-write-file`: atomic, portable file replacement
+- `tempfile`: temporary files and directories
 
 ## Code Organization
 
@@ -195,8 +211,16 @@ Always regenerate from source inputs.
 ### File Path Discipline
 
 - File paths use `PathBuf`/`&Path`, never `String`. Convert to
-  strings only at display/serialization boundaries via `.display()`
-  or `.to_string_lossy()`.
+  strings only at display/serialization boundaries via `.display()`.
+  `Path::to_string_lossy` is a disallowed method (`clippy.toml`): a use that
+  only renders a path for a person or a wire format carries a scoped
+  `#[allow(clippy::disallowed_methods)]` with its reason.
+- A path relative to the repository or to `spec/` that identifies something
+  (an example name, a page, a gate's policy entry, a fixture id) is a
+  `talkbank_parser_tests::repo_paths::RelPath`: built from a host path's
+  components or from text through the validating `RelPath::parse`, always
+  spelled with `/`, and compared, keyed and looked up only as that type.
+  `RelPath::on_disk_under` turns it back into a host path.
 - Distinguish base filename (e.g., `MediaFilename` newtype, no
   extension) from full filesystem path (`PathBuf`).
 - Use `.display()` for user-facing output. Lossy text is not a unique path

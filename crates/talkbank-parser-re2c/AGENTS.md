@@ -39,15 +39,24 @@ re2c DFA Lexer  -->  Chumsky Combinators  -->  talkbank-model
 ```
 
 **Pipeline stages:**
-1. **Lexer** (`lexer.re`), re2c DFA produces rich tokens with tagged field extraction.
+1. **Lexer** (`lexer.re`, in the separate crate `crates/talkbank-lexer-re2c/`),
+   re2c DFA produces rich tokens with tagged field extraction. It is its own
+   crate so the generated DFA compiles once, apart from this parser; this
+   crate re-exports its `lexer` and `token` modules and `lex`/`lex_line`, so
+   `crate::lexer` and `crate::token` paths still work here. Token payload
+   constructors are private to the lexer crate: a parser test that needs a
+   token lexes source for it. Everything that reads tokens against the model
+   (header routing, postcode lowering) belongs here, not in the lexer.
 2. **Parser** (`parser/`), chumsky combinators consume `&[Token]`. MOR parsing
    constructs shared words, items and tiers directly. Participant lists construct
    shared `ParticipantEntries`, including explicit missing-role recovery, with no
    native participant AST or conversion. Every header line is lowered once, in
    the line parser (`parser/file/headers.rs`), straight to the shared `Header`
    that `LocatedHeader` carries: the prefix token's `HeaderPrefixFamily` names
-   the header (`LexedHeader::route` maps it to the model's kind) with its
-   `WrittenSeparator`, a line holding a lexer-marked malformed token is
+   the header (`HeaderRoute::of`, in `parser/file/headers/route.rs`, maps it
+   to the model's kind) with the colon and tab its rule matched (`ColonTab`,
+   mapped totally to the model's `WrittenSeparator` in `lexical.rs`), a line
+   holding a lexer-marked malformed token is
    refused as `Header::Unknown`, and the content's source slice goes through
    the model's one emptiness decision (`HeaderContent::classify`). There is no
    native header AST. Text-tier parsing retains a token view for direct
@@ -139,12 +148,13 @@ honestly which it has:
   placeholder span (`0..0` was the old sentinel and is gone from the
   language); write `talkbank_model::Location::Unlocated`.
 - Word/event character classes and word-attached marker sets come from
-  `src/generated_symbol_sets.re`, emitted by `just symbols-gen` from the
+  the lexer crate's `src/generated_symbol_sets.re`, emitted by `just symbols-gen` from the
   canonical symbol registry. Rich word rules own text admission; do not add
   a fallback word token with a broader character class.
-- Changing `lexer.re` means regenerating `src/generated/lexer.rs` with the
-  invocation in `build.rs` under the pinned re2rust (`re2c-version.toml`) in
-  the same commit; `just verify-vendored-lexer` byte-compares them.
+- Changing the lexer crate's `lexer.re` means regenerating its
+  `src/generated/lexer.rs` with the invocation in its `build.rs` under the
+  pinned re2rust (`re2c-version.toml`) in the same commit;
+  `just verify-vendored-lexer` byte-compares them.
 - A fragment parsed from empty input is located at the caller's offset with
   zero width.
 
@@ -261,7 +271,7 @@ Select focused feedback under the root workflow. Ordinary builds consume the
 vendored lexer and do not invoke `re2rust`. Regeneration and the vendored-lexer
 currency check require the exact version pinned in `re2c-version.toml` on PATH.
 
-The build script (`build.rs`) copies the vendored `src/generated/lexer.rs` into `OUT_DIR`. Edit `lexer.re`, regenerate with the exact `re2rust --no-unsafe` command documented in `build.rs`, and run `just verify-vendored-lexer`. Never edit generated output. Use `\x00` (not `\0`) for NUL, re2c treats `\0` as octal prefix.
+The lexer crate's build script (`crates/talkbank-lexer-re2c/build.rs`) copies its vendored `src/generated/lexer.rs` into `OUT_DIR` and hands this crate's build script its source digest through `links` metadata, which this crate folds into `SOURCE_FINGERPRINT`. Edit `lexer.re`, regenerate with the exact `re2rust --no-unsafe` command documented in that `build.rs`, and run `just verify-vendored-lexer`. Never edit generated output. Use `\x00` (not `\0`) for NUL, re2c treats `\0` as octal prefix.
 
 ## Testing
 

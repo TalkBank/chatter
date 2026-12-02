@@ -57,7 +57,8 @@ these jobs:
 | `dependency-audit` | dependency advisories |
 
 Separate workflows cover release-time lint (`release-lint.yml`: clippy plus
-the feature-off build, on a tag or on demand),
+the feature-off build on Linux, on a release candidate branch, before a tag is
+released, or on demand),
 cross-platform builds (`cross-platform.yml`), the weekly scheduled clippy
 (`clippy-rolling.yml`), crates.io readiness, and the release and desktop
 pipelines.

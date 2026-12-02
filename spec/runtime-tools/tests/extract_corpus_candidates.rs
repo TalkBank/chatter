@@ -120,6 +120,8 @@ fn explicit_zero_cap_does_not_read_unselected_files() -> anyhow::Result<()> {
 /// State: [runtime-tools-extract-corpus-candidates-state]
 /// Concurrency: [runtime-tools-extract-corpus-candidates-isolation]
 #[test]
+// Reason: the report carries host paths as the host spells them; the test spells its own the same way.
+#[allow(clippy::disallowed_methods)]
 fn candidate_output_distinguishes_completed_and_skipped_validation() -> Result<()> {
     let dir = TempDir::new()?;
     let control = dir.path().join("valid.cha");

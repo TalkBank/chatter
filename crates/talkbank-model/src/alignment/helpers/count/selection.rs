@@ -10,7 +10,7 @@ use std::convert::Infallible;
 use std::ops::ControlFlow;
 
 use crate::ContentStructure;
-use crate::model::{BracketedContent, BracketedItem, MainTier, ReplacedWord, UtteranceContent};
+use crate::model::{BracketedItem, MainTier, ReplacedWord, UtteranceContent};
 
 /// The part of a source item shared by every positional traversal.
 enum PositionSource<'a> {
@@ -151,11 +151,11 @@ pub(super) fn walk_alignable_item<'a, D: PositionDomain, B>(
 
 /// Walk bracketed content through one domain in document order.
 pub(super) fn walk_alignable_bracketed<'a, D: PositionDomain, B>(
-    content: &'a BracketedContent,
+    content: &'a [BracketedItem],
     domain: D,
     sink: &mut impl FnMut(AlignablePosition<'a, D>) -> ControlFlow<B>,
 ) -> ControlFlow<B> {
-    for item in &content.content {
+    for item in content {
         PositionSource::bracketed(item).visit(domain, sink)?;
     }
     ControlFlow::Continue(())
@@ -227,7 +227,7 @@ impl JointCounts {
             (Some(both), Some(_)) => {
                 // The two admissions came from the same structural
                 // input. Their entered content is the same owner.
-                for item in &both.content().content {
+                for item in both.content() {
                     self.record(PositionSource::bracketed(item));
                 }
             }

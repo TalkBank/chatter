@@ -107,7 +107,7 @@ pub(super) fn try_walk_bracketed_content<'a, B>(
             | BracketedItem::Retrace(_)
             | BracketedItem::AnnotatedRetrace(_) => {
                 if let Some(into) = descend(item.structure(), domain).entered() {
-                    try_walk_bracketed_content(&into.content().content, domain, f)?;
+                    try_walk_bracketed_content(into.content(), domain, f)?;
                 }
             }
         }
@@ -213,7 +213,7 @@ pub(super) fn walk_bracketed_words_mut<'a>(
             | BracketedItem::Retrace(_)
             | BracketedItem::AnnotatedRetrace(_) => {
                 if let Some(content) = descend_mut(item.container_mut(), domain) {
-                    walk_bracketed_words_mut(content.content.as_mut_slice(), domain, f);
+                    walk_bracketed_words_mut(content, domain, f);
                 }
             }
             BracketedItem::Event(_)

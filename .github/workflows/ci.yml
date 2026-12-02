@@ -1,19 +1,26 @@
 name: CI
 
 on:
+  # `candidate/**`: a release squash is pushed there first and must be green
+  # here, in Cross-platform and in release-lint on that exact commit before
+  # `main` is fast-forwarded to it (book: CI and release).
   push:
-    branches: [main]
+    branches: [main, 'candidate/**']
   pull_request:
     branches: [main]
 
-# Group runs by workflow + ref. The conditional cancel-in-progress
-# expression was confusing in practice (cancelling main-branch runs
-# when I'd expected only PR runs). Simpler and clearer: always allow
-# every push to main to run, even if a faster one supersedes it. PRs
-# can be re-triggered by pushing the branch again.
+# Every push runs to completion, in parallel with any other push; only a PR's
+# superseded run is cancelled.
+#
+# A push's group therefore names its commit. Grouping pushes by ref alone, as
+# this file did until 2026-12-01, did not do what its comment promised: GitHub
+# lets one run per group proceed and holds the next as pending, so a second
+# push to `main` waited for the whole first run, and a third push CANCELLED the
+# pending second one. Cancellation is decided by event, never by branch, so a
+# push to `main` or `candidate/**` is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least-privilege default. Individual jobs can grant more if they need to.
 permissions:
@@ -29,10 +36,45 @@ env:
   MDBOOK_VERSION: '0.5.4'
   MDBOOK_MERMAID_VERSION: '0.17.1'
   LYCHEE_VERSION: '0.24.2'
+  # Only `main` and release candidates write the Rust caches; every other ref
+  # (PRs, tags) restores `main`'s and saves nothing. GitHub lets a ref restore
+  # its own caches and the default branch's, so a PR's or a tag's saved cache
+  # could only ever be read by that same PR or tag, and each one took space in
+  # the repository's shared cache budget, evicting the caches every push uses.
+  #
+  # The name must NOT start with CARGO, CC, CFLAGS, CXX, CMAKE or RUST:
+  # rust-cache hashes every such variable into its cache key, so this value,
+  # which differs between `main` and a PR, would split the key and no PR would
+  # ever restore `main`'s cache.
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/candidate/') }}
 
 jobs:
-  rust:
-    name: Rust build + test
+  # THE RUST JOBS RUN IN PARALLEL. Until 2026-12-01 they were one job of seven
+  # sequential cargo steps, 25 minutes on a warm cache, and two of those steps
+  # recompiled what an earlier step had just compiled: Clippy re-checks every
+  # workspace crate a `cargo build` has built (it reuses no artifact), and the
+  # spec workspace builds the root crates it depends on again in its own target
+  # directory. Split, each job pays the compile it needs once and the wall
+  # clock is the longest job instead of the sum.
+  #
+  # The longest is `rust-test`, and its floor is one crate:
+  # `talkbank-parser-re2c`, whose generated lexer takes over four minutes to
+  # compile, or even to check, on a hosted runner. Every job below that reaches
+  # it pays those minutes; no workflow arrangement removes them.
+  #
+  # Each job has its own rust-cache key, so no job's save can replace another
+  # job's cache with a different set of artifacts. The `clippy-*` keys are
+  # shared with release-lint.yml, which runs the same recipes with the same
+  # toolchain and the same cargo environment.
+  #
+  # Workspace crates are not cached (rust-cache's default, kept on purpose).
+  # Cargo decides freshness by file modification time, and a checkout stamps
+  # every file with the checkout's time, so cached workspace artifacts would
+  # always be stale. Restoring commit times instead would be worse: a commit
+  # older than the cache would look fresh and be tested against artifacts from
+  # different source.
+  rust-test:
+    name: Rust build + test (root workspace)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -66,35 +108,18 @@ jobs:
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
-          # Distinct caches per job so the rust and book jobs don't
-          # invalidate each other.
-          shared-key: rust-job
-          # BOTH workspaces. The action's default is `. -> target`, which
-          # caches the root only, and `spec/` is a separate workspace with its
-          # own target dir and 207 locked dependencies (oxc, tera, comrak,
-          # tree-sitter). Without this line the spec test step below rebuilds
-          # every one of them from source on every push and PR, forever.
-          #
-          # Deliberately NOT sharing one CARGO_TARGET_DIR between the two
-          # workspaces, which would also dedupe the crates they have in common.
-          # Two workspaces can resolve different features for a shared
-          # dependency, and then they evict each other's artifacts on every
-          # alternation. That is the exact trap measured in `check-feature-off`
-          # on 2026-08-04 (201 crate rebuilds per alternation); a cold cache is
-          # cheaper than a thrashing one.
-          workspaces: |
-            . -> target
-            spec -> spec/target
+          shared-key: rust-test
+          save-if: ${{ env.SAVE_CACHE }}
 
       # Both workspaces: `--all` covers the members of ONE workspace, and
       # `spec/` is its own. Checking only the root left spec/ unformatted and
       # unnoticed for as long as it has existed.
-      - name: cargo fmt --check
-        run: cargo fmt --all -- --check
+      - name: cargo fmt --check (both workspaces)
+        run: just fmt-check
 
-      - name: cargo fmt --check (spec workspace)
-        run: cargo fmt --manifest-path spec/Cargo.toml --all -- --check
-
+      # `--all-targets` builds the test targets `cargo test` then runs, so the
+      # test step below compiles nothing; it also builds the examples and
+      # benches, which no test reaches.
       - name: cargo build
         run: cargo build --workspace --all-targets --locked
 
@@ -106,35 +131,132 @@ jobs:
 
       - name: cargo test --doc --workspace
         timeout-minutes: 15
-        run: cargo test --doc --workspace --locked
+        run: just test-doc
 
-      # The spec workspace was NEVER built or tested by CI until 2026-08-04,
-      # in any job. It is not peripheral: `spec/tools` generates the
-      # tree-sitter corpus tests, the Rust parser tests and the validation
-      # fixture corpus, so a break here silently stops the regeneration that
-      # every one of those gates depends on. `--workspace` covers one
-      # workspace, and this is a second one.
-      - name: cargo test (spec workspace)
-        timeout-minutes: 15
-        run: cargo test --manifest-path spec/Cargo.toml --workspace --locked
+  # Clippy over all targets with `-D warnings`, per push, as the strict lint
+  # baseline requires (decided 2026-11-20). The same recipes run in `just
+  # gate`. `release-lint.yml` still adds the feature-off build.
+  rust-clippy:
+    name: Clippy (root workspace) + proc-macro UI suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # Clippy checks chatter-desktop too, and its GTK and webkit `-sys`
+      # build scripts need the system libraries even in check mode.
+      - name: Install Tauri Linux system dependencies
+        uses: ./.github/actions/tauri-linux-deps
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: clippy-root
+          save-if: ${{ env.SAVE_CACHE }}
 
-      # The trybuild UI suite is `#[ignore]`d without this feature, because it
-      # spawns a cargo build per fixture and is over half of the workspace's
-      # whole test execution time. CI is exactly where it should run.
-      - name: cargo test (proc-macro UI suite)
-        timeout-minutes: 15
-        run: cargo test -p talkbank-derive --features ui-tests --tests ui_tests --locked
-
-      # Clippy over all targets with `-D warnings`, per push, as the strict
-      # lint baseline requires (decided 2026-11-20). The same recipes run in
-      # `just gate`. `release-lint.yml` still adds the feature-off build.
       - name: cargo clippy (root workspace)
         timeout-minutes: 20
         run: just clippy
 
+      # The trybuild UI suite is `#[ignore]`d without this feature, because it
+      # spawns a cargo build per fixture and is over half of the workspace's
+      # whole test execution time. CI is exactly where it should run. It is in
+      # this job rather than `rust-test` because it does not reach the slow
+      # re2c crate, so it fits beside Clippy without lengthening the run.
+      - name: cargo test (proc-macro UI suite)
+        timeout-minutes: 15
+        run: just test-ui
+
+  # The spec workspace was NEVER built or tested by CI until 2026-08-04, in any
+  # job. It is not peripheral: `spec/tools` generates the tree-sitter corpus
+  # tests, the Rust parser tests and the validation fixture corpus, so a break
+  # here silently stops the regeneration that every one of those gates depends
+  # on. `--workspace` covers one workspace, and this is a second one.
+  #
+  # Its cache names the spec workspace, whose target directory is `spec/target`.
+  # rust-cache reads the part after `->` RELATIVE TO THE WORKSPACE: this file
+  # said `spec -> spec/target` until 2026-12-01, which cached the nonexistent
+  # `spec/spec/target`, so every run rebuilt all of the spec workspace's
+  # dependencies, twice (tests, then Clippy). Deliberately NOT sharing one
+  # CARGO_TARGET_DIR with the root workspace, which would also dedupe the crates
+  # they have in common: two workspaces can resolve different features for a
+  # shared dependency, and then they evict each other's artifacts on every
+  # alternation. That is the exact trap measured in `check-feature-off` on
+  # 2026-08-04 (201 crate rebuilds per alternation).
+  spec-test:
+    name: Spec workspace tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: spec-test
+          workspaces: spec -> target
+          save-if: ${{ env.SAVE_CACHE }}
+      - name: cargo test (spec workspace)
+        timeout-minutes: 15
+        run: just test-spec
+
+  spec-clippy:
+    name: Clippy (spec workspace)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: clippy-spec
+          workspaces: spec -> target
+          save-if: ${{ env.SAVE_CACHE }}
       - name: cargo clippy (spec workspace)
         timeout-minutes: 15
         run: just clippy-spec
+
+  # THE REQUIRED CHECK. Branch protection requires a check named "Rust build +
+  # test", which until 2026-12-01 was the single job that ran everything above.
+  # This job keeps that name and that meaning: it is green only when every Rust
+  # job is, and a needed job that failed, was cancelled or was skipped turns it
+  # red (`always()` makes it run in those cases; a skipped required check would
+  # otherwise count as passing).
+  rust:
+    name: Rust build + test
+    if: always()
+    needs: [rust-test, rust-clippy, spec-test, spec-clippy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every Rust job passed
+        uses: re-actors/alls-green@v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
   # Pins the wasm-cleanliness contract: talkbank-model and the pure-Rust
   # re2c parser must keep compiling for wasm32 (no C toolchain, no
   # tree-sitter runtime). External consumers depend on exactly this
@@ -166,6 +288,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: wasm-job
+          save-if: ${{ env.SAVE_CACHE }}
 
       - name: Check wasm32 compilation
         run: just wasm-check
@@ -194,6 +317,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: book-job
+          save-if: ${{ env.SAVE_CACHE }}
 
       - name: Install mdbook + mdbook-mermaid + lychee
         run: |

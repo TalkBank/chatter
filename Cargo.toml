@@ -10,6 +10,7 @@ members = [
     "crates/talkbank-derive",
     "crates/talkbank-llm",
     "crates/talkbank-lsp",
+    "crates/talkbank-lexer-re2c",
     "crates/talkbank-model",
     "crates/talkbank-parser",
     "crates/talkbank-parser-re2c",
@@ -211,6 +212,7 @@ talkbank-cache = { path = "crates/talkbank-cache", version = "0.35.0" }
 talkbank-build = { path = "crates/talkbank-build", version = "0.35.0" }
 talkbank-derive = { path = "crates/talkbank-derive", version = "0.35.0" }
 talkbank-llm = { path = "crates/talkbank-llm", version = "0.35.0" }
+talkbank-lexer-re2c = { path = "crates/talkbank-lexer-re2c", version = "0.35.0" }
 talkbank-model = { path = "crates/talkbank-model", version = "0.35.0" }
 talkbank-parser = { path = "crates/talkbank-parser", version = "0.35.0" }
 talkbank-parser-re2c = { path = "crates/talkbank-parser-re2c", version = "0.35.0" }

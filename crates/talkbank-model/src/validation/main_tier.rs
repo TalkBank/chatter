@@ -67,7 +67,7 @@ fn check_pho_subtree(structure: ContentStructure<'_>, errors: &impl ErrorSink) -
         }
     };
     if let Some(content) = structure.enclosed() {
-        for child in &content.content {
+        for child in content {
             // Do not short-circuit: inner groups must receive their own finding.
             if matches!(
                 check_pho_subtree(child.structure(), errors),

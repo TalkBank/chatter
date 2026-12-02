@@ -4,6 +4,10 @@
 # silently gains a reader and the closed-pipe contract appears to break.
 # `tests/integration/common/closed_stdout.rs` builds the pipe inside the child
 # instead; it is the one sanctioned route.
+#
+# This file replaces the root clippy.toml for this crate (Clippy reads the
+# nearest one), so the root's path-key rule is repeated here.
 disallowed-methods = [
     { path = "std::io::pipe", reason = "use tests/integration/common/closed_stdout.rs::attach; a reader made here can leak into a concurrent child" },
+    { path = "std::path::Path::to_string_lossy", reason = "a path key must be typed (RelPath or ResolvedPath); lossy host text differs by platform. For a message, use display, or allow with a reason" },
 ]

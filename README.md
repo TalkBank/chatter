@@ -80,6 +80,7 @@ you install, and check the release page for available artifacts.
 | [`talkbank-model`](crates/talkbank-model/) | CHAT data model, validation rules, error codes, tier-alignment primitives |
 | [`talkbank-parser`](crates/talkbank-parser/) | Tree-sitter backend (incremental, current CLI default), driven by a generated, exhaustive typed CST visitor |
 | [`talkbank-parser-re2c`](crates/talkbank-parser-re2c/) | Peer CHAT backend using a re2c lexer and native parser combinators, with finite reference and error-spec comparisons |
+| [`talkbank-lexer-re2c`](crates/talkbank-lexer-re2c/) | The re2c backend's generated DFA lexer and its tokens, a crate of its own so the parser compiles without recompiling it |
 | [`talkbank-parser-tests`](crates/talkbank-parser-tests/) | Internal test harness: parser equivalence, reference-corpus golden tests, CLAN CHECK parity fixtures |
 | [`talkbank-transform`](crates/talkbank-transform/) | CHAT to JSON, normalization, transcript merge, redaction, transform pipelines |
 | [`talkbank-derive`](crates/talkbank-derive/) | Derive macros for the data model |

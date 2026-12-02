@@ -96,14 +96,15 @@ pub use intern::{
 
 // Re-export file types
 pub use file::{
-    ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguages, DeclaredLanguagesRef,
+    BulletSlot, ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguages, DeclaredLanguagesRef,
     DependentLowering, DocumentLanguages, FileRecordLine, FileRecovery, FileStem, FileStemError,
     HeaderLine, HeaderRecovery, LanguageDeclarationError, LanguageSwitchRewrite, LenientChatFile,
     Line, LineStart, LoweredTiers, OwnedFileStem, OwnedTranscriptName, ParseHealth,
     ParseHealthState, ParseHealthTier, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming,
-    RecoveredParse, RecoveryFault, RecoveryRecord, ResolvedUtteranceLanguages, TranscriptName,
-    TranscriptTimingEvidence, UnheldRecovery, UnreadableBytes, UnreadableLine, UnvalidatedChatText,
-    Utterance, UtteranceLanguage, UtteranceTiers,
+    RecoveredParse, RecoveryFault, RecoveryRecord, ResolvedUtteranceLanguages, SelectedMedia,
+    SelectedMediaBullet, SelectedMediaTiming, TranscriptName, TranscriptTimingEvidence,
+    UnheldRecovery, UnreadableBytes, UnreadableLine, UnvalidatedChatText, Utterance,
+    UtteranceLanguage, UtteranceTiers, select_media_bullet,
 };
 pub(crate) use file::{TierRecord, UnheldRegions};
 
@@ -290,6 +291,7 @@ pub use content::{
     RecoveredWordRole,
     ReplacementCounting,
     Retrace,
+    RetraceContent,
     RetraceCounting,
     RetraceKind,
     Separator,
@@ -340,8 +342,8 @@ pub use content::{
     GroupRef, LeafContent, LeafRef, QuotationRef, RetraceRef, WordRef,
 };
 pub use content::{
-    EmptyWordPart, Join, LexicalPart, LexicalPartRefusal, Linkage, PartIndex, PartMaterial,
-    WordComposition, WordPart, WordParts, WordPartsRefusal,
+    EmptyWordPart, Join, Linkage, PartIndex, PartMaterial, WordComposition, WordPart, WordParts,
+    WordPartsRefusal,
 };
 
 // Re-export annotation types
@@ -354,7 +356,7 @@ pub use annotation::{
     Annotated, AnnotatedContentAnnotations, CodeSwitchSpan, ContentAnnotation,
     InvalidOverlapMarkerIndex, NoScopedAnnotations, OverlapMarkerIndex, ReplacedWord, Replacement,
     ScopedAlternative, ScopedError, ScopedExplanation, ScopedOverlapFollows, ScopedOverlapPrecedes,
-    ScopedParalinguistic, ScopedPercentComment, ScopedUnknown,
+    ScopedParalinguistic, ScopedPercentComment, ScopedText, ScopedTextRefusal, ScopedUnknown,
 };
 
 // Re-export dependent tier types

@@ -75,7 +75,10 @@ impl Gate for GoldenWordsGate {
             Err(err) => return Outcome::failed(format!("cannot build the parser: {err}")),
         };
 
-        let text = match tree.read_text(&RelPath::new(GOLDEN_WORDS)) {
+        let text = match RelPath::parse(GOLDEN_WORDS)
+            .map_err(crate::gate::TreeError::from)
+            .and_then(|path| tree.read_text(&path))
+        {
             Ok(text) => text,
             Err(err) => {
                 return Outcome::failed(format!("cannot read the golden word list: {err}"));

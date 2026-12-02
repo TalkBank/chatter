@@ -436,6 +436,9 @@ read_accessors! {
     >;
     /// Observed timing presence.
     fn timing_evidence(&self) -> crate::model::TranscriptTimingEvidence<'_>;
+    /// Every speaker timing violation, in file order: the findings behind
+    /// the E701, E704 and E362 document order diagnostics.
+    fn speaker_timing_findings(&self) -> impl Iterator<Item = crate::validation::SpeakerTimingFinding>;
     /// The language analysis of every utterance, which lends no document.
     fn analyze_languages(&self) -> crate::model::DocumentLanguages<'_>;
     /// Whether the model's serialization is exactly `source`.

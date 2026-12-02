@@ -205,6 +205,9 @@ pub const fn is_word_segment_rest_char(character: char) -> bool {
             | '\u{3AB}'
     )
 }
+/// JSON Schema pattern for a character word text may not hold: the
+/// complement of [`is_word_segment_rest_char`].
+pub const WORD_SEGMENT_FORBIDDEN_PATTERN: &str = "[\\u002c\\u003b\\u003a\\u0021\\u003f\\u002e\\u0028\\u0029\\u005b\\u005d\\u007b\\u007d\\u2308\\u2309\\u230a\\u230b\\u3014\\u3015\\u005c\\u005e\\u02c8\\u02cc\\u2190\\u2192\\u2196\\u2197\\u2198\\u2199\\u21d7\\u21d8\\u003c\\u003e\\u2248\\u224b\\u0015\\u0001\\u0002\\u0003\\u0004\\u0007\\u0008\\u0009\\u000a\\u000d\\u0020\\u2039\\u203a\\u0022\\u201c\\u201d\\u2018\\u2019\\u201e\\u0040\\u002a\\u0026\\u0025\\u2021\\u002b\\u003d\\u007e\\u005f\\u221e\\u2261\\u0024\\u2051\\u2191\\u2193\\u21bb\\u2260\\u2219\\u223e\\u2906\\u2907\\u1f29\\u2047\\u00a7\\u204e\\u00b0\\u21ab\\u2206\\u2207\\u222c\\u222e\\u2581\\u2594\\u25c9\\u263a\\u264b\\u03ab]";
 /// Registry character-class membership for an event description.
 /// NUL is reserved for physical end of input by the native lexer.
 #[inline]

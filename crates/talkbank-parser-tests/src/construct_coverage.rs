@@ -292,17 +292,14 @@ struct AuthoredCoverage {
 
 impl AuthoredCoverage {
     fn observe(tree: &ReadTree) -> Result<Self, String> {
+        let path = |reference: AuthoredReference| {
+            RelPath::parse(reference.path()).map_err(|error| error.to_string())
+        };
         Ok(Self {
-            mor: pairs_in(tree, &[RelPath::new(AuthoredReference::MorEndings.path())])?,
-            wor: pairs_in(tree, &[RelPath::new(AuthoredReference::WorEndings.path())])?,
-            ca_separators: pairs_in(
-                tree,
-                &[RelPath::new(AuthoredReference::CaSeparators.path())],
-            )?,
-            colon_separator: pairs_in(
-                tree,
-                &[RelPath::new(AuthoredReference::ColonSeparator.path())],
-            )?,
+            mor: pairs_in(tree, &[path(AuthoredReference::MorEndings)?])?,
+            wor: pairs_in(tree, &[path(AuthoredReference::WorEndings)?])?,
+            ca_separators: pairs_in(tree, &[path(AuthoredReference::CaSeparators)?])?,
+            colon_separator: pairs_in(tree, &[path(AuthoredReference::ColonSeparator)?])?,
         })
     }
 

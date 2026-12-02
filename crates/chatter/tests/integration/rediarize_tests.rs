@@ -280,7 +280,6 @@ fn rediarize_refuses_source_and_output_aliases_before_truncation() -> Result<(),
     enum Alias {
         Direct,
         Hard,
-        #[cfg(unix)]
         Symbolic,
     }
     fn alias(
@@ -294,20 +293,14 @@ fn rediarize_refuses_source_and_output_aliases_before_truncation() -> Result<(),
                 fs::hard_link(source, destination).unwrap();
                 destination.to_owned()
             }
-            #[cfg(unix)]
             Alias::Symbolic => {
-                std::os::unix::fs::symlink(source, destination).unwrap();
+                talkbank_repo::links::to_file(source, destination).unwrap();
                 destination.to_owned()
             }
         }
     }
     let harness = CliHarness::new()?;
-    for kind in [
-        Alias::Direct,
-        Alias::Hard,
-        #[cfg(unix)]
-        Alias::Symbolic,
-    ] {
+    for kind in [Alias::Direct, Alias::Hard, Alias::Symbolic] {
         enum Destination {
             Chat,
             Summary,

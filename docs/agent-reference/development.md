@@ -43,16 +43,19 @@ Commit hooks do not substitute for either.
    a hash of tree content (`scripts/tree-stamp.sh`), so gating a dirty tree
    and then committing the same bytes is valid. The hook also checks each
    pushed tree against that receipt; working-tree equality alone is insufficient.
-   Clippy and the feature-off
-   build are `just release-lint`, run before a release, never per push.
+   The gate includes Clippy, the feature-off build, the Linux and Windows
+   cross-build (`just cross-build`) and the platform allowlist
+   (`just platform-allowlist`).
 6. **No push without the maintainer's word, ever.** No hook can know this; it
    is the standing rule and has no exception.
 7. **Release: `just fmt`, `just release-lint`, `just gate`, then apply the
    unpublished-history squash rule in the architecture reference, with the
    CHANGELOG section as the release commit message.**
    The content-bound gate receipt survives a squash; reuse it when the tree is
-   unchanged. Push on the maintainer's word, verify CI, then `just release-tag
-   X.Y.Z`.
+   unchanged. On the maintainer's word push the squash to
+   `candidate/X.Y.Z`, never first to main; when CI, Cross-platform and
+   release-lint are green on that commit, fast-forward main to it, then
+   `just release-tag X.Y.Z`.
 
 **The spec system owns authored construct/error examples.** The checked-in
 reference corpus and boundary tests have complementary obligations. A construct
@@ -130,7 +133,7 @@ alone do not establish clean-machine or public-bootstrap readiness.
 11. **`clippy` is part of the pre-push gate and per-push CI, not inner-loop.**
     `just clippy` and `just clippy-spec` run it with `-D warnings` over all
     targets of both workspaces, as the strict lint baseline requires;
-    `just release-lint` adds the feature-off build. A finding you intend to
+    `just cross-build` runs it for Linux and Windows too. A finding you intend to
     keep gets a scoped `#[expect]` or `#[allow]` naming the reason. Do not
     add other checks to the gate without the maintainer.
 
@@ -152,9 +155,11 @@ alone do not establish clean-machine or public-bootstrap readiness.
   A diagnostic-set baseline cannot exempt silent acceptance from the 1.0
   contract. Fragment coverage and isolated-fault controls remain separate.
 - Releases: cargo-dist on `vX.Y.Z` tags, via two commands and never a hand
-  bump or raw `git tag`: `just release-bump X.Y.Z`, then after CI is green on
-  the pushed squash commit, `just release-tag X.Y.Z` (fail-closed on drift, a
-  missing CHANGELOG section, or CI not green on the exact commit).
+  bump or raw `git tag`: `just release-bump X.Y.Z`; the squash goes to
+  `candidate/X.Y.Z` and main is fast-forwarded to it only when CI,
+  Cross-platform and release-lint are green there; then `just release-tag
+  X.Y.Z` (fail-closed on drift, a missing CHANGELOG section, or any of the
+  three workflows not green on the exact commit).
   `book/src/contributing/ci-and-release.md`. The desktop version inherits the
   workspace version; `tauri.conf.json` carries no `version` key.
 

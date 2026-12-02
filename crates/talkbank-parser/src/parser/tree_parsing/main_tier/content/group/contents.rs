@@ -76,10 +76,12 @@ pub(crate) fn lower_bracketed_contents<'tree, R>(
     };
     let (items, tail) = displaced.around(items, BracketedItem::Unreadable);
     past.append_past(tail);
-    if items.is_empty() {
-        return ParseOutcome::Rejected;
+    // A bracketed construct encloses at least one item; an empty one is
+    // rejected here, where its contents are admitted.
+    match talkbank_model::model::NonEmptyVec::try_from(items) {
+        Ok(items) => ParseOutcome::Parsed(BracketedContent::new(items)),
+        Err(talkbank_model::model::EmptyCollection) => ParseOutcome::Rejected,
     }
-    ParseOutcome::Parsed(BracketedContent::new(items))
 }
 
 /// Convert `UtteranceContent` into `BracketedItem` when the content is valid inside a bracketed tier.

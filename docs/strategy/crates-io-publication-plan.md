@@ -1,7 +1,7 @@
 # Historical crates.io Publication Planning
 
 **Status:** Historical evidence; superseded as execution guidance
-**Last modified:** 2026-09-28 20:59 EDT
+**Last modified:** 2026-12-01 23:02 EST
 
 Use the maintained [Crates.io Publication chapter](../../book/src/contributing/crates-io-publication.md)
 for package scope, ordering, hold-backs and verification limits. This July record
@@ -38,8 +38,9 @@ on crates.io when it publishes:
 3. `talkbank-model`
 4. `talkbank-cache`
 5. `talkbank-parser`
-6. `talkbank-parser-re2c`
-7. `talkbank-transform`
+6. `talkbank-lexer-re2c` (the re2c parser's generated lexer)
+7. `talkbank-parser-re2c`
+8. `talkbank-transform`
 
 This set gives an external consumer the full CHAT library surface: the
 typed model, both parsers, validation, transform, and CHAT<->JSON. It

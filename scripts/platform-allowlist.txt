@@ -1,0 +1,50 @@
+# Rust files allowed to contain platform-conditional code, `unsafe` or FFI.
+#
+# Checked by `just platform-allowlist` (scripts/check_platform_allowlist.py),
+# which the gate runs. AGENTS.md ("Portability") forbids these constructs
+# everywhere else, because the local gate builds on one platform and such code
+# is first compiled by CI after a push.
+#
+# THIS LIST IS A RATCHET THAT ONLY SHRINKS. An offence in an unlisted file
+# fails the check, and so does an entry under which nothing offends any more:
+# the commit that removes a file's last platform line also removes its entry.
+# Never add an entry to make new code pass; write it portably instead.
+#
+# Format: one repository-relative path per line, `/`-separated, then `#` and a
+# one-line reason. A trailing `/` covers a whole directory.
+
+# Permanent: the job itself is platform-bound.
+crates/send2clan/  # drives the CLAN application through its native C bridge
+apps/chatter-desktop/  # desktop app shell: opens files and folders through each OS
+
+# Debt: in-place file publication with per-platform metadata preservation.
+
+# Debt: identity derived from platform path or directory representations.
+crates/talkbank-cache/src/cache_utils.rs  # cache key bytes from Unix OsStr
+
+# Debt: build configuration.
+grammar/bindings/rust/build.rs  # MSVC compiler flag for the generated C parser
+grammar/bindings/rust/lib.rs  # Tree-sitter language entry point from the generated C parser
+
+# Debt: tests that use symlinks, Unix modes, ptys, signals or write limits.
+crates/chatter/tests/integration/adjudication_fixture.rs  # Unix-only fixtures
+crates/chatter/tests/integration/adjudication_tests.rs  # symlink cases
+crates/chatter/tests/integration/artifact_publication_tests.rs  # write limit case
+crates/chatter/tests/integration/command_execution_tests.rs  # Unix and non-Unix variants
+crates/chatter/tests/integration/command_matrix_tests.rs  # flush failure through a Unix device
+crates/chatter/tests/integration/command_outcome_tests.rs  # pseudo-terminal tests
+crates/chatter/tests/integration/common/closed_stdout.rs  # closed stdout through Unix process hooks
+crates/chatter/tests/integration/common/mod.rs  # pseudo-terminal helper module
+crates/chatter/tests/integration/common/terminal.rs  # pseudo-terminal through libc openpty
+crates/chatter/tests/integration/integration_tests.rs  # unreadable directory through Unix modes
+crates/chatter/tests/integration/replacement_publication_tests.rs  # Unix-only cases
+crates/chatter/tests/integration/stack_limit_tests.rs  # Unix stack limit
+crates/chatter/tests/integration/watch_tests.rs  # Unix-only watch tests
+crates/talkbank-parser-tests/tests/integration/check_validity_parity.rs  # wrapper status through a shell script
+crates/talkbank-parser-tests/tests/integration/discovery_corpus.rs  # symlink case
+crates/talkbank-parser-tests/tests/integration/filesystem_api_boundaries.rs  # directory link cycles
+crates/talkbank-parser-tests/tests/integration/transform_file_corpus.rs  # native alias resolution
+crates/talkbank-transform/src/report_destination/staged.rs  # symlink cases
+crates/talkbank-transform/src/validation_runner/tests.rs  # unreadable directory through Unix modes
+spec/tools/tests/model_bootstrap.rs  # write limit through the kernel
+spec/tools/tests/symbol_publication.rs  # write limit through a shell

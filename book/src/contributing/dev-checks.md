@@ -116,9 +116,12 @@ After maintainer authorization for the reviewed candidate, `just push` runs
 `gate` and then pushes. Do not use it as a local-only verification command.
 
 The gate includes Clippy over all targets of both workspaces (`just clippy`,
-`just clippy-spec`) with `-D warnings`. `just release-lint` is separate and
-NOT part of this: it adds the feature-off build, which needs its own target
-directory, and runs once before a release.
+`just clippy-spec`) with `-D warnings`, the feature-off build
+(`just check-feature-off`, in its own target directory), the Linux and Windows
+cross-build with Clippy (`just cross-build`, which needs `cargo-zigbuild`, `zig`
+and the two Rust targets, and fails without them) and the platform allowlist
+(`just platform-allowlist`). `just release-lint` is a quicker subset run before
+the release squash; CI runs it on the release candidate branch.
 
 `gate` starts with locked metadata and several static checks before its later
 build/test stages. It also includes checks that compile or invoke generators;
@@ -142,9 +145,10 @@ the current `justfile` owns membership):
 | `just book` | the book renders, publication metadata is present, and offline/internal links resolve; external links are excluded |
 | `just doc-dates` | publication metadata follows the repository's Git-derived/header policy |
 | `just actionlint`, the two sync checks | workflow syntax and version pins |
+| `just cross-build` | Linux-only or Windows-only code that does not compile, link or pass Clippy, before CI builds it |
+| `just platform-allowlist` | new platform-conditional `cfg`, `unsafe` or FFI outside `scripts/platform-allowlist.txt`, and entries that no longer offend |
+| `just check-feature-off` | code that compiles only with `talkbank-transform`'s default features on |
 
-Clippy is deliberately absent, and so is the feature-off build: both are
-`just release-lint`, which per-push CI does not run either.
 `scripts/check_ci_gate_sync.py` checks declared recipe coverage and selected
 workflow provisioning conventions. It cannot prove a different operating
 system's behavior, service availability or arbitrary CI configuration correct.

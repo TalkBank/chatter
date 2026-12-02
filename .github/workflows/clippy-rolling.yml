@@ -62,6 +62,11 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: clippy-rolling
+          # Both workspaces, since both are linted below. The part after `->` is
+          # relative to the workspace, so the spec workspace's is `target`.
+          workspaces: |
+            . -> target
+            spec -> target
 
       - name: Report Rust version under test
         run: |

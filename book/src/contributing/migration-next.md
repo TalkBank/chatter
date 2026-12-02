@@ -1,0 +1,133 @@
+# Migrating to the next Chatter release
+
+**Last modified:** {{git-dates:page}}
+
+This guide covers library API changes made after 0.35.0. Apply the
+[0.35 migration guide](migration-0.35.md) first. Most changes below make a
+value that used to be representable, and then written out as different or
+broken CHAT, impossible to build. Code that built only legal values needs
+the mechanical edits listed; code that built an illegal value now gets a
+refusal where it used to get a wrong file. The re2c lexer moved to its own
+crate with renamed token types, and the speaker timing rules gained public
+functions; neither changes a verdict.
+
+## Word text holds only word-segment characters
+
+`WordText::new`, `WrittenWordText::new`, `word_text!` and JSON import admit
+exactly the characters both parsers lex word text by (the registry's
+word-segment class). Text holding `[`, `]`, `<`, `>`, `.`, `?`, `!`, `,`,
+`:`, `&`, a CA mark such as `⌈`, a quotation mark, a space or a control is
+refused, where it used to be admitted and written out as other syntax.
+
+- `WordTextRefusal::Delimiter(char)` and `WordTextRefusal::Backslash` are
+  replaced by `WordTextRefusal::Reserved(char)`; `Empty` and `Join(Join)`
+  are unchanged. Update exhaustive matches.
+- `LexicalPart` and `LexicalPartRefusal` are removed: `Word::joined` takes
+  `WrittenWordText` parts, which now refuse everything `LexicalPart` did.
+- A `@u` word's phonetic text (`tʃɛ:`) is `WordContent::Phonetic`, never
+  `WordText`. Build it with `WordPhonetic`.
+- Split multi-word text into words before building (`"F B I"` is three
+  words, or one word `F_B_I`), and turn punctuation into its own construct
+  (a terminator, a separator, a group).
+
+## A bracketed construct encloses at least one item
+
+`BracketedContent::new` takes a `NonEmptyVec<BracketedItem>`. Build one item
+with `NonEmptyVec::new(item, [])`, several with `NonEmptyVec::new(first,
+rest)`, and a run of unknown length with `NonEmptyVec::try_from(items)`,
+handling `EmptyCollection` where your code could produce nothing to enclose
+(that is the empty group CHAT does not allow). Map a run with
+`NonEmptyVec::map` or `map_ref`, which keep it nonempty.
+
+- `BracketedItems::take` and `retain` are gone; rebuild the run and replace
+  it, or edit items in place through `as_mut_slice`.
+- `is_empty` is gone from `BracketedContent`, `BracketedItems`, `Group`,
+  `PhoGroup`, `SinGroup` and `Quotation`; `len` returns `NonZeroUsize` (call
+  `.get()` for a `usize`). Code that tested for an empty group can drop the
+  test.
+- `BracketedItems::first()` returns the first item directly, and `rest()`
+  the others.
+
+## A retrace's angle brackets are its content's shape
+
+`Retrace.is_group` and `Retrace::as_group()` are gone. Build the content as
+one of the two forms CHAT writes and pass it to `Retrace::new`:
+
+- `dog [/]`: `RetraceContent::Single(item)`, exactly one item, no brackets
+  of the retrace's own.
+- `<a b> [/]` or `<dog> [/]`: `RetraceContent::Group(BracketedContent::new(
+  items))`.
+
+A multi-item retrace built without `.as_group()` used to be written as a
+retrace of its last item; that value no longer exists. Read the items with
+`retrace.content.items()` (a slice), `first()` and `rest()`, or match the two
+variants where the brackets matter; replace `retrace.is_group` with
+`matches!(retrace.content, RetraceContent::Group(_))`.
+`ContentStructure::enclosed()` now returns `&[BracketedItem]` for groups and
+retraces alike, and `ContainerMut::Retrace` holds `&mut RetraceContent`. The
+JSON shape is unchanged.
+
+## Scoped annotation text is admitted
+
+The payloads of `[= text]`, `[=! text]`, `[=? text]` and `[% text]` and the
+code of `[* code]` are `ScopedText`, behind private fields:
+
+```rust,ignore
+ContentAnnotation::Explanation(ScopedExplanation::new(ScopedText::new("probably ball")?));
+ContentAnnotation::Error(ScopedError::new(Some(ScopedText::new("m:+ed")?)));
+ContentAnnotation::Error(ScopedError::new(None)); // [*]
+```
+
+Read with `explanation.text()` (a `&ScopedText`, which derefs to `&str`) and
+`error.code()`. `ScopedText::new` refuses empty text, `]`, a line break, and
+a space or tab at either end, the characters that would end the annotation
+or that the parsers read as its separator; handle `ScopedTextRefusal` where
+your text comes from outside.
+
+## Speaker timing findings
+
+These additions change no verdict, code or message. Code that re-derived
+E701, E704 or the E362 document order rule can use them instead.
+
+- `ChatFile::speaker_timing_findings()`, also on every `ReadChatFile`,
+  yields a `SpeakerTimingFinding` per violation: `BackwardStart` (E701),
+  `ExcessOverlap` (E704, with its `SpeakerOverlap`) and
+  `BackwardDocumentStart` (E362). Each names `previous` and `current` as
+  `TimedTurn` values: `idx()` (the 0-based `UtteranceIdx`), `speaker()` and
+  `selection()` (`SelectedMedia::Terminal` or `Internal` with its
+  `MediaTiming`). "Previous" is the immediately previous timed turn of the
+  same speaker, or for `BackwardDocumentStart` the immediately previous
+  terminal bullet of any speaker, never the latest end seen so far. The
+  variants are `#[non_exhaustive]`: match them with `..`.
+- `ParseError::speaker_timing()` returns the finding a diagnostic carries,
+  and the JSON outputs write it as `speaker_timing`; see the
+  [diagnostic contract](../chatter/integrating/diagnostic-contract.md#speaker-timing-findings).
+- To compare intervals you hold yourself, call
+  `talkbank_model::validation::{same_speaker_backward, same_speaker_overlap,
+  document_order_backward}` with two `&MediaTiming` values. The overlap
+  tolerance is `SPEAKER_OVERLAP_TOLERANCE_MS` and is not a parameter.
+- To choose a time rather than judge one, read the bounds
+  `same_speaker_start_floor(&previous)` and `same_speaker_end_ceiling(&current)`
+  instead of restating the rules.
+- To choose the bullet that times an utterance from timings you read
+  yourself, call `select_media_bullet(terminal, internal)` with
+  `BulletSlot::Parsed` values (and `BulletSlot::Rejected` for bullet text
+  that did not read as timing); it is the rule
+  `Utterance::selected_media_bullet()` uses.
+
+## The re2c lexer is its own crate
+
+The generated lexer and its tokens are `talkbank-lexer-re2c`, which depends
+on no workspace crate. `talkbank_parser_re2c` re-exports `lexer`, `token`,
+`lex` and `lex_line` at their old paths. Code that reads tokens directly
+needs these renames:
+
+- `HeaderPrefixFamily` carries a `GemMarker` (`Bg`, `Eg`, `G`) in place of
+  `GemKind`, and a `ColonTab` in place of `WrittenSeparator`.
+- `SeparatedPrefixToken::written_separator` is `colon_tab`;
+  `participant_gap` is `label_gap`, a `LabelGap` (`Whitespace`, or `Glued`
+  with a `ByteRange`).
+- `PauseLexeme::span` is `extent`, a `ByteRange`.
+- `WordPrefix::category` is removed; the variants are named for their
+  spelling: `AmpersandDash` (`&-`), `AmpersandTilde` (`&~`),
+  `AmpersandPlus` (`&+`) and `Zero` (`0`).

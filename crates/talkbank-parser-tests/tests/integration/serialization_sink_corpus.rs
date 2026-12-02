@@ -89,8 +89,9 @@ fn reference_group_construction_preserves_payload_spans_and_output() {
                         // The content-only public writer is distinct from the
                         // enclosing group's spacing/decoration policy.
                         let writes = assert_writer_refusals(content, fixture.path());
-                        assert_eq!(writes > 0, !content.is_empty());
-                        let transferred = content.content.clone().into_iter().collect();
+                        // A group encloses at least one item, so it writes.
+                        assert!(writes > 0);
+                        let transferred = content.content.clone().into_non_empty();
                         let restored = BracketedItems::new(transferred);
                         assert_eq!(
                             restored, content.content,
@@ -112,8 +113,7 @@ fn reference_group_construction_preserves_payload_spans_and_output() {
                                     rebuilt = rebuilt.with_trailing_space(space.clone());
                                 }
                                 assert_eq!(rebuilt.location, original.location);
-                                assert_eq!(rebuilt.len(), count);
-                                assert_eq!(rebuilt.is_empty(), count == 0);
+                                assert_eq!(rebuilt.len().get(), count);
                                 assert_eq!(rebuilt.to_chat_string(), original.to_chat_string());
                                 assert_writer_refusals(&rebuilt, fixture.path());
                                 witnessed[0] += 1;
@@ -128,8 +128,7 @@ fn reference_group_construction_preserves_payload_spans_and_output() {
                                 let located =
                                     Quotation::new(view.quotation.location, content.clone());
                                 assert_eq!(located.location, view.quotation.location);
-                                assert_eq!(rebuilt.len(), count);
-                                assert_eq!(rebuilt.is_empty(), count == 0);
+                                assert_eq!(rebuilt.len().get(), count);
                                 assert_eq!(
                                     rebuilt.to_chat_string(),
                                     view.quotation.to_chat_string()
@@ -142,8 +141,7 @@ fn reference_group_construction_preserves_payload_spans_and_output() {
                                 assert_eq!(group.kind(), GroupKind::Pho);
                                 assert_eq!(group.location(), original.location);
                                 let rebuilt = PhoGroup::new(original.location, content.clone());
-                                assert_eq!(rebuilt.len(), count);
-                                assert_eq!(rebuilt.is_empty(), count == 0);
+                                assert_eq!(rebuilt.len().get(), count);
                                 assert_eq!(rebuilt.to_chat_string(), original.to_chat_string());
                                 assert_writer_refusals(&rebuilt, fixture.path());
                                 witnessed[2] += 1;
@@ -152,8 +150,7 @@ fn reference_group_construction_preserves_payload_spans_and_output() {
                                 assert_eq!(group.kind(), GroupKind::Sin);
                                 assert_eq!(group.location(), original.location);
                                 let rebuilt = SinGroup::new(original.location, content.clone());
-                                assert_eq!(rebuilt.len(), count);
-                                assert_eq!(rebuilt.is_empty(), count == 0);
+                                assert_eq!(rebuilt.len().get(), count);
                                 assert_eq!(rebuilt.to_chat_string(), original.to_chat_string());
                                 assert_writer_refusals(&rebuilt, fixture.path());
                                 witnessed[3] += 1;
@@ -199,11 +196,14 @@ fn reference_mutable_container_views_preserve_structure_and_annotations() {
                     GroupKind::Sin => 3,
                 };
                 witnessed[index] += 1;
-                (group.content(), content)
+                (
+                    group.content().content.as_slice(),
+                    content.content.as_mut_slice(),
+                )
             }
             (ContentStructure::Retrace(retrace), Some(ContainerMut::Retrace(content))) => {
                 witnessed[4] += 1;
-                (&retrace.inner().content, content)
+                (retrace.inner().content.items(), content.items_mut())
             }
             (ContentStructure::Word(_) | ContentStructure::Leaf(_), None) => {
                 witnessed[5] += 1;
@@ -211,7 +211,7 @@ fn reference_mutable_container_views_preserve_structure_and_annotations() {
             }
             _ => panic!("read-only and mutable container views disagree"),
         };
-        for (original, item) in original.content.iter().zip(&mut content.content) {
+        for (original, item) in original.iter().zip(content) {
             compare(original.structure(), item.container_mut(), witnessed);
         }
     }
@@ -434,7 +434,7 @@ fn spec_serialization_propagates_writer_refusal_without_certifying_recovery() {
                     if let ContentStructure::Group(group) = structure {
                         let content = group.content();
                         let writes = assert_writer_refusals(content, fixture.path());
-                        assert_eq!(writes > 0, !content.is_empty());
+                        assert!(writes > 0, "a group encloses at least one item");
                         group_boundaries[recovered] += writes;
                     }
                     Descend::Into

@@ -51,8 +51,9 @@ fn zero_action_admission_keeps_source_and_refuses_foreign_or_nonzero_tokens()
 ///   mutation.
 /// Kind: wire
 /// Not a type: `ZeroAction` and parsed event constructors admit source-owned extents before
-///   conversion exposes model values. The laughs lexeme foreign allocation empty descriptor and
-///   detached model mutation exercise the raw token edge.
+///   conversion exposes model values. Only the lexer crate constructs token payloads, so the
+///   tokens here are lexed: the laughs event, and a `[*]` marker whose payload is empty, rewrapped
+///   as an event. A foreign allocation and detached model mutation exercise the same edge.
 /// State: none
 /// Concurrency: none
 #[test]
@@ -60,10 +61,11 @@ fn event_admission_keeps_extent_descriptor_and_wire_without_mutable_model_locati
 -> Result<(), Box<dyn std::error::Error>> {
     let input = String::from("prefix &=laughs");
     let source = SourceText::new(&input);
-    let tokens = [Token::Event(crate::token::Extracted::from_lexed(
-        &input[9..],
-        &input[7..],
-    ))];
+    let lexed = crate::lex_line(&input[7..], crate::lexer::COND_MAIN_CONTENT);
+    let Some((laughs @ Token::Event(_), _)) = lexed.tokens().first() else {
+        return Err(format!("expected an event token, got {:?}", lexed.tokens()).into());
+    };
+    let tokens = [laughs.clone()];
     let parsed = event(source)
         .parse(tokens.as_slice())
         .into_result()
@@ -86,12 +88,17 @@ fn event_admission_keeps_extent_descriptor_and_wire_without_mutable_model_locati
             .into_result()
             .is_err()
     );
-    let invalid = [Token::Event(crate::token::Extracted::from_lexed(
-        "",
-        &input[7..],
-    ))];
+    // An empty payload with a located lexeme: no event rule emits one, so take
+    // the empty payload of a lexed `[*]` marker.
+    let empty = String::from("prefix [*]");
+    let lexed_empty = crate::lex_line(&empty[7..], crate::lexer::COND_MAIN_CONTENT);
+    let Some((Token::ErrorMarkerAnnotation(marker), _)) = lexed_empty.tokens().first() else {
+        return Err(format!("expected an error marker, got {:?}", lexed_empty.tokens()).into());
+    };
+    assert_eq!(marker.text(), "");
+    let invalid = [Token::Event(*marker)];
     assert!(
-        super::event(source)
+        super::event(SourceText::new(&empty))
             .parse(invalid.as_slice())
             .into_result()
             .is_err()

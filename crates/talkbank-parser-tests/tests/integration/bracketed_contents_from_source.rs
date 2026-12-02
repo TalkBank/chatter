@@ -62,7 +62,7 @@ impl BracketedSource {
             .iter()
             .find_map(|item| {
                 if let UtteranceContent::Retrace(retrace) = item {
-                    Some(retrace.content.content.as_slice())
+                    Some(retrace.content.items())
                 } else if let UtteranceContent::Group(group) = item {
                     Some(group.content.content.as_slice())
                 } else if let UtteranceContent::Quotation(quotation) = item {

@@ -28,7 +28,7 @@ fn form_markers_refuse_obstructed_destination_then_retry() -> Result<()> {
 
     let rust_directory = root.join("crates/talkbank-model/src/generated");
     let rust = rust_directory.join("form_markers.rs");
-    let re2c = root.join("crates/talkbank-parser-re2c/src/generated_form_markers.re");
+    let re2c = root.join("crates/talkbank-lexer-re2c/src/generated_form_markers.re");
     let book = root.join("book/src/chat-format/generated/form-markers.md");
     fs::create_dir_all(&rust_directory)?;
     fs::write(&rust, "old generated Rust\n")?;
@@ -60,7 +60,7 @@ fn form_markers_refuse_obstructed_destination_then_retry() -> Result<()> {
     let output = String::from_utf8(written.stdout)?;
     for path in [
         "crates/talkbank-model/src/generated/form_markers.rs",
-        "crates/talkbank-parser-re2c/src/generated_form_markers.re",
+        "crates/talkbank-lexer-re2c/src/generated_form_markers.re",
         "book/src/chat-format/generated/form-markers.md",
     ] {
         assert!(
@@ -78,7 +78,7 @@ fn form_markers_refuse_obstructed_destination_then_retry() -> Result<()> {
     assert!(repaired.status.success());
     let output = String::from_utf8_lossy(&repaired.stdout);
     assert!(
-        output.contains("  written:   crates/talkbank-parser-re2c/src/generated_form_markers.re ")
+        output.contains("  written:   crates/talkbank-lexer-re2c/src/generated_form_markers.re ")
     );
     assert!(output.contains("  unchanged: crates/talkbank-model/src/generated/form_markers.rs "));
     assert!(output.contains("  unchanged: book/src/chat-format/generated/form-markers.md "));

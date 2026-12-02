@@ -15,9 +15,8 @@
 //! contribution. And `Word::joined`, the producer's route to the same shape.
 
 use talkbank_model::ChatParser;
-use talkbank_model::{
-    Join, LexicalPart, LexicalPartRefusal, PartMaterial, Word, WordComposition, WordPartsRefusal,
-};
+use talkbank_model::content::word::WrittenWordText;
+use talkbank_model::{Join, PartMaterial, Word, WordComposition, WordPartsRefusal};
 use talkbank_parser::TreeSitterParser;
 
 // Test concurrency talkbank-parser-tests-word-parts-from-source-isolation: each test owns its
@@ -172,7 +171,7 @@ fn parts_follow_the_parsed_joins() {
 ///   marker in as text, and the result is the structure the parser reads from its spelling; a
 ///   linkage's %mor stem is built from those parts
 /// Kind: contract
-/// Not a type: `LexicalPart` refuses reserved characters by the registry's character class at
+/// Not a type: word text refuses characters outside the registry's word-segment class at
 ///   runtime, and that the built word and the parsed spelling agree is a round trip across the
 ///   writer and the grammar.
 /// State: [talkbank-parser-tests-word-parts-from-source-state]
@@ -180,7 +179,7 @@ fn parts_follow_the_parsed_joins() {
 #[test]
 fn a_joined_word_is_the_word_its_spelling_parses_to() {
     let parser = TreeSitterParser::new().unwrap();
-    let part = |text: &str| LexicalPart::new(text).unwrap();
+    let part = |text: &str| WrittenWordText::new(text).unwrap();
     let built = Word::joined(
         talkbank_model::Location::Unlocated,
         part("Santa"),
@@ -201,18 +200,6 @@ fn a_joined_word_is_the_word_its_spelling_parses_to() {
                 .iter()
                 .map(|(_, join, part)| (join, part.material())))
     );
-    for (text, refusal) in [
-        ("ice+cream", LexicalPartRefusal::Reserved('+')),
-        ("how_about", LexicalPartRefusal::Reserved('_')),
-        ("le~ha", LexicalPartRefusal::Reserved('~')),
-        ("two words", LexicalPartRefusal::Reserved(' ')),
-    ] {
-        assert_eq!(LexicalPart::new(text), Err(refusal), "{text}");
-    }
-    assert!(matches!(
-        LexicalPart::new(""),
-        Err(LexicalPartRefusal::Empty(_))
-    ));
     // A linkage's %mor stem is its written parts joined by `_`; a compound
     // is no linkage, so it cannot become a linkage stem.
     let stem = talkbank_model::MorStem::from_linkage(&parsed_parts.as_linkage().unwrap()).unwrap();

@@ -21,7 +21,6 @@ use std::collections::BTreeSet;
 
 use talkbank_parser_tests::construct_coverage::ConstructCoverageGate;
 use talkbank_parser_tests::gate::Gate;
-use talkbank_parser_tests::gate::tree::RelPath;
 use talkbank_parser_tests::gate::{ALL, Outcome, Tier, Tree, Unmet, listing, report, run_all};
 
 /// Every rule the gates declare as unreachable by any probe, by (gate, rule).
@@ -509,7 +508,7 @@ fn the_registry_lists_every_gate() -> Result<(), String> {
         return Err(format!(
             "found no `impl Gate for` in {}; this check cannot report clean \
              having matched nothing",
-            tree.root().join(RelPath::new(SRC).as_str()).display()
+            tree.root().join(SRC).display()
         ));
     }
 

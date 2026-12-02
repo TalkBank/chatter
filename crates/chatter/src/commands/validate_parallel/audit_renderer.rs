@@ -141,6 +141,8 @@ impl ValidationRenderer for AuditRenderer {
     /// count of files with errors is the run's (a valid file with warnings
     /// has records but did not fail; an unread file, a failed roundtrip and
     /// a tool failure may have none but did).
+    // Reason: the progress display shows the host path to a person.
+    #[allow(clippy::disallowed_methods)]
     fn handle_file_complete(
         &mut self,
         file: FileCompleteEvent,

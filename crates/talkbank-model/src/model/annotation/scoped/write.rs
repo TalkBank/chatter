@@ -20,7 +20,7 @@ impl ContentAnnotation {
     /// main-tier, bracketed, and replacement contexts.
     pub fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
         match self {
-            Self::Error(error) => match error.code.as_ref() {
+            Self::Error(error) => match error.code() {
                 None => w.write_str("[*]"),
                 Some(code) => {
                     w.write_str("[* ")?;
@@ -30,7 +30,7 @@ impl ContentAnnotation {
             },
             Self::Explanation(explanation) => {
                 w.write_str("[= ")?;
-                w.write_str(&explanation.text)?;
+                w.write_str(explanation.text())?;
                 w.write_char(']')
             }
             Self::OverlapPrecedes(overlap) => {
@@ -60,17 +60,17 @@ impl ContentAnnotation {
             Self::Uncertain => w.write_str("[?]"),
             Self::Paralinguistic(paralinguistic) => {
                 w.write_str("[=! ")?;
-                w.write_str(&paralinguistic.text)?;
+                w.write_str(paralinguistic.text())?;
                 w.write_char(']')
             }
             Self::Alternative(alternative) => {
                 w.write_str("[=? ")?;
-                w.write_str(&alternative.text)?;
+                w.write_str(alternative.text())?;
                 w.write_char(']')
             }
             Self::PercentComment(comment) => {
                 w.write_str("[% ")?;
-                w.write_str(&comment.text)?;
+                w.write_str(comment.text())?;
                 w.write_char(']')
             }
             Self::Exclude => w.write_str("[e]"),

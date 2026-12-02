@@ -770,6 +770,8 @@ fn single_file_validation() {
 /// State: [src-tauri-validation-bridge-state-2]
 /// Concurrency: [src-tauri-validation-bridge-isolation-2]
 #[test]
+// Reason: the desktop protocol carries absolute host paths as the host spells them; the test spells them the same way.
+#[allow(clippy::disallowed_methods)]
 fn nested_directory_produces_relative_paths_with_subdirs() {
     let events = reference_corpus_events();
 
@@ -821,6 +823,8 @@ fn nested_directory_produces_relative_paths_with_subdirs() {
 /// State: [src-tauri-validation-bridge-state-2]
 /// Concurrency: [src-tauri-validation-bridge-isolation-2]
 #[test]
+// Reason: the desktop protocol carries absolute host paths as the host spells them; the test spells them the same way.
+#[allow(clippy::disallowed_methods)]
 fn canonical_spec_errors_survive_nested_directory_discovery() {
     let directory = tempfile::tempdir().expect("owned fixture directory");
     let root = directory.path().canonicalize().expect("fixture root");
@@ -1216,6 +1220,8 @@ fn directory_cache_serves_clean_files_and_rechecks_warned_files() {
 /// State: [src-tauri-validation-bridge-state-4]
 /// Concurrency: [src-tauri-validation-bridge-isolation-4]
 #[test]
+// Reason: the desktop protocol carries absolute host paths as the host spells them; the test spells them the same way.
+#[allow(clippy::disallowed_methods)]
 fn open_in_clan_refuses_source_changed_after_validation() {
     let fixture = workspace_root().join("spec/rules/E601/malformed-mor.cha");
     let original = std::fs::read_to_string(&fixture).unwrap();
@@ -1384,6 +1390,8 @@ fn cache_does_not_leak_a_verdict_across_strict_linkers_toggle() {
 /// State: [src-tauri-validation-bridge-state-3]
 /// Concurrency: [src-tauri-validation-bridge-isolation-3]
 #[test]
+// Reason: the desktop protocol carries absolute host paths as the host spells them; the test spells them the same way.
+#[allow(clippy::disallowed_methods)]
 fn a_run_starts_when_the_caller_is_driving_an_async_runtime() {
     let corpus = reference_corpus();
 

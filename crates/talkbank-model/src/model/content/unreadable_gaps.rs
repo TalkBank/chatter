@@ -26,9 +26,10 @@
 //! is left as it is, so no text is ever taken from the wrong place.
 
 use super::{
-    BracketedContent, BracketedItem, ContainerMut, GroupMut, TierContent, UnreadableContent,
-    UtteranceContent,
+    BracketedContent, BracketedItem, ContainerMut, GroupMut, RetraceContent, TierContent,
+    UnreadableContent, UtteranceContent,
 };
+use crate::model::{EmptyCollection, NonEmptyVec};
 
 /// An item of a main-tier content list, as run joining reads it: where it
 /// is, whether it is a stretch, and the list it encloses, if any.
@@ -39,18 +40,27 @@ trait RunItem: Sized {
     fn as_unreadable(&self) -> Option<&UnreadableContent>;
     /// The stretch as an item of this list.
     fn unreadable(stretch: UnreadableContent) -> Self;
-    /// The bracketed list the item encloses, if it is a container.
-    fn enclosed_mut(&mut self) -> Option<&mut BracketedContent>;
+    /// What the item encloses, if it is a container.
+    fn enclosed_mut(&mut self) -> Option<EnclosedMut<'_>>;
 }
 
-/// The list a container encloses, whichever kind of container it is.
-fn enclosed(container: Option<ContainerMut<'_>>) -> Option<&mut BracketedContent> {
+/// What a container encloses, by the edit gap closing may make there: a run
+/// of items it may widen or split, or the one item a bare retrace scopes
+/// over, which only has gaps inside it.
+enum EnclosedMut<'a> {
+    Run(&'a mut BracketedContent),
+    One(&'a mut BracketedItem),
+}
+
+/// What a container encloses, whichever kind of container it is.
+fn enclosed(container: Option<ContainerMut<'_>>) -> Option<EnclosedMut<'_>> {
     match container? {
         ContainerMut::Group(group) => {
             let (_, _, content) = GroupMut::into_parts(group);
-            Some(content)
+            Some(EnclosedMut::Run(content))
         }
-        ContainerMut::Retrace(content) => Some(content),
+        ContainerMut::Retrace(RetraceContent::Group(content)) => Some(EnclosedMut::Run(content)),
+        ContainerMut::Retrace(RetraceContent::Single(item)) => Some(EnclosedMut::One(item)),
     }
 }
 
@@ -95,7 +105,7 @@ impl RunItem for UtteranceContent {
     fn unreadable(stretch: UnreadableContent) -> Self {
         Self::Unreadable(stretch)
     }
-    fn enclosed_mut(&mut self) -> Option<&mut BracketedContent> {
+    fn enclosed_mut(&mut self) -> Option<EnclosedMut<'_>> {
         enclosed(self.container_mut())
     }
 }
@@ -141,7 +151,7 @@ impl RunItem for BracketedItem {
     fn unreadable(stretch: UnreadableContent) -> Self {
         Self::Unreadable(stretch)
     }
-    fn enclosed_mut(&mut self) -> Option<&mut BracketedContent> {
+    fn enclosed_mut(&mut self) -> Option<EnclosedMut<'_>> {
         enclosed(self.container_mut())
     }
 }
@@ -218,29 +228,54 @@ fn closed<T: RunItem>(previous: &T, next: &T, source: &str) -> Option<Closed> {
     }
 }
 
-/// Close the gaps beside every stretch of `items`, in order, after closing
-/// them inside each container first.
+/// Close the gaps beside every stretch of a tier's `items`, in order. A tier
+/// may be empty, and an empty tier has no gaps.
 fn close_gaps<T: RunItem>(items: Vec<T>, source: &str) -> Vec<T> {
-    let mut kept: Vec<T> = Vec::with_capacity(items.len());
-    for mut item in items {
-        if let Some(inner) = item.enclosed_mut() {
-            let closed_inside = close_gaps(inner.content.take(), source);
-            inner.content = closed_inside.into();
+    match NonEmptyVec::try_from(items) {
+        Ok(items) => close_gaps_in(items, source).into_vec(),
+        Err(EmptyCollection) => Vec::new(),
+    }
+}
+
+/// Close the gaps inside `item`, if it is a container. A container encloses
+/// at least one item, and closing its gaps keeps at least one.
+fn close_gaps_inside<T: RunItem>(mut item: T, source: &str) -> T {
+    close_gaps_within(&mut item, source);
+    item
+}
+
+/// [`close_gaps_inside`] in place.
+fn close_gaps_within<T: RunItem>(item: &mut T, source: &str) {
+    match item.enclosed_mut() {
+        Some(EnclosedMut::Run(inner)) => {
+            inner.content.rewrite(|items| close_gaps_in(items, source));
         }
-        match kept.last_mut() {
-            Some(previous) => match closed(previous, &item, source) {
-                Some(Closed::One(stretch)) => *previous = T::unreadable(stretch),
-                Some(Closed::Previous(stretch)) => {
-                    *previous = T::unreadable(stretch);
-                    kept.push(item);
-                }
-                Some(Closed::Next(stretch)) => kept.push(T::unreadable(stretch)),
-                Some(Closed::Both(widened, stretch)) => {
-                    *previous = T::unreadable(widened);
-                    kept.push(T::unreadable(stretch));
-                }
-                None => kept.push(item),
-            },
+        Some(EnclosedMut::One(only)) => close_gaps_within(only, source),
+        None => {}
+    }
+}
+
+/// Close the gaps beside every stretch of a nonempty run, in order, after
+/// closing them inside each container first. The first item is always kept
+/// (a stretch only widens or splits beside a kept neighbor), so the run stays
+/// nonempty by construction.
+fn close_gaps_in<T: RunItem>(items: NonEmptyVec<T>, source: &str) -> NonEmptyVec<T> {
+    let (first, rest) = items.into_first_and_rest();
+    let mut kept = NonEmptyVec::with_capacity(close_gaps_inside(first, source), rest.len() + 1);
+    for item in rest {
+        let item = close_gaps_inside(item, source);
+        let previous = kept.last_mut();
+        match closed(previous, &item, source) {
+            Some(Closed::One(stretch)) => *previous = T::unreadable(stretch),
+            Some(Closed::Previous(stretch)) => {
+                *previous = T::unreadable(stretch);
+                kept.push(item);
+            }
+            Some(Closed::Next(stretch)) => kept.push(T::unreadable(stretch)),
+            Some(Closed::Both(widened, stretch)) => {
+                *previous = T::unreadable(widened);
+                kept.push(T::unreadable(stretch));
+            }
             None => kept.push(item),
         }
     }

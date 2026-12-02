@@ -600,7 +600,7 @@ fn outer(item: &UtteranceContent) -> usize {
     }
 }
 "#;
-        let hits = scan(RelPath::new("probe.rs"), source);
+        let hits = scan(RelPath::parse("probe.rs").unwrap(), source);
         assert!(
             hits.is_empty(),
             "the outer match is exhaustive; the `_ =>` belongs to `Kind`, at depth 2"

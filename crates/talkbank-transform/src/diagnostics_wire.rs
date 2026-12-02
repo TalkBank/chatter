@@ -20,6 +20,7 @@
 use std::borrow::Cow;
 
 use serde::Serialize;
+use talkbank_model::validation::SpeakerTimingFinding;
 use talkbank_model::{LineColumn, PositionedDiagnostics};
 
 /// A file's outcome, tagged by `status`.
@@ -137,16 +138,19 @@ impl Serialize for WireFinding<'_> {
 
 /// A diagnostic about the file, as the records carry it: its finding and the
 /// 1-based `line` and `column` it points at, both `null` when it has no place
-/// in a line (a missing header, say). Made only from
-/// [`PositionedDiagnostics`], so no record can be written from diagnostics
-/// nobody placed in their text. `chatter validate --audit` writes the same
-/// fields after the file name.
+/// in a line (a missing header, say), then, on a speaker timing diagnostic
+/// (E701, E704, the E362 document order inversion), the `speaker_timing`
+/// finding it reports. Made only from [`PositionedDiagnostics`], so no record
+/// can be written from diagnostics nobody placed in their text.
+/// `chatter validate --audit` writes the same fields after the file name.
 #[derive(Debug)]
 pub struct WireDiagnostic<'a> {
     /// Code, severity and message.
     finding: WireFinding<'a>,
     /// Where the diagnostic points, when it points into a line.
     position: Option<LineColumn>,
+    /// The speaker timing finding the diagnostic reports, when it is one.
+    speaker_timing: Option<&'a SpeakerTimingFinding>,
 }
 
 impl<'a> WireDiagnostic<'a> {
@@ -157,20 +161,26 @@ impl<'a> WireDiagnostic<'a> {
             .map(|error| Self {
                 finding: WireFinding::of(error),
                 position: error.location.position(),
+                speaker_timing: error.speaker_timing(),
             })
             .collect()
     }
 }
 
 /// Written by hand so the one position becomes two keys, `line` and
-/// `column`, always both numbers or both `null`.
+/// `column`, always both numbers or both `null`, and `speaker_timing` is
+/// written only when the diagnostic carries a finding.
 impl Serialize for WireDiagnostic<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(Some(5))?;
+        let entries = 5 + usize::from(self.speaker_timing.is_some());
+        let mut map = serializer.serialize_map(Some(entries))?;
         self.finding.serialize_entries(&mut map)?;
         map.serialize_entry("line", &self.position.map(|p| p.line))?;
         map.serialize_entry("column", &self.position.map(|p| p.column))?;
+        if let Some(finding) = self.speaker_timing {
+            map.serialize_entry("speaker_timing", finding)?;
+        }
         map.end()
     }
 }

@@ -12,6 +12,7 @@ on:
       - 'crates/talkbank-model/**'
       - 'crates/talkbank-cache/**'
       - 'crates/talkbank-parser/**'
+      - 'crates/talkbank-lexer-re2c/**'
       - 'crates/talkbank-parser-re2c/**'
       - 'crates/talkbank-transform/**'
       - 'scripts/release/**'
@@ -30,6 +31,7 @@ on:
       - 'crates/talkbank-model/**'
       - 'crates/talkbank-cache/**'
       - 'crates/talkbank-parser/**'
+      - 'crates/talkbank-lexer-re2c/**'
       - 'crates/talkbank-parser-re2c/**'
       - 'crates/talkbank-transform/**'
       - 'scripts/release/**'
@@ -62,6 +64,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: crates-io-foundation
+          # Only `main` writes the cache; a PR's could serve only that PR. See ci.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check first-wave publication readiness
         run: bash scripts/release/check-foundation-publication-readiness.sh

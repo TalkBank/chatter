@@ -86,14 +86,11 @@ pub(super) fn action(
 
 pub(super) fn group(
     enclosure: ast::Enclosure<'_>,
-    contents: &[ast::ContentItem<'_>],
+    contents: &NonEmptyVec<ast::ContentItem<'_>>,
     annotations: &[ast::ScopedAnnotationParsed<'_>],
     source: SourceText<'_>,
 ) -> BracketedItem {
-    let inner: Vec<BracketedItem> = contents
-        .iter()
-        .map(|i| content_item_to_bracketed(i, source))
-        .collect();
+    let inner = contents.map_ref(|i| content_item_to_bracketed(i, source));
     let group_location = talkbank_model::Location::Located(enclosure.span());
     let group = Group::new(group_location, BracketedContent::new(inner));
     // `BracketedItem` HAS a bare `Group` now. It did not until
@@ -112,21 +109,14 @@ pub(super) fn group(
 
 pub(super) fn retrace(r: &ast::Retrace<'_>, source: SourceText<'_>) -> BracketedItem {
     let kind = r.kind;
-    let inner: Vec<BracketedItem> = r
-        .body
-        .items()
-        .map(|i| content_ref_to_bracketed(i, source))
-        .collect();
+    let inner = retraced_content(&r.body, source);
     let retrace_location = talkbank_model::Location::Located(retrace_span(r));
-    let mut retrace = talkbank_model::model::Retrace::new(
+    let retrace = talkbank_model::model::Retrace::new(
         retrace_location,
         talkbank_model::Location::Located(r.marker.span()),
-        BracketedContent::new(inner),
+        inner,
         kind,
     );
-    if r.is_group() {
-        retrace = retrace.as_group();
-    }
     // As at the tier-level site above: only the after-the-marker
     // annotations reach here.
     let scoped = annotations_to_scoped(&r.annotations);
@@ -139,5 +129,24 @@ pub(super) fn retrace(r: &ast::Retrace<'_>, source: SourceText<'_>) -> Bracketed
                 scoped,
             )))
         }
+    }
+}
+
+/// What a retrace marker scopes over, as the model's closed content: the
+/// AST's two body shapes map one to one.
+pub(super) fn retraced_content(
+    body: &ast::RetraceBody<'_>,
+    source: SourceText<'_>,
+) -> RetraceContent {
+    match body {
+        ast::RetraceBody::Enclosed(_, items) => {
+            RetraceContent::Group(BracketedContent::new(items.map_ref(|item| {
+                content_ref_to_bracketed(ast::ContentRef::Item(item), source)
+            })))
+        }
+        ast::RetraceBody::Single(item) => RetraceContent::Single(content_ref_to_bracketed(
+            ast::ContentRef::Chain(item),
+            source,
+        )),
     }
 }

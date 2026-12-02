@@ -1,0 +1,42 @@
+[package]
+name = "talkbank-lexer-re2c"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "re2c-generated DFA lexer for TalkBank CHAT, producing the tokens talkbank-parser-re2c parses"
+readme = "README.md"
+# Passes this crate's source fingerprint to its direct dependents' build
+# scripts as DEP_TALKBANK_LEXER_RE2C_SOURCE_FINGERPRINT. No native library is
+# linked; `links` is Cargo's only channel for build-script metadata, and the
+# parser folds the value into its own SOURCE_FINGERPRINT so a lexer change
+# invalidates validation caches keyed on the parser.
+links = "talkbank_lexer_re2c"
+
+# No workspace crate is a dependency: the tokens carry the lexer's own
+# lexical vocabulary, and the parser decides what each means to the model.
+[dependencies]
+# Token derives.
+serde = { workspace = true }
+strum = { version = "0.28", features = ["derive"] }
+
+# Logging inside the generated DFA.
+tracing = { workspace = true }
+
+[build-dependencies]
+talkbank-build = { workspace = true }
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[package.metadata.dist]
+# Library crate, no end-user binary. Opt out so cargo-dist does not generate a
+# phantom source-only release artifact.
+dist = false
+
+[lints]
+workspace = true

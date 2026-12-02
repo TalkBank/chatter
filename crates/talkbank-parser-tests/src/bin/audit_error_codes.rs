@@ -150,11 +150,12 @@ fn scan_refs(
         if !path.is_file() || path.extension().and_then(|s| s.to_str()) != Some("rs") {
             continue;
         }
-        let rel = path
-            .strip_prefix(repo_root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .to_string();
+        // From the path's components, so the `/` comparisons below hold on
+        // every platform.
+        let rel = talkbank_parser_tests::repo_paths::RelPath::under(repo_root, path)
+            .map_err(|e| TestError::Failure(e.to_string()))?
+            .as_str()
+            .to_owned();
         if rel.contains("crates/talkbank-parser-tests/src/bin/") {
             continue;
         }

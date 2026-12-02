@@ -62,7 +62,7 @@ pub(super) fn unannotated_word<'tokens, 'a: 'tokens>(
                 })
                 .transpose()
                 .map_err(|_| TokenFault::at(span))?;
-            let category = prefix.map(crate::token::WordPrefix::category);
+            let category = prefix.map(crate::lexical::word_category);
             let body = parse_word_body(body_str).map_err(|_| TokenFault::at(span))?;
             let lang = lang_suffix_opt
                 .map(|payload| match payload {

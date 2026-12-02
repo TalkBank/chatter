@@ -436,7 +436,6 @@ fn file_identity_recovery_deleted_subtree_retains_exact_cache_scope() {
 
 /// A file link has its own named validation/cache location. Removing and
 /// clearing it must leave both its target's bytes and its learned verdict.
-#[cfg(unix)]
 /// Guards: Deleting a stored file link cannot clear its target's distinct cached verdict.
 /// Kind: journey
 /// Not a type: ValidationRun admits the cache identity before workers run and FileStatus carries
@@ -463,7 +462,7 @@ fn file_identity_recovery_deleted_link_keeps_target_verdict_and_media_name() {
     let target = target_directory.join("Schlüssel.cha");
     let link = link_directory.join("Schlüssel.cha");
     std::fs::write(&target, &source_bytes).expect("canonical media bytes");
-    std::os::unix::fs::symlink(&target, &link).expect("named link");
+    talkbank_repo::links::to_file(&target, &link).expect("named link");
     let config = ValidationConfig {
         jobs: Some(std::num::NonZeroUsize::MIN),
         ..Default::default()

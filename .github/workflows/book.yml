@@ -30,6 +30,14 @@ env:
   MDBOOK_VERSION: '0.5.4'
   MDBOOK_MERMAID_VERSION: '0.17.1'
   LYCHEE_VERSION: '0.24.2'
+  # The same values as ci.yml, so this job's `book-job` cache key is the one
+  # ci.yml's book job saves on every push to `main` (with the installed book
+  # tools in it). rust-cache hashes every CARGO*/RUST* variable into the key,
+  # and without these two the keys differed: this job kept a separate copy and,
+  # when that was missing, reinstalled all three tools from source (4.4
+  # minutes on 2026-12-01).
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: short
 
 # One Pages deployment at a time; never cancel an in-progress publish.
 concurrency:
@@ -55,6 +63,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: book-job
+          # Only `main` writes the cache; a PR's could serve only that PR. See ci.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install mdbook + mdbook-mermaid + lychee
         run: |
           cargo install \

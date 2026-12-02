@@ -35,7 +35,7 @@
 use talkbank_model::model::{
     AgeValue, ContentAnnotation, LanguageCode, OverlapMarkerIndex, ScopedAlternative, ScopedError,
     ScopedExplanation, ScopedOverlapFollows, ScopedOverlapPrecedes, ScopedParalinguistic,
-    ScopedPercentComment,
+    ScopedPercentComment, ScopedText,
 };
 
 // ---------------------------------------------------------------------------
@@ -79,13 +79,11 @@ pub fn parse_langcode_token(token_text: &str) -> Option<LanguageCode> {
 ///
 /// Roundtrip is unaffected: serialization reconstructs the annotation rather
 /// than echoing this string, verified on the file above under both backends.
-fn strip_annotation(token_text: &str, prefix: &str) -> Option<smol_str::SmolStr> {
+fn strip_annotation(token_text: &str, prefix: &str) -> Option<ScopedText> {
     let inner = token_text.strip_prefix(prefix)?.strip_suffix(']')?;
-    let trimmed = inner.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(smol_str::SmolStr::from(trimmed))
+    // The model's admission is the grammar's `annotation_content` class; text
+    // it refuses (empty, after the separator is trimmed) is no annotation.
+    ScopedText::new(inner.trim()).ok()
 }
 
 /// Parse an atomic `explanation_annotation` token `[= text]`.
@@ -93,7 +91,7 @@ fn strip_annotation(token_text: &str, prefix: &str) -> Option<smol_str::SmolStr>
 /// Returns `None` if the format doesn't match.
 pub fn parse_explanation_token(token_text: &str) -> Option<ContentAnnotation> {
     strip_annotation(token_text, "[= ")
-        .map(|text| ContentAnnotation::Explanation(ScopedExplanation { text }))
+        .map(|text| ContentAnnotation::Explanation(ScopedExplanation::new(text)))
 }
 
 /// Parse an atomic `para_annotation` token `[=! text]`.
@@ -101,7 +99,7 @@ pub fn parse_explanation_token(token_text: &str) -> Option<ContentAnnotation> {
 /// Returns `None` if the format doesn't match.
 pub fn parse_para_token(token_text: &str) -> Option<ContentAnnotation> {
     strip_annotation(token_text, "[=! ")
-        .map(|text| ContentAnnotation::Paralinguistic(ScopedParalinguistic { text }))
+        .map(|text| ContentAnnotation::Paralinguistic(ScopedParalinguistic::new(text)))
 }
 
 /// Parse an atomic `alt_annotation` token `[=? text]`.
@@ -109,7 +107,7 @@ pub fn parse_para_token(token_text: &str) -> Option<ContentAnnotation> {
 /// Returns `None` if the format doesn't match.
 pub fn parse_alt_token(token_text: &str) -> Option<ContentAnnotation> {
     strip_annotation(token_text, "[=? ")
-        .map(|text| ContentAnnotation::Alternative(ScopedAlternative { text }))
+        .map(|text| ContentAnnotation::Alternative(ScopedAlternative::new(text)))
 }
 
 /// Parse an atomic `percent_annotation` token `[% text]`.
@@ -117,7 +115,7 @@ pub fn parse_alt_token(token_text: &str) -> Option<ContentAnnotation> {
 /// Returns `None` if the format doesn't match.
 pub fn parse_percent_token(token_text: &str) -> Option<ContentAnnotation> {
     strip_annotation(token_text, "[% ")
-        .map(|text| ContentAnnotation::PercentComment(ScopedPercentComment { text }))
+        .map(|text| ContentAnnotation::PercentComment(ScopedPercentComment::new(text)))
 }
 
 // ---------------------------------------------------------------------------
@@ -142,11 +140,11 @@ pub fn parse_error_marker_token(token_text: &str) -> Option<ContentAnnotation> {
         if trimmed.is_empty() {
             None
         } else {
-            Some(smol_str::SmolStr::from(trimmed))
+            Some(ScopedText::new(trimmed).ok()?)
         }
     };
 
-    Some(ContentAnnotation::Error(ScopedError { code }))
+    Some(ContentAnnotation::Error(ScopedError::new(code)))
 }
 
 // ---------------------------------------------------------------------------
@@ -265,7 +263,9 @@ mod tests {
     #[test]
     fn explanation() {
         let ann = parse_explanation_token("[= laughing]").unwrap();
-        assert!(matches!(ann, ContentAnnotation::Explanation(e) if e.text == "laughing"));
+        assert!(
+            matches!(ann, ContentAnnotation::Explanation(e) if e.text().as_str() == "laughing")
+        );
     }
 
     /// Tests para.
@@ -279,7 +279,9 @@ mod tests {
     #[test]
     fn para() {
         let ann = parse_para_token("[=! whispers]").unwrap();
-        assert!(matches!(ann, ContentAnnotation::Paralinguistic(p) if p.text == "whispers"));
+        assert!(
+            matches!(ann, ContentAnnotation::Paralinguistic(p) if p.text().as_str() == "whispers")
+        );
     }
 
     /// Tests alt.
@@ -293,7 +295,7 @@ mod tests {
     #[test]
     fn alt() {
         let ann = parse_alt_token("[=? word]").unwrap();
-        assert!(matches!(ann, ContentAnnotation::Alternative(a) if a.text == "word"));
+        assert!(matches!(ann, ContentAnnotation::Alternative(a) if a.text().as_str() == "word"));
     }
 
     /// Tests percent.
@@ -307,7 +309,9 @@ mod tests {
     #[test]
     fn percent() {
         let ann = parse_percent_token("[% some comment]").unwrap();
-        assert!(matches!(ann, ContentAnnotation::PercentComment(p) if p.text == "some comment"));
+        assert!(
+            matches!(ann, ContentAnnotation::PercentComment(p) if p.text().as_str() == "some comment")
+        );
     }
 
     /// Tests error marker no code.
@@ -321,7 +325,7 @@ mod tests {
     #[test]
     fn error_marker_no_code() {
         let ann = parse_error_marker_token("[*]").unwrap();
-        assert!(matches!(ann, ContentAnnotation::Error(e) if e.code.is_none()));
+        assert!(matches!(ann, ContentAnnotation::Error(e) if e.code().is_none()));
     }
 
     /// Tests error marker with code.
@@ -335,7 +339,9 @@ mod tests {
     #[test]
     fn error_marker_with_code() {
         let ann = parse_error_marker_token("[* s:r]").unwrap();
-        assert!(matches!(ann, ContentAnnotation::Error(e) if e.code.as_deref() == Some("s:r")));
+        assert!(
+            matches!(ann, ContentAnnotation::Error(e) if e.code().map(ScopedText::as_str) == Some("s:r"))
+        );
     }
 
     /// Tests overlap precedes no index.

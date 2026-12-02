@@ -61,7 +61,7 @@ fn helper_declaration_is_not_a_call() {
     "#;
     let scan = Scanned {
         files: vec![SourceFile::observe(
-            RelPath::new("example.rs"),
+            RelPath::parse("example.rs").unwrap(),
             original.to_owned(),
         )],
         unreadable: vec![],
@@ -85,7 +85,7 @@ fn generic_admission_tests_resolve_through_their_real_source() {
     let original = include_str!("../../../talkbank-derive/src/field_plan.rs");
     let scan = Scanned {
         files: vec![SourceFile::observe(
-            RelPath::new("field_plan.rs"),
+            RelPath::parse("field_plan.rs").unwrap(),
             original.to_owned(),
         )],
         unreadable: vec![],

@@ -97,8 +97,11 @@ between them. The validator streams this sequence and retains the preceding
 selected bullet, including after a backward start, so later violations are
 still reported against their immediate predecessors.
 
-The temporal E701/E704 sequence uses `Utterance::media_bullet()`. It first
-selects the written bullet state. An occupied terminal slot takes priority,
+The temporal E701/E704 sequence uses `Utterance::selected_media_bullet()`,
+the selection `Utterance::media_bullet()` also returns. The rule itself is
+one pure function, `select_media_bullet`, which the utterance calls with its
+own bullet slots and which a caller holding only timings can call directly.
+It first selects the written bullet state. An occupied terminal slot takes priority,
 including when parsing rejected its contents. With an empty terminal slot,
 the selection uses the first top-level `InternalBullet`. Only a parsed
 selection contributes numeric timing. Each speaker's successive entries
@@ -107,9 +110,19 @@ are compared independently, including across intervening speakers.
 Media-linkage checks use a broader timing-evidence view, including nested
 main-tier and word-tier timing. Each view retains its own selection rule.
 
-One pass over the utterances handles document and speaker order. The owners
-are `model/file/chat_file/validate.rs`, `model/file/utterance/accessors.rs`,
-`validation/bullet.rs` and `validation/temporal.rs` in `talkbank-model`.
+One walk over the utterances handles document and speaker order. It yields
+each violation as a typed `SpeakerTimingFinding` (`BackwardDocumentStart`,
+`BackwardStart`, `ExcessOverlap`), naming both utterances by `UtteranceIdx`
+with their speakers and selected intervals. Two readers consume that one
+walk: `ChatFile::speaker_timing_findings()` (also on every `ReadChatFile`)
+hands the findings to library callers, and validation turns each into its
+diagnostic and attaches it (`ParseError::speaker_timing()`, the
+`speaker_timing` object in JSON output). Neither reader decides anything, so
+they cannot disagree. Each comparison is a public predicate over two
+`&MediaTiming` values (`same_speaker_backward`, `same_speaker_overlap`,
+`document_order_backward`), the only copy of the rule. The owners are
+`model/file/chat_file/validate.rs`, `model/file/utterance/accessors.rs` and
+`validation/temporal.rs` in `talkbank-model`.
 
 ```mermaid
 flowchart TD
@@ -129,8 +142,7 @@ flowchart TD
 The scan retains one previous terminal interval for the document and one
 previous selected interval per speaker. Each selected bullet advances its
 applicable sequence even if a comparison reports a violation. The retained
-speaker findings borrow the measured intervals and report in utterance order
-within each diagnostic code. E362, E701 and E704 can coexist on one input.
+speaker findings report in utterance order within each diagnostic code. E362, E701 and E704 can coexist on one input.
 
 Every selected interval participates, including utterances containing only
 `www`, `xxx` or `yyy`. `@Options: CA` does not bypass these checks.

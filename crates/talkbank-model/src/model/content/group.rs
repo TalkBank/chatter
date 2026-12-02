@@ -73,15 +73,9 @@ impl Group {
         self
     }
 
-    /// Returns `true` when the inner payload has no items.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.content.is_empty()
-    }
-
     /// Returns the number of inner content items.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> std::num::NonZeroUsize {
         self.content.len()
     }
 }
@@ -136,15 +130,9 @@ impl PhoGroup {
         }
     }
 
-    /// Returns `true` when the inner payload has no items.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.content.is_empty()
-    }
-
     /// Returns the number of inner content items.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> std::num::NonZeroUsize {
         self.content.len()
     }
 }
@@ -196,15 +184,9 @@ impl SinGroup {
         }
     }
 
-    /// Returns `true` when the inner payload has no items.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.content.is_empty()
-    }
-
     /// Returns the number of inner content items.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> std::num::NonZeroUsize {
         self.content.len()
     }
 }
@@ -255,15 +237,9 @@ impl Quotation {
         }
     }
 
-    /// Returns `true` when the inner payload has no items.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.content.is_empty()
-    }
-
     /// Returns the number of inner content items.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> std::num::NonZeroUsize {
         self.content.len()
     }
 }

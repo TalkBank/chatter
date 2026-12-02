@@ -228,7 +228,7 @@ fn visit_position_words<'main>(
         AlignablePosition::Word(word) => sink(PhoWordPosition { index, word }),
         AlignablePosition::Atomic(group) => {
             let ControlFlow::Continue(()) =
-                walk_alignable_bracketed(&group.content, Pho, &mut |child| {
+                walk_alignable_bracketed(group.content.content.as_slice(), Pho, &mut |child| {
                     visit_position_words(child, index, sink);
                     ControlFlow::<Infallible>::Continue(())
                 });

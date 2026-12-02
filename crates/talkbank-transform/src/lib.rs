@@ -68,7 +68,6 @@
 
 // CHAT-format core: parse, serialize, validate, convert/normalize,
 // dependent-tier handling, field extraction, redaction.
-mod atomic_file;
 pub mod build_chat;
 mod cst_source;
 pub mod dependent_tiers;

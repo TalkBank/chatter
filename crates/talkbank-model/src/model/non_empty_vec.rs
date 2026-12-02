@@ -74,6 +74,34 @@ impl<T> NonEmptyVec<T> {
         self.0.push(item);
     }
 
+    /// The first element and an iterator over the rest, consuming the
+    /// collection: the first exists by construction.
+    pub(crate) fn into_first_and_rest(mut self) -> (T, std::vec::IntoIter<T>) {
+        // In bounds by construction, as in `first`.
+        let first = self.0.remove(0);
+        (first, self.0.into_iter())
+    }
+
+    /// Replace the collection with `rewrite` of it, in place. The rewrite
+    /// receives and returns a nonempty collection, so this one is never
+    /// observed empty.
+    pub(crate) fn rewrite(&mut self, rewrite: impl FnOnce(Self) -> Self) {
+        let taken = Self(std::mem::take(&mut self.0));
+        *self = rewrite(taken);
+    }
+
+    /// The collection with `map` applied to each element by reference:
+    /// nonempty, since this one is.
+    pub fn map_ref<U>(&self, map: impl FnMut(&T) -> U) -> NonEmptyVec<U> {
+        NonEmptyVec(self.0.iter().map(map).collect())
+    }
+
+    /// The collection with `map` applied to each element: nonempty, since
+    /// this one is.
+    pub fn map<U>(self, map: impl FnMut(T) -> U) -> NonEmptyVec<U> {
+        NonEmptyVec(self.0.into_iter().map(map).collect())
+    }
+
     /// Transform every existing member while preserving nonemptiness on success.
     pub fn try_map<U, E>(self, map: impl FnMut(T) -> Result<U, E>) -> Result<NonEmptyVec<U>, E> {
         self.0

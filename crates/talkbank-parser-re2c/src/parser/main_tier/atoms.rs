@@ -7,13 +7,14 @@ use super::*;
 /// Admit a shared pause with the full extent already issued by the lexer.
 pub(super) fn pause<'tokens, 'a: 'tokens>()
 -> impl Parser<'tokens, Tokens<'tokens, 'a>, ContentItem<'a>, Faulted> + Clone {
+    use crate::lexical::span;
     use talkbank_model::model::{Pause, PauseDuration, TimedPause};
     select! {
-        Token::PauseLong(s) => Ok(ContentItem::Pause(Pause::new(s.span(), PauseDuration::Long))),
-        Token::PauseMedium(s) => Ok(ContentItem::Pause(Pause::new(s.span(), PauseDuration::Medium))),
-        Token::PauseShort(s) => Ok(ContentItem::Pause(Pause::new(s.span(), PauseDuration::Short))),
+        Token::PauseLong(s) => Ok(ContentItem::Pause(Pause::new(span(s.extent()), PauseDuration::Long))),
+        Token::PauseMedium(s) => Ok(ContentItem::Pause(Pause::new(span(s.extent()), PauseDuration::Medium))),
+        Token::PauseShort(s) => Ok(ContentItem::Pause(Pause::new(span(s.extent()), PauseDuration::Short))),
         Token::PauseTimed(s) => TimedPause::new(s.text())
-            .map(|duration| ContentItem::Pause(Pause::new(s.span(), PauseDuration::Timed(duration)))),
+            .map(|duration| ContentItem::Pause(Pause::new(span(s.extent()), PauseDuration::Timed(duration)))),
     }.try_map(|pause, span| pause.map_err(|_| TokenFault::at(span)))
 }
 

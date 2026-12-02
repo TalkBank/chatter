@@ -60,6 +60,7 @@ boundary and downstream validation have distinct contracts.
 | `talkbank-build` | Build-time fingerprints of selected packaged source trees, and the CLI's build-input identity |
 | `talkbank-cache` | SQLite validation/roundtrip cache |
 | `talkbank-parser` | Tree-sitter parser backend |
+| `talkbank-lexer-re2c` | The re2c backend's generated DFA lexer and tokens, compiled apart from the parser |
 | `talkbank-parser-re2c` | Independent re2c backend; shared compatibility contract and wasm compilation checks |
 | `talkbank-parser-tests` | Equivalence, roundtrip, golden, property tests |
 | `talkbank-transform` | Pipelines, CHAT↔JSON, normalize, merge |

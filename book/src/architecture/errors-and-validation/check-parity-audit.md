@@ -693,9 +693,9 @@ Exclusion reason: `CommentedOut`.
 
 ### CHECK 106: parity
 
-A scoped code split across a newline (`[% comment` then a continuation line `continued]`) leaves an ERROR node in the main-tier content, which the whole-tree recovery-node backstop surfaces as E316. CLAN CHECK 106.
+A scoped code split across a newline (`[% comment` then a continuation line `continued]`) is not admissible scoped annotation text (`ScopedText` refuses a line break, as the grammar's `annotation_content` does), so the annotation is reported as E375. CLAN CHECK 106.
 
-Fixture: `CHECK_106_code_spans_newline.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_106_code_spans_newline.cha`. Chatter regression codes: E375.
 
 ### CHECK 107: parity
 

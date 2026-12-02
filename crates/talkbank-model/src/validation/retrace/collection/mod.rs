@@ -6,7 +6,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use super::types::{LeafKind, RetraceCheck};
-use crate::model::{BracketedContent, ContentStructure, LeafContent, MainTier};
+use crate::model::{BracketedItem, ContentStructure, LeafContent, MainTier};
 
 /// Collect leaf classifications and retrace checkpoints from one main tier.
 ///
@@ -56,10 +56,14 @@ fn collect(
             | LeafContent::UnderlineEnd(_) => LeafKind::NonRealContent,
         }),
         ContentStructure::Group(group) => {
-            collect_enclosed(group.content(), leaf_kinds, retrace_checks);
+            collect_enclosed(
+                group.content().content.as_slice(),
+                leaf_kinds,
+                retrace_checks,
+            );
         }
         ContentStructure::Retrace(retrace) => {
-            collect_enclosed(&retrace.inner().content, leaf_kinds, retrace_checks);
+            collect_enclosed(retrace.inner().content.items(), leaf_kinds, retrace_checks);
             retrace_checks.push(RetraceCheck {
                 // The marker's own bytes when recorded; otherwise the whole
                 // retrace as the wrapper locates it (annotations included),
@@ -75,11 +79,11 @@ fn collect(
 /// Depth-first over enclosed content, preserving transcript order so leaf
 /// indices stay compatible with retrace rendering and validation.
 fn collect_enclosed(
-    content: &BracketedContent,
+    content: &[BracketedItem],
     leaf_kinds: &mut Vec<LeafKind>,
     retrace_checks: &mut Vec<RetraceCheck>,
 ) {
-    for item in &content.content {
+    for item in content {
         collect(item.structure(), leaf_kinds, retrace_checks);
     }
 }

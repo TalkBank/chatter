@@ -53,7 +53,7 @@
 use crate::model::annotation::ContentAnnotation;
 use crate::model::{
     Annotated, BracketedContent, BracketedItem, Group, PhoGroup, Quotation, ReplacedWord, Retrace,
-    SinGroup, UtteranceContent, Word,
+    RetraceContent, SinGroup, UtteranceContent, Word,
 };
 
 /// A model node that CARRIES scoped annotations.
@@ -510,10 +510,10 @@ impl<'a> ContentStructure<'a> {
     /// need to recurse and do not care which kind of container they are in.
     #[inline]
     #[must_use]
-    pub const fn enclosed(self) -> Option<&'a BracketedContent> {
+    pub fn enclosed(self) -> Option<&'a [BracketedItem]> {
         match self {
-            Self::Retrace(retrace) => Some(&retrace.inner().content),
-            Self::Group(group) => Some(group.content()),
+            Self::Retrace(retrace) => Some(retrace.inner().content.items()),
+            Self::Group(group) => Some(group.content().content.as_slice()),
             Self::Word(_) | Self::Leaf(_) => None,
         }
     }
@@ -576,7 +576,7 @@ impl ContentStructure<'_> {
             Descend::Into => {}
         }
         if let Some(content) = self.enclosed() {
-            for item in &content.content {
+            for item in content {
                 item.structure().walk_inner(visit)?;
             }
         }
@@ -953,8 +953,9 @@ impl<'a> GroupMut<'a> {
 pub enum ContainerMut<'a> {
     /// A group, quotation, or phonological/sign group.
     Group(GroupMut<'a>),
-    /// A retrace; the material it retraces is its content.
-    Retrace(&'a mut BracketedContent),
+    /// A retrace; the material it retraces is its content, one bare item or
+    /// a group.
+    Retrace(&'a mut RetraceContent),
 }
 
 impl UtteranceContent {
@@ -1125,7 +1126,13 @@ mod container_mut_tests {
     fn unannotated_containers_carry_no_annotations() -> Result<(), Box<dyn std::error::Error>> {
         let mut bare_group = UtteranceContent::Group(Group::new(
             crate::Location::Unlocated,
-            BracketedContent::new(Vec::new()),
+            BracketedContent::new(crate::model::NonEmptyVec::new(
+                BracketedItem::Word(Box::new(Word::new(
+                    crate::Location::Unlocated,
+                    crate::WordText::from(crate::word_text!("dog")),
+                ))),
+                [],
+            )),
         ));
         let Some(ContainerMut::Group(group)) = bare_group.container_mut() else {
             return Err("a bare group is a container".into());
@@ -1136,7 +1143,13 @@ mod container_mut_tests {
 
         let mut bare_quotation = UtteranceContent::Quotation(Quotation::new(
             crate::Location::Unlocated,
-            BracketedContent::new(Vec::new()),
+            BracketedContent::new(crate::model::NonEmptyVec::new(
+                BracketedItem::Word(Box::new(Word::new(
+                    crate::Location::Unlocated,
+                    crate::WordText::from(crate::word_text!("dog")),
+                ))),
+                [],
+            )),
         ));
         let Some(ContainerMut::Group(group)) = bare_quotation.container_mut() else {
             return Err("a bare quotation is a container".into());

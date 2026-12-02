@@ -480,7 +480,6 @@ fn fixed_file_clears_the_targeted_code_under_independent_validation() -> Result<
 /// A fix that is SELECTED but fails to WRITE is not counted as applied,
 /// and it fails the command: `--apply` asked for the file to change and it
 /// did not, so the exit status says so to a script.
-#[cfg(unix)]
 /// Guards: read-only output refusal reports zero applied fixes and failed command
 /// Kind: contract
 /// Not a type: FixFixture owns one written source and child environment and passes Path directly
@@ -491,16 +490,17 @@ fn fixed_file_clears_the_targeted_code_under_independent_validation() -> Result<
 /// Concurrency: [chatter-fix-tests-isolation]
 #[test]
 fn a_failed_write_is_not_counted_and_fails_the_command() -> Result<(), TestError> {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = FixFixture::write("readonly.cha", MECHANICAL_AND_SEMANTIC_FIXTURE)?;
-    std::fs::set_permissions(&fixture.path, std::fs::Permissions::from_mode(0o444))?;
+    let writable = std::fs::metadata(&fixture.path)?.permissions();
+    let mut readonly = writable.clone();
+    readonly.set_readonly(true);
+    std::fs::set_permissions(&fixture.path, readonly)?;
 
     let run = fixture.run(&["--apply"]);
     // Restore write permission unconditionally so the harness's temp-dir
     // cleanup can remove the file regardless of how the assertions below
     // turn out.
-    std::fs::set_permissions(&fixture.path, std::fs::Permissions::from_mode(0o644))?;
+    std::fs::set_permissions(&fixture.path, writable)?;
     let output = run?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);

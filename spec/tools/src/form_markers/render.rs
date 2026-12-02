@@ -55,7 +55,7 @@ pub const OUTPUTS: &[GeneratedFile] = &[
         render: render_rust,
     },
     GeneratedFile {
-        path: "crates/talkbank-parser-re2c/src/generated_form_markers.re",
+        path: "crates/talkbank-lexer-re2c/src/generated_form_markers.re",
         what: "the re2c form-marker code set",
         render: render_re2c,
     },

@@ -105,8 +105,8 @@ pub use word::{
     WordSyllablePause, WordText, WordTextLiteral, WordTextRefusal,
 };
 pub use word::{
-    EmptyWordPart, Join, LexicalPart, LexicalPartRefusal, Linkage, PartIndex, PartMaterial,
-    WordComposition, WordPart, WordParts, WordPartsRefusal,
+    EmptyWordPart, Join, Linkage, PartIndex, PartMaterial, WordComposition, WordPart, WordParts,
+    WordPartsRefusal,
 };
 
 // Re-export types needed by submodules via super::

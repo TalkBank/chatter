@@ -4,9 +4,9 @@
 //! builder of a word from admitted parts. Validation reads the same slots
 //! through [`super::NoSpelling`] in the parent module and never calls this.
 
-use super::super::{Word, WordContent, WordTextRefusal, WrittenWordBodyBuilder, WrittenWordText};
+use super::super::{Word, WordContent, WrittenWordBodyBuilder, WrittenWordText};
 use super::{Join, PartMaterial, PartSlot, SlotSpelling, part_slots};
-use crate::model::{EmptyText, NonEmptyStr, NonEmptyString};
+use crate::model::{NonEmptyStr, NonEmptyString};
 
 /// What a whole word is made of, from the joins it holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -278,62 +278,6 @@ impl Linkage<'_> {
     }
 }
 
-/// Lexical text admitted as one part of a joined word: written text free of
-/// every character the symbol registry reserves for word structure, so it
-/// cannot smuggle in a join (`+`, `_`, `~`) or any other marker.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LexicalPart(WrittenWordText);
-
-/// Why text cannot be one part of a joined word.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum LexicalPartRefusal {
-    /// The text is empty.
-    #[error("a word part cannot be empty")]
-    Empty(#[from] EmptyText),
-    /// The text holds a character reserved for word structure.
-    #[error("a word part cannot contain {0:?}")]
-    Reserved(char),
-}
-
-impl LexicalPart {
-    /// Admit `text` as one word part.
-    ///
-    /// # Errors
-    /// When it is empty or holds a character the symbol registry forbids in
-    /// word text.
-    pub fn new(text: impl AsRef<str>) -> Result<Self, LexicalPartRefusal> {
-        // Word text's own admission first (empty, a join, a structure
-        // delimiter), then the stricter orthographic class a part also keeps:
-        // the registry's word-segment class, which a `@u` word's text need
-        // not (`tʃɛ:`), so the two admissions differ by exactly that class.
-        let text = match WrittenWordText::new(text) {
-            Ok(text) => text,
-            Err(WordTextRefusal::Empty) => return Err(LexicalPartRefusal::Empty(EmptyText)),
-            Err(WordTextRefusal::Join(join)) => {
-                return Err(LexicalPartRefusal::Reserved(join.as_char()));
-            }
-            Err(WordTextRefusal::Delimiter(delimiter)) => {
-                return Err(LexicalPartRefusal::Reserved(delimiter));
-            }
-            Err(WordTextRefusal::Backslash) => return Err(LexicalPartRefusal::Reserved('\\')),
-        };
-        match text
-            .as_ref()
-            .chars()
-            .find(|&character| !crate::generated::symbol_sets::is_word_segment_rest_char(character))
-        {
-            Some(reserved) => Err(LexicalPartRefusal::Reserved(reserved)),
-            None => Ok(Self(text)),
-        }
-    }
-
-    /// The part's text.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        self.0.as_ref()
-    }
-}
-
 impl Word {
     /// The word's parts, split at its compound, linkage and clitic joins.
     ///
@@ -349,20 +293,21 @@ impl Word {
 
     /// A word written in parts: `first`, then each part with the join before
     /// it (`ice` + `cream`, `Santa` _ `Claus`), built through the producers'
-    /// written-body route. The parts are admitted text, so the word holds
-    /// exactly these parts and joins; for one part it is a plain word.
+    /// written-body route. The parts are admitted word text, which holds no
+    /// join or other marker, so the word holds exactly these parts and joins;
+    /// for one part it is a plain word.
     ///
     /// The joins are built, not parsed, so they are unlocated.
     pub fn joined(
         location: impl Into<crate::Location>,
-        first: LexicalPart,
-        rest: impl IntoIterator<Item = (Join, LexicalPart)>,
+        first: WrittenWordText,
+        rest: impl IntoIterator<Item = (Join, WrittenWordText)>,
     ) -> Self {
         let mut body = WrittenWordBodyBuilder::default();
-        body.push_text(first.0);
+        body.push_text(first);
         for (join, part) in rest {
             body.push_join(join);
-            body.push_text(part.0);
+            body.push_text(part);
         }
         Self::from_written_body(location, body.finish(), None, None)
     }

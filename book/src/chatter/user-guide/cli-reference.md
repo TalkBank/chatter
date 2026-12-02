@@ -40,8 +40,8 @@ Separate regular-file artifacts are staged and flushed before replacement.
 Write failures preserve an existing destination; replacement changes only the
 selected name, leaving other hard links untouched. Existing symlinks select
 their regular target, while dangling symlinks are refused. Source aliases are
-still rejected. This protects bytes and ordinary permissions; in-place
-transforms have their own stricter metadata-preservation policy. Publication
+still rejected. This protects bytes and ordinary permissions, the same policy
+in-place transforms use. Publication
 is per file, not a transaction across a batch or a pair of outputs. Streams
 and devices cannot be rolled back. Directory conversion still removes stale
 JSON when its source fails conversion, as documented below.
@@ -113,33 +113,25 @@ Review the proposals and revalidate the result. An unoffered or refused repair
 is not proof that the input is valid. There is no `--dry-run` or generic
 `--force` repair authority.
 
-Changed repairs and in-place experimental transforms stage and synchronize
-their complete output before replacing a file. Publication checks that the
-source identity and bytes still match the input used to prepare the edit.
-Read-only files, symlinks and multiply-linked targets are refused. One refused
-file does not prevent processing other inputs, but the run exits unsuccessfully.
-This is per-file replacement, not a transaction across the selected files or
-a lock against concurrent writers.
+Changed repairs and in-place experimental transforms write their complete
+output beside the file as `<name><random>.chatter-tmp`, synchronize it, and
+rename it over the file. Publication checks that the source identity and bytes
+still match the input used to prepare the edit. Read-only files and symlinks
+are refused. A refused replacement leaves nothing behind: the temporary file is
+removed and the original is untouched. One refused file does not prevent
+processing other inputs, but the run exits unsuccessfully. This is per-file
+replacement, not a transaction across the selected files or a lock against
+concurrent writers.
 
-Existing-file replacement uses the platform's metadata policy, also for
-`format --output` when the output already exists:
-
-- macOS preserves permissions, ownership, ACLs, extended attributes and timestamps,
-  including creation time.
-- Linux preserves permissions, ownership, access/modification times and observable
-  extended attributes, including POSIX ACLs. Inode identity, change time and birth
-  time are new. Filesystem policy flags that cannot be preserved are refused.
-- Windows stages an OS copy to retain named streams and extended attributes,
-  copies and verifies owner/group/DACL security, and retains ordinary attributes
-  and creation/access/modification times. Reparse points, encrypted, compressed,
-  sparse and other specialist file states are refused.
-
-An unavailable metadata operation or insufficient preservation privileges fails
-before replacement. Other operating systems refuse existing-file replacement;
-preview and new output remain available. These checks concern metadata observable
-to the invoking account; they do not certify hidden privileged metadata or all
-remote filesystems. Publication synchronizes file contents, but does not promise
-directory crash durability.
+Existing-file replacement, also for `format --output` when the output already
+exists, behaves the same on every platform. The new file keeps the old file's
+ordinary permissions and nothing else: extended attributes, ACLs, owner and
+group, timestamps and file flags are not carried over. Replacement changes only
+the selected name, so other hard links to the old file keep the old bytes, and
+a program that has the old file open keeps reading the old bytes. Publication
+synchronizes file contents, but does not promise directory crash durability.
+If the process is killed mid-write, the visible `.chatter-tmp` file is the only
+possible leftover.
 
 ## Formatting and new files
 

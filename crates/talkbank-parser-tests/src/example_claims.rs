@@ -30,6 +30,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::repo_paths::{RelPath, RelPathError};
+
 use talkbank_model::{ErrorCode, ParserKind, Severity};
 
 /// The page that holds a directory's claims.
@@ -166,12 +168,12 @@ pub fn page_profile(
 /// the page it found, so it is never derived from a file name (which, for a
 /// row in a subdirectory such as `fixed/`, would be the wrong directory).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageDirectory(PathBuf);
+pub struct PageDirectory(RelPath);
 
 impl PageDirectory {
     /// The directory, relative to `spec/`.
     #[must_use]
-    pub fn as_path(&self) -> &Path {
+    pub fn as_rel_path(&self) -> &RelPath {
         &self.0
     }
 }
@@ -180,28 +182,53 @@ impl PageDirectory {
 /// the one name the harness, the error-code demonstration gate and
 /// `spec/known-failures.toml` share, so a lookup cannot miss by being
 /// asked with an absolute or directory-relative path.
+///
+/// A [`RelPath`], so two spellings of one example (a host separator, a
+/// leading `./`) are one name, and a name read from a file is parsed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Deserialize)]
 #[serde(transparent)]
-pub struct ExampleName(PathBuf);
+pub struct ExampleName(RelPath);
 
 impl ExampleName {
     /// The name of `row`'s file in the page directory `directory`, itself
     /// relative to `spec/`.
-    #[must_use]
-    pub fn of(directory: &Path, row: &ClaimRow) -> Self {
-        Self(directory.join(row.file()))
+    ///
+    /// # Errors
+    /// When the row's file is not a relative path in the `/` spelling.
+    pub fn of(directory: &PageDirectory, row: &ClaimRow) -> Result<Self, RelPathError> {
+        RelPath::from_relative(row.file()).map(|file| Self(directory.as_rel_path().join(&file)))
     }
 
-    /// For messages.
+    /// The name `text` (`rules/E507/tab-only.cha`) gives.
+    ///
+    /// # Errors
+    /// When `text` is not a relative path in the `/` spelling.
+    pub fn parse(text: &str) -> Result<Self, RelPathError> {
+        RelPath::parse(text).map(Self)
+    }
+
+    /// The name, relative to `spec/`.
     #[must_use]
-    pub fn display(&self) -> std::path::Display<'_> {
-        self.0.display()
+    pub fn as_rel_path(&self) -> &RelPath {
+        &self.0
+    }
+
+    /// For messages: the `/` spelling.
+    #[must_use]
+    pub fn display(&self) -> &RelPath {
+        &self.0
+    }
+
+    /// Where the example is below the host directory `spec_root`.
+    #[must_use]
+    pub fn on_disk_under(&self, spec_root: &Path) -> PathBuf {
+        self.0.on_disk_under(spec_root)
     }
 }
 
-impl AsRef<Path> for ExampleName {
-    fn as_ref(&self) -> &Path {
-        &self.0
+impl std::fmt::Display for ExampleName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
     }
 }
 
@@ -394,13 +421,11 @@ impl ExampleTree for crate::gate::ReadTree {
 
 /// A tree path as the gates' trees spell it, refusing a path that is not
 /// UTF-8 (which no tree path can be) rather than guessing at one.
-fn relative_path(path: &Path) -> Result<crate::gate::RelPath, PageError> {
-    path.to_str()
-        .map(crate::gate::RelPath::new)
-        .ok_or_else(|| PageError::Unreadable {
-            path: path.to_path_buf(),
-            reason: "the path is not UTF-8, so no tree holds it".to_owned(),
-        })
+fn relative_path(path: &Path) -> Result<RelPath, PageError> {
+    RelPath::from_relative(path).map_err(|error| PageError::Unreadable {
+        path: path.to_path_buf(),
+        reason: format!("no tree holds it: {error}"),
+    })
 }
 
 /// One example of an admitted [`ExampleDirectory`]: its row, where its file
@@ -969,31 +994,29 @@ pub fn every_example<S: ExampleTree>(
                 continue;
             }
         };
-        let within = root
-            .strip_prefix(spec_root)
+        // The page's directory relative to `spec/`, from its components, so
+        // `page_location` reads the same `/` spelling on every platform.
+        let within = RelPath::under(spec_root, &root)
             .map_err(|error| ExampleSetError::Placement(error.to_string()))?;
-        // A repository-relative page path always uses `/`, whatever the host
-        // separator: `page_location` reads the same form on every platform.
-        let within_slashed = within
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        let page = format!("spec/{within_slashed}/{PAGE}");
+        let page = format!("spec/{within}/{PAGE}");
         let placed = page_location(&page)
             .ok_or_else(|| ExampleSetError::Placement(format!("{page} is not an example page")))?
             .map_err(ExampleSetError::Placement)?;
         let profile =
             page_profile(registry, placed.location).map_err(ExampleSetError::Placement)?;
-        let page = PageDirectory(within.to_path_buf());
+        let page = PageDirectory(within);
         let location = placed.location;
-        examples.extend(rows.into_iter().map(|example| ProfiledExample {
-            name: ExampleName::of(page.as_path(), example.row()),
-            page: page.clone(),
-            location,
-            example,
-            profile,
-        }));
+        for example in rows {
+            let name = ExampleName::of(&page, example.row())
+                .map_err(|error| ExampleSetError::Placement(error.to_string()))?;
+            examples.push(ProfiledExample {
+                name,
+                page: page.clone(),
+                location,
+                example,
+                profile,
+            });
+        }
     }
     if !page_errors.is_empty() {
         return Err(ExampleSetError::Pages(page_errors));
@@ -1038,10 +1061,10 @@ pub fn every_committed_example() -> Result<&'static [ProfiledExample], &'static 
 /// When the population cannot be admitted or holds no such example.
 pub fn committed_example(name: &str) -> Result<&'static ProfiledExample, String> {
     let examples = every_committed_example().map_err(ToString::to_string)?;
-    let wanted = Path::new(name);
+    let wanted = ExampleName::parse(name).map_err(|error| error.to_string())?;
     examples
         .iter()
-        .find(|example| example.name().as_ref() == wanted)
+        .find(|example| example.name() == &wanted)
         .ok_or_else(|| format!("no specification example {name}"))
 }
 

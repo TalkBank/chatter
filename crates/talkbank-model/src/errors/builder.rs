@@ -177,6 +177,7 @@ impl ParseErrorBuilder<String, DiagnosticLocation> {
             labels: self.labels,
             message: self.message,
             suggestion: self.suggestion,
+            speaker_timing: None,
         }
     }
 }

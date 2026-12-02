@@ -64,8 +64,10 @@ High-friction rules to know up front:
 The [CI and Release guide](book/src/contributing/ci-and-release.md) describes
 the workflow roles. `just gate` is the local counterpart of per-push CI,
 including doctests, both Rust workspaces, generated-artifact checks and the
-book, and Clippy over both workspaces with `-D warnings`. The feature-off
-build belongs to `just release-lint`. Neither is a per-edit check. The workflow files and `justfile` own the exact
+book, Clippy over both workspaces with `-D warnings`, the feature-off build,
+a Linux and Windows cross-build with Clippy (`just cross-build`, which needs
+`cargo-zigbuild` and `zig`) and the platform allowlist. None is a per-edit
+check. The workflow files and `justfile` own the exact
 command set; a local pass does not certify every supported platform.
 
 Before pushing, run `just gate` on the final source, then commit those same

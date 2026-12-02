@@ -64,7 +64,6 @@ enum Alias {
     SamePath,
     DotPath,
     HardLink,
-    #[cfg(unix)]
     Symlink,
 }
 
@@ -72,7 +71,6 @@ const ALIASES: &[Alias] = &[
     Alias::SamePath,
     Alias::DotPath,
     Alias::HardLink,
-    #[cfg(unix)]
     Alias::Symlink,
 ];
 
@@ -90,9 +88,8 @@ impl Alias {
                 fs::hard_link(source, &alias)?;
                 Ok(alias)
             }
-            #[cfg(unix)]
             Self::Symlink => {
-                std::os::unix::fs::symlink(source, &alias)?;
+                talkbank_repo::links::to_file(source, &alias)?;
                 Ok(alias)
             }
         }
@@ -313,14 +310,12 @@ fn adjudicate_preserves_existing_temporary_siblings() -> Result<(), TestError> {
     enum ExistingSibling {
         File,
         HardLink,
-        #[cfg(unix)]
         Symlink,
     }
     let harness = CliHarness::new()?;
     for kind in [
         ExistingSibling::File,
         ExistingSibling::HardLink,
-        #[cfg(unix)]
         ExistingSibling::Symlink,
     ] {
         let dir = tempdir()?;
@@ -340,8 +335,7 @@ fn adjudicate_preserves_existing_temporary_siblings() -> Result<(), TestError> {
             match kind {
                 ExistingSibling::File => fs::write(sibling, evidence)?,
                 ExistingSibling::HardLink => fs::hard_link(&victim, sibling)?,
-                #[cfg(unix)]
-                ExistingSibling::Symlink => std::os::unix::fs::symlink(&victim, sibling)?,
+                ExistingSibling::Symlink => talkbank_repo::links::to_file(&victim, sibling)?,
             }
         }
         harness

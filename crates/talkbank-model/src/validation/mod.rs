@@ -102,7 +102,11 @@ pub use state::{
     MediaTimingObligation, PendingTimingChatFile, TimingRegenerationAdmission,
     TimingRegenerationEdit, TimingRegenerationFailure,
 };
-pub use temporal::{SPEAKER_OVERLAP_TOLERANCE_MS, has_transcribed_content};
+pub use temporal::{
+    SPEAKER_OVERLAP_TOLERANCE_MS, SpeakerOverlap, SpeakerTimingFinding, TimedTurn,
+    document_order_backward, has_transcribed_content, same_speaker_backward,
+    same_speaker_end_ceiling, same_speaker_overlap, same_speaker_start_floor,
+};
 pub use r#trait::Validate;
 
 // Re-export async helpers when feature is enabled

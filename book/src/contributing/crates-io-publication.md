@@ -18,12 +18,13 @@ The publication order is:
 4. `talkbank-model`
 5. `talkbank-cache`
 6. `talkbank-parser`
-7. `talkbank-parser-re2c`
-8. `talkbank-transform`
-9. `send2clan`
-10. `talkbank-llm`
-11. `talkbank-lsp`
-12. `talkbank-chatter`
+7. `talkbank-lexer-re2c`
+8. `talkbank-parser-re2c`
+9. `talkbank-transform`
+10. `send2clan`
+11. `talkbank-llm`
+12. `talkbank-lsp`
+13. `talkbank-chatter`
 
 `talkbank-build` is build-only support for the model and parser source
 fingerprints and the CLI's build identity, and must be published before those
@@ -33,6 +34,8 @@ consumers.
 `talkbank-transform` has a **runtime dependency** on it. Holding it back would
 make `talkbank-transform` unpublishable. Inclusion in the dependency closure
 does not promise parser equivalence: re2c remains experimental.
+`talkbank-lexer-re2c` is its runtime dependency, the generated lexer compiled
+as a crate of its own, and so precedes it. It depends on no workspace crate.
 
 The CLI additionally requires `send2clan` and `talkbank-llm` at runtime. They
 must be published before it; optional Cargo dependencies would still require

@@ -306,6 +306,9 @@ fn convert_stats(stats: &ValidationStatsSnapshot) -> FrontendStats {
 }
 
 /// A path as the frontend shows and keys it.
+// Reason: an absolute host path crossing the IPC boundary as the host spells it; the
+// frontend gets the same spelling for every event, so its keys agree within one host.
+#[allow(clippy::disallowed_methods)]
 fn path_string(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }

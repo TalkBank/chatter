@@ -16,8 +16,6 @@ mod line;
 mod unreadable_line;
 mod utterance;
 
-pub(crate) use utterance::SelectedMediaBullet;
-
 pub(crate) use chat_file::{
     AlignedUtterances, DocumentEnd, UtteranceCoverage, align_for_admission,
 };
@@ -30,9 +28,10 @@ pub use chat_file::{
 pub use line::{FileRecordLine, HeaderLine, HeaderRecovery, Line};
 pub use unreadable_line::{LineStart, UnreadableBytes, UnreadableLine};
 pub use utterance::{
-    DependentLowering, DocumentLanguages, LanguageSwitchRewrite, LoweredTiers, ParseHealth,
-    ParseHealthState, ParseHealthTier, RecoveryRecord, ResolvedUtteranceLanguages, UnheldRecovery,
-    Utterance, UtteranceLanguage, UtteranceTiers,
+    BulletSlot, DependentLowering, DocumentLanguages, LanguageSwitchRewrite, LoweredTiers,
+    ParseHealth, ParseHealthState, ParseHealthTier, RecoveryRecord, ResolvedUtteranceLanguages,
+    SelectedMedia, SelectedMediaBullet, SelectedMediaTiming, UnheldRecovery, Utterance,
+    UtteranceLanguage, UtteranceTiers, select_media_bullet,
 };
 pub(crate) use utterance::{TierRecord, UnheldRegions};
 

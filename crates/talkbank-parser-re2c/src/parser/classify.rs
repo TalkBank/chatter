@@ -24,6 +24,7 @@ pub(crate) fn token_to_parsed_annotation<'a>(
     use talkbank_model::model::{
         CodeSwitchSpan, ContentAnnotation as A, ScopedAlternative, ScopedError, ScopedExplanation,
         ScopedOverlapFollows, ScopedOverlapPrecedes, ScopedParalinguistic, ScopedPercentComment,
+        ScopedText,
     };
     let scoped = |annotation, lexeme| {
         ScopedAnnotationParsed::admit(annotation, source.bind_slice(lexeme)?)
@@ -62,13 +63,11 @@ pub(crate) fn token_to_parsed_annotation<'a>(
             scoped(A::CodeSwitch(CodeSwitchSpan::Explicit(code)), s.lexeme())?
         },
         Token::ErrorMarkerAnnotation(s) => scoped(
-            A::Error(ScopedError {
-                code: if s.text().is_empty() {
-                    None
-                } else {
-                    Some(s.text().into())
-                },
-            }),
+            A::Error(ScopedError::new(if s.text().is_empty() {
+                None
+            } else {
+                Some(ScopedText::new(s.text()).ok()?)
+            })),
             s.lexeme(),
         )?,
         Token::OverlapPrecedes(s) => {
@@ -90,27 +89,19 @@ pub(crate) fn token_to_parsed_annotation<'a>(
             )?
         },
         Token::ExplanationAnnotation(s) => scoped(
-            A::Explanation(ScopedExplanation {
-                text: s.text().into(),
-            }),
+            A::Explanation(ScopedExplanation::new(ScopedText::new(s.text()).ok()?)),
             s.lexeme(),
         )?,
         Token::ParaAnnotation(s) => scoped(
-            A::Paralinguistic(ScopedParalinguistic {
-                text: s.text().into(),
-            }),
+            A::Paralinguistic(ScopedParalinguistic::new(ScopedText::new(s.text()).ok()?)),
             s.lexeme(),
         )?,
         Token::AltAnnotation(s) => scoped(
-            A::Alternative(ScopedAlternative {
-                text: s.text().into(),
-            }),
+            A::Alternative(ScopedAlternative::new(ScopedText::new(s.text()).ok()?)),
             s.lexeme(),
         )?,
         Token::PercentAnnotation(s) => scoped(
-            A::PercentComment(ScopedPercentComment {
-                text: s.text().into(),
-            }),
+            A::PercentComment(ScopedPercentComment::new(ScopedText::new(s.text()).ok()?)),
             s.lexeme(),
         )?,
         Token::Langcode(s) => ParsedAnnotation::Langcode(*s),

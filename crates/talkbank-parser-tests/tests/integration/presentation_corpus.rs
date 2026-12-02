@@ -276,9 +276,15 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
                 builder = builder.label(label.clone());
             }
             let rebuilt = builder.finish();
+            // The builder cannot attach a speaker timing finding: only the
+            // walk over a parsed file makes one. Every other field must match.
+            let mut producer = serde_json::to_value(finding).expect("producer diagnostic wire");
+            if let Some(fields) = producer.as_object_mut() {
+                fields.remove("speaker_timing");
+            }
             assert_eq!(
                 serde_json::to_value(&rebuilt).expect("rebuilt diagnostic wire"),
-                serde_json::to_value(finding).expect("producer diagnostic wire"),
+                producer,
                 "{}: builder preserves every wire field",
                 fixture.path().display()
             );

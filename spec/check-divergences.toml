@@ -312,3 +312,13 @@ reason = "a header value may begin on a continuation line, as CHECK itself accep
 [[divergence]]
 example = "rules/E519/undetermined-and-east-nyala.cha"
 reason = "nle is an active ISO 639-3 identifier for East Nyala (https://iso639-3.sil.org/code/nle); CHECK 18-Nov-2026 lacks it in ISO-639.cut and rejects the declaration and precode with error 121"
+
+# A slash opening a word of letters outside ASCII. CLAN CHECK's slash rule
+# (check.cpp, its error 48) refuses a slash in any word holding no ASCII
+# letter or digit, which is an ASCII-only reading of "a word of slashes
+# alone". Chatter reads letters by Unicode general category, so `/é` is a
+# slash opening a word of letters, legal as `/f` is; a word with no letter at
+# all is E245. See spec/rules/E243/README.md.
+[[divergence]]
+example = "rules/E243/a-slash-opening-a-word-of-non-ascii-letters.cha"
+reason = "CHECK 48 tests a slash word for an ASCII letter or digit only; Chatter reads letters by Unicode category (E243 rule page)"

@@ -324,9 +324,17 @@ fn reference_word_wire_spelling_does_not_bypass_form_marker_validation() {
         let word: Word = serde_json::from_value(without_display).expect("structure alone suffices");
         assert_eq!(word.raw_text(), token);
         if token == "cookies" {
-            // `@`, `(` and `)` mark word structure, so word text refuses them
-            // on import; other characters import and validation reports them.
-            for spelling in ["cookies@", "cookies@@", "co(ok)ies", "cookies)("] {
+            // Word text admits only the parsers' word-segment class, so `@`,
+            // `(`, `)` and a bullet are refused on import; a character inside
+            // the class that validation still flags (DEL) imports and is
+            // reported.
+            for spelling in [
+                "cookies@",
+                "cookies@@",
+                "co(ok)ies",
+                "cookies)(",
+                "co\u{15}okies",
+            ] {
                 let mut wire = seed.clone();
                 wire["content"][0]["content"] = spelling.into();
                 assert!(
@@ -334,7 +342,7 @@ fn reference_word_wire_spelling_does_not_bypass_form_marker_validation() {
                     "{spelling:?}"
                 );
             }
-            for spelling in ["cookies", "co\u{15}okies"] {
+            for spelling in ["cookies", "co\u{7F}okies"] {
                 let mut wire = seed.clone();
                 wire["content"][0]["content"] = spelling.into();
                 let word: Word =

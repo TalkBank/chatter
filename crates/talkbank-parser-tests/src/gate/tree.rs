@@ -40,111 +40,7 @@ use std::rc::Rc;
 
 use crate::gate::Outcome;
 
-/// A path relative to the tree root, always forward-slashed.
-///
-/// One spelling, so a comparison against a path written in a policy list
-/// cannot silently never match. Both absolute and relative paths used to be in
-/// play in the catch-all sweep, converted at three call sites by a helper; a
-/// comparison that forgot the call compiled and matched nothing, which in a
-/// ratchet reads as "clean".
-///
-/// Forward slashes on every host, because the lists these are compared against
-/// are written that way and Windows yields backslashes. That was a live
-/// defect: the catch-all gate reported every listed file as newly gaining a
-/// catch-all, on Windows only, and had done since it was written.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct RelPath(String);
-
-impl RelPath {
-    /// A path as written in a policy list or a probe.
-    ///
-    /// The separator rewrite is CONDITIONAL. `replace` allocates whether or
-    /// not it finds anything, and no tracked path in this repository contains a
-    /// backslash, so the unconditional form allocated twice per path for a case
-    /// that never arises on the host that runs this: about 53,000 wasted
-    /// allocations per `just test`.
-    #[must_use]
-    pub fn new(text: &str) -> Self {
-        let text = text.trim_start_matches("./");
-        match text.contains('\\') {
-            true => Self(text.replace('\\', "/")),
-            false => Self(text.to_owned()),
-        }
-    }
-
-    /// Strip `root` from an absolute path found by a walk.
-    ///
-    /// # Errors
-    ///
-    /// When `file` is not under `root`. This used to be `unwrap_or(file)`,
-    /// which kept the ABSOLUTE path and called it relative: the resulting
-    /// `RelPath` then matched no entry in any policy list, and a ratchet whose
-    /// comparison matches nothing reads as clean. That is the very defect this
-    /// type's own doc comment above describes, reintroduced by its fallback.
-    /// The walk cannot produce such a path, and saying so with a `Result` costs
-    /// one `?` at the single production call site.
-    pub fn under(root: &Path, file: &Path) -> Result<Self, TreeError> {
-        match file.strip_prefix(root) {
-            Ok(relative) => Ok(Self::new(&relative.to_string_lossy())),
-            Err(_) => Err(TreeError::Walk {
-                under: Self(root.display().to_string()),
-                error: format!(
-                    "the walk yielded {}, which is not under the tree root",
-                    file.display()
-                ),
-            }),
-        }
-    }
-
-    /// The path as text, forward-slashed.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Whether this path sits inside `dir`. An empty `dir` is the whole tree.
-    ///
-    /// Allocation-free: the old form built `format!("{dir}/")` on every call,
-    /// and this is reached once per walked path for every probe that hides or
-    /// removes a directory.
-    #[must_use]
-    pub fn is_under(&self, dir: &str) -> bool {
-        let dir = dir.trim_end_matches('/');
-        dir.is_empty()
-            || self.0 == dir
-            || (self.0.starts_with(dir) && self.0.as_bytes().get(dir.len()) == Some(&b'/'))
-    }
-
-    /// Whether the extension matches, ignoring ASCII case.
-    #[must_use]
-    pub fn extension_is(&self, ext: &str) -> bool {
-        match self.0.rsplit_once('.') {
-            Some((_, found)) => found.eq_ignore_ascii_case(ext),
-            None => false,
-        }
-    }
-
-    /// The last path segment.
-    ///
-    /// Written as the two real cases rather than as `rsplit('/').next()` with
-    /// an `unwrap_or`: `rsplit` always yields a first piece, so that fallback
-    /// stood for a state that does not exist, in the spelling this project bans
-    /// on sight. A path with no separator IS its own file name, which is a
-    /// fact, not a default.
-    #[must_use]
-    pub fn file_name(&self) -> &str {
-        match self.0.rsplit_once('/') {
-            Some((_, name)) => name,
-            None => &self.0,
-        }
-    }
-}
-
-impl fmt::Display for RelPath {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+pub use crate::repo_paths::{RelPath, RelPathError};
 
 /// Why a read or a walk through the tree produced nothing usable.
 ///
@@ -165,6 +61,9 @@ pub enum TreeError {
     },
     /// The file exists and its bytes are not UTF-8.
     NotUtf8(RelPath),
+    /// A path that is not a tree path: outside the root, not UTF-8, or
+    /// spelled with a component a tree path cannot have.
+    Unspellable(RelPathError),
     /// The directory walk itself failed, so the file set is a floor.
     Walk {
         /// The directory being enumerated.
@@ -174,12 +73,22 @@ pub enum TreeError {
     },
 }
 
+/// A tree path a gate or a probe wrote as text. A spelling no tree path can
+/// have (a backslash, `..`, an absolute path) is a defect in that gate or
+/// probe, so it stops the run with the spelling rather than answering about
+/// some other path or about none.
+#[allow(clippy::panic)] // Test/audit infrastructure, never a shipped consumer.
+fn spelled(text: &str) -> RelPath {
+    RelPath::parse(text).unwrap_or_else(|error| panic!("not a tree path: {error}"))
+}
+
 impl fmt::Display for TreeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Missing(path) => write!(f, "{path}: not present in the tree"),
             Self::Unreadable { path, error } => write!(f, "{path}: {error}"),
             Self::NotUtf8(path) => write!(f, "{path}: stream did not contain valid UTF-8"),
+            Self::Unspellable(error) => write!(f, "{error}"),
             Self::Walk { under, error } => write!(f, "could not walk {under}: {error}"),
         }
     }
@@ -191,6 +100,12 @@ impl fmt::Display for TreeError {
 /// message rather than held, which keeps the variants comparable and printable
 /// without a chain.
 impl std::error::Error for TreeError {}
+
+impl From<RelPathError> for TreeError {
+    fn from(error: RelPathError) -> Self {
+        Self::Unspellable(error)
+    }
+}
 
 /// What the overlay says about one path.
 ///
@@ -434,32 +349,33 @@ impl Tree {
         self.hidden
             .iter()
             .chain(self.absent.iter())
-            .any(|dir| path.is_under(dir.as_str()))
+            .any(|dir| path.is_under(dir))
     }
 
     /// Whether the directory is in the tree.
     #[must_use]
     pub fn dir_exists(&self, dir: &str) -> bool {
-        let dir = RelPath::new(dir);
-        if self.absent.iter().any(|gone| dir.is_under(gone.as_str())) {
+        let dir = spelled(dir);
+        if self.absent.iter().any(|gone| dir.is_under(gone)) {
             return false;
         }
-        self.root.join(dir.as_str()).is_dir()
-            || self.files.iter().any(|(path, over)| {
-                matches!(over, Override::Content(_)) && path.is_under(dir.as_str())
-            })
+        dir.on_disk_under(&self.root).is_dir()
+            || self
+                .files
+                .iter()
+                .any(|(path, over)| matches!(over, Override::Content(_)) && path.is_under(&dir))
     }
 
     /// Whether the file is in the tree.
     #[must_use]
     pub fn file_exists(&self, path: &str) -> bool {
-        let path = RelPath::new(path);
+        let path = spelled(path);
         match self.files.get(&path) {
             Some(Override::Content(_)) => return true,
             Some(Override::Gone) => return false,
             None => {}
         }
-        !self.concealed(&path) && self.root.join(path.as_str()).is_file()
+        !self.concealed(&path) && path.on_disk_under(&self.root).is_file()
     }
 
     /// Read one file's text.
@@ -503,7 +419,7 @@ impl Tree {
         if let Some(cached) = self.cache.borrow().get(path) {
             return Ok(Rc::clone(cached));
         }
-        let text: Rc<str> = std::fs::read_to_string(self.root.join(path.as_str()))
+        let text: Rc<str> = std::fs::read_to_string(path.on_disk_under(&self.root))
             .map_err(|err| {
                 let kind = err.kind();
                 if kind == std::io::ErrorKind::NotFound {
@@ -541,14 +457,14 @@ impl Tree {
     /// shrank the file set and the gate still reported clean over less than it
     /// claimed. A floor is not a measurement.
     pub fn files_under(&self, dir: &str) -> Result<Vec<RelPath>, TreeError> {
-        let dir = RelPath::new(dir);
+        let dir = spelled(dir);
         // A PLANTED walk failure, before anything is collected: a gate must see
         // the same thing an unreadable directory would give it, which is an
         // error and not a smaller file set.
         if let Some(faulted) = self
             .faulted
             .iter()
-            .find(|gone| dir.is_under(gone.as_str()) || gone.is_under(dir.as_str()))
+            .find(|gone| dir.is_under(gone) || gone.is_under(&dir))
         {
             return Err(TreeError::Walk {
                 under: faulted.clone(),
@@ -558,12 +474,8 @@ impl Tree {
         let mut found: BTreeSet<RelPath> = BTreeSet::new();
 
         let mut walked = false;
-        if !self.absent.iter().any(|gone| dir.is_under(gone.as_str())) {
-            let abs = if dir.as_str().is_empty() {
-                self.root.clone()
-            } else {
-                self.root.join(dir.as_str())
-            };
+        if !self.absent.iter().any(|gone| dir.is_under(gone)) {
+            let abs = dir.on_disk_under(&self.root);
             if abs.is_dir() {
                 walked = true;
                 for entry in walkdir::WalkDir::new(&abs) {
@@ -579,7 +491,7 @@ impl Tree {
         }
 
         for (path, over) in &self.files {
-            if !path.is_under(dir.as_str()) {
+            if !path.is_under(&dir) {
                 continue;
             }
             match over {
@@ -736,7 +648,7 @@ impl TreeEdit {
         // which worked and left the property as a cleanup step somebody had to
         // remember when adding a second reader here.
         self.tree
-            .read_uncounted(&RelPath::new(path))
+            .read_uncounted(&spelled(path))
             .map_err(|err| PlantFailed::new(format!("cannot read the plant's anchor: {err}")))
     }
 
@@ -745,7 +657,7 @@ impl TreeEdit {
         let content = OverlayContent::Text(text.into());
         self.tree
             .files
-            .insert(RelPath::new(path), Override::Content(content));
+            .insert(spelled(path), Override::Content(content));
     }
 
     /// Write raw bytes at `path`, which need not be UTF-8.
@@ -760,7 +672,7 @@ impl TreeEdit {
         };
         self.tree
             .files
-            .insert(RelPath::new(path), Override::Content(content));
+            .insert(spelled(path), Override::Content(content));
     }
 
     /// Replace the one occurrence of `needle` in `path`.
@@ -804,7 +716,7 @@ impl TreeEdit {
 
     /// Take one file out of the tree.
     pub fn remove_file(&mut self, path: &str) {
-        self.tree.files.insert(RelPath::new(path), Override::Gone);
+        self.tree.files.insert(spelled(path), Override::Gone);
     }
 
     /// Hide every file under a directory, leaving the directory itself.
@@ -813,7 +725,7 @@ impl TreeEdit {
     /// a partial checkout, and which gates must tell apart from the directory
     /// being absent.
     pub fn hide_files_under(&mut self, dir: &str) {
-        self.tree.hidden.insert(RelPath::new(dir));
+        self.tree.hidden.insert(spelled(dir));
     }
 
     /// Take a whole directory out of the tree.
@@ -825,7 +737,7 @@ impl TreeEdit {
     /// must never treat as a smaller file set: an unknown number of files were
     /// never offered, so any count taken after it is a floor.
     pub fn fail_walk_under(&mut self, dir: &str) {
-        self.tree.faulted.insert(RelPath::new(dir));
+        self.tree.faulted.insert(spelled(dir));
     }
 
     /// Take a directory out of the tree entirely.
@@ -835,13 +747,13 @@ impl TreeEdit {
     /// be read at all. A gate that asks `dir_exists` first tells this from the
     /// other two; one that does not sees an empty set from all three.
     pub fn remove_dir(&mut self, dir: &str) {
-        self.tree.absent.insert(RelPath::new(dir));
+        self.tree.absent.insert(spelled(dir));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RelPath, Tree, TreeError};
+    use super::{RelPath, RelPathError, Tree, TreeError, spelled};
     use std::path::Path;
 
     // Test concurrency gate-tree-isolation-2: none. Every overlay and supplied payload is owned
@@ -852,32 +764,38 @@ mod tests {
 
     /// SURVIVES: behaviour a signature cannot state. `RelPath` renders a path
     /// for COMPARISON against policy lists written with forward slashes, so the
-    /// rendering must be separator-independent. Testable on any host because
-    /// the input is a path whose text contains backslashes, which is what
-    /// Windows hands `to_string_lossy`.
-    /// Guards: Tree-relative path admission normalizes both separator spellings.
+    /// rendering must be separator-independent: it is built from the host
+    /// path's components, and text is admitted only in the `/` spelling.
+    /// Guards: Tree-relative path admission is separator-independent and refuses non-relative text.
     /// Kind: boundary
     /// Not a type: Tree retains shared read-cache observations while a consuming planted edit
     ///   produces a read-only ReadTree overlay. Examined carries actual traversal/read evidence and
-    ///   RelPath normalizes tree-relative membership before consumers compare paths. The supplied
-    ///   Windows-style and Unix-style source paths must yield the same forward-slashed relative
-    ///   spelling.
+    ///   RelPath normalizes tree-relative membership before consumers compare paths. A host path
+    ///   built with the host separator must equal the parsed `/` spelling, and absolute, drive,
+    ///   backslashed, empty, `.` and `..` segments must be refused.
     /// State: [gate-tree-state-2]
     /// Concurrency: [gate-tree-isolation-2]
     #[test]
     fn rel_paths_are_forward_slashed_whatever_the_host_separator() -> Result<(), TreeError> {
-        let root = Path::new("/repo");
-        let windows_style = Path::new("/repo/crates\\talkbank-lsp\\src\\alignment.rs");
+        let root = Path::new("repo");
+        let found = root
+            .join("crates")
+            .join("talkbank-lsp")
+            .join("src")
+            .join("alignment.rs");
         assert_eq!(
-            RelPath::under(root, windows_style)?.as_str(),
+            RelPath::under(root, &found)?.as_str(),
             "crates/talkbank-lsp/src/alignment.rs",
             "a path rendered for comparison must not carry the host separator"
         );
-        let unix_style = Path::new("/repo/crates/talkbank-lsp/src/alignment.rs");
         assert_eq!(
-            RelPath::under(root, unix_style)?.as_str(),
-            "crates/talkbank-lsp/src/alignment.rs"
+            RelPath::parse("crates/talkbank-lsp/src/alignment.rs")?,
+            RelPath::under(root, &found)?
         );
+        for refused in ["/abs", "C:/x", "a\\b", "a//b", "a/../b", "a/./b", "a/"] {
+            assert!(RelPath::parse(refused).is_err(), "{refused} was admitted");
+        }
+        assert_eq!(RelPath::parse("./a/b")?.as_str(), "a/b");
         Ok(())
     }
 
@@ -903,7 +821,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         std::fs::write(root.path().join("a.rs"), "on disk\n")?;
         let source = Tree::rooted(root.path());
-        let path = RelPath::new("a.rs");
+        let path = spelled("a.rs");
 
         let original = source.read_text(&path)?;
         assert_eq!(original.as_ref(), "on disk\n");
@@ -988,7 +906,7 @@ mod tests {
     fn a_path_outside_the_root_is_refused_rather_than_kept_absolute() {
         let outside = RelPath::under(Path::new("/repo"), Path::new("/elsewhere/file.rs"));
         assert!(
-            matches!(outside, Err(TreeError::Walk { .. })),
+            matches!(outside, Err(RelPathError::NotUnder { .. })),
             "a path the walk could not relativise must be an error, not an absolute RelPath"
         );
     }
@@ -1007,11 +925,11 @@ mod tests {
     /// Concurrency: [gate-tree-isolation-2]
     #[test]
     fn a_sibling_with_a_shared_prefix_is_not_under_the_directory() {
-        let path = RelPath::new("crates/talkbank-lsp/src/lib.rs");
-        assert!(path.is_under("crates/talkbank-lsp"));
-        assert!(path.is_under("crates"));
-        assert!(path.is_under(""));
-        assert!(!path.is_under("crates/talkbank-l"));
+        let path = spelled("crates/talkbank-lsp/src/lib.rs");
+        assert!(path.is_under(&spelled("crates/talkbank-lsp")));
+        assert!(path.is_under(&spelled("crates")));
+        assert!(path.is_under(&RelPath::root()));
+        assert!(!path.is_under(&spelled("crates/talkbank-l")));
     }
 
     /// SURVIVES: behaviour. `replace_once` refuses an anchor it cannot place

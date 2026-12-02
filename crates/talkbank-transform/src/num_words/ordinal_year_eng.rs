@@ -7,11 +7,13 @@
 //! text never reaches this module.
 //!
 //! Lexical forms were cross-validated against `num2words` for ordinals 0-1234
-//! and years 1900-2100. Ordinals intentionally omit prose commas: the output
-//! is a spoken word sequence. The retained fixture records that CHAT policy
-//! (`data/eng_ordinal_year_fixtures.json`).
+//! and years 1900-2100. CHAT departs from that prose style in two ways, both
+//! because the output is a spoken word sequence: ordinals omit prose commas,
+//! and compound numbers are written with a space (`twenty five`, `twenty
+//! first`) rather than a hyphen (see [`tens_and_units`]). The retained fixture
+//! records that CHAT policy (`data/eng_ordinal_year_fixtures.json`).
 
-/// Cardinal forms 0-19 for composing ordinals 20+ ("twenty-first").
+/// Cardinal tens words; index N is the word for N*10, the head of a compound.
 const CARDINAL_TENS: [&str; 10] = [
     "", "ten", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
 ];
@@ -91,7 +93,8 @@ impl SupportedOrdinal {
 ///
 /// Composition rule:
 /// - 0-19: irregular table lookup
-/// - 20-99: tens-multiple ordinal OR `cardinal-tens-name + "-" + units-ordinal`
+/// - 20-99: tens-multiple ordinal OR [`tens_and_units`] of the cardinal tens
+///   word and the units ordinal (`twenty first`)
 /// - 100-999: `cardinal-N-hundred` then either `"th"` (for `N00`) or
 ///   `" and "` + sub-100 ordinal
 /// - 1000-9999: same shape with thousands
@@ -105,7 +108,7 @@ pub(super) fn expand_ordinal_eng(SupportedOrdinal(n): SupportedOrdinal) -> Strin
         if ones == 0 {
             return ORDINAL_TENS_MULTIPLE[tens].to_string();
         }
-        return format!("{}-{}", CARDINAL_TENS[tens], ORDINAL_0_19[ones]);
+        return tens_and_units(CARDINAL_TENS[tens], ORDINAL_0_19[ones]);
     }
     if n < 1000 {
         let hundreds = n / 100;
@@ -221,7 +224,19 @@ fn cardinal_under_100(n: u32) -> String {
     if ones == 0 {
         return CARDINAL_TENS[tens].to_string();
     }
-    format!("{}-{}", CARDINAL_TENS[tens], CARDINAL_0_19[ones])
+    tens_and_units(CARDINAL_TENS[tens], CARDINAL_0_19[ones])
+}
+
+/// Join a tens word and a units word into one English compound number.
+///
+/// The CHAT manual (section 8.8.4, "Numbers and Titles") asks for "fifty six"
+/// rather than "fifty-six", because CHAT uses the hyphen for
+/// morphemicization. This is the one place the composers spell that join, for
+/// cardinals (`twenty five`) and ordinals (`twenty first`) alike; the `eng`
+/// cardinal table in `data/num2lang.json` writes its 21-99 entries the same
+/// way.
+fn tens_and_units(tens: &str, units: &str) -> String {
+    format!("{tens} {units}")
 }
 
 #[cfg(test)]
@@ -303,23 +318,23 @@ mod tests {
     }
 
     /// Same cross-check for year forms over 1900-2100.
-    /// Guards: English year output follows the retained independent lexical artifact.
+    /// Guards: English year output follows the retained CHAT spelling artifact.
     /// Kind: contract
     /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
     ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
     ///   establish the dictionary spelling or language policy. Every embedded year fixture key must
-    ///   render its retained num2words spelling after supported-year admission.
+    ///   render its retained CHAT spelling after supported-year admission.
     /// State: none
     /// Concurrency: none
     #[test]
-    fn years_match_num2words_fixture() {
+    fn years_match_chat_spelling_fixture() {
         let f = load_fixtures();
         for (k, expected) in &f.year {
             let n: u64 = k.parse().expect("numeric key");
             let actual = expand_year_eng(SupportedYear::admit(n).expect("supported year fixture"));
             assert_eq!(
                 &actual, expected,
-                "year({n}), Rust: {actual:?}, num2words: {expected:?}"
+                "year({n}), actual: {actual:?}, CHAT spelling: {expected:?}"
             );
         }
     }
@@ -331,7 +346,7 @@ mod tests {
     /// Not a type: Language and script selection are closed where known, and SupportedOrdinal
     ///   SupportedYear or SupportedDecade admit bounded composition. Numeric admission cannot
     ///   establish the dictionary spelling or language policy. Ten authored cases from short
-    ///   decades through century-aligned twenty-nine-nineties pin the lexical pluralization policy.
+    ///   decades through century-aligned twenty nine nineties pin the lexical pluralization policy.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -346,7 +361,7 @@ mod tests {
             (10, "tens"),
             (90, "nineties"),
             (1100, "eleven hundreds"),
-            (2990, "twenty-nine nineties"),
+            (2990, "twenty nine nineties"),
         ] {
             let admitted = SupportedDecade::admit(n).expect("supported decade control");
             assert_eq!(expand_decade_eng(admitted), expected);

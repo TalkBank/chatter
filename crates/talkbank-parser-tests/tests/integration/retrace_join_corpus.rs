@@ -1,7 +1,7 @@
 //! Explicit repair-policy contracts over authored E370 turn-split specimens.
 
 use talkbank_model::ReadChatFile as _;
-use talkbank_model::model::{BracketedContent, Line, SemanticEq, TranscriptName, UtteranceContent};
+use talkbank_model::model::{Line, SemanticEq, TranscriptName};
 use talkbank_model::{ErrorCode, ErrorCollector};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
@@ -166,39 +166,6 @@ fn reference_successor_attributes_and_tiers_follow_split_retrace_policy() {
     )
     .expect("canonical split retrace");
     let split = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax");
-    // A mutable editing draft is not a validated CHAT document. The public
-    // bracketed-content constructor admits deletion of every item; neither
-    // conservative scope may treat the resulting empty prefix as a match.
-    let mut empty_draft = split.edit_copy();
-    let previous = (empty_draft.lines_mut())
-        .into_iter()
-        .find_map(|line| match line {
-            Line::Utterance(utterance) => Some(utterance),
-            Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => None,
-        })
-        .expect("split previous");
-    let Some(UtteranceContent::Retrace(retrace)) =
-        (&mut previous.edit_tiers().main.content.content)
-            .into_iter()
-            .last()
-    else {
-        panic!("spec ends in a retrace");
-    };
-    retrace.content = BracketedContent::new(Vec::new());
-    let empty_before = serde_json::to_value(empty_draft.document()).expect("editing draft JSON");
-    for scope in [
-        RetraceJoinScope::RepetitionOnly,
-        RetraceJoinScope::RepetitionAndCorrections,
-    ] {
-        let stats = join_dangling_retraces(&mut empty_draft, scope);
-        assert!(stats.is_empty());
-        assert_eq!(stats.dependent_tiers_dropped, 0);
-        assert_eq!(stats.needs_remorphotag, 0);
-        assert_eq!(
-            serde_json::to_value(empty_draft.document()).expect("unchanged draft JSON"),
-            empty_before
-        );
-    }
     let corpus = ChatCorpus::reference().expect("reference corpus");
     let mut language = None;
     let mut linkers = None;

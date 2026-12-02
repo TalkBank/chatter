@@ -16,6 +16,7 @@ availability or stable pre-1.0 APIs.
 | `talkbank-model` | `crates/talkbank-model/` | CHAT types, parser traits, validation, alignment, diagnostics, traversal and serialization |
 | `talkbank-derive` | `crates/talkbank-derive/` | Procedural macros including semantic equality/diff, span shifting and validation metadata |
 | `talkbank-parser` | `crates/talkbank-parser/` | Default tree-sitter frontend and source-bound CST-to-model lowering |
+| `talkbank-lexer-re2c` | `crates/talkbank-lexer-re2c/` | The re2c DFA lexer and its tokens, the first stage of `talkbank-parser-re2c` |
 | `talkbank-parser-re2c` | `crates/talkbank-parser-re2c/` | Independent native frontend sharing the model API |
 | `talkbank-transform` | `crates/talkbank-transform/` | Conversion, transformation, repair and validation-runner workflows |
 | `talkbank-cache` | `crates/talkbank-cache/` | SQLite validation and roundtrip result storage |

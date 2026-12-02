@@ -30,8 +30,7 @@ use crate::model::NonEmptyStr;
 mod decomposition;
 
 pub use decomposition::{
-    EmptyWordPart, LexicalPart, LexicalPartRefusal, Linkage, PartIndex, WordComposition, WordPart,
-    WordParts, WordPartsRefusal,
+    EmptyWordPart, Linkage, PartIndex, WordComposition, WordPart, WordParts, WordPartsRefusal,
 };
 
 /// How a part is joined to the part before it. Closed: a new join in the

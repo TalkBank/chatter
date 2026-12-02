@@ -400,7 +400,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn a_mention_in_a_comment_or_a_string_does_not_declare_a_gate() {
-        let path = RelPath::new("probe.rs");
+        let path = RelPath::parse("probe.rs").unwrap();
         assert!(
             reads_around_its_tree(&path, "//! Every `impl Gate for` is registered.\n").is_none(),
             "a doc comment naming the declaration declares nothing"

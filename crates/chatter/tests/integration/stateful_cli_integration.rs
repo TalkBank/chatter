@@ -184,7 +184,6 @@ fn audit_mode_overwrites_existing_output_file() -> Result<(), TestError> {
 enum AuditAlias {
     SamePath,
     HardLink,
-    #[cfg(unix)]
     SymbolicLink,
 }
 
@@ -235,10 +234,9 @@ fn audit_alias_preserves_input(alias: AuditAlias) -> Result<(), TestError> {
             // Directory discovery must protect every transcript it found.
             (corpus, report)
         }
-        #[cfg(unix)]
         AuditAlias::SymbolicLink => {
             let report = directory.path().join("alias.jsonl");
-            std::os::unix::fs::symlink(&input, &report)?;
+            talkbank_repo::links::to_file(&input, &report)?;
             (input.clone(), report)
         }
     };
@@ -288,7 +286,6 @@ fn audit_mode_refuses_hard_link_to_directory_discovered_input() -> Result<(), Te
     audit_alias_preserves_input(AuditAlias::HardLink)
 }
 
-#[cfg(unix)]
 /// Guards: Symbolic-link audit destination cannot truncate its target source
 /// Kind: contract
 /// Not a type: CliHarness binds executable selection and isolated native state. AuditAlias closes

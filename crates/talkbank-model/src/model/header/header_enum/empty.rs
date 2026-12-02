@@ -170,13 +170,16 @@ impl<'a> HeaderContent<'a> {
 /// MISSING tab, reported as E303) is malformed and is never empty content.
 ///
 /// What this proves, stated exactly: a value exists only where some text
-/// passed [`Self::admit`] (a colon, a tab, then only spaces and tabs), or where a JSON
-/// empty header implied it. It does not prove that the text came from a
-/// source file. `admit` is public because the two parsers live in their own
-/// crates, so any caller can admit the literal `":\t"`. The guarantee that a
-/// missing or recovered tab never becomes empty content rests on the parsers
-/// admitting it from the separator node's or token's own source text, which
-/// both do, and which their recovery tests pin.
+/// passed [`Self::admit`] (a colon, a tab, then only spaces and tabs), where
+/// a lexer rule matching exactly that shape recognized one
+/// ([`Self::lexed`]), or where a JSON empty header implied it. It does not
+/// prove that the text came from a source file. `admit` and `lexed` are
+/// public because the two parsers live in their own crates, so any caller
+/// can make one. The guarantee that a missing or recovered tab never becomes
+/// empty content rests on the parsers: Tree-sitter admits it from the
+/// separator node's own source text, which its recovery tests pin, and re2c
+/// calls `lexed` only for its lexer's colon-and-tab evidence, which only a
+/// rule that matched the separator constructs.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WrittenSeparator(());
 
@@ -199,6 +202,16 @@ impl WrittenSeparator {
         text.strip_prefix(Self::CANONICAL)
             .filter(|trailing| trailing.bytes().all(|byte| matches!(byte, b' ' | b'\t')))
             .map(|_| Self(()))
+    }
+
+    /// The separator a lexer rule matched: total, for a parser whose lexer
+    /// recognized it by a pattern matching exactly the set [`Self::admit`]
+    /// accepts (a colon, a tab, then only spaces and tabs), so there is no
+    /// text left to refuse. A parser holding separator text it has not
+    /// matched that way (a recovered tab) admits it with [`Self::admit`].
+    #[must_use]
+    pub const fn lexed() -> Self {
+        Self(())
     }
 
     /// The separator a JSON empty header implies: its form is defined as the
