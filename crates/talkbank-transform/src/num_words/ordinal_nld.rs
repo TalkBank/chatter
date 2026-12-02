@@ -5,12 +5,19 @@
 //! this is a deterministic generation policy, not pronunciation inference.
 
 use super::num2text::NUM2LANG;
+use super::spoken::SpokenNumber;
 
 /// Only whole-token ASCII ranks 1..=1000 can reach Dutch composition.
 /// The private field has no raw public constructor or default value.
 struct SupportedDutchOrdinal(u16);
 
 impl SupportedDutchOrdinal {
+    /// A rank the composer reads: 1 to 1000.
+    fn from_rank(rank: u64) -> Option<Self> {
+        let rank = u16::try_from(rank).ok()?;
+        (1..=1000).contains(&rank).then_some(Self(rank))
+    }
+
     fn admit(token: &str) -> Option<Self> {
         // Longest suffix first: stripping only `e` would leave `29st`.
         let digits = token
@@ -21,11 +28,13 @@ impl SupportedDutchOrdinal {
         if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
-        let rank = digits.parse::<u16>().ok()?;
-        if !(1..=1000).contains(&rank) {
-            return None;
-        }
-        Some(Self(rank))
+        Self::from_rank(digits.parse::<u64>().ok()?)
+    }
+
+    /// The ordinal as one word: a Dutch ordinal is built from its morphemes
+    /// (`honderd` and `eerste`) and admitted once.
+    fn spoken(self) -> Option<SpokenNumber> {
+        SpokenNumber::one_word(&self.render()?)
     }
 
     fn render(self) -> Option<String> {
@@ -59,6 +68,11 @@ fn cardinal(rank: u16) -> Option<&'static str> {
 
 /// Lowercase suffixes are accepted independently of rank (ASR compatibility),
 /// including superscript `ᵉ` and leading zeros. Canonical output is written words.
-pub(super) fn try_expand_ordinal(token: &str) -> Option<String> {
-    SupportedDutchOrdinal::admit(token)?.render()
+pub(super) fn try_expand_ordinal(token: &str) -> Option<SpokenNumber> {
+    SupportedDutchOrdinal::admit(token)?.spoken()
+}
+
+/// The Dutch ordinal of `rank` (1 to 1000), for a caller holding the number.
+pub(super) fn ordinal(rank: u64) -> Option<SpokenNumber> {
+    SupportedDutchOrdinal::from_rank(rank)?.spoken()
 }

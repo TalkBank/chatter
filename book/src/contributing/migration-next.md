@@ -645,3 +645,85 @@ exhaustive matches on `MergeError`. A caller that merged such a pair on
 purpose has a mispaired recording or a donor transcribed in the wrong
 language; fix the donor, since re-expressing it would change the language of
 every unmarked donor utterance.
+
+## A timed pause is built from a length, never from arbitrary text
+
+`PauseTimedDuration::new` is no longer public, and `PauseTimedDuration` has
+no JSON reader of its own: it was a route from any text (`"abc"`) to a
+pause that wrote `(abc)` and read as a pause with no length. The projection
+is now made only by `TimedPause`, from an admitted spelling or from a
+length.
+
+| Before | After |
+| --- | --- |
+| `PauseTimedDuration::new(text)` | `TimedPause::new(text)?` (refuses a spelling that is not a pause payload with `InvalidTimedPauseSpelling`), then `.projection()` |
+| `PauseTimedDuration::Unsupported(text)` | `PauseTimedDuration::BeyondProjection(spelling)`: only an admitted spelling whose whole seconds exceed `u32`, valid CHAT, never reported by validation, as before |
+| `serde_json::from_value::<PauseTimedDuration>(v)` | `serde_json::from_value::<TimedPause>(v)`, which admits the spelling; the wire (`{"seconds": "1.5"}`) is unchanged |
+| `TimedPause::new(format!("{s}.0"))` or `format!("{m}:{s:02}.0")` written by the caller | `TimedPause::from_length(PauseLength::from_whole_seconds(s))`, or `PauseLength::from_millis(ms)?` (refused only beyond `u32` whole seconds with `PauseLengthBeyondProjection`) |
+| `duration.has_validation_issue()` on a `PauseTimedDuration` | removed: the projection was never a validation issue (an overflowing pause is valid CHAT), so the derived tag was wrong; match `Parsed` or `BeyondProjection` instead |
+
+`TimedPause::from_length` writes `S.F` below a minute and `M:SS.F` from a
+minute up, hours as minutes (`75:00.0`), the fraction with its trailing
+zeros dropped and one digit kept. What it writes reads back, through both
+parsers, as an equal `TimedPause`. No parsed file's verdict changes: a pause
+token whose payload is not a pause spelling is flagged by both parsers as
+before.
+
+## Number readings are words
+
+`talkbank_transform::num_words::expand_number` returns
+`Result<SpokenNumber, NoSpokenReading>` instead of a `String` that was the
+token itself when there was no reading. `SpokenNumber` is a nonempty
+sequence of admitted `WordText` (`words()`, `into_words()`), and
+`Display` writes them with one space between them. Every reading is the
+same, word for word.
+
+| Before | After |
+| --- | --- |
+| `let text = expand_number(token, lang); if text != token { .. }` | `if let Ok(spoken) = expand_number(token, lang) { .. }` |
+| `expand_number(token, lang)` used as text | `expand_number(token, lang).map_or_else(\|_\| token.to_owned(), \|spoken\| spoken.to_string())` |
+| `text.split(' ')` or `text.contains(char::is_whitespace)` to find the words | `spoken.words()`, each a `WordText` ready for `Word::new`; one word is `spoken.words().len() == 1` |
+| spelling `21st` to have an ordinal read | `spell_number(Numeral::Ordinal(21), &language)` (English 0 to 9999, Dutch 1 to 1000), and `Numeral::Cardinal(n)` for a cardinal |
+
+English compounds stay two words (`twenty first`), as the CHAT manual asks.
+A token whose reading would not be word text (a hyphen compound such as
+`17-year-old.` whose rest holds a character word text refuses) now has no
+reading, where the string version returned text that was not a word.
+
+## A participant's code is an admitted spelling
+
+`ParticipantDesc::id` is a `SpeakerSpelling` (the character rule, all a
+declared code must meet) instead of a `String`, and
+`ParticipantDesc::new` takes one:
+`ParticipantDesc::new(SpeakerSpelling::admit(SpeakerCode::new("CHI"))?, role, corpus)`.
+A code the rule refuses is refused where it is made, where it used to be
+written into the headers and reported by validation (E307). A
+`MainTierSpeaker` exposes the same proof with `spelling()`, and both
+`SpeakerSpelling` and `MainTierSpeaker` derive `Hash`, so a declared
+participant and a main tier's speaker compare and key one map without
+admitting either again. `NonEmptyVec::last_mut` is now public.
+
+The character rule is now exactly the class both parsers read as a speaker:
+a nonempty code of ASCII letters, digits, `_`, `'`, `+` and `-`.
+`SpeakerSpelling::admit` returns `Result<SpeakerSpelling, UnspellableSpeaker>`
+(`Empty`, or `ReservedCharacter` naming the first character outside the
+class), and `InvalidMainTierSpeaker::ReservedCharacter` is
+`InvalidMainTierSpeaker::Unspellable`. A code such as `C@I`, which passed
+before and wrote CHAT neither parser reads, is refused where it is made.
+
+## Rewriting a word's whole text has one refusal
+
+To replace a word's text with new text, admit the text and call
+`Word::replace_simple_text`: `word.replace_simple_text(WordText::new(text)?)`.
+Its only refusal is `WordTextRefusal`. A caller that built
+`WordContents::single(WordContent::Text(text))` and called
+`replace_content` carried a second refusal, `WrittenWordRefusal`, that a
+single text leaf can never produce; drop that variant from its error type.
+
+To change only the text a word begins with and keep its other leaves (a
+split utterance's capital: `so+what` to `So+what`), use
+`word.leading_text_mut()`, which returns a `LeadingText` only when the first
+leaf is text, then `leading.replace(WordText::new(text)?)`. It replaces the
+route through `WordContents::new` and `replace_content`, whose
+`AdjacentRunLeaves` and `WrittenWordRefusal` cannot occur for this edit;
+the one refusal left is `WordTextRefusal`.

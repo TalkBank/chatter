@@ -7,6 +7,14 @@ use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::{repo_paths::workspace_root, test_error::strict_parse};
 use talkbank_transform::fix_s::rewrite_whole_utterance_language_switches;
 
+/// The reading as text (its words with one space between them), or the
+/// token unchanged when Chatter has no reading of it: the spellings below
+/// are pinned word for word through it.
+fn expanded(token: &str, lang: &str) -> String {
+    talkbank_transform::num_words::expand_number(token, lang)
+        .map_or_else(|_| token.to_owned(), |spoken| spoken.to_string())
+}
+
 // Test concurrency talkbank-parser-tests-transform-language-corpus-isolation: shared reference
 // snapshots are immutable. Context overrides use Arc copy-on-write and test-owned state.
 
@@ -195,7 +203,7 @@ fn reference_english_number_spelling_matches_authored_controls() {
     use talkbank_model::alignment::helpers::PositionalDomain;
     use talkbank_model::model::TranscriptName;
     use talkbank_model::{ErrorCode, ErrorCollector};
-    use talkbank_transform::{extract::extract_words, num_words::expand_number};
+    use talkbank_transform::extract::extract_words;
 
     let parser = TreeSitterParser::new().expect("parser");
     let source = std::fs::read_to_string(
@@ -245,7 +253,7 @@ fn reference_english_number_spelling_matches_authored_controls() {
     for (numeral, control) in extracted[0].words.iter().zip(&controls) {
         for word in &control.words {
             assert_eq!(
-                expand_number(word.text.as_str(), "eng"),
+                expanded(word.text.as_str(), "eng"),
                 word.text.as_str(),
                 "already written reference words must not be reshaped",
             );
@@ -257,7 +265,7 @@ fn reference_english_number_spelling_matches_authored_controls() {
             .collect::<Vec<_>>()
             .join(" ");
         assert_eq!(
-            expand_number(numeral.text.as_str(), "eng"),
+            expanded(numeral.text.as_str(), "eng"),
             expected,
             "authored generation control for {}",
             numeral.text
@@ -288,7 +296,7 @@ fn number_language_controls() {
     use talkbank_model::alignment::helpers::PositionalDomain;
     use talkbank_model::model::TranscriptName;
     use talkbank_model::validation::LanguageResolution;
-    use talkbank_transform::{extract::extract_words, num_words::expand_number};
+    use talkbank_transform::extract::extract_words;
 
     let source = std::fs::read_to_string(
         workspace_root()
@@ -320,10 +328,7 @@ fn number_language_controls() {
             panic!("control supplies one unambiguous language");
         };
         assert_eq!(language.as_str(), "zho");
-        assert_eq!(
-            expand_number(word.text.as_str(), language.as_str()),
-            expected
-        );
+        assert_eq!(expanded(word.text.as_str(), language.as_str()), expected);
     }
     assert_eq!(
         file.unvalidated_text().into_unvalidated_string(),
@@ -350,7 +355,7 @@ fn reference_table_cardinals_preserve_authored_lexical_controls() {
     use talkbank_model::alignment::helpers::PositionalDomain;
     use talkbank_model::model::TranscriptName;
     use talkbank_model::validation::LanguageResolution;
-    use talkbank_transform::{extract::extract_words, num_words::expand_number};
+    use talkbank_transform::extract::extract_words;
 
     let parser = TreeSitterParser::new().expect("parser");
     for (language, filename) in [
@@ -390,14 +395,11 @@ fn reference_table_cardinals_preserve_authored_lexical_controls() {
                 .collect::<Vec<_>>()
                 .join(" ");
             assert_eq!(
-                expand_number(numeral, language),
+                expanded(numeral, language),
                 expected,
                 "{language} {numeral}"
             );
-            assert_eq!(
-                expand_number(numeral, &language.to_ascii_uppercase()),
-                expected
-            );
+            assert_eq!(expanded(numeral, &language.to_ascii_uppercase()), expected);
             for word in &control.words {
                 let resolved = word.resolve_language(Some(declaration.primary()), declaration);
                 assert!(resolved.diagnostics.is_empty());
@@ -405,10 +407,7 @@ fn reference_table_cardinals_preserve_authored_lexical_controls() {
                     panic!("control must carry one language");
                 };
                 assert_eq!(actual.as_str(), language);
-                assert_eq!(
-                    expand_number(word.text.as_str(), language),
-                    word.text.as_str()
-                );
+                assert_eq!(expanded(word.text.as_str(), language), word.text.as_str());
             }
         }
         assert_eq!(
@@ -428,7 +427,7 @@ fn reference_table_cardinals_preserve_authored_lexical_controls() {
             "21\u{2014}100000",
             "100000-year-old",
         ] {
-            assert_eq!(expand_number(input, language), input);
+            assert_eq!(expanded(input, language), input);
         }
     }
 }
@@ -444,7 +443,7 @@ fn reference_mandarin_number_spelling_matches_authored_controls() {
     use talkbank_model::model::TranscriptName;
     use talkbank_model::validation::LanguageResolution;
     use talkbank_model::{ErrorCode, ErrorCollector};
-    use talkbank_transform::{extract::extract_words, num_words::expand_number};
+    use talkbank_transform::extract::extract_words;
     let source = std::fs::read_to_string(
         workspace_root().join("corpus/reference/word-features/mandarin-number-spelling.cha"),
     )
@@ -498,7 +497,7 @@ fn reference_mandarin_number_spelling_matches_authored_controls() {
             panic!("reference supplies one unambiguous numeral language");
         };
         assert_eq!(
-            expand_number(numeral.text.as_str(), language.as_str()),
+            expanded(numeral.text.as_str(), language.as_str()),
             control.words[0].text.as_str(),
             "authored spelling of {}",
             numeral.text
@@ -527,7 +526,7 @@ fn reference_cantonese_number_spelling_uses_traditional_script() {
     use talkbank_model::alignment::helpers::PositionalDomain;
     use talkbank_model::model::TranscriptName;
     use talkbank_model::validation::LanguageResolution;
-    use talkbank_transform::{extract::extract_words, num_words::expand_number};
+    use talkbank_transform::extract::extract_words;
 
     let parser = TreeSitterParser::new().expect("parser");
     let source = std::fs::read_to_string(
@@ -568,7 +567,7 @@ fn reference_cantonese_number_spelling_uses_traditional_script() {
         };
         assert_eq!(language.as_str(), "yue");
         assert_eq!(
-            expand_number(numeral.text.as_str(), language.as_str()),
+            expanded(numeral.text.as_str(), language.as_str()),
             control.words[0].text.as_str(),
             "{}",
             numeral.text
@@ -596,7 +595,7 @@ fn numeric_overflow_specs_preserve_unsupported_lexical_input() {
     use talkbank_model::model::TranscriptName;
     use talkbank_model::validation::LanguageResolution;
     use talkbank_model::{ErrorCode, ErrorCollector};
-    use talkbank_transform::{extract::extract_words, num_words::expand_number};
+    use talkbank_transform::extract::extract_words;
 
     let parser = TreeSitterParser::new().expect("parser");
     for (example, expected_language, expected_words) in [
@@ -648,7 +647,7 @@ fn numeric_overflow_specs_preserve_unsupported_lexical_input() {
             };
             assert_eq!(language.as_str(), expected_language);
             assert_eq!(
-                expand_number(word.text.as_str(), language.as_str()),
+                expanded(word.text.as_str(), language.as_str()),
                 word.text.as_str(),
                 "unsupported generation must preserve the complete lexical value"
             );

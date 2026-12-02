@@ -2,7 +2,7 @@ use std::path::Path;
 
 use talkbank_model::model::{
     Header, IDHeader, LanguageCodes, Line, MediaFilename, MediaHeader, MediaType,
-    ParticipantEntries, ParticipantEntry, ParticipantRole, SpeakerCode,
+    ParticipantEntries, ParticipantEntry, ParticipantRole,
 };
 
 use super::parser::BuildChatContext;
@@ -69,7 +69,7 @@ pub(super) fn build_header_lines(context: &BuildChatContext<'_>) -> Vec<Line> {
             lines.push(Line::header(
                 talkbank_model::Location::Unlocated,
                 Header::L1Of {
-                    participant: SpeakerCode::new(participant.id.as_str()),
+                    participant: participant.id.as_code().clone(),
                     spacing: talkbank_model::model::ParticipantSpacing::Separated,
                     language: language.clone(),
                 },
@@ -121,7 +121,7 @@ fn build_participant_entries(desc: &TranscriptDescription) -> Vec<ParticipantEnt
         .iter()
         .map(|participant| {
             ParticipantEntry::new(
-                SpeakerCode::new(participant.id.as_str()),
+                participant.id.as_code().clone(),
                 participant.name.clone(),
                 ParticipantRole::new(participant.role.as_str()),
             )
@@ -141,7 +141,7 @@ fn build_id_headers(context: &BuildChatContext<'_>) -> Vec<IDHeader> {
             let corpus = participant.corpus.as_str();
             let mut header = IDHeader::new(
                 lang_code.clone(),
-                participant.id.as_str(),
+                participant.id.as_code().clone(),
                 participant.role.as_str(),
             )
             .with_corpus(corpus);

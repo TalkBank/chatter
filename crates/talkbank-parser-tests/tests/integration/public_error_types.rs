@@ -279,60 +279,6 @@ fn empty_replacement_collections_are_rejected_at_all_admission_boundaries() {
     assert!(serde_json::from_str::<talkbank_model::model::Replacement>(r#"{"words":[]}"#).is_err());
 }
 
-/// Public duration strings have a wider domain than CHAT pause tokens.
-/// Unsupported numeric projections preserve input; they do not certify CHAT syntax.
-/// Guards: duration JSON retains integer projections or explicit unsupported raw strings
-/// Kind: wire
-/// Not a type: Diagnostic builders withhold finish until required fields exist; SourceDiagnostic
-///   admits primary/secondary source ranges atomically, FragmentSource carries checked
-///   extent/origin, and validated collections/closed duration states prevent bypass. Numeric
-///   overflow and unsupported text remain distinguishable external wire payloads.
-/// State: [talkbank-parser-tests-public-error-types-state]
-/// Concurrency: [talkbank-parser-tests-public-error-types-isolation]
-#[test]
-fn pause_wire_admission_preserves_integer_and_unsupported_projection_states() {
-    use talkbank_model::model::PauseTimedDuration;
-
-    for (text, components) in [
-        ("0", Some((0, None))),
-        ("2", Some((2, None))),
-        ("4294967295", Some((u32::MAX, None))),
-        ("1:2", Some((62, None))),
-        ("4294967296", None),
-        ("4294967296.5", None),
-        ("4294967296:1.5", None),
-        ("1:4294967296.5", None),
-        ("1:bad", None),
-        ("1.é", None),
-        ("1.12x", None),
-        ("1.1234x", None),
-        ("", None),
-    ] {
-        let wire = serde_json::json!({"seconds": text});
-        let decoded: PauseTimedDuration = serde_json::from_value(wire.clone())
-            .expect("string-valued duration payload is preserved");
-        assert_eq!(decoded, PauseTimedDuration::new(text), "{text:?}");
-        assert_eq!(decoded.as_str(), text);
-        assert_eq!(
-            serde_json::to_value(&decoded).expect("duration output"),
-            wire
-        );
-        match (&decoded, components) {
-            (PauseTimedDuration::Parsed(parsed), Some((seconds, millis))) => {
-                assert_eq!(parsed.seconds(), seconds, "{text:?}");
-                assert_eq!(parsed.millis(), millis, "{text:?}");
-                assert_eq!(parsed.as_str(), text);
-                assert_eq!(decoded.total_millis(), Some(u64::from(seconds) * 1000));
-            }
-            (PauseTimedDuration::Unsupported(raw), None) => {
-                assert_eq!(raw, text);
-                assert_eq!(decoded.total_millis(), None);
-            }
-            _ => panic!("wrong projection admission for {text:?}: {decoded:?}"),
-        }
-    }
-}
-
 /// Coordinate admission is a public API boundary, not a huge CHAT specimen.
 /// Guards: admitted source extents rebase safely while overflow yields one unlocated refusal
 /// Kind: boundary

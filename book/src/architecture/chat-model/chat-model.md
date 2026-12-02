@@ -828,6 +828,49 @@ and `59:01-59:59`. This convention applies to `%tim` ranges. The authored
 E603 controls include bare seconds, the last second of the day, and a
 single time followed by a range.
 
+## Timed pause admission
+
+A timed pause is written `(S.F)` below a minute and `(M:SS.F)` from a
+minute up (`(5.0)`, `(1:05.25)`). The grammar's `TIMED_PAUSE` has no hour
+field: a pause of an hour or more is written in minutes (`(75:00.0)`), and
+CLAN CHECK refuses `(1:01:05.0)` (its error 111), so no route writes one.
+Both parsers read the token's payload through `TimedPause::new`, the one
+admission of its spelling: optional minutes and a colon, then seconds with
+a decimal point and optional fractional digits, or an empty seconds field
+before fractional digits (`.5`). Text it refuses is never a pause: the
+parsers flag the token (Tree-sitter as a traversal failure, re2c as a token
+fault) and keep parsing, as for any other unreadable token.
+
+An admitted spelling owns its numeric projection, computed once from the
+fields the admission split it into:
+
+```text
+text --TimedPause::new--> TimedPause(PauseTimedDuration)
+                              Parsed(ParsedPauseDuration)  whole seconds fit u32
+                              BeyondProjection(spelling)   they do not
+PauseLength --TimedPause::from_length--> TimedPause (always Parsed)
+```
+
+`BeyondProjection` is valid CHAT whose value exceeds the projection
+(`(71582788:16.0)`): numeric range is not a CHAT syntax restriction, so it
+is not a validation issue, and validation does not report it. It holds an
+admitted spelling and nothing else: `PauseTimedDuration` has no public
+constructor from text and no JSON reader of its own (`TimedPause`'s reader
+goes through `TimedPause::new`), so arbitrary text cannot become a pause
+that looks like data. Before this, `PauseTimedDuration::new("abc")` was
+public and returned `Unsupported("abc")`, a value that wrote `(abc)` and
+read as a pause with no length.
+
+A producer that holds a length, not a spelling, builds the pause from a
+`PauseLength`: whole seconds (`from_whole_seconds`, any `u32`) or
+milliseconds (`from_millis`, refused only beyond the projection's range).
+`TimedPause::from_length` is the one owner of the written form: seconds
+below 60 as `S.F`; otherwise minutes, a colon and two-digit seconds; the
+fraction is the milliseconds with trailing zeros dropped and at least one
+digit kept (`5000` ms is `5.0`, `1250` is `1.25`, `61005` is `1:01.005`).
+The written form reads back, through both parsers, into a `TimedPause`
+equal to the one built: the same spelling and the same projection.
+
 ## ChatFile
 
 The root type is `ChatFile`, representing a complete CHAT transcript:

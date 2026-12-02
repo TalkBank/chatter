@@ -1,5 +1,5 @@
 use talkbank_model::model::{LanguageCode, MediaStatus, NonEmptyVec, SpeakerCode};
-use talkbank_model::validation::MainTierSpeaker;
+use talkbank_model::validation::{MainTierSpeaker, SpeakerSpelling};
 
 use super::{
     BodyItem, MainTierInput, ParticipantDesc, StatedCorpus, TranscriptDescription, UtteranceDesc,
@@ -9,6 +9,12 @@ use super::{
 /// A fixture speaker code, admitted as a main tier's speaker.
 fn speaker(code: &str) -> MainTierSpeaker {
     MainTierSpeaker::admit(SpeakerCode::new(code)).expect("fixture speaker codes are admissible")
+}
+
+/// A fixture participant code, admitted as a declared code.
+fn spelling(code: &str) -> SpeakerSpelling {
+    SpeakerSpelling::admit(SpeakerCode::new(code))
+        .expect("fixture participant codes are admissible")
 }
 
 /// A body of one text utterance.
@@ -41,7 +47,7 @@ fn desc_with(status: Option<MediaStatus>) -> TranscriptDescription {
     TranscriptDescription {
         langs: NonEmptyVec::new(LanguageCode::new("eng").expect("non-empty literal"), []),
         participants: NonEmptyVec::new(
-            ParticipantDesc::new("CHI", "Target_Child", corpus("test")),
+            ParticipantDesc::new(spelling("CHI"), "Target_Child", corpus("test")),
             [],
         ),
         media_name: Some("rec.mp3".to_string()),
@@ -110,7 +116,7 @@ fn participant_demographics_reach_the_id_header() {
 
     let mut desc = desc_with(Some(MediaStatus::Unlinked));
     desc.participants = NonEmptyVec::new(
-        ParticipantDesc::new("S1", "Teacher", corpus("corpus"))
+        ParticipantDesc::new(spelling("S1"), "Teacher", corpus("corpus"))
             .with_age(AgeValue::from_text("60;"))
             .with_sex(Sex::Female)
             .with_group(GroupName::new("NRN"))
@@ -202,7 +208,7 @@ fn transcript_headers_date_situation_options_are_emitted_in_order() {
 fn l1_of_and_body_comments_are_emitted_in_order() {
     let mut desc = desc_with(Some(MediaStatus::Unlinked));
     desc.participants = NonEmptyVec::new(
-        ParticipantDesc::new("S1", "Teacher", corpus("corpus"))
+        ParticipantDesc::new(spelling("S1"), "Teacher", corpus("corpus"))
             .with_l1_language(LanguageCode::new("est").expect("non-empty literal")),
         [],
     );

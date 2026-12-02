@@ -177,8 +177,9 @@ impl<T> NonEmptyVec<T> {
         &self.0[self.0.len() - 1]
     }
 
-    /// The last element, for editing without changing the length.
-    pub(crate) fn last_mut(&mut self) -> &mut T {
+    /// The last element, for editing without changing the length. Total,
+    /// for the same reason as [`Self::first`].
+    pub fn last_mut(&mut self) -> &mut T {
         let last = self.0.len() - 1;
         &mut self.0[last]
     }

@@ -13,9 +13,10 @@
 //! and each participant's corpus is a [`StatedCorpus`], which cannot be
 //! blank. A description without them cannot be written down, so the builder
 //! never checks for them. The remaining raw `String` fields are parsed into
-//! typed model values at the build boundary (speaker codes and roles in
-//! `headers`), following the parse-at-the-edge rule; an utterance's
-//! speaker arrives admitted (`MainTierSpeaker`). The batchalign ASR path
+//! typed model values at the build boundary (roles in `headers`),
+//! following the parse-at-the-edge rule; a participant's code arrives
+//! admitted (`SpeakerSpelling`), and so does an utterance's speaker
+//! (`MainTierSpeaker`, the same spelling taken on to the length rule). The batchalign ASR path
 //! (word-level tokens with per-word timing, retrace runs, `%wor`) is
 //! deliberately NOT part of this general builder; it layers its own richer
 //! schema on top downstream.
@@ -26,7 +27,7 @@ use talkbank_model::model::{
     MediaStatus, MediaTiming, NonEmptyVec, PidValue, Postcode, SesValue, Sex, SituationDescription,
     Terminator, TranscriberName, UtteranceContent,
 };
-use talkbank_model::validation::MainTierSpeaker;
+use talkbank_model::validation::{MainTierSpeaker, SpeakerSpelling};
 
 /// Description of a transcript to assemble into CHAT.
 #[derive(Debug, Clone)]
@@ -94,8 +95,15 @@ pub enum BodyItem {
 /// demographics entirely because the input schema had nowhere to put them.
 #[derive(Debug, Clone)]
 pub struct ParticipantDesc {
-    /// Speaker code (e.g. `"CHI"`, `"INV"`).
-    pub id: String,
+    /// Speaker code (e.g. `CHI`, `INV`), admitted by the character rule
+    /// (`SpeakerSpelling::admit`: nonempty, ASCII letters, digits, `_`, `'`,
+    /// `+` and `-`, the class both parsers read), which is all validation
+    /// asks of a code declared in `@Participants` and `@ID`.
+    /// A participant who speaks is named on its main tiers by a
+    /// `MainTierSpeaker`, the same spelling taken on to the length rule
+    /// (`MainTierSpeaker::spelling`), so the two compare without either
+    /// being admitted again.
+    pub id: SpeakerSpelling,
     /// Participant name for `@Participants`, one word (E554). `None` omits
     /// the name field (output `CODE Role`); `Some(..)` adds it (output
     /// `CODE Name Role`).
@@ -128,9 +136,9 @@ impl ParticipantDesc {
     /// demographics; this constructor keeps call sites from having to name
     /// every field, so adding a future field never silently defaults an
     /// existing caller's data.
-    pub fn new(id: impl Into<String>, role: impl Into<String>, corpus: StatedCorpus) -> Self {
+    pub fn new(id: SpeakerSpelling, role: impl Into<String>, corpus: StatedCorpus) -> Self {
         Self {
-            id: id.into(),
+            id,
             name: None,
             role: role.into(),
             corpus,

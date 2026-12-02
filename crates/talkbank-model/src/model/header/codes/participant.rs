@@ -494,23 +494,26 @@ impl crate::validation::Validate for ParticipantEntry {
 impl ParticipantEntry {
     pub(crate) fn report_issues_at(&self, field: crate::Location, errors: &impl crate::ErrorSink) {
         let location = crate::DiagnosticLocation::from(field);
-        if self.speaker_code.as_str().is_empty() {
-            errors.report(crate::ParseError::new(
-                crate::ErrorCode::EmptyParticipantCode,
-                location,
-                crate::ErrorContext::new(
-                    self.speaker_code.as_str(),
-                    crate::Span::new(0, 0),
-                    "speaker_code",
-                ),
-                "Participant speaker code cannot be empty",
-            ));
-        }
-
         // A declaration: only the character rule applies, never the
-        // main-tier length limit.
-        if let Err(refusal) = crate::validation::SpeakerSpelling::admit(self.speaker_code.clone()) {
-            crate::validation::report_invalid_speaker(&self.speaker_code, &refusal, field, errors);
+        // main-tier length limit. An empty code has its own code (E512).
+        match crate::validation::SpeakerSpelling::admit(self.speaker_code.clone()) {
+            Ok(_) => {}
+            Err(crate::validation::UnspellableSpeaker::Empty) => {
+                errors.report(crate::ParseError::new(
+                    crate::ErrorCode::EmptyParticipantCode,
+                    location,
+                    crate::ErrorContext::new("", crate::Span::new(0, 0), "speaker_code"),
+                    "Participant speaker code cannot be empty",
+                ));
+            }
+            Err(refusal @ crate::validation::UnspellableSpeaker::ReservedCharacter(_)) => {
+                crate::validation::report_invalid_speaker(
+                    &self.speaker_code,
+                    &refusal,
+                    field,
+                    errors,
+                );
+            }
         }
 
         let role = match &self.details {

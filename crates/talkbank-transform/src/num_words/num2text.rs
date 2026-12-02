@@ -9,16 +9,22 @@
 //!
 //! The expansion chain:
 //! 1. Strip recognized currency prefix/suffix → expand digits → append currency word
-//! 2. If not all digits → return as-is
+//! 2. If not all digits → no reading
 //! 3. If Chinese/Japanese/Cantonese → `num2chinese`
 //! 4. English/Spanish → language-specific cardinal composition
 //! 5. Otherwise → exact NUM2LANG table lookup only
-//! 6. If unsupported → return original string
+//! 6. If unsupported → no reading ([`NoSpokenReading`]); the caller keeps its token
+//!
+//! Every step builds a [`SpokenNumber`], words admitted as they are made.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use talkbank_model::model::LanguageCode;
+use talkbank_model::{WordTextLiteral, word_text};
+
 use super::num2chinese::{ChineseScript, num2chinese};
+use super::spoken::{NoSpokenReading, SpokenNumber};
 
 /// Language-specific number-to-word tables loaded from JSON at compile time.
 ///
@@ -35,17 +41,18 @@ pub(super) static NUM2LANG: LazyLock<BTreeMap<String, BTreeMap<String, String>>>
 /// ASCII/Unicode symbols. We expand to the English currency word since CHAT
 /// format just needs *some* non-digit word; the morphosyntax pass will tag
 /// it properly later.
-const CURRENCY_PREFIXES: &[(&str, &str)] = &[
-    ("$", "dollars"),
-    ("€", "euros"),
-    ("£", "pounds"),
-    ("¥", "yen"),
-    ("₹", "rupees"),
-    ("₩", "won"),
-    ("₽", "rubles"),
+const CURRENCY_PREFIXES: &[(&str, WordTextLiteral)] = &[
+    ("$", word_text!("dollars")),
+    ("€", word_text!("euros")),
+    ("£", word_text!("pounds")),
+    ("¥", word_text!("yen")),
+    ("₹", word_text!("rupees")),
+    ("₩", word_text!("won")),
+    ("₽", word_text!("rubles")),
 ];
 
-const CURRENCY_SUFFIXES: &[(&str, &str)] = &[("€", "euros"), ("₹", "rupees")];
+const CURRENCY_SUFFIXES: &[(&str, WordTextLiteral)] =
+    &[("€", word_text!("euros")), ("₹", word_text!("rupees"))];
 
 /// Em-dash / en-dash characters that typography (or an ASR provider) may
 /// substitute for a plain hyphen inside a number token; both are normalized to
@@ -69,7 +76,7 @@ const EN_DASH: char = '\u{2013}';
 /// the original token). Digit-permitting languages skip this; their
 /// digits are already legal on the main tier, so there's no need to
 /// reshape the token.
-fn try_expand_digit_leading_hyphen(word: &str, lang: &str) -> Option<String> {
+fn try_expand_digit_leading_hyphen(word: &str, lang: &str) -> Option<SpokenNumber> {
     if talkbank_model::validation::language_allows_numbers(lang) {
         return None;
     }
@@ -80,22 +87,23 @@ fn try_expand_digit_leading_hyphen(word: &str, lang: &str) -> Option<String> {
     if rest.is_empty() || !rest.chars().next()?.is_alphabetic() {
         return None;
     }
-    let expanded = expand_single_number(prefix, lang)?;
-    Some(format!("{expanded}-{rest}"))
+    // The hyphen joins the rest to the last spoken word (`twenty one-year-old`
+    // keeps `twenty` a word of its own), so only that word is respelled.
+    expand_single_number(prefix, lang)?.respell_last(|last| format!("{last}-{rest}"))
 }
 
 /// Try to strip a currency symbol and expand the remaining digits.
 ///
 /// Returns `Some(expanded)` if a currency symbol was found and the remainder
 /// is a valid digit string. Returns `None` otherwise.
-fn try_expand_currency(word: &str, lang: &str) -> Option<String> {
+fn try_expand_currency(word: &str, lang: &str) -> Option<SpokenNumber> {
     // Check prefixes: "$12" → "twelve dollars"
     for &(symbol, currency_word) in CURRENCY_PREFIXES {
         if let Some(rest) = word.strip_prefix(symbol) {
             let rest = rest.trim();
             if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
                 let expanded = expand_single_number(rest, lang)?;
-                return Some(format!("{expanded} {currency_word}"));
+                return Some(expanded.then(SpokenNumber::word(currency_word)));
             }
         }
     }
@@ -106,7 +114,7 @@ fn try_expand_currency(word: &str, lang: &str) -> Option<String> {
             let rest = rest.trim();
             if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
                 let expanded = expand_single_number(rest, lang)?;
-                return Some(format!("{expanded} {currency_word}"));
+                return Some(expanded.then(SpokenNumber::word(currency_word)));
             }
         }
     }
@@ -114,7 +122,7 @@ fn try_expand_currency(word: &str, lang: &str) -> Option<String> {
     None
 }
 
-/// Expand a digit string to its word-form equivalent in the given language.
+/// Read a written token aloud in the given language, as CHAT words.
 ///
 /// Handles:
 /// - Pure digit strings ("42" → "forty two"; English compounds take a space,
@@ -123,27 +131,36 @@ fn try_expand_currency(word: &str, lang: &str) -> Option<String> {
 /// - Currency-prefixed numbers ("$12" → "twelve dollars")
 /// - Dutch whole-token suffix ordinals, ranks 1..=1000 ("29e" → "negenentwintigste")
 ///
-/// Returns the original string if expansion is not possible.
-/// English decades require multiples of ten in 0–90 shorthand or 1100–2990
-/// full-year form. Unsupported suffix-bearing input is preserved exactly.
+/// English decades require multiples of ten in 0-90 shorthand or 1100-2990
+/// full-year form.
 ///
 /// # Arguments
-/// * `word` - The word to potentially expand.
+/// * `word` - The written token to read.
 /// * `lang` - ISO 639-3 language code.
-pub fn expand_number(word: &str, lang: &str) -> String {
+///
+/// # Errors
+/// [`NoSpokenReading`] when Chatter has no decided reading of `word` in
+/// `lang`: the caller keeps its token as written. Nothing is partially
+/// rewritten.
+pub fn expand_number(word: &str, lang: &str) -> Result<SpokenNumber, NoSpokenReading> {
+    read_token(word, lang).ok_or(NoSpokenReading)
+}
+
+/// What [`expand_number`] reads, with `None` for no reading.
+fn read_token(word: &str, lang: &str) -> Option<SpokenNumber> {
     // Suffix forms are language-specific. They must be recognized before
     // cardinal expansion, without rewriting another language's suffix tokens.
     if lang.eq_ignore_ascii_case("eng") {
         if let Some(expanded) = try_expand_eng_ordinal(word) {
-            return expanded;
+            return Some(expanded);
         }
         if let Some(expanded) = try_expand_eng_decade(word) {
-            return expanded;
+            return Some(expanded);
         }
     } else if lang.eq_ignore_ascii_case("nld")
         && let Some(expanded) = super::ordinal_nld::try_expand_ordinal(word)
     {
-        return expanded;
+        return Some(expanded);
     }
 
     // Normalize dashes
@@ -159,14 +176,11 @@ pub fn expand_number(word: &str, lang: &str) -> String {
                 .iter()
                 .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
         if all_digit_parts {
-            let expanded: Option<Vec<String>> = parts
-                .iter()
-                .map(|part| expand_single_number(part, lang))
-                .collect();
-            return match expanded {
-                Some(expanded) => expanded.join(" "),
-                None => word.to_owned(),
-            };
+            // Each group is read on its own, one after the other; a group
+            // with no reading leaves the whole token unread.
+            let mut groups = parts.iter().map(|part| expand_single_number(part, lang));
+            let first = groups.next()??;
+            return groups.try_fold(first, |read, next| Some(read.then(next?)));
         }
 
         // Digit-leading hyphen compound ("17-year-old", "3-star"): only the
@@ -174,65 +188,126 @@ pub fn expand_number(word: &str, lang: &str) -> String {
         // valid CHAT but fails E220 in digit-rejecting languages, so we
         // rewrite the leading group in place to preserve the compound.
         if let Some(rewritten) = try_expand_digit_leading_hyphen(&normalized, lang) {
-            return rewritten;
+            return Some(rewritten);
         }
     }
 
     // Try currency expansion before pure-digit check
     if let Some(expanded) = try_expand_currency(&normalized, lang) {
-        return expanded;
+        return Some(expanded);
     }
 
-    match expand_single_number(&normalized, lang) {
-        Some(expanded) => expanded,
-        None => word.to_owned(),
+    expand_single_number(&normalized, lang)
+}
+
+/// A number its caller holds, with what it is read as. A caller with the
+/// value (not a written token) states it here instead of spelling `21st`
+/// to have it read back.
+///
+/// Only readings Chatter has decided are inputs: a time, a range or an
+/// amount of money has no decided CHAT spelling as a typed value, so none
+/// is a variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Numeral {
+    /// A cardinal, read as [`expand_number`] reads its digits (`21` is
+    /// `twenty one`).
+    Cardinal(u64),
+    /// An ordinal: English 0 to 9999 (`21` is `twenty first`), Dutch 1 to
+    /// 1000 (`29` is `negenentwintigste`); no other language reads one.
+    Ordinal(u64),
+}
+
+/// Read `numeral` aloud in `language`, as CHAT words: the same composers,
+/// and so the same words, as [`expand_number`] gives for the written token
+/// (`21`, `21st`).
+///
+/// # Errors
+/// [`NoSpokenReading`] when Chatter has no decided reading: the language
+/// has no number table or no ordinals, or the value is outside the range a
+/// composer reads.
+pub fn spell_number(
+    numeral: Numeral,
+    language: &LanguageCode,
+) -> Result<SpokenNumber, NoSpokenReading> {
+    let lang = language.as_str();
+    let read = match numeral {
+        Numeral::Cardinal(value) => CardinalReader::of(lang).and_then(|reader| reader.read(value)),
+        Numeral::Ordinal(rank) if lang.eq_ignore_ascii_case("eng") => {
+            super::ordinal_year_eng::SupportedOrdinal::admit(rank)
+                .and_then(super::ordinal_year_eng::expand_ordinal_eng)
+        }
+        Numeral::Ordinal(rank) if lang.eq_ignore_ascii_case("nld") => {
+            super::ordinal_nld::ordinal(rank)
+        }
+        Numeral::Ordinal(_) => None,
+    };
+    read.ok_or(NoSpokenReading)
+}
+
+/// A number table: the exact phrases one language spells.
+type NumberTable = BTreeMap<String, String>;
+
+/// The composer that reads cardinals in a language, chosen once from its
+/// code. A closed set, so a cardinal is read by exactly one of them.
+#[derive(Clone, Copy)]
+enum CardinalReader {
+    /// Chinese characters, one word, simplified or traditional.
+    Chinese(ChineseScript),
+    /// Spanish composition over the `spa` table.
+    Spanish(&'static NumberTable),
+    /// English composition over the `eng` table.
+    English(&'static NumberTable),
+    /// Exact table phrases only, for every other language with a table.
+    Table(&'static NumberTable),
+}
+
+impl CardinalReader {
+    /// The reader for `lang` (ISO 639-3, any case), or `None` when Chatter
+    /// reads no cardinals in it.
+    fn of(lang: &str) -> Option<Self> {
+        let lang = lang.to_lowercase();
+        match lang.as_str() {
+            "zho" | "cmn" => return Some(Self::Chinese(ChineseScript::Simplified)),
+            "jpn" | "yue" => return Some(Self::Chinese(ChineseScript::Traditional)),
+            _ => {}
+        }
+        let table = NUM2LANG.get(&lang)?;
+        Some(match lang.as_str() {
+            "spa" => Self::Spanish(table),
+            "eng" => Self::English(table),
+            _ => Self::Table(table),
+        })
+    }
+
+    /// Read the cardinal `n`.
+    fn read(self, n: u64) -> Option<SpokenNumber> {
+        match self {
+            // A Chinese numeral is one word, written without spaces.
+            Self::Chinese(script) => SpokenNumber::one_word(&num2chinese(n, script)),
+            Self::Spanish(table) => super::spanish_cardinal::expand(n, table).ok(),
+            // English table phrases include their multiplier ("one
+            // thousand"); they are not scale-unit names for generic
+            // multiplication, so English composes its own.
+            Self::English(table) => super::english_cardinal::expand(n, table),
+            Self::Table(table) => SpokenNumber::from_phrase(table.get(&n.to_string())?),
+        }
     }
 }
 
 /// Admit an expansion only when a reviewed composer or exact entry supplies it.
 /// `None` means unsupported input, never a partially rewritten numeral.
-fn expand_single_number(word: &str, lang: &str) -> Option<String> {
+fn expand_single_number(word: &str, lang: &str) -> Option<SpokenNumber> {
     if !word.chars().all(|c| c.is_ascii_digit()) || word.is_empty() {
         return None;
     }
-
-    let lang_lower = lang.to_lowercase();
-
-    // Chinese/Japanese/Cantonese: use num2chinese
-    match lang_lower.as_str() {
-        "zho" | "cmn" => {
-            if let Ok(n) = word.parse::<u64>() {
-                return Some(num2chinese(n, ChineseScript::Simplified));
-            }
-        }
-        "jpn" | "yue" => {
-            if let Ok(n) = word.parse::<u64>() {
-                return Some(num2chinese(n, ChineseScript::Traditional));
-            }
-        }
-        _ => {}
+    match CardinalReader::of(lang)? {
+        // A table-only language reads the token exactly as its table spells
+        // the key, so a leading zero (`007`) has no reading there.
+        CardinalReader::Table(table) => SpokenNumber::from_phrase(table.get(word)?),
+        reader @ (CardinalReader::Chinese(_)
+        | CardinalReader::Spanish(_)
+        | CardinalReader::English(_)) => reader.read(word.parse().ok()?),
     }
-
-    // Complete table phrases are not grammatical scale-unit definitions.
-    if let Some(table) = NUM2LANG.get(&lang_lower) {
-        if lang_lower == "spa" {
-            return match word.parse::<u64>() {
-                Ok(n) => super::spanish_cardinal::expand(n, table).ok(),
-                Err(_) => None,
-            };
-        }
-        // English table phrases include their multiplier ("one thousand").
-        // They are not scale-unit names suitable for generic multiplication.
-        if lang_lower == "eng" {
-            return match word.parse::<u64>() {
-                Ok(n) => super::english_cardinal::expand(n, table),
-                Err(_) => None,
-            };
-        }
-        return table.get(word).cloned();
-    }
-
-    None
 }
 
 // ---------------------------------------------------------------------------
@@ -247,7 +322,7 @@ const ORDINAL_SUFFIXES_EN: &[&str] = &["st", "nd", "rd", "th"];
 /// `ordinal_year_eng::expand_ordinal_eng`. Returns `None` for any
 /// non-matching or unsupported token so the caller falls through to its other
 /// detection branches.
-fn try_expand_eng_ordinal(word: &str) -> Option<String> {
+fn try_expand_eng_ordinal(word: &str) -> Option<SpokenNumber> {
     for suffix in ORDINAL_SUFFIXES_EN {
         if let Some(stem) = word.strip_suffix(suffix)
             && !stem.is_empty()
@@ -264,7 +339,7 @@ fn try_expand_eng_ordinal(word: &str) -> Option<String> {
 /// If `word` is an English decade form (`"1950s"`, `"80s"`), strip
 /// the trailing `s`, parse the digit stem, and route to
 /// `ordinal_year_eng::expand_decade_eng`.
-fn try_expand_eng_decade(word: &str) -> Option<String> {
+fn try_expand_eng_decade(word: &str) -> Option<SpokenNumber> {
     let stem = word.strip_suffix('s')?;
     if stem.is_empty() {
         return None;
@@ -280,6 +355,7 @@ fn try_expand_eng_decade(word: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::num_words::expanded;
 
     /// Guards: Alphabetic and mixed tokens retain their original spelling.
     /// Kind: policy
@@ -291,8 +367,8 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_non_digit_passthrough() {
-        assert_eq!(expand_number("hello", "eng"), "hello");
-        assert_eq!(expand_number("abc123", "eng"), "abc123");
+        assert_eq!(expanded("hello", "eng"), "hello");
+        assert_eq!(expanded("abc123", "eng"), "abc123");
     }
 
     /// Guards: English cardinal anchors use authored dictionary spellings.
@@ -306,10 +382,10 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_english_basic() {
-        assert_eq!(expand_number("5", "eng"), "five");
-        assert_eq!(expand_number("1", "eng"), "one");
-        assert_eq!(expand_number("10", "eng"), "ten");
-        assert_eq!(expand_number("99", "eng"), "ninety nine");
+        assert_eq!(expanded("5", "eng"), "five");
+        assert_eq!(expanded("1", "eng"), "one");
+        assert_eq!(expanded("10", "eng"), "ten");
+        assert_eq!(expanded("99", "eng"), "ninety nine");
     }
 
     /// Guards: English hundreds use the hundred composition unit.
@@ -322,7 +398,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_english_hundreds() {
-        let result = expand_number("100", "eng");
+        let result = expanded("100", "eng");
         assert!(
             result.contains("hundred") || result.contains("one hundred"),
             "got: {result}"
@@ -339,8 +415,8 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_spanish() {
-        assert_eq!(expand_number("1", "spa"), "uno");
-        assert_eq!(expand_number("5", "spa"), "cinco");
+        assert_eq!(expanded("1", "spa"), "uno");
+        assert_eq!(expanded("5", "spa"), "cinco");
     }
 
     /// Guards: Chinese dispatch selects simplified cardinal glyphs.
@@ -353,9 +429,9 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_chinese_simplified() {
-        assert_eq!(expand_number("5", "zho"), "五");
-        assert_eq!(expand_number("42", "zho"), "四十二");
-        assert_eq!(expand_number("1000", "zho"), "一千");
+        assert_eq!(expanded("5", "zho"), "五");
+        assert_eq!(expanded("42", "zho"), "四十二");
+        assert_eq!(expanded("1000", "zho"), "一千");
     }
 
     /// Guards: Japanese dispatch selects traditional scale glyphs.
@@ -368,8 +444,8 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_japanese() {
-        assert_eq!(expand_number("5", "jpn"), "五");
-        assert_eq!(expand_number("10000", "jpn"), "一萬"); // traditional
+        assert_eq!(expanded("5", "jpn"), "五");
+        assert_eq!(expanded("10000", "jpn"), "一萬"); // traditional
     }
 
     /// Guards: Numeric dash groups become separated spoken values.
@@ -383,7 +459,7 @@ mod tests {
     #[test]
     fn test_dash_separated() {
         // "21-22" → expand each part
-        let result = expand_number("21-22", "eng");
+        let result = expanded("21-22", "eng");
         assert!(result.contains(' '), "expected space-separated: {result}");
     }
 
@@ -399,7 +475,7 @@ mod tests {
     fn test_em_dash_normalized() {
         // "5<em-dash>6"; the em-dash is functional test input, written as a
         // \u escape per the house no-raw-dash rule.
-        let result = expand_number("5\u{2014}6", "eng");
+        let result = expanded("5\u{2014}6", "eng");
         assert!(result.contains("five"), "got: {result}");
         assert!(result.contains("six"), "got: {result}");
     }
@@ -414,7 +490,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_unknown_language_passthrough() {
-        assert_eq!(expand_number("42", "xxx"), "42");
+        assert_eq!(expanded("42", "xxx"), "42");
     }
 
     /// Guards: Bundled numeral dictionaries contain every promised table.
@@ -457,10 +533,10 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn malayalam_single_digits_expand_to_script() {
-        assert_eq!(expand_number("0", "mal"), "പൂജ്യം");
-        assert_eq!(expand_number("1", "mal"), "ഒന്ന്");
-        assert_eq!(expand_number("3", "mal"), "മൂന്ന്");
-        assert_eq!(expand_number("9", "mal"), "ഒമ്പത്");
+        assert_eq!(expanded("0", "mal"), "പൂജ്യം");
+        assert_eq!(expanded("1", "mal"), "ഒന്ന്");
+        assert_eq!(expanded("3", "mal"), "മൂന്ന്");
+        assert_eq!(expanded("9", "mal"), "ഒമ്പത്");
     }
 
     /// Guards: Malayalam decade and hundred anchors retain their spellings.
@@ -474,9 +550,9 @@ mod tests {
     #[test]
     fn malayalam_anchor_decades_and_hundreds() {
         // Anchor entries the decompose path relies on for higher numbers.
-        assert_eq!(expand_number("10", "mal"), "പത്ത്");
-        assert_eq!(expand_number("20", "mal"), "ഇരുപത്");
-        assert_eq!(expand_number("100", "mal"), "നൂറ്");
+        assert_eq!(expanded("10", "mal"), "പത്ത്");
+        assert_eq!(expanded("20", "mal"), "ഇരുപത്");
+        assert_eq!(expanded("100", "mal"), "നൂറ്");
     }
 
     /// Guards: Empty numeral source passes through without invented content.
@@ -489,7 +565,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_empty_string() {
-        assert_eq!(expand_number("", "eng"), "");
+        assert_eq!(expanded("", "eng"), "");
     }
 
     // --- currency expansion ---
@@ -504,7 +580,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_dollar_prefix() {
-        let result = expand_number("$5", "eng");
+        let result = expanded("$5", "eng");
         assert!(
             result.contains("five") && result.contains("dollars"),
             "got: {result}"
@@ -522,7 +598,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_dollar_large() {
-        let result = expand_number("$100", "eng");
+        let result = expanded("$100", "eng");
         assert!(
             result.contains("hundred") && result.contains("dollars"),
             "got: {result}"
@@ -539,7 +615,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_euro_prefix() {
-        let result = expand_number("€50", "eng");
+        let result = expanded("€50", "eng");
         assert!(
             result.contains("fifty") && result.contains("euros"),
             "got: {result}"
@@ -556,7 +632,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_euro_suffix() {
-        let result = expand_number("50€", "eng");
+        let result = expanded("50€", "eng");
         assert!(
             result.contains("fifty") && result.contains("euros"),
             "got: {result}"
@@ -573,7 +649,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_pound_prefix() {
-        let result = expand_number("£5", "eng");
+        let result = expanded("£5", "eng");
         assert!(
             result.contains("five") && result.contains("pounds"),
             "got: {result}"
@@ -590,7 +666,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_yen_prefix() {
-        let result = expand_number("¥1000", "jpn");
+        let result = expanded("¥1000", "jpn");
         assert!(
             result.contains("千") && result.contains("yen"),
             "got: {result}"
@@ -607,7 +683,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_currency_spanish() {
-        let result = expand_number("$13", "spa");
+        let result = expanded("$13", "spa");
         assert!(result.contains("dollars"), "got: {result}");
         assert!(
             !result.contains("13"),
@@ -626,7 +702,7 @@ mod tests {
     #[test]
     fn test_dollar_sign_alone_passthrough() {
         // "$" with no digits should pass through
-        assert_eq!(expand_number("$", "eng"), "$");
+        assert_eq!(expanded("$", "eng"), "$");
     }
 
     /// Guards: A currency prefix with alphabetic payload stays unchanged.
@@ -640,7 +716,7 @@ mod tests {
     #[test]
     fn test_dollar_non_digit_passthrough() {
         // "$abc" should pass through
-        assert_eq!(expand_number("$abc", "eng"), "$abc");
+        assert_eq!(expanded("$abc", "eng"), "$abc");
     }
 
     /// Guards: German cardinal anchors use their language dictionary.
@@ -653,8 +729,8 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_german() {
-        assert_eq!(expand_number("1", "deu"), "eins");
-        assert_eq!(expand_number("10", "deu"), "zehn");
+        assert_eq!(expanded("1", "deu"), "eins");
+        assert_eq!(expanded("10", "deu"), "zehn");
     }
 
     /// Guards: French cardinal anchors use their language dictionary.
@@ -667,8 +743,8 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_french() {
-        assert_eq!(expand_number("1", "fra"), "un");
-        assert_eq!(expand_number("5", "fra"), "cinq");
+        assert_eq!(expanded("1", "fra"), "un");
+        assert_eq!(expanded("5", "fra"), "cinq");
     }
 
     // --- decomposition regression tests ---
@@ -684,7 +760,7 @@ mod tests {
     #[test]
     fn test_twelve_not_onetwo() {
         // Previously broken: substring replacement produced "onetwo"
-        assert_eq!(expand_number("12", "eng"), "twelve");
+        assert_eq!(expanded("12", "eng"), "twelve");
     }
 
     /// Guards: Spanish teens retain whole-number dictionary spelling.
@@ -697,7 +773,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_thirteen_spanish() {
-        assert_eq!(expand_number("13", "spa"), "trece");
+        assert_eq!(expanded("13", "spa"), "trece");
     }
 
     /// Guards: English large cardinals use scale composition without digits.
@@ -710,7 +786,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_large_number_english() {
-        let result = expand_number("10000", "eng");
+        let result = expanded("10000", "eng");
         // Should decompose: 10 * 1000 = "ten thousand"
         assert!(
             result.contains("thousand"),
@@ -732,7 +808,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_250_english() {
-        let result = expand_number("250", "eng");
+        let result = expanded("250", "eng");
         assert!(
             result.contains("two hundred") && result.contains("fifty"),
             "250 should be 'two hundred fifty': {result}"
@@ -749,7 +825,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_1234_english() {
-        let result = expand_number("1234", "eng");
+        let result = expanded("1234", "eng");
         assert!(
             !result.chars().any(|c| c.is_ascii_digit()),
             "should not contain digits: {result}"
@@ -767,7 +843,7 @@ mod tests {
     #[test]
     fn test_dollar_12_now_works() {
         // The original production failure: "$12" in Spanish
-        let result = expand_number("$12", "spa");
+        let result = expanded("$12", "spa");
         assert!(
             !result.contains("12"),
             "$12 in Spanish should not contain raw digits: {result}"
@@ -788,7 +864,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn test_dollar_10000_english() {
-        let result = expand_number("$10000", "eng");
+        let result = expanded("$10000", "eng");
         assert!(
             result.contains("thousand") && result.contains("dollars"),
             "got: {result}"
@@ -822,7 +898,7 @@ mod tests {
         /// Concurrency: [property-invocation-owns-values-isolation]
         #[test]
         fn non_digit_passthrough(word in "[a-zA-Z]{1,8}", lang in known_lang()) {
-            let result = expand_number(&word, lang);
+            let result = expanded(&word, lang);
             prop_assert_eq!(result, word);
         }
 
@@ -839,8 +915,8 @@ mod tests {
         #[test]
         fn expand_is_idempotent(n in 0..1000u32, lang in known_lang()) {
             let s = n.to_string();
-            let once = expand_number(&s, lang);
-            let twice = expand_number(&once, lang);
+            let once = expanded(&s, lang);
+            let twice = expanded(&once, lang);
             prop_assert_eq!(
                 &once, &twice,
                 "Not idempotent: '{}' -> '{}' -> '{}'", s, once, twice
@@ -859,7 +935,7 @@ mod tests {
         #[test]
         fn single_digit_expanded(n in 1..10u32, lang in known_lang()) {
             let s = n.to_string();
-            let result = expand_number(&s, lang);
+            let result = expanded(&s, lang);
             prop_assert!(
                 !result.chars().all(|c| c.is_ascii_digit()),
                 "Digit {} not expanded for lang {}: '{}'", n, lang, result
@@ -881,10 +957,10 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn expand_number_handles_english_ordinals() {
-        assert_eq!(expand_number("13th", "eng"), "thirteenth");
-        assert_eq!(expand_number("1st", "eng"), "first");
-        assert_eq!(expand_number("21st", "eng"), "twenty first");
-        assert_eq!(expand_number("3rd", "eng"), "third");
+        assert_eq!(expanded("13th", "eng"), "thirteenth");
+        assert_eq!(expanded("1st", "eng"), "first");
+        assert_eq!(expanded("21st", "eng"), "twenty first");
+        assert_eq!(expanded("3rd", "eng"), "third");
     }
 
     /// Guards: English decade dispatch composes century and plural forms.
@@ -897,8 +973,8 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn expand_number_handles_english_decades() {
-        assert_eq!(expand_number("1950s", "eng"), "nineteen fifties");
-        assert_eq!(expand_number("80s", "eng"), "eighties");
+        assert_eq!(expanded("1950s", "eng"), "nineteen fifties");
+        assert_eq!(expanded("80s", "eng"), "eighties");
     }
 
     /// Guards: English ordinal suffixes stay literal under other languages.
@@ -915,7 +991,7 @@ mod tests {
         // arrives we don't have a Rust expander; passthrough is the
         // honest behaviour. Validator E220 catches it if the lang
         // doesn't permit digits.
-        assert_eq!(expand_number("13th", "spa"), "13th");
-        assert_eq!(expand_number("1950s", "spa"), "1950s");
+        assert_eq!(expanded("13th", "spa"), "13th");
+        assert_eq!(expanded("1950s", "spa"), "1950s");
     }
 }

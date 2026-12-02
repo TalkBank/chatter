@@ -11,6 +11,42 @@ version and are listed under "Changed" / "Removed".
 
 ### Changed
 
+- **API: a timed pause's projection has no route from arbitrary text.**
+  `PauseTimedDuration::new` is private and `PauseTimedDuration` has no JSON
+  reader of its own (`TimedPause`'s reader admits the spelling); it was a
+  public route from any text to a pause that wrote `(abc)` and read as a
+  pause with no length. `PauseTimedDuration::Unsupported(String)` is
+  `BeyondProjection(BeyondProjectionSpelling)` (read with `as_str()`),
+  reachable only from an admitted spelling whose whole seconds exceed `u32`
+  (valid CHAT, never reported, as before).
+  The projection is computed once from the fields the spelling admission
+  split, and the derived `ValidationTagged` impl, which called a valid
+  overflowing pause a validation issue, is removed. No parsed file's verdict
+  changes: a pause token whose payload is not a pause spelling is flagged by
+  both parsers as before.
+- **API: number readings are words.** `num_words::expand_number` returns
+  `Result<SpokenNumber, NoSpokenReading>`, a nonempty sequence of admitted
+  `WordText` built word by word, instead of a `String` that was the token
+  itself when there was no reading. Every reading is unchanged word for
+  word; a hyphen compound whose rest is not word text (`17-year-old.`) now
+  has no reading instead of non-word text.
+- **API: `ParticipantDesc::id` is a `SpeakerSpelling`.** A participant's
+  code is admitted by the character rule where it is made
+  (`ParticipantDesc::new` takes one), instead of being written into the
+  headers and reported as E307 by validation. `chatter new-file` admits
+  `--speaker` the same way and refuses a bad one naming the flag, with or
+  without `--utterance`; its exit status is unchanged.
+- **Validation: a model's speaker code is held to the class the parsers
+  read.** `SpeakerSpelling::admit` admits exactly a nonempty code of ASCII
+  letters, digits, `_`, `'`, `+` and `-` (the grammar's `speaker` token),
+  and refuses with `UnspellableSpeaker::{Empty, ReservedCharacter}`. It used
+  to refuse only non-ASCII, colon and whitespace, so a model built in code
+  or read from JSON with a code such as `C@I` passed validation and wrote
+  CHAT that both parsers reject (`chatter new-file --speaker 'C@I'` wrote
+  such a file). No parsed file's verdict changes: the parsers already read
+  only this class. `InvalidMainTierSpeaker::ReservedCharacter` is
+  `Unspellable(UnspellableSpeaker)`.
+
 - **Notation: the laugh-in-word and yawn marks are no longer Greek
   letters.** The CA laugh inside a word is `⍨` (U+2368, APL FUNCTIONAL
   SYMBOL TILDE DIAERESIS), replacing `Ἡ` (U+1F29), and the yawn delimiter is
@@ -466,6 +502,27 @@ version and are listed under "Changed" / "Removed".
   still admitted.
 
 ### Added
+
+- **API: a timed pause from a length.** `TimedPause::from_length(PauseLength)`
+  writes a pause as CHAT writes one (`S.F` below a minute, `M:SS.F` from a
+  minute up, hours as minutes, the fraction's trailing zeros dropped), and
+  the written form reads back through both parsers as an equal pause.
+  `PauseLength::from_whole_seconds(u32)` and `PauseLength::from_millis(u64)`
+  (refused beyond `u32` whole seconds) make the length.
+- **API: a number read from its value.** `num_words::spell_number(Numeral,
+  &LanguageCode)` reads a `Numeral::Cardinal` or `Numeral::Ordinal` with the
+  same composers and words as `expand_number` gives its written token
+  (English ordinals 0 to 9999, spaced: `twenty first`; Dutch 1 to 1000).
+- **API: one speaker proof.** `SpeakerSpelling` and `MainTierSpeaker` derive
+  `Hash`, and `MainTierSpeaker::spelling()` lends the declared-code proof it
+  carries, so a participant and a main tier's speaker compare without being
+  admitted again. `NonEmptyVec::last_mut` is public.
+- **API: replace the text a word begins with.** `Word::leading_text_mut()`
+  lends a `LeadingText` only for a word whose first leaf is text, and
+  `LeadingText::replace(WordText)` changes that leaf, keeping every other,
+  with no refusal: none of the written-form rules can be broken by it. With
+  `Word::replace_simple_text` (whole text), a rewriting caller's one refusal
+  is `WordTextRefusal`, from admitting the new text.
 
 - **API: a source-bound parse can be indexed once.** `SourceChat<'s, S>`
   pairs source bytes with a parse at one of three sealed standings

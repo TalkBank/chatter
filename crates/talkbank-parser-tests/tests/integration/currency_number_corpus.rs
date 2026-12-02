@@ -12,7 +12,7 @@ fn currency_spec_expands_to_authored_english_reference_words() {
     use talkbank_model::alignment::helpers::PositionalDomain;
     use talkbank_model::model::TranscriptName;
     use talkbank_model::{ErrorCode, ErrorCollector};
-    use talkbank_transform::{extract::extract_words, num_words::expand_number};
+    use talkbank_transform::extract::extract_words;
 
     let parser = TreeSitterParser::new().expect("parser");
     let source = std::fs::read_to_string(
@@ -66,7 +66,7 @@ fn currency_spec_expands_to_authored_english_reference_words() {
             .collect::<Vec<_>>()
             .join(" ");
         assert_eq!(
-            expand_number(numeral.text.as_str(), "eng"),
+            expanded(numeral.text.as_str(), "eng"),
             expected,
             "{}",
             numeral.text

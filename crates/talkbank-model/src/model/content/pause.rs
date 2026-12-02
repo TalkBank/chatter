@@ -154,39 +154,66 @@ impl WriteChat for Pause {
     }
 }
 
-/// Timed pause payload with typed integer components.
+/// The numeric projection of an admitted timed-pause spelling.
 ///
-/// Preserves the raw source text for exact roundtrip while also parsing typed
-/// numeric components (seconds + optional milliseconds) for programmatic access.
-/// No floating-point values are stored, durations are integer-decomposed.
-///
-/// # Formats
+/// Only [`TimedPause`] makes one: [`TimedPause::new`] from an admitted
+/// spelling, [`TimedPause::from_length`] from a [`super::PauseLength`]. There
+/// is no route from arbitrary text, so neither variant can hold a spelling
+/// the grammar would not read as a pause.
 ///
 /// ```text
-/// spelling   seconds()   millis()
-/// "1.5"      1           Some(500)
-/// "2"        2           None
-/// "0.5"      0           Some(500)
-/// "3."       3           None
-/// "7:1.5"    421         Some(500)
-/// "abc"      Unsupported("abc")
+/// spelling          variant            seconds()  millis()
+/// "1.5"             Parsed             1          Some(500)
+/// "3."              Parsed             3          None
+/// ".5"              Parsed             0          Some(500)
+/// "7:1.5"           Parsed             421        Some(500)
+/// "71582788:16.0"   BeyondProjection   (whole seconds exceed u32)
 /// ```
 ///
 /// References:
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Pause_Numeric>
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Duration_Scope>
-#[derive(Clone, Debug, PartialEq, Eq, SemanticEq, SpanShift, talkbank_derive::ValidationTagged)]
+#[derive(Clone, Debug, PartialEq, Eq, SemanticEq, SpanShift)]
 pub enum PauseTimedDuration {
-    /// Successfully parsed duration: whole seconds + optional milliseconds.
+    /// The duration in whole seconds (minutes included) and fractional
+    /// milliseconds, beside the spelling it was read from.
     Parsed(ParsedPauseDuration),
-    /// Unrecognized duration text, preserved for roundtrip.
-    Unsupported(String),
+    /// An admitted spelling whose whole seconds do not fit the projection
+    /// (`u32`). It is valid CHAT (numeric range is not a CHAT syntax
+    /// restriction, and validation does not report it); only its length
+    /// cannot be computed, so none is invented.
+    BeyondProjection(BeyondProjectionSpelling),
+}
+
+/// An admitted timed-pause spelling whose whole seconds exceed the
+/// projection. Its field is private and only [`TimedPause::new`] makes one,
+/// from a spelling it admitted, so no text that is not a pause can be
+/// stated as one.
+///
+/// ```compile_fail
+/// use talkbank_model::model::{BeyondProjectionSpelling, PauseTimedDuration};
+/// let pause = PauseTimedDuration::BeyondProjection(BeyondProjectionSpelling("abc".into()));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, SemanticEq, SpanShift)]
+pub struct BeyondProjectionSpelling(smol_str::SmolStr);
+
+impl BeyondProjectionSpelling {
+    /// The spelling `TimedPause::new` admitted and found beyond the projection.
+    pub(super) const fn new(spelling: smol_str::SmolStr) -> Self {
+        Self(spelling)
+    }
+
+    /// The admitted spelling, as written.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Checked numeric projection of a preserved timed-pause spelling.
 ///
-/// Construct through [`PauseTimedDuration::new`]; components cannot be changed
-/// independently of the spelling that produced them.
+/// Made only with the spelling it was computed from; components cannot be
+/// changed independently of that spelling.
 #[derive(Clone, Debug, PartialEq, Eq, SemanticEq, SpanShift)]
 pub struct ParsedPauseDuration {
     seconds: u32,
@@ -195,13 +222,26 @@ pub struct ParsedPauseDuration {
 }
 
 impl ParsedPauseDuration {
+    /// The projection of `raw`, computed by [`TimedPause`] from the fields
+    /// it admitted: whole seconds, and the fraction's milliseconds when the
+    /// spelling has fractional digits.
+    pub(super) const fn new(raw: smol_str::SmolStr, seconds: u32, millis: Option<u32>) -> Self {
+        Self {
+            seconds,
+            millis,
+            raw,
+        }
+    }
+
     /// Total whole seconds, including any authored minutes.
     #[must_use]
     pub const fn seconds(&self) -> u32 {
         self.seconds
     }
 
-    /// Fractional milliseconds under the existing truncation policy.
+    /// Fractional milliseconds: the first three fractional digits, padded
+    /// with zeros (`.5` is 500, `.1234` is 123). `None` when the spelling
+    /// has no fractional digits (`3.`).
     #[must_use]
     pub const fn millis(&self) -> Option<u32> {
         self.millis
@@ -215,107 +255,36 @@ impl ParsedPauseDuration {
 }
 
 impl PauseTimedDuration {
-    /// Parse a timed duration string into typed components.
-    ///
-    /// Handles formats: `"1.5"`, `"2"`, `"3."`, `"0.5"`, `"7:1.5"` (min:sec).
-    /// Falls back to `Unsupported` for non-numeric text.
-    pub fn new(text: impl Into<smol_str::SmolStr>) -> Self {
-        let raw: smol_str::SmolStr = text.into();
-        match Self::parse_components(&raw) {
-            Some((secs, millis)) => Self::Parsed(ParsedPauseDuration {
-                seconds: secs,
-                millis,
-                raw,
-            }),
-            None => Self::Unsupported(raw.to_string()),
-        }
-    }
-
-    /// Returns the raw source text for serialization.
+    /// Returns the admitted spelling for serialization.
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Parsed(parsed) => parsed.as_str(),
-            Self::Unsupported(s) => s,
+            Self::BeyondProjection(spelling) => spelling.as_str(),
         }
     }
 
-    /// Returns total duration in milliseconds, or `None` for unsupported values.
+    /// Returns total duration in milliseconds, or `None` for a spelling
+    /// beyond the projection.
     #[must_use]
     pub fn total_millis(&self) -> Option<u64> {
         match self {
             Self::Parsed(parsed) => {
                 let fractional = match parsed.millis() {
                     Some(millis) => u64::from(millis),
-                    None => 0, // An integer spelling has no fractional contribution.
+                    None => 0, // A spelling with no fractional digits adds none.
                 };
                 Some(u64::from(parsed.seconds()) * 1000 + fractional)
             }
-            Self::Unsupported(_) => None,
+            Self::BeyondProjection(_) => None,
         }
-    }
-
-    /// Parse `"1.5"` → `(1, Some(500))`, `"2"` → `(2, None)`, `"7:1.5"` → `(421, Some(500))`.
-    fn parse_components(text: &str) -> Option<(u32, Option<u32>)> {
-        // Handle colon format: "M:S" or "M:S.F"
-        if let Some((minutes_str, rest)) = text.split_once(':') {
-            let minutes: u32 = minutes_str.parse().ok()?;
-            let (secs, millis) = Self::parse_seconds_frac(rest)?;
-            // Numeric projection is optional; an admitted CHAT spelling must
-            // never panic or wrap while entering the Parsed state.
-            let total_seconds = minutes.checked_mul(60)?.checked_add(secs)?;
-            return Some((total_seconds, millis));
-        }
-
-        Self::parse_seconds_frac(text)
-    }
-
-    /// Parse `"1.5"` → `(1, Some(500))`, `"2"` → `(2, None)`, `"3."` → `(3, None)`.
-    fn parse_seconds_frac(text: &str) -> Option<(u32, Option<u32>)> {
-        if let Some((whole, frac)) = text.split_once('.') {
-            // An empty seconds field before fractional digits (`.5`) is
-            // zero whole seconds, as the spelling reads; `.` alone is not.
-            let secs: u32 = match (whole, frac) {
-                ("", "") => return None,
-                ("", _) => 0,
-                _ => whole.parse().ok()?,
-            };
-            if frac.is_empty() {
-                // "3.", trailing dot, no fractional part
-                Some((secs, None))
-            } else {
-                let millis = Self::frac_to_millis(frac)?;
-                Some((secs, Some(millis)))
-            }
-        } else {
-            // Pure integer: "2"
-            let secs: u32 = text.parse().ok()?;
-            Some((secs, None))
-        }
-    }
-
-    /// Convert fractional digits to milliseconds: "5" → 500, "50" → 500, "500" → 500, "25" → 250.
-    fn frac_to_millis(frac: &str) -> Option<u32> {
-        if !frac.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        // The immutable spelling is entirely ASCII digits. Accumulate exactly
-        // three places, padding short fractions with zeros. Each intermediate
-        // is at most 999; no integer parse or UTF-8 slice can fail here.
-        // Validate the entire spelling above, including truncated digits.
-        let millis = frac
-            .bytes()
-            .map(|byte| u32::from(byte - b'0'))
-            .chain(std::iter::repeat(0))
-            .take(3)
-            .fold(0, |value, digit| value * 10 + digit);
-        Some(millis)
     }
 }
 
 impl Serialize for PauseTimedDuration {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // The duration records its observed seconds spelling.
+        // The duration records its observed seconds spelling. It is read
+        // back only through `TimedPause`'s reader, which admits the spelling.
         #[derive(Serialize)]
         struct Helper<'a> {
             seconds: &'a str,
@@ -324,33 +293,6 @@ impl Serialize for PauseTimedDuration {
             seconds: self.as_str(),
         }
         .serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for PauseTimedDuration {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Helper {
-            seconds: String,
-        }
-        let h = Helper::deserialize(deserializer)?;
-        Ok(Self::new(h.seconds))
-    }
-}
-
-impl JsonSchema for PauseTimedDuration {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "PauseTimedDuration".into()
-    }
-
-    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "properties": {
-                "seconds": { "type": "string" }
-            },
-            "required": ["seconds"]
-        })
     }
 }
 
@@ -426,124 +368,6 @@ mod tests {
         Ok(())
     }
 
-    /// Guards: 1.5 projects to one second and 500 milliseconds while retaining its spelling.
-    /// Kind: boundary
-    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
-    ///   numeric evidence. The decimal-to-millisecond conversion must agree with incoming digits.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn timed_duration_decimal() {
-        let d = PauseTimedDuration::new("1.5");
-        assert!(matches!(
-            &d,
-            PauseTimedDuration::Parsed(parsed)
-                if parsed.seconds() == 1 && parsed.millis() == Some(500)
-        ));
-        assert_eq!(d.as_str(), "1.5");
-        assert_eq!(d.total_millis(), Some(1500));
-    }
-
-    /// Guards: Integer 2 projects to 2000 milliseconds without a fractional component.
-    /// Kind: boundary
-    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
-    ///   numeric evidence. The numeric projection of an external integer remains a computation.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn timed_duration_integer() {
-        let d = PauseTimedDuration::new("2");
-        assert!(matches!(
-            &d,
-            PauseTimedDuration::Parsed(parsed)
-                if parsed.seconds() == 2 && parsed.millis().is_none()
-        ));
-        assert_eq!(d.total_millis(), Some(2000));
-    }
-
-    /// Guards: 3. retains its trailing dot and has no fractional component.
-    /// Kind: policy
-    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
-    ///   numeric evidence. Permissive numeric projection deliberately distinguishes an absent
-    ///   fraction from zero digits.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn timed_duration_trailing_dot() {
-        let d = PauseTimedDuration::new("3.");
-        assert!(matches!(
-            &d,
-            PauseTimedDuration::Parsed(parsed)
-                if parsed.seconds() == 3 && parsed.millis().is_none()
-        ));
-        assert_eq!(d.as_str(), "3.");
-    }
-
-    /// Guards: 7:1.5 projects to 421500 milliseconds and preserves the source.
-    /// Kind: policy
-    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
-    ///   numeric evidence. The minutes/seconds unit choice for the colon format remains semantic.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn timed_duration_colon_format() {
-        let d = PauseTimedDuration::new("7:1.5");
-        assert!(matches!(
-            &d,
-            PauseTimedDuration::Parsed(parsed)
-                if parsed.seconds() == 421 && parsed.millis() == Some(500)
-        ));
-        assert_eq!(d.as_str(), "7:1.5");
-        assert_eq!(d.total_millis(), Some(421_500));
-    }
-
-    /// Guards: 0.5 retains a 500-millisecond subsecond projection.
-    /// Kind: boundary
-    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
-    ///   numeric evidence. A private result cannot establish scaling of an external fractional
-    ///   spelling.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn timed_duration_zero_point_five() {
-        let d = PauseTimedDuration::new("0.5");
-        assert!(matches!(
-            &d,
-            PauseTimedDuration::Parsed(parsed)
-                if parsed.seconds() == 0 && parsed.millis() == Some(500)
-        ));
-        assert_eq!(d.total_millis(), Some(500));
-    }
-
-    /// Guards: abc remains unsupported with its original text and no numeric projection.
-    /// Kind: boundary
-    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
-    ///   numeric evidence. Raw nonnumeric bytes must be classified before a parsed proof exists.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn timed_duration_unsupported() {
-        let d = PauseTimedDuration::new("abc");
-        assert!(matches!(d, PauseTimedDuration::Unsupported(_)));
-        assert_eq!(d.as_str(), "abc");
-        assert_eq!(d.total_millis(), None);
-    }
-
-    /// Guards: Numeric projection and unsupported text select the intended validation tags.
-    /// Kind: contract
-    /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and
-    ///   numeric evidence. The derived `ValidationTagged` adapter must map these concrete states to
-    ///   its public result.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn timed_duration_has_validation_issue() {
-        use crate::model::ValidationTagged;
-        let parsed = PauseTimedDuration::new("1.5");
-        assert!(!parsed.has_validation_issue());
-        let unsupported = PauseTimedDuration::new("abc");
-        assert!(unsupported.has_validation_issue());
-    }
     /// Guards: Pause JSON rejects integers, signs, colon projections and injected CHAT delimiters.
     /// Kind: wire
     /// Not a type: `TimedPause` and `ParsedPauseDuration` privately retain admitted spellings and

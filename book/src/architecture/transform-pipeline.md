@@ -42,10 +42,19 @@ After the header block, a description holds its body in document order,
   `comments` list put it, so that list is gone: a comment has one route.
 
 An `UtteranceDesc` names its speaker as a `MainTierSpeaker` (admitted by
-`talkbank_model::validation::MainTierSpeaker::admit`: ASCII, no colon or
-whitespace, at most eight characters), so the builder neither splices an
+`talkbank_model::validation::MainTierSpeaker::admit`: nonempty ASCII
+letters, digits, `_`, `'`, `+` and `-`, the class both parsers read, at
+most eight characters), so the builder neither splices an
 unchecked string into the text route's `*SPK:` prefix nor builds an
-unchecked `SpeakerCode` on the typed route. It gives its main tier as a
+unchecked `SpeakerCode` on the typed route. A participant names its code as
+a `SpeakerSpelling` (`ParticipantDesc::id`, admitted by
+`SpeakerSpelling::admit`: the character rule alone, which is all validation
+asks of a code declared in `@Participants` and `@ID`), so a declared code and a
+main tier's speaker carry one proof: a `MainTierSpeaker` is a
+`SpeakerSpelling` that also passed the length rule
+(`MainTierSpeaker::spelling`), and the two compare and hash as spellings.
+A participant who never speaks may have a code longer than eight
+characters, as validation allows. It gives its main tier as a
 closed `MainTierInput`, plus three typed facts both forms share:
 
 - `MainTierInput::Text(String)`: CHAT main-tier text, read by the fragment
@@ -127,6 +136,25 @@ that no leaf is one the written form would absorb into the leaf before it:
   refused by one that would write them bare. Leaves no written form can glue
   (`GlueFreeContents`: one leaf, a `%wor` display spelling, a redaction's
   letters) go in through `Word::replace_glue_free` with no refusal.
+  Rewriting a word's whole text (capitalizing a pronoun) is
+  `Word::replace_simple_text(WordText)`: one text leaf is glue-free, and
+  inside a CA omission's parentheses it is the whole body, so the verb has
+  no refusal of its own and the caller's one refusal is `WordTextRefusal`,
+  from admitting the new text. Building the same single-leaf content and
+  calling `replace_content` reaches the same word but returns a
+  `WrittenWordRefusal` that cannot occur, which a caller then has to carry
+  beside the first. Changing only the text a word begins with (a split
+  utterance's capital, `so+what` to `So+what`) is
+  `Word::leading_text_mut()`, which lends a `LeadingText` only for a word
+  whose first leaf is text, and `LeadingText::replace(WordText)`, which
+  keeps every other leaf and has no refusal either: an index digit after an
+  unindexed point needs a point before the text, and the first leaf has
+  nothing before it; the leaf after it was not text (one leaf per run), and
+  the replacement is text as the old leaf was; and a CA omission's
+  parenthesized span runs from the first text leaf to the last, which stay
+  where they were. Both verbs take a `WordText`, so `WordText::new` is the
+  one admission and `WordTextRefusal` the one refusal a rewriting caller
+  carries.
 
 The writer and the admission read one definition of the parenthesized span
 (`parenthesized_span`): the writer once wrapped each text leaf of a CA
@@ -143,6 +171,50 @@ already holds a `[- code]` precode or a terminal bullet, given `language` or
 What the typed route guarantees, held by a contract test over the reference
 corpus and an authored CA document: the written text of a typed document
 reads back, on both parser backends, into the model that was built.
+
+#### Nodes a converter builds from values, not spellings
+
+Two nodes carry a spelling CHAT decides, and a converter holding the value
+should not write it:
+
+- **Timed pauses.** `TimedPause::from_length(PauseLength)` writes the pause
+  from a length (see [Timed pause admission](chat-model/chat-model.md#timed-pause-admission));
+  the converter never spells `(M:SS.F)`.
+- **Spoken numbers.** `talkbank_transform::num_words` reads a number as
+  words. Its result is a `SpokenNumber`: a nonempty sequence of `WordText`,
+  each admitted when it is made, so a caller building word nodes takes the
+  words as they are and never splits a string on spaces. Two entry points
+  share every composer:
+
+  ```text
+  token text --expand_number(token, lang)--> Result<SpokenNumber, NoSpokenReading>
+  Numeral    --spell_number(numeral, lang)-> Result<SpokenNumber, NoSpokenReading>
+  Numeral = Cardinal(u64) | Ordinal(u64)
+  ```
+
+  `expand_number` reads a written token (`42`, `21st`, `1950s`, `$12`,
+  `21-22`, `17-year-old`); `spell_number` reads a number its caller already
+  holds, with what it is read as (`Numeral`), so the caller does not spell
+  `21st` to have it read back. A refusal (`NoSpokenReading`) means Chatter
+  has no decided reading: the token is not a number it reads, the language
+  has no table, or the value is outside a composer's range. The caller
+  keeps its own token; nothing is partially rewritten. The readings are the
+  ones `expand_number` gave as a string before, word for word: English
+  compounds are two words (`twenty five`, `twenty first`), as the CHAT
+  manual asks (it reserves the hyphen for morphemicization). Ordinals are
+  read for English (0 to 9999) and Dutch (1 to 1000) only.
+
+  The composers build words, not text: a table phrase (`one thousand`) is
+  admitted into words where it is read from the table, a compound is two
+  word sequences put one after the other, and a word that changes
+  (`hundred` to `hundredth`, `fifty` to `fifties`, `seventeen` to
+  `seventeen-year-old`) is admitted again as one word. `Display` writes the
+  words with one space between them, for a caller that holds text.
+
+  Times, ranges and currency are not `Numeral` inputs: CHAT has no decided
+  spelling for a typed time or range, so none is invented. The token
+  readings `expand_number` already gives (`21-22` as two cardinals, `$12`
+  as `twelve dollars`) are kept unchanged.
 
 ### Parse + Validate
 

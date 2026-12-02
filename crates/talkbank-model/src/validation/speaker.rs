@@ -1,7 +1,10 @@
 //! Speaker-code validation: the typed chain that admits a speaker code.
 //!
-//! A speaker code is ASCII with no colon and no whitespace, wherever it
-//! appears. Where it names the speaker of a main tier (`*CHI:`) it is also at
+//! A speaker code is one or more of the characters both parsers read as a
+//! speaker (ASCII letters, digits, `_`, `'`, `+` and `-`; the grammar's
+//! `speaker` token and CLAN's `WHO` class), wherever it appears. A model
+//! built by hand or read from JSON is held to the same class, so it never
+//! writes a code the parsers would refuse to read. Where it names the speaker of a main tier (`*CHI:`) it is also at
 //! most [`MAX_MAIN_TIER_SPEAKER_LEN`] characters: CLAN's tier reader
 //! (`getspeaker` in CLAN's `cutt.cpp`) refuses a main-tier name longer than
 //! eight characters after its `*`, and CLAN CHECK stops on such a file. A
@@ -33,15 +36,33 @@ use crate::{
 /// [`SpeakerSpelling`], which is ASCII, so bytes and characters agree.
 pub const MAX_MAIN_TIER_SPEAKER_LEN: usize = 8;
 
-/// The character rule's refusal: a non-ASCII character, a colon (the tier
-/// delimiter) or whitespace.
+/// The character rule's refusal of one character: anything outside the
+/// speaker class (ASCII letters, digits, `_`, `'`, `+`, `-`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "contains invalid character '{character}'. Speaker IDs must be ASCII and cannot contain colon (:) or whitespace"
+    "contains invalid character '{character}'. Speaker IDs are ASCII letters, digits, _, ', + or -"
 )]
 pub struct ReservedSpeakerCharacter {
     /// The first refused character.
     pub character: char,
+}
+
+/// Why a code is not a speaker spelling: it is empty, or it has a character
+/// outside the speaker class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum UnspellableSpeaker {
+    /// The code has no characters.
+    #[error("is empty")]
+    Empty,
+    /// The code has a character outside the speaker class.
+    #[error(transparent)]
+    ReservedCharacter(#[from] ReservedSpeakerCharacter),
+}
+
+/// Whether `c` is in the speaker class both parsers read: the grammar's
+/// `speaker` token `[A-Za-z0-9_'+-]`.
+const fn is_speaker_character(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '\'' | '+' | '-')
 }
 
 /// The main-tier length rule's refusal: a code longer than
@@ -61,35 +82,36 @@ pub struct SpeakerTooLongForAMainTier {
 pub enum InvalidMainTierSpeaker {
     /// The character rule refused the code.
     #[error(transparent)]
-    ReservedCharacter(#[from] ReservedSpeakerCharacter),
+    Unspellable(#[from] UnspellableSpeaker),
     /// The code is well spelled but too long for a main tier.
     #[error(transparent)]
     TooLong(#[from] SpeakerTooLongForAMainTier),
 }
 
-/// A speaker code that meets the character rule: ASCII, with no colon and no
-/// whitespace. This is all a code declared in a header must meet.
+/// A speaker code that meets the character rule: one or more characters of
+/// the speaker class, exactly what both parsers read as a speaker. This is
+/// all a code declared in a header must meet.
 ///
-/// Only [`SpeakerSpelling::admit`] makes one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Only [`SpeakerSpelling::admit`] makes one. It compares and hashes as its
+/// code, so a declared participant and a main tier's speaker
+/// ([`MainTierSpeaker::spelling`]) key one map.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SpeakerSpelling(SpeakerCode);
 
 impl SpeakerSpelling {
-    /// Admit `code` by the character rule, refusing it for its first
-    /// non-ASCII, colon or whitespace character.
-    ///
-    /// Other ASCII characters keep their existing policy, including lowercase
-    /// and corpus-specific punctuation; grammar admission is separate.
+    /// Admit `code` by the character rule: nonempty, every character in the
+    /// speaker class.
     ///
     /// # Errors
-    /// [`ReservedSpeakerCharacter`] naming the first refused character.
-    pub fn admit(code: SpeakerCode) -> Result<Self, ReservedSpeakerCharacter> {
-        match code
-            .as_str()
-            .chars()
-            .find(|c| !c.is_ascii() || *c == ':' || c.is_whitespace())
-        {
-            Some(character) => Err(ReservedSpeakerCharacter { character }),
+    /// [`UnspellableSpeaker::Empty`] for an empty code;
+    /// [`UnspellableSpeaker::ReservedCharacter`] naming the first character
+    /// outside the class.
+    pub fn admit(code: SpeakerCode) -> Result<Self, UnspellableSpeaker> {
+        if code.as_str().is_empty() {
+            return Err(UnspellableSpeaker::Empty);
+        }
+        match code.as_str().chars().find(|&c| !is_speaker_character(c)) {
+            Some(character) => Err(ReservedSpeakerCharacter { character }.into()),
             None => Ok(Self(code)),
         }
     }
@@ -121,8 +143,9 @@ impl SpeakerSpelling {
 /// A speaker code that can stand as a main tier's speaker (`*CHI:`): a
 /// [`SpeakerSpelling`] of at most [`MAX_MAIN_TIER_SPEAKER_LEN`] characters.
 ///
-/// Only [`SpeakerSpelling::on_main_tier`] makes one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Only [`SpeakerSpelling::on_main_tier`] makes one. It compares and hashes
+/// as its code.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MainTierSpeaker(SpeakerSpelling);
 
 impl MainTierSpeaker {
@@ -138,6 +161,14 @@ impl MainTierSpeaker {
     #[must_use]
     pub const fn as_code(&self) -> &SpeakerCode {
         self.0.as_code()
+    }
+
+    /// The character-rule proof this speaker carries: what a code declared
+    /// in `@Participants` or `@ID` is admitted as, so a main tier's speaker
+    /// compares with a declared participant without admitting either again.
+    #[must_use]
+    pub const fn spelling(&self) -> &SpeakerSpelling {
+        &self.0
     }
 }
 
@@ -162,4 +193,42 @@ pub fn report_invalid_speaker(
         ErrorContext::new(speaker, local_span, speaker),
         format!("Speaker ID '{speaker}' {refusal}"),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Guards: The character rule admits exactly the parsers' speaker class and
+    ///   refuses an empty code and the first character outside it.
+    /// Kind: boundary
+    /// Not a type: The raw code arrives as text from JSON, builders and flags;
+    ///   which characters the class holds is the grammar's choice, an external
+    ///   fact a type can only restate, so the admission's verdicts on real
+    ///   spellings are the evidence that the two agree.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn character_rule_is_the_parsers_speaker_class() {
+        let admit = |code: &str| SpeakerSpelling::admit(SpeakerCode::new(code));
+        for legal in ["CHI", "Mot_2", "CH-I", "A'B", "M+F", "lowercase", "9"] {
+            assert!(admit(legal).is_ok(), "{legal}");
+        }
+        assert_eq!(admit(""), Err(UnspellableSpeaker::Empty));
+        for (code, character) in [
+            ("C@I", '@'),
+            ("A:B", ':'),
+            ("A B", ' '),
+            ("Ché", 'é'),
+            ("a.b", '.'),
+        ] {
+            assert_eq!(
+                admit(code),
+                Err(UnspellableSpeaker::ReservedCharacter(
+                    ReservedSpeakerCharacter { character }
+                )),
+                "{code}"
+            );
+        }
+    }
 }

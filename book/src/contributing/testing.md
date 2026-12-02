@@ -3608,15 +3608,17 @@ This finite spelling contract does not introduce calendar or leap-year policy.
 Timed-pause boundary specs distinguish admitted CHAT spelling from a bounded
 numeric projection. Minutes-to-seconds multiplication and addition are checked
 before entering `PauseTimedDuration::Parsed`; overflow retains the spelling in
-`Unsupported`, with no fabricated wrapped duration. Canonical boundary cases
+`BeyondProjection`, with no fabricated wrapped duration. Canonical boundary cases
 exercise parsing, validation, JSON decoding, numeric projection and unchanged
 CHAT serialization. These are robustness witnesses, not production-frequency
 claims. Submillisecond text remains intact even when its numeric projection
 truncates to milliseconds under the existing policy.
 The `Parsed` variant owns a `ParsedPauseDuration` whose fields are private.
-Use `PauseTimedDuration::new` for admission and the payload's `seconds()`,
-`millis()` and `as_str()` accessors for inspection; callers cannot pair a
-spelling with independently supplied numeric components.
+Use `TimedPause::new` for admission (or `TimedPause::from_length` to write
+a pause from a length) and the payload's `seconds()`, `millis()` and
+`as_str()` accessors for inspection; callers cannot pair a spelling with
+independently supplied numeric components, and no public route turns
+arbitrary text into a projection.
 The timed-pause reference also tests the external JSON boundary: `seconds`
 contains the authored string, not a numeric projection. Removing that field or
 replacing it with a JSON number must fail admission; neither operation may

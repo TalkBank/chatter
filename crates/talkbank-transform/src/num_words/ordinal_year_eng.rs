@@ -18,43 +18,46 @@
 //! shapes. Each composer returns `None` only if that table lacks a word.
 
 use super::english_cardinal::{english_cardinal, tens_and_units};
+use talkbank_model::{WordTextLiteral, word_text};
+
+use super::spoken::SpokenNumber;
 
 /// Irregular ordinal forms for 0-19; index N is the ordinal of N.
-const ORDINAL_0_19: [&str; 20] = [
-    "zeroth",
-    "first",
-    "second",
-    "third",
-    "fourth",
-    "fifth",
-    "sixth",
-    "seventh",
-    "eighth",
-    "ninth",
-    "tenth",
-    "eleventh",
-    "twelfth",
-    "thirteenth",
-    "fourteenth",
-    "fifteenth",
-    "sixteenth",
-    "seventeenth",
-    "eighteenth",
-    "nineteenth",
+const ORDINAL_0_19: [WordTextLiteral; 20] = [
+    word_text!("zeroth"),
+    word_text!("first"),
+    word_text!("second"),
+    word_text!("third"),
+    word_text!("fourth"),
+    word_text!("fifth"),
+    word_text!("sixth"),
+    word_text!("seventh"),
+    word_text!("eighth"),
+    word_text!("ninth"),
+    word_text!("tenth"),
+    word_text!("eleventh"),
+    word_text!("twelfth"),
+    word_text!("thirteenth"),
+    word_text!("fourteenth"),
+    word_text!("fifteenth"),
+    word_text!("sixteenth"),
+    word_text!("seventeenth"),
+    word_text!("eighteenth"),
+    word_text!("nineteenth"),
 ];
 
-/// Tens-only ordinals (20, 30, ..., 90). Index N is the ordinal of N*10.
-const ORDINAL_TENS_MULTIPLE: [&str; 10] = [
-    "",
-    "tenth",
-    "twentieth",
-    "thirtieth",
-    "fortieth",
-    "fiftieth",
-    "sixtieth",
-    "seventieth",
-    "eightieth",
-    "ninetieth",
+/// Tens-only ordinals (20, 30, ..., 90). Index N is the ordinal of
+/// (N + 2) * 10: the composer reaches this table only from 20 up (below 20
+/// is [`ORDINAL_0_19`]), so no entry stands for 0 or 10.
+const ORDINAL_TENS_MULTIPLE: [WordTextLiteral; 8] = [
+    word_text!("twentieth"),
+    word_text!("thirtieth"),
+    word_text!("fortieth"),
+    word_text!("fiftieth"),
+    word_text!("sixtieth"),
+    word_text!("seventieth"),
+    word_text!("eightieth"),
+    word_text!("ninetieth"),
 ];
 
 /// An ordinal within the composer's supported range; rejection preserves input.
@@ -76,19 +79,20 @@ impl SupportedOrdinal {
 /// - 100-999: the cardinal `N00` (`two hundred`) then either `"th"` (for
 ///   `N00`) or `" and "` + sub-100 ordinal
 /// - 1000-9999: same shape with the cardinal `N000`
-pub(super) fn expand_ordinal_eng(SupportedOrdinal(n): SupportedOrdinal) -> Option<String> {
+pub(super) fn expand_ordinal_eng(SupportedOrdinal(n): SupportedOrdinal) -> Option<SpokenNumber> {
     if n < 20 {
-        return Some(ORDINAL_0_19[n as usize].to_string());
+        return Some(SpokenNumber::word(ORDINAL_0_19[n as usize]));
     }
     if n < 100 {
         let tens = n / 10;
         let ones = (n % 10) as usize;
         if ones == 0 {
-            return Some(ORDINAL_TENS_MULTIPLE[tens as usize].to_string());
+            // `n` is 20 to 99 here, so `tens` is 2 to 9.
+            return Some(SpokenNumber::word(ORDINAL_TENS_MULTIPLE[tens as usize - 2]));
         }
         return Some(tens_and_units(
-            &english_cardinal(u64::from(tens * 10))?,
-            ORDINAL_0_19[ones],
+            english_cardinal(u64::from(tens * 10))?,
+            SpokenNumber::word(ORDINAL_0_19[ones]),
         ));
     }
     // Admission bounds the head; each remainder stays admitted.
@@ -98,13 +102,17 @@ pub(super) fn expand_ordinal_eng(SupportedOrdinal(n): SupportedOrdinal) -> Optio
         (english_cardinal(u64::from(n / 1000 * 1000))?, n % 1000)
     };
     if remainder == 0 {
-        return Some(format!("{head}th"));
+        // `one hundred` becomes `one hundredth`: only the last word changes.
+        return head.respell_last(|last| format!("{last}th"));
     }
-    let connector = if remainder < 100 { " and " } else { " " };
-    Some(format!(
-        "{head}{connector}{}",
-        expand_ordinal_eng(SupportedOrdinal(remainder))?
-    ))
+    // Below a hundred the remainder follows `and` (`one hundred and first`);
+    // a remainder of hundreds follows the head directly.
+    let head = if remainder < 100 {
+        head.then(SpokenNumber::word(word_text!("and")))
+    } else {
+        head
+    };
+    Some(head.then(expand_ordinal_eng(SupportedOrdinal(remainder))?))
 }
 
 /// A year inside the lexical composer's supported domain.
@@ -142,7 +150,7 @@ impl SupportedDecade {
 /// thousand and seven"`, `2010 → "twenty ten"`. Mirrors
 /// `num2words(n, to="year", lang="en")` for 4-digit years
 /// 1100-2999. Unsupported years cannot enter composition.
-fn expand_year_eng(SupportedYear(n): SupportedYear) -> Option<String> {
+fn expand_year_eng(SupportedYear(n): SupportedYear) -> Option<SpokenNumber> {
     let century = u64::from(n / 100);
     let two_low = u64::from(n % 100);
 
@@ -152,38 +160,36 @@ fn expand_year_eng(SupportedYear(n): SupportedYear) -> Option<String> {
         if two_low == 0 {
             return Some(thousand);
         }
-        return Some(format!("{thousand} and {}", english_cardinal(two_low)?));
+        return Some(
+            thousand
+                .then(SpokenNumber::word(word_text!("and")))
+                .then(english_cardinal(two_low)?),
+        );
     }
 
     // 1900, 2100: "<century> hundred"
     if two_low == 0 {
-        return Some(format!("{} hundred", english_cardinal(century)?));
+        return Some(english_cardinal(century)?.then(SpokenNumber::word(word_text!("hundred"))));
     }
 
     // Default: "<century-pair> <decade-pair>"
-    Some(format!(
-        "{} {}",
-        english_cardinal(century)?,
-        english_cardinal(two_low)?
-    ))
+    Some(english_cardinal(century)?.then(english_cardinal(two_low)?))
 }
 
 /// English decade: `1950s → "nineteen fifties"`, `80s → "eighties"`.
 /// Composes year-form for 4-digit, then pluralizes the trailing
 /// decade word per English rule (`-y` → `-ies`, otherwise `-s`).
-pub(super) fn expand_decade_eng(SupportedDecade(decade): SupportedDecade) -> Option<String> {
-    // Numeric construction supplies a nonempty phrase with no trailing space.
-    // Keep inflection here: an arbitrary-string helper would admit empty input
-    // and lose the producer invariant. Decade separates supported full years
-    // from the bounded shorthand cardinals (multiples of ten up to ninety).
+pub(super) fn expand_decade_eng(SupportedDecade(decade): SupportedDecade) -> Option<SpokenNumber> {
+    // Decade separates supported full years from the bounded shorthand
+    // cardinals (multiples of ten up to ninety). Only the last word is
+    // inflected (`nineteen fifty` becomes `nineteen fifties`).
     let phrase = match decade {
         Decade::FullYear(year_input) => expand_year_eng(year_input)?,
         Decade::Shorthand(n) => english_cardinal(u64::from(n))?,
     };
-    Some(if let Some(stem) = phrase.strip_suffix('y') {
-        format!("{stem}ies")
-    } else {
-        format!("{phrase}s")
+    phrase.respell_last(|last| match last.strip_suffix('y') {
+        Some(stem) => format!("{stem}ies"),
+        None => format!("{last}s"),
     })
 }
 
@@ -219,7 +225,7 @@ mod tests {
             "03000s",
             "18446744073709551615s",
         ] {
-            assert_eq!(crate::num_words::expand_number(input, "eng"), input);
+            assert_eq!(crate::num_words::expanded(input, "eng"), input);
         }
         // Raw strings, not CHAT fixtures: initial zero is CHAT omission syntax.
         for (input, expected) in [
@@ -227,7 +233,7 @@ mod tests {
             ("000s", "zeros"),
             ("01950s", "nineteen fifties"),
         ] {
-            assert_eq!(crate::num_words::expand_number(input, "eng"), expected);
+            assert_eq!(crate::num_words::expanded(input, "eng"), expected);
         }
     }
 
@@ -257,7 +263,8 @@ mod tests {
         let f = load_fixtures();
         for (k, expected) in &f.ordinal {
             let n: u64 = k.parse().expect("numeric key");
-            let actual = expand_ordinal_eng(SupportedOrdinal::admit(n).expect("supported fixture"));
+            let actual = expand_ordinal_eng(SupportedOrdinal::admit(n).expect("supported fixture"))
+                .map(|spoken| spoken.to_string());
             assert_eq!(
                 actual.as_ref(),
                 Some(expected),
@@ -280,7 +287,8 @@ mod tests {
         let f = load_fixtures();
         for (k, expected) in &f.year {
             let n: u64 = k.parse().expect("numeric key");
-            let actual = expand_year_eng(SupportedYear::admit(n).expect("supported year fixture"));
+            let actual = expand_year_eng(SupportedYear::admit(n).expect("supported year fixture"))
+                .map(|spoken| spoken.to_string());
             assert_eq!(
                 actual.as_ref(),
                 Some(expected),
@@ -314,7 +322,8 @@ mod tests {
             (2990, "twenty nine nineties"),
         ] {
             let admitted = SupportedDecade::admit(n).expect("supported decade control");
-            assert_eq!(expand_decade_eng(admitted).as_deref(), Some(expected));
+            let actual = expand_decade_eng(admitted).map(|spoken| spoken.to_string());
+            assert_eq!(actual.as_deref(), Some(expected));
         }
     }
 
@@ -347,7 +356,7 @@ mod tests {
             "10003rd",
             "18446744073709551615th",
         ] {
-            assert_eq!(crate::num_words::expand_number(input, "eng"), input);
+            assert_eq!(crate::num_words::expanded(input, "eng"), input);
         }
     }
 }

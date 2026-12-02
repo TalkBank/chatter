@@ -133,11 +133,20 @@ examples compile independently with the `async` feature.
 
 ## Explicit English number generation
 
-`talkbank_transform::num_words::expand_number` spells supported numeric input
-for callers constructing transcripts. It is not a CHAT parser, validator, or
-automatic repair of existing speech. The caller remains responsible for the
-intended pronunciation; unsupported input is preserved exactly rather than
-partially rewritten or assigned a guessed pronunciation.
+`talkbank_transform::num_words::expand_number(token, lang)` reads supported
+numeric input aloud for callers constructing transcripts. It is not a CHAT
+parser, validator, or automatic repair of existing speech. The caller remains
+responsible for the intended pronunciation. The reading is a `SpokenNumber`,
+a nonempty sequence of admitted `WordText` (`words()`), so a converter builds
+one `Word` per word without splitting text; `to_string()` writes the words
+with one space between them. Unsupported input is refused with
+`NoSpokenReading`, never partially rewritten or assigned a guessed
+pronunciation, and the caller keeps its token. A caller holding the number
+rather than a written token states what it is read as:
+`spell_number(Numeral::Cardinal(n), &language)` or
+`spell_number(Numeral::Ordinal(n), &language)` gives the same words as the
+token `n` or `21st` would. Times, ranges and amounts of money are not
+`Numeral` inputs: CHAT has no decided spelling for them as typed values.
 
 English compound numbers are written with a space (`twenty five`,
 `twenty first`), not a hyphen: the CHAT manual (section 8.8.4, "Numbers and
@@ -147,7 +156,7 @@ keeps the hyphens of its source word, so `17-year-old` becomes
 
 English ordinal composition supports 0-9999 and retains British-style
 conjunctions without prose commas. Larger suffix-bearing ordinals are preserved,
-including their original suffix: `10001st` must not become `10001th`.
+with no reading: `10001st` must not become `10001th`.
 
 English decade expansion requires a multiple of ten in one of these domains:
 
@@ -156,8 +165,8 @@ English decade expansion requires a multiple of ten in one of these domains:
 | Shorthand 0-90 | `0s`, `80s`, `90s` | `zeros`, `eighties`, `nineties` |
 | Full-year 1100-2990 | `1100s`, `1950s`, `2990s` | `eleven hundreds`, `nineteen fifties`, `twenty nine nineties` |
 
-Other suffix forms, such as `21s`, `100s`, `2001s`, and `3000s`, remain
-unchanged. This deliberately avoids inventing phrases such as “twenty-ones”
+Other suffix forms, such as `21s`, `100s`, `2001s`, and `3000s`, have no
+reading. This deliberately avoids inventing phrases such as “twenty-ones”
 or “two thousand and ones”. Neither support nor preservation certifies CHAT
 validity: English digit-bearing words still require an authored transcription.
 Initial zero has omission semantics in CHAT, so the raw-string `0s` and
@@ -187,8 +196,8 @@ prefers baseline suffix letters and rejects degree signs. Compound-word
 variants are documented by [Onze Taal](https://onzetaal.nl/taalloket/honderdeneende-honderdeneerste).
 
 Zero, ranks above 1000, overflow, uppercase suffixes, non-ASCII digits,
-embedded letters, decimals, negatives and ordinal-hyphen compounds remain
-unchanged. The API does not strip punctuation: `29e.` stays `29e.`; callers
+embedded letters, decimals, negatives and ordinal-hyphen compounds have no
+reading. The API does not strip punctuation: `29e.` has no reading; callers
 with tokenization may separately expand its `29e` token. Already-written
 words and Dutch cardinal/currency rules are unchanged. Neither compatibility
 normalization nor preservation establishes a speaker's intended pronunciation
@@ -636,8 +645,11 @@ nodes (`MainTierInput::Typed(TypedMainTier)`), never as CHAT text: the nodes
 come from the model's admitting constructors, the builder applies what the
 parser applies to a main tier it reads, and `validate_construction` admits
 the file. The body is one ordered list of utterances and `@Comment` lines
-(`BodyItem`). An utterance's speaker is a `MainTierSpeaker`
-(`MainTierSpeaker::admit`), and its `[- code]` precode and timing are typed
+(`BodyItem`). A participant's code is a `SpeakerSpelling`
+(`SpeakerSpelling::admit`, the rule for a declared code); an utterance's
+speaker is a `MainTierSpeaker` (`MainTierSpeaker::admit`, the same rule plus
+the eight-character limit of a main tier), and `MainTierSpeaker::spelling()`
+compares it with the participant. Its `[- code]` precode and timing are typed
 fields of its `UtteranceDesc`; the precode names a secondary language the
 description declares, never the primary one. `build_chat` consumes the
 description, so its nodes move into the file. `MainTierInput::Text` remains
@@ -647,6 +659,15 @@ item instead.
 ```rust,ignore
 {{#include ../../../../crates/talkbank-transform/tests/integration/book_library_usage_examples.rs:book_build_typed}}
 ```
+
+Nodes whose spelling CHAT decides are built from values: a timed pause from
+its length (`TimedPause::from_length(PauseLength::from_millis(ms)?)`, which
+writes `(5.0)`, `(1:05.25)`, or minutes past the hour as `(75:00.0)`), and a
+number from `num_words` as words (above). To change a built word's whole text,
+`word.replace_simple_text(WordText::new(text)?)` has one refusal, the text's;
+to change only the text it begins with (a capital) and keep its other leaves,
+`word.leading_text_mut()` lends the leading text when there is one, and its
+`replace(WordText::new(text)?)` has the same one refusal.
 
 A converter that writes CA overlap marks unindexed asks the overlap query
 which of its sets need an index (`OverlapQuery::of(&file)`,

@@ -3,7 +3,7 @@
 
 use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{Header, LanguageCode, Line, NonEmptyVec, SemanticEq};
-use talkbank_model::validation::MainTierSpeaker;
+use talkbank_model::validation::{MainTierSpeaker, SpeakerSpelling};
 use talkbank_parser::{ParseProduct, TreeSitterParser};
 use talkbank_parser_re2c::Re2cParser;
 use talkbank_parser_tests::{chat_corpus::ChatCorpus, test_error::strict_parse};
@@ -11,6 +11,13 @@ use talkbank_transform::build_chat::{
     BodyItem, BuildChatError, MainTierInput, ParticipantDesc, StatedCorpus, TranscriptDescription,
     TypedMainTier, UtteranceBuildError, UtteranceDesc, UtteranceFact, build_chat,
 };
+
+/// A participant code as a fixture declares it, admitted by the character
+/// rule a declared code must meet.
+fn declared(code: &str) -> SpeakerSpelling {
+    SpeakerSpelling::admit(talkbank_model::model::SpeakerCode::new(code))
+        .expect("fixture participant codes are admissible")
+}
 
 /// The utterance at `index` of a description whose body holds only
 /// utterances (every description this file builds from a reference).
@@ -319,7 +326,7 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                 langs = codes.iter().cloned().collect();
             } else if let Header::ID(id) = header {
                 let mut participant = ParticipantDesc::new(
-                    id.speaker.as_written(),
+                    declared(id.speaker.as_written()),
                     id.role.as_written(),
                     StatedCorpus::new(id.corpus.as_written())
                         .expect("reference @ID names a corpus"),
@@ -355,7 +362,7 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                     if let Header::Participants { entries } = header {
                         if let Some(entry) = entries
                             .iter()
-                            .find(|entry| entry.speaker_code.as_str() == participant.id)
+                            .find(|entry| &entry.speaker_code == participant.id.as_code())
                             && let Some(name) = entry.name()
                         {
                             participant = participant.with_name(name.clone());
@@ -365,7 +372,7 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                         language,
                         ..
                     } = header
-                        && code.as_str() == participant.id
+                        && code == participant.id.as_code()
                     {
                         participant = participant.with_l1_language(language.clone());
                     }
@@ -594,7 +601,7 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                 .expect("built participant declarations");
             let entry = entries
                 .iter()
-                .find(|e| e.speaker_code.as_str() == participant.id)
+                .find(|e| &e.speaker_code == participant.id.as_code())
                 .expect("built participant entry");
             assert_eq!(
                 entry.name().map(|name| name.as_str()),
@@ -609,7 +616,7 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                 else {
                     return None;
                 };
-                (code.as_str() == participant.id).then_some(language)
+                (code == participant.id.as_code()).then_some(language)
             });
             assert_eq!(l1, participant.l1_language.as_ref());
         }
@@ -803,7 +810,8 @@ fn a_typed_ca_transcript_with_applied_overlap_indices_round_trips_on_both_parser
     ];
 
     let corpus = StatedCorpus::new("corpus").expect("nonblank");
-    let participant = |code: &str, role: &str| ParticipantDesc::new(code, role, corpus.clone());
+    let participant =
+        |code: &str, role: &str| ParticipantDesc::new(declared(code), role, corpus.clone());
     let language = |code: &str| LanguageCode::new(code).expect("a language code");
     let comment = |text: &str| {
         BodyItem::Comment(CommentContent::try_from_text(text).expect("a nonblank comment"))
@@ -1088,8 +1096,12 @@ fn typed_words_beside_absorbing_marks_round_trip_on_both_parsers() {
     let desc = TranscriptDescription {
         langs: NonEmptyVec::new(LanguageCode::new("eng").expect("a language code"), []),
         participants: NonEmptyVec::new(
-            ParticipantDesc::new("MOT", "Mother", corpus.clone()),
-            [ParticipantDesc::new("CHI", "Target_Child", corpus)],
+            ParticipantDesc::new(declared("MOT"), "Mother", corpus.clone()),
+            [ParticipantDesc::new(
+                declared("CHI"),
+                "Target_Child",
+                corpus,
+            )],
         ),
         media_name: None,
         media_type: None,
@@ -1148,4 +1160,74 @@ fn typed_words_beside_absorbing_marks_round_trip_on_both_parsers() {
         tree_sitter.semantic_eq(&re2c),
         "both backends read one model"
     );
+}
+
+/// Guards: Replacing the text a word begins with (a split utterance's capital) keeps every
+///   other leaf and writes a main tier both parsers read back into the edited model, for a
+///   compound, a nonword, a filler, a linkage and a word whose text runs into an overlap mark;
+///   a word that begins with anything but text offers no such edit.
+/// Kind: contract
+/// Not a type: `LeadingText` exists only for a word that begins with text and takes an admitted
+///   `WordText`, so the edit has no refusal; that the edited leaves are written as text two
+///   independent lexers read back unchanged is a property of the writer and both parsers.
+/// State: none
+/// Concurrency: none
+#[test]
+fn replacing_a_words_leading_text_reads_back_on_both_parsers() {
+    use talkbank_model::model::{UtteranceContent, WordText, WriteChat};
+    use talkbank_model::{ChatParser, ErrorCollector};
+
+    let source = "*CHI:\tso+what &~gaga butt\u{2308}er \u{2309} &-um ice_cream (be)cause .\n";
+    fn check(parser: &impl ChatParser, source: &str) {
+        let errors = ErrorCollector::new();
+        let mut main = parser
+            .parse_main_tier(source, 0, &errors)
+            .into_option()
+            .expect("the authored main tier parses");
+        assert!(errors.into_vec().is_empty(), "{source:?}");
+        let mut edited = Vec::new();
+        let mut declined = Vec::new();
+        for item in &mut main.content.content {
+            let UtteranceContent::Word(word) = item else {
+                continue;
+            };
+            let spelled = word.to_chat();
+            match word.leading_text_mut() {
+                Some(leading) => {
+                    let mut letters = leading.text().chars();
+                    let capital: String = letters
+                        .next()
+                        .map(|first| first.to_ascii_uppercase())
+                        .into_iter()
+                        .chain(letters)
+                        .collect();
+                    leading.replace(WordText::new(capital).expect("a capital is word text"));
+                    edited.push((spelled, word.to_chat()));
+                }
+                None => declined.push(spelled),
+            }
+        }
+        assert_eq!(
+            edited,
+            [
+                ("so+what", "So+what"),
+                ("&~gaga", "&~Gaga"),
+                ("butt\u{2308}er", "Butt\u{2308}er"),
+                ("&-um", "&-Um"),
+                ("ice_cream", "Ice_cream"),
+            ]
+            .map(|(before, after)| (before.to_owned(), after.to_owned()))
+        );
+        assert_eq!(declined, ["(be)cause"]);
+        let written = main.to_chat_string();
+        let errors = ErrorCollector::new();
+        let read = parser
+            .parse_main_tier(&written, 0, &errors)
+            .into_option()
+            .expect("the edited main tier parses");
+        assert!(errors.into_vec().is_empty(), "{written:?}");
+        assert!(read.content.semantic_eq(&main.content), "{written:?}");
+    }
+    check(&TreeSitterParser::new().expect("parser"), source);
+    check(&Re2cParser::new(), source);
 }

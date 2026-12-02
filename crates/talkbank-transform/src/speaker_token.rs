@@ -30,21 +30,11 @@ pub enum SpeakerTokenError {
 }
 
 impl SpeakerToken {
-    /// Admit `code` by the model's character rule, then the transforms'
-    /// spellability rule, then the model's main-tier length rule.
+    /// Admit `code` by the model's character rule (nonempty, the parsers'
+    /// speaker class), then its main-tier length rule.
     pub(crate) fn admit(code: SpeakerCode) -> Result<Self, SpeakerTokenError> {
-        // A character the model reserves (colon, whitespace, non-ASCII) is
-        // outside the spellable set too, so its refusal is `Unspellable`.
-        let spelling = SpeakerSpelling::admit(code).map_err(|_| SpeakerTokenError::Unspellable)?;
-        let text = spelling.as_code().as_str();
-        if text.is_empty()
-            || !text
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'\''))
-        {
-            return Err(SpeakerTokenError::Unspellable);
-        }
-        spelling
+        SpeakerSpelling::admit(code)
+            .map_err(|_| SpeakerTokenError::Unspellable)?
             .on_main_tier()
             .map(Self)
             .map_err(SpeakerTokenError::TooLong)

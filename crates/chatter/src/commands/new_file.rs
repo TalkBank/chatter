@@ -23,7 +23,7 @@ use std::io::Write;
 use std::path::Path;
 use talkbank_model::errors::ErrorCollector;
 use talkbank_model::model::{LanguageCode, NonEmptyVec, SpeakerCode, TranscriptName, WriteChat};
-use talkbank_model::validation::MainTierSpeaker;
+use talkbank_model::validation::{MainTierSpeaker, SpeakerSpelling};
 use talkbank_transform::build_chat::{
     BodyItem, MainTierInput, ParticipantDesc, StatedCorpus, TranscriptDescription, UtteranceDesc,
     build_chat,
@@ -111,7 +111,7 @@ pub fn create_new_file(
 /// `TranscriptDescription` field breaks this line rather than silently
 /// defaulting, which is the failure worth having.
 fn describe(
-    speaker: &str,
+    speaker: SpeakerSpelling,
     language: LanguageCode,
     role: &str,
     corpus: StatedCorpus,
@@ -153,19 +153,27 @@ struct FirstUtterance<'a> {
 /// absent one does: the builder refuses blank text, so the command omits the
 /// body item rather than handing it a line to drop. Only a file that has an
 /// utterance needs `--speaker` to be a main-tier speaker (at most eight
-/// characters); a speaker only declared in the headers has no length limit.
+/// characters); a speaker only declared in the headers has no length limit,
+/// so the declared spelling goes on to the length rule only here.
 fn first_utterance<'a>(
-    speaker: &str,
+    speaker: &SpeakerSpelling,
     utterance: Option<&'a str>,
 ) -> Result<Option<FirstUtterance<'a>>, String> {
     utterance
         .filter(|text| !text.trim().is_empty())
         .map(|text| {
-            MainTierSpeaker::admit(SpeakerCode::new(speaker))
+            speaker
+                .clone()
+                .on_main_tier()
                 .map(|speaker| FirstUtterance { speaker, text })
-                .map_err(|refusal| format!("--speaker: Speaker ID '{speaker}' {refusal}"))
+                .map_err(|refusal| speaker_refusal(speaker.as_code().as_str(), refusal))
         })
         .transpose()
+}
+
+/// The `--speaker` flag's refusal by either speaker-code rule, naming the flag.
+fn speaker_refusal(code: &str, refusal: impl std::fmt::Display) -> String {
+    format!("--speaker: Speaker ID '{code}' {refusal}")
 }
 
 /// Build and serialize only a model accepted by the validation boundary.
@@ -186,10 +194,13 @@ fn build_validated(
     }
     let language = LanguageCode::new(language).map_err(|e| format!("--language: {e}"))?;
     let corpus = StatedCorpus::new(corpus).map_err(|_| "--corpus cannot be empty".to_string())?;
-    if speaker.trim().is_empty() {
-        return Err("--speaker cannot be empty".to_string());
-    }
-    let utterance = first_utterance(speaker, utterance)?;
+    // The participant's code meets the character rule (nonempty, the
+    // parsers' speaker class), which is all a declared code must meet; the
+    // utterance's speaker is the same proof taken on to the main-tier
+    // length rule.
+    let speaker = SpeakerSpelling::admit(SpeakerCode::new(speaker))
+        .map_err(|refusal| speaker_refusal(speaker, refusal))?;
+    let utterance = first_utterance(&speaker, utterance)?;
 
     let desc = describe(speaker, language, role, corpus, utterance);
     let file = build_chat(desc).map_err(|e| e.to_string())?;
@@ -234,6 +245,30 @@ mod tests {
             .err()
             .ok_or("an empty language code must be refused")?;
         assert!(why.contains("--language"), "{why}");
+        Ok(())
+    }
+
+    /// Guards: A speaker the character rule refuses is refused at the flag, with or without an
+    ///   utterance, and a speaker longer than a main tier allows is refused only when it speaks.
+    /// Kind: boundary
+    /// Not a type: `SpeakerSpelling` and `MainTierSpeaker` are the admissions; this checks that
+    ///   argv text reaches the right one and the refusal names the CLI option.
+    /// State: No external state. Each check submits literal arguments.
+    /// Concurrency: All inputs and results are local to the test.
+    #[test]
+    fn the_speaker_flag_is_admitted_as_a_declared_code() -> Result<(), String> {
+        for utterance in [None, Some("hello .")] {
+            let why = build_validated("C:HI", "eng", "Target_Child", "corpus", utterance, None)
+                .err()
+                .ok_or("a colon in a speaker code must be refused")?;
+            assert!(why.contains("--speaker"), "{why}");
+        }
+        let long = "PARTICIPANT";
+        build_validated(long, "eng", "Target_Child", "corpus", None, None)?;
+        let why = build_validated(long, "eng", "Target_Child", "corpus", Some("hello ."), None)
+            .err()
+            .ok_or("a main tier's speaker is at most eight characters")?;
+        assert!(why.contains("--speaker"), "{why}");
         Ok(())
     }
 }

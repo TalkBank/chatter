@@ -2,11 +2,11 @@
 
 **Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/rules/E307/README.md)
 
-A speaker code is ASCII letters, digits and underscores (`CHI`, `MOT`, `Mot_2`), and the speaker of a main tier is at most eight of them. Chatter reports E307 for a code with any other character, wherever the code appears, and for a main-tier speaker longer than eight characters; the main parser reports a `@Participants` line it cannot read for that reason as unparsable (E320, E316).
+A speaker code is ASCII letters, digits, underscores, apostrophes, plus signs and hyphens (`CHI`, `MOT`, `Mot_2`), the class both parsers read, and the speaker of a main tier is at most eight of them. Chatter reports E307 for a code with any other character, wherever the code appears, and for a main-tier speaker longer than eight characters; the main parser reports a `@Participants` line it cannot read for that reason as unparsable (E320, E316).
 
 ## The rule
 
-- A speaker code is ASCII letters, digits or underscores.
+- A speaker code is one or more ASCII letters, digits, `_`, `'`, `+` or `-`.
 - The speaker of a main tier (`*ABCDEFGH:`) is at most eight characters. A code declared in `@Participants` and `@ID` but never used on a main tier has no length limit.
 
 ## Why

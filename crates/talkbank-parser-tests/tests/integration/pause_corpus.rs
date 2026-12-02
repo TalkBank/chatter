@@ -3,7 +3,8 @@ use talkbank_model::CompletedDiagnostics;
 use talkbank_model::ErrorCollector;
 use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{
-    Pause, PauseDuration, PauseTimedDuration, TranscriptName, UtteranceContent, WriteChat,
+    Pause, PauseDuration, PauseTimedDuration, TimedPause, TranscriptName, UtteranceContent,
+    WriteChat,
 };
 
 // Test concurrency talkbank-parser-tests-pause-corpus-isolation: no writes, worker threads or
@@ -25,7 +26,6 @@ use talkbank_model::model::{
 /// Concurrency: [talkbank-parser-tests-pause-corpus-isolation]
 #[test]
 fn timed_pause_schema_matches_model_admission() {
-    use talkbank_model::model::TimedPause;
     let schema = serde_json::to_value(schemars::schema_for!(TimedPause)).unwrap();
     let schema = jsonschema::validator_for(&schema).unwrap();
     for text in [
@@ -110,10 +110,10 @@ fn reference_pause_precision_preserves_display_and_json() {
                     .as_object_mut()
                     .expect("duration object")
                     .remove("seconds");
-                assert!(serde_json::from_value::<PauseTimedDuration>(missing).is_err());
+                assert!(serde_json::from_value::<TimedPause>(missing).is_err());
                 let mut wrong_type = wire;
                 wrong_type["seconds"] = serde_json::json!(duration.total_millis());
-                assert!(serde_json::from_value::<PauseTimedDuration>(wrong_type).is_err());
+                assert!(serde_json::from_value::<TimedPause>(wrong_type).is_err());
                 let PauseDuration::Timed(decoded_duration) = decoded.duration else {
                     panic!("JSON lost timed duration");
                 };
@@ -146,7 +146,7 @@ fn reference_pause_precision_preserves_display_and_json() {
 ///   machine-sized projections. Closed Expected rows retain the sole reconstruction code when
 ///   appropriate. The two native adapters share one immutable source inventory, and completed
 ///   findings precede semantic decisions. Native lowering and JSON must retain the two E316
-///   overflow spellings and the Unsupported projection while CHAT output supplies the terminal
+///   overflow spellings and the BeyondProjection state while CHAT output supplies the terminal
 ///   newline. Numeric range admission cannot prove these external serialization bytes.
 /// State: [talkbank-parser-tests-pause-corpus-state]
 /// Concurrency: [talkbank-parser-tests-pause-corpus-isolation]
@@ -192,10 +192,10 @@ fn oversized_pause_fields_preserve_source_without_numeric_projection() {
             let PauseDuration::Timed(duration) = &pause.duration else {
                 panic!("expected timed pause: {example}");
             };
-            let PauseTimedDuration::Unsupported(raw) = duration.projection() else {
+            let PauseTimedDuration::BeyondProjection(raw) = duration.projection() else {
                 panic!("overflow must not fabricate a numeric projection: {example}");
             };
-            assert_eq!(raw, duration.as_str());
+            assert_eq!(raw.as_str(), duration.as_str());
             assert_eq!(duration.total_millis(), None);
             let wire = serde_json::to_value(pause).unwrap();
             let decoded: Pause = serde_json::from_value(wire).unwrap();
@@ -205,4 +205,75 @@ fn oversized_pause_fields_preserve_source_without_numeric_projection() {
     }
     check(&TreeSitterParser::new().unwrap());
     check(&talkbank_parser_re2c::Re2cParser::new());
+}
+
+/// Guards: A pause built from a length is written in a form both parsers read back into an equal
+///   pause (same spelling, same projection), across sub-second, minute and hour boundaries and
+///   the projection's last whole second, so a producer that holds a length never spells a pause.
+/// Kind: contract
+/// Not a type: `PauseLength` bounds what can be written and `TimedPause::from_length` is the one
+///   writer, but agreement between that writer and two independent lexers is a property of three
+///   implementations that no type relates.
+/// State: [talkbank-parser-tests-pause-corpus-state]
+/// Concurrency: [talkbank-parser-tests-pause-corpus-isolation]
+#[test]
+fn a_pause_built_from_a_length_reads_back_as_itself_on_both_parsers() {
+    use talkbank_model::model::PauseLength;
+
+    let boundaries = [
+        0,
+        1,
+        9,
+        10,
+        99,
+        100,
+        999,
+        1_000,
+        59_999,
+        60_000,
+        60_001,
+        599_999,
+        600_000,
+        3_599_999,
+        3_600_000,
+        3_600_001,
+        86_399_999,
+        86_400_000,
+        u64::from(u32::MAX) * 1000 + 999,
+    ];
+    // A stride that is not a multiple of 10 visits every count of trailing
+    // fractional zeros, every seconds digit and minutes past the hour.
+    let sweep = (0..=7_300_000u64).step_by(7_919);
+    let lengths: Vec<u64> = boundaries.into_iter().chain(sweep).collect();
+
+    fn check(parser: &impl talkbank_model::ChatParser, lengths: &[u64]) {
+        for &millis in lengths {
+            let built = TimedPause::from_length(PauseLength::from_millis(millis).unwrap());
+            let pause = Pause::new(
+                talkbank_model::Location::Unlocated,
+                PauseDuration::Timed(built),
+            );
+            let input = format!("*CHI:\thello {} there .\n", pause.to_chat_string());
+            let errors = ErrorCollector::new();
+            let main = parser
+                .parse_main_tier(&input, 0, &errors)
+                .into_option()
+                .unwrap_or_else(|| panic!("{input:?} did not parse"));
+            assert!(errors.into_vec().is_empty(), "{input:?}");
+            let read: Vec<_> = main
+                .content
+                .content
+                .iter()
+                .filter_map(|item| {
+                    let UtteranceContent::Pause(read) = item else {
+                        return None;
+                    };
+                    Some(&read.duration)
+                })
+                .collect();
+            assert_eq!(read, [&pause.duration], "{input:?}");
+        }
+    }
+    check(&TreeSitterParser::new().unwrap(), &lengths);
+    check(&talkbank_parser_re2c::Re2cParser::new(), &lengths);
 }

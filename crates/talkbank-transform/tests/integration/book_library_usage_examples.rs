@@ -187,7 +187,7 @@ fn book_building_from_model_nodes() -> Result<(), Box<dyn std::error::Error>> {
     use talkbank_model::model::{
         CommentContent, LanguageCode, NonEmptyVec, SpeakerCode, Terminator, UtteranceContent, Word,
     };
-    use talkbank_model::validation::MainTierSpeaker;
+    use talkbank_model::validation::{MainTierSpeaker, SpeakerSpelling};
     use talkbank_model::{Location, word_text};
     use talkbank_transform::build_chat::{
         BodyItem, MainTierInput, ParticipantDesc, StatedCorpus, TranscriptDescription,
@@ -210,7 +210,11 @@ fn book_building_from_model_nodes() -> Result<(), Box<dyn std::error::Error>> {
     let desc = TranscriptDescription {
         langs: NonEmptyVec::new(LanguageCode::new("eng")?, []),
         participants: NonEmptyVec::new(
-            ParticipantDesc::new("CHI", "Target_Child", StatedCorpus::new("corpus")?),
+            ParticipantDesc::new(
+                SpeakerSpelling::admit(SpeakerCode::new("CHI"))?,
+                "Target_Child",
+                StatedCorpus::new("corpus")?,
+            ),
             [],
         ),
         media_name: None,

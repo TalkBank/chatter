@@ -2,6 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use talkbank_model::word_text;
+
+use super::spoken::SpokenNumber;
+
 /// A standalone cardinal group in 0..1000.
 struct Group(u16);
 
@@ -18,6 +22,13 @@ pub(super) enum UnsupportedCardinal {
     NounScale,
     Agreement,
     MissingLexeme,
+}
+
+/// A table phrase (or the fixed word `ciento`) admitted into words. Every
+/// table phrase is admitted (a test checks the tables whole), so a refusal
+/// here means the lexeme is missing in usable form.
+fn words(phrase: &str) -> Result<SpokenNumber, UnsupportedCardinal> {
+    SpokenNumber::from_phrase(phrase).ok_or(UnsupportedCardinal::MissingLexeme)
 }
 
 impl Cardinal {
@@ -42,9 +53,12 @@ impl Cardinal {
 }
 
 impl Group {
-    fn render(&self, table: &BTreeMap<String, String>) -> Result<String, UnsupportedCardinal> {
+    fn render(
+        &self,
+        table: &BTreeMap<String, String>,
+    ) -> Result<SpokenNumber, UnsupportedCardinal> {
         if let Some(exact) = table.get(&self.0.to_string()) {
-            return Ok(exact.clone());
+            return words(exact);
         }
         let hundreds = self.0 / 100 * 100;
         let tail = self.0 % 100;
@@ -52,45 +66,48 @@ impl Group {
             return Err(UnsupportedCardinal::MissingLexeme);
         }
         let head = if hundreds == 100 && tail != 0 {
-            "ciento"
+            SpokenNumber::word(word_text!("ciento"))
         } else {
-            table
-                .get(&hundreds.to_string())
-                .ok_or(UnsupportedCardinal::MissingLexeme)?
-                .as_str()
+            words(
+                table
+                    .get(&hundreds.to_string())
+                    .ok_or(UnsupportedCardinal::MissingLexeme)?,
+            )?
         };
         if tail == 0 {
-            return Ok(head.to_owned());
+            return Ok(head);
         }
         let tail = table
             .get(&tail.to_string())
             .ok_or(UnsupportedCardinal::MissingLexeme)?;
-        Ok(format!("{head} {tail}"))
+        Ok(head.then(words(tail)?))
     }
 }
 
 pub(super) fn expand(
     n: u64,
     table: &BTreeMap<String, String>,
-) -> Result<String, UnsupportedCardinal> {
+) -> Result<SpokenNumber, UnsupportedCardinal> {
     match Cardinal::admit(n)? {
         Cardinal::Group(group) => group.render(table),
         Cardinal::Thousands {
             head: Thousands(head),
             tail,
         } => {
-            let unit = table
-                .get("1000")
-                .ok_or(UnsupportedCardinal::MissingLexeme)?;
+            let unit = words(
+                table
+                    .get("1000")
+                    .ok_or(UnsupportedCardinal::MissingLexeme)?,
+            )?;
             let prefix = if head.0 == 1 {
-                unit.clone()
+                unit
             } else {
-                format!("{} {unit}", head.render(table)?)
+                head.render(table)?.then(unit)
             };
             if tail.0 == 0 {
                 Ok(prefix)
             } else {
-                Ok(format!("{prefix} {}", tail.render(table)?))
+                Ok(prefix.then(tail.render(table)?))
             }
         }
     }

@@ -439,8 +439,15 @@ impl Word {
 
     /// Replaces content with one plain-text segment.
     ///
-    /// Used by ASR-postprocess pipelines when substituting a word with a
-    /// replacement text. Like [`Self::new`], accepts the typed lexical payload
+    /// The verb for rewriting a word's whole text (capitalizing a pronoun,
+    /// substituting an ASR word): one text leaf is glue-free, and inside a CA
+    /// omission's parentheses it is the whole body, so this has no refusal,
+    /// and a caller's one refusal is [`crate::model::WordTextRefusal`], from
+    /// admitting the new text with [`WordText::new`]. The same content given
+    /// to [`Self::replace_content`] returns a [`WrittenWordRefusal`] that
+    /// cannot occur.
+    ///
+    /// Like [`Self::new`], accepts the typed lexical payload
     /// rather than constructing it unchecked from a raw string. Phonetic
     /// forms retain their interpretation and derive their `@u` marker.
     /// JSON recovery payloads still require validation.
@@ -455,12 +462,75 @@ impl Word {
         self.replace_glue_free(GlueFreeContents::single(WordContent::Text(text)));
     }
 
+    /// This word's first leaf, lent for replacing, when that leaf is text
+    /// (`hello`, `ice+cream`, `butt⌈er`); `None` when the word begins with
+    /// anything else (a shortening, a CA mark, a stress mark, an overlap
+    /// point) or its body is a phonetic form. The [`LeadingText`] is the
+    /// proof that the word starts with text, so replacing it cannot fail.
+    pub fn leading_text_mut(&mut self) -> Option<LeadingText<'_>> {
+        let Some(WordContent::Text(current)) = self.content().first() else {
+            return None;
+        };
+        let current = current.clone();
+        Some(LeadingText {
+            word: self,
+            current,
+        })
+    }
+
     /// Serializes this word to an owned CHAT string.
     ///
     /// This is a convenience wrapper over [`WriteChat`] for callers that need
     /// an owned value instead of writing into an existing buffer.
     pub fn to_chat(&self) -> String {
         crate::model::ChatString::render(|w| self.write_chat(w))
+    }
+}
+
+/// A word whose first leaf is text, lent by [`Word::leading_text_mut`]:
+/// the edit that changes that leaf and keeps every other leaf, such as
+/// giving a split utterance's first word its capital (`so` to `So` in
+/// `so+what`).
+///
+/// [`Self::replace`] has no refusal. A [`WordText`] already holds only
+/// word-segment characters and never begins with the omission prefix `0`
+/// (that is [`WordText::new`]'s one admission, which it shares with
+/// [`Word::replace_simple_text`]), and putting one text leaf where another
+/// was cannot break any rule of the written form:
+///
+/// - an index digit after an unindexed overlap point
+///   ([`super::IndexDigitAfterPoint`]) needs a point before the text, and
+///   the first leaf has nothing before it;
+/// - adjacent leaves of one run ([`super::AdjacentRunLeaves`]): the leaf
+///   after it was not text, since the word's leaves already held one leaf
+///   per run, and the replacement is text as the old leaf was;
+/// - a CA omission's parenthesized span ([`super::CaOmissionNotOneSpan`])
+///   runs from the first text leaf to the last, and both stay where they
+///   were.
+pub struct LeadingText<'word> {
+    word: &'word mut Word,
+    /// The text the first leaf holds now.
+    current: WordText,
+}
+
+impl LeadingText<'_> {
+    /// The text the word begins with.
+    #[must_use]
+    pub const fn text(&self) -> &WordText {
+        &self.current
+    }
+
+    /// Replace the first leaf's text with `text`, keeping every other leaf,
+    /// the category and the suffix. The word's derived spelling and cleaned
+    /// text are recomputed from the new leaves.
+    pub fn replace(self, text: WordText) {
+        let rest = self.word.contents().0.into_iter().skip(1);
+        let contents = WordContents(
+            std::iter::once(WordContent::Text(text))
+                .chain(rest)
+                .collect(),
+        );
+        self.word.body.replace(contents);
     }
 }
 
@@ -668,6 +738,54 @@ mod tests {
         phonetic.replace_simple_text(WordText::from(crate::word_text!("ŋa")));
         assert_eq!(phonetic.cleaned_text(), "ŋa");
         assert_eq!(phonetic.to_chat(), "ŋa@u");
+        Ok(())
+    }
+
+    /// Guards: Replacing a CA omission's leading text keeps it inside the one pair of parentheses
+    ///   the omission is written in, and keeps a mark beside them, so the CA-omission span rule
+    ///   cannot be broken by this edit; a word that begins with a mark offers no such edit.
+    /// Kind: contract
+    /// Not a type: `LeadingText` is offered only for a word that begins with text, and the span
+    ///   rule is held by the word's constructors; that the edit keeps the first and last text
+    ///   leaves in place is what this checks on the written form.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn leading_text_replacement_keeps_a_ca_omission_in_its_parentheses()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut omission = Word::from_marked_content(
+            crate::Location::Unlocated,
+            WordContents::new([
+                WordContent::Text(WordText::from(crate::word_text!("all"))),
+                crate::model::Join::Linkage.unlocated_item(),
+                WordContent::Text(WordText::from(crate::word_text!("right"))),
+                WordContent::Lengthening(super::super::WordLengthening::new(
+                    crate::Location::Unlocated,
+                )),
+            ])?,
+            Some(WordCategory::CAOmission),
+            None,
+        )?;
+        assert_eq!(omission.to_chat(), "(all_right):");
+        let leading = omission
+            .leading_text_mut()
+            .ok_or("a CA omission that begins with text")?;
+        assert_eq!(&**leading.text(), "all");
+        leading.replace(WordText::from(crate::word_text!("All")));
+        assert_eq!(omission.to_chat(), "(All_right):");
+
+        let mut marked = Word::from_marked_content(
+            crate::Location::Unlocated,
+            WordContents::new([
+                WordContent::Lengthening(super::super::WordLengthening::new(
+                    crate::Location::Unlocated,
+                )),
+                WordContent::Text(WordText::from(crate::word_text!("ah"))),
+            ])?,
+            None,
+            None,
+        )?;
+        assert!(marked.leading_text_mut().is_none());
         Ok(())
     }
 }

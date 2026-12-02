@@ -79,7 +79,7 @@ pub use word_contents::{
     AdjacentRunLeaves, CaOmissionNotOneSpan, GlueFreeContents, IndexDigitAfterPoint, LeafRun,
     WordContents, WrittenWordRefusal,
 };
-pub use word_type::Word;
+pub use word_type::{LeadingText, Word};
 pub use written_body::{
     WrittenBodyWithoutText, WrittenSegment, WrittenWordBody, WrittenWordBodyBuilder,
     WrittenWordText,

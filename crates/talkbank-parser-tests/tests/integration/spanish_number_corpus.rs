@@ -10,7 +10,7 @@ fn reference_spanish_cardinals_preserve_hundred_boundary() {
     use talkbank_model::ErrorCollector;
     use talkbank_model::alignment::helpers::PositionalDomain;
     use talkbank_model::model::TranscriptName;
-    use talkbank_transform::{extract::extract_words, num_words::expand_number};
+    use talkbank_transform::extract::extract_words;
     let source = std::fs::read_to_string(
         workspace_root().join("corpus/reference/word-features/spanish-number-spelling.cha"),
     )
@@ -40,9 +40,9 @@ fn reference_spanish_cardinals_preserve_hundred_boundary() {
             .map(|word| word.text.as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        assert_eq!(expand_number(numeral, "spa"), expected, "{numeral}");
+        assert_eq!(expanded(numeral, "spa"), expected, "{numeral}");
         for word in &control.words {
-            assert_eq!(expand_number(word.text.as_str(), "spa"), word.text.as_str());
+            assert_eq!(expanded(word.text.as_str(), "spa"), word.text.as_str());
         }
     }
     assert_eq!(
@@ -72,7 +72,7 @@ fn spanish_cardinal_unsupported_grammar_preserves_input() {
     use talkbank_model::model::TranscriptName;
     use talkbank_model::validation::LanguageResolution;
     use talkbank_model::{ErrorCode, ErrorCollector};
-    use talkbank_transform::{extract::extract_words, num_words::expand_number};
+    use talkbank_transform::extract::extract_words;
 
     let source =
         std::fs::read_to_string(workspace_root().join(
@@ -116,7 +116,7 @@ fn spanish_cardinal_unsupported_grammar_preserves_input() {
         };
         assert_eq!(language.as_str(), "spa");
         assert_eq!(
-            expand_number(word.text.as_str(), language.as_str()),
+            expanded(word.text.as_str(), language.as_str()),
             word.text.as_str()
         );
     }
@@ -124,6 +124,6 @@ fn spanish_cardinal_unsupported_grammar_preserves_input() {
     // These belong to the string API boundary, not plain CHAT numerals:
     // dollar syntax is timing and leading zero marks an omitted word.
     for input in ["$1000000", "021000"] {
-        assert_eq!(expand_number(input, "spa"), input);
+        assert_eq!(expanded(input, "spa"), input);
     }
 }
