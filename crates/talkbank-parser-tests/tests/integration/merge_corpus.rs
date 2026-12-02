@@ -18,8 +18,8 @@ use talkbank_parser_tests::{
 };
 use talkbank_transform::transcript_merge::{
     DependentTierPreservation, DonorFate, DonorIdx, MergeError, MergeOrigin, OrderDecision,
-    ReferenceFate, ReferenceIdx, RelativeOrderConstraint, SourceBoundDonorSelection,
-    default_strip_tiers, merge_chat_files_with_donor_selection,
+    OutputUtterance, ReferenceFate, ReferenceIdx, RelativeOrderConstraint,
+    SourceBoundDonorSelection, default_strip_tiers, merge_chat_files_with_donor_selection,
 };
 
 // Test state talkbank-parser-tests-merge-corpus-state: the canonical reference corpus is read
@@ -170,20 +170,21 @@ fn reference_untimed_review_draft_preserves_speech_and_visible_uncertainty() {
     // Each unresolved pair is a guess on the later output utterance, the first
     // donor turn, naming the reference turn serialized before it.
     assert!(merged.draft_order_reviews().is_empty());
-    let guesses: Vec<_> = merged.utterances()[2]
+    let OutputUtterance::Inserted(first_donor) = &merged.utterances()[2] else {
+        panic!("the third output is the first donor turn");
+    };
+    assert_eq!(first_donor.donor(), DonorIdx::new(UtteranceIdx::new(0)));
+    let guesses: Vec<_> = first_donor
         .order_decisions()
         .iter()
         .map(|decision| match decision {
-            OrderDecision::Guess(guess) => (guess.reference(), guess.donor()),
+            OrderDecision::Guess(guess) => guess.reference(),
             OrderDecision::GemExterior(_) => panic!("no gem policy here"),
         })
         .collect();
     assert_eq!(
         guesses,
-        [0, 1].map(|i| (
-            ReferenceIdx::new(UtteranceIdx::new(i)),
-            DonorIdx::new(UtteranceIdx::new(0))
-        ))
+        [0, 1].map(|i| ReferenceIdx::new(UtteranceIdx::new(i)))
     );
     assert_eq!(
         merged.origins().collect::<Vec<_>>(),
@@ -999,12 +1000,12 @@ fn donor_insertion_preserves_selected_payload(
                 .filter(|tier| !strip.iter().any(|kind| kind == tier.kind()));
             let removed = source.dependent_tiers.len() - kept.clone().count();
             assert_eq!(merged.donor_fate(index), Some(&DonorFate::Inserted));
+            let OutputUtterance::Inserted(receipt) = &merged.utterances()[i] else {
+                panic!("a header-only reference makes every output a donor utterance");
+            };
             assert_eq!(
-                merged.utterances()[i].preservation().dependent_tiers(),
-                std::num::NonZeroUsize::new(removed)
-                    .map_or(DependentTierPreservation::Verbatim, |count| {
-                        DependentTierPreservation::Stripped { count }
-                    }),
+                receipt.dependent_tiers(),
+                DependentTierPreservation::removed(removed),
                 "the output receipt counts the tiers actually stripped"
             );
             assert_eq!(output.dependent_tiers.len(), kept.clone().count());

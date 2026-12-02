@@ -12,13 +12,16 @@
 //!
 //! ```mermaid
 //! flowchart LR
-//!     O[OutputUtterance] --> G[origin: MergeOrigin]
-//!     O --> P[Preservation]
-//!     P --> T[DependentTierPreservation]
-//!     P --> B[BulletPreservation]
+//!     O[OutputUtterance] --> R[Retained: RetainedUtterance]
+//!     O --> I[Inserted: InsertedUtterance]
+//!     R --> RR[reference: ReferenceIdx]
+//!     R --> B[terminal bullet: BulletPreservation]
+//!     I --> ID[donor: DonorIdx]
+//!     I --> T[DependentTierPreservation]
+//!     I --> B
+//!     I --> D[OrderDecision list]
 //!     B --> E[BulletEdit with reasons]
 //!     E --> RS[BulletEditReason: Repairs finding or Caller reason]
-//!     O --> D[OrderDecision list]
 //!     D --> X[GemExterior: decided by rule]
 //!     D --> Q[Guess: no evidence ordered the pair]
 //! ```
@@ -29,9 +32,11 @@
 //! File 1 utterance is cloned unchanged, a donor utterance is cloned and only
 //! its `strip_tiers` dependent tiers are removed. A draft's only edits are to
 //! the end-of-line bullet. So the main tier, its words and every dependent tier
-//! not counted as stripped are the source's, and [`Preservation`] records the
-//! two ways an output can differ: stripped dependent tiers, and an edited
-//! terminal bullet. There is no third path, so there is no third variant.
+//! not counted as stripped are the source's. The two ways an output can differ
+//! are fields of the variant they can happen to: an edited terminal bullet on
+//! either, stripped dependent tiers only on an [`InsertedUtterance`]. A
+//! retained utterance has no tier record because nothing strips its tiers, and
+//! no order decisions because every decision concerns the donor frontier.
 //!
 //! # Decisions and guesses
 //!
@@ -58,9 +63,8 @@ use talkbank_model::validation::SpeakerTimingFinding;
 /// it never interprets it.
 pub trait CallerEditReason: Clone + std::fmt::Debug + Eq {
     /// A stable name for this reason, for a caller that stores it and queries
-    /// it later. It shares a column with [`talkbank_model::validation::TimingRule::stored_name`]
-    /// in [`BulletEditReason::stored_name`], so choose names that differ from
-    /// those.
+    /// it later. [`BulletEditReason::stored_name`] returns it as
+    /// [`StoredReason::Caller`], apart from the repaired rules' names.
     fn stored_name(&self) -> &'static str;
 }
 
@@ -81,29 +85,44 @@ impl CallerEditReason for NoCallerReason {
 /// Why a bullet was edited.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BulletEditReason<R> {
-    /// The edit repairs this speaker timing finding of the draft.
+    /// The edit repairs this speaker timing finding of the draft, as the
+    /// caller first observed it.
     ///
-    /// Admitted only when the finding holds in the draft at the moment of the
-    /// edit and names the edited utterance as one of its two turns; the draft
-    /// refuses to validate while the finding still holds afterwards. A
-    /// validated merge carrying this reason is therefore the proof that the
-    /// finding held and no longer does.
+    /// Made only by [`super::MergeDraft::repair_terminal_bullet`], which edits
+    /// one of the finding's two turns and admits the edit only while the
+    /// finding holds (by its key); the draft refuses to validate while it
+    /// still holds afterwards. A validated merge carrying this reason is
+    /// therefore the proof that the finding held and no longer does.
     Repairs(SpeakerTimingFinding),
     /// The caller's own reason, stored and returned unread.
     Caller(R),
 }
 
 impl<R: CallerEditReason> BulletEditReason<R> {
-    /// A stable name for this reason: the repaired rule's
-    /// [`talkbank_model::validation::TimingRule::stored_name`], or the caller's
-    /// own [`CallerEditReason::stored_name`].
+    /// A stable name for this reason, tagged with which vocabulary it is
+    /// from, so a repaired rule's name and a caller's name cannot be mistaken
+    /// for each other whatever strings they are.
     #[must_use]
-    pub fn stored_name(&self) -> &'static str {
+    pub fn stored_name(&self) -> StoredReason {
         match self {
-            Self::Repairs(finding) => finding.rule().stored_name(),
-            Self::Caller(reason) => reason.stored_name(),
+            Self::Repairs(finding) => StoredReason::Repairs(finding.rule().kind().stored_name()),
+            Self::Caller(reason) => StoredReason::Caller(reason.stored_name()),
         }
     }
+}
+
+/// A [`BulletEditReason`]'s stored name, with the vocabulary it is from.
+///
+/// Two vocabularies, two variants: a caller stores the tag beside the name
+/// (or in a column of its own), so its own names never need to avoid the
+/// rule names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StoredReason {
+    /// A repaired rule's
+    /// [`talkbank_model::validation::TimingRuleKind::stored_name`].
+    Repairs(&'static str),
+    /// The caller's [`CallerEditReason::stored_name`].
+    Caller(&'static str),
 }
 
 /// What an edited utterance's end-of-line bullet became.
@@ -164,18 +183,32 @@ impl<R> BulletEdit<R> {
     }
 }
 
-/// What became of the source's dependent tiers in the output.
+/// What became of an inserted (donor) utterance's dependent tiers in the
+/// output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DependentTierPreservation {
     /// Every dependent tier of the source, unchanged.
     Verbatim,
-    /// The source's dependent tiers less this many removed by `strip_tiers`
-    /// (donor utterances only). Which kinds is the caller's: the subset of
-    /// the `strip_tiers` it passed that the source carried.
+    /// The source's dependent tiers less this many removed by `strip_tiers`.
+    /// Which kinds is the caller's: the subset of the `strip_tiers` it passed
+    /// that the source carried.
     Stripped {
         /// How many tiers were removed; never zero, which is `Verbatim`.
         count: NonZeroUsize,
     },
+}
+
+impl DependentTierPreservation {
+    /// The record for a source that lost `count` dependent tiers: `Verbatim`
+    /// for none, `Stripped` otherwise. The one mapping from a count, so the
+    /// zero case cannot be decided twice.
+    #[must_use]
+    pub fn removed(count: usize) -> Self {
+        match NonZeroUsize::new(count) {
+            None => Self::Verbatim,
+            Some(count) => Self::Stripped { count },
+        }
+    }
 }
 
 /// What became of the source's end-of-line bullet in the output.
@@ -185,43 +218,6 @@ pub enum BulletPreservation<R = NoCallerReason> {
     Source,
     /// Edited on the draft, as this record says.
     Edited(BulletEdit<R>),
-}
-
-/// How an output utterance differs from its source, which is the whole of
-/// what the merge can change about it.
-///
-/// The main tier's speaker, words and terminator are always the source's;
-/// see the module documentation for why that holds by construction.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Preservation<R = NoCallerReason> {
-    pub(super) dependent_tiers: DependentTierPreservation,
-    pub(super) terminal_bullet: BulletPreservation<R>,
-}
-
-impl<R> Preservation<R> {
-    /// What became of the source's dependent tiers.
-    #[must_use]
-    pub fn dependent_tiers(&self) -> DependentTierPreservation {
-        self.dependent_tiers
-    }
-
-    /// What became of the source's end-of-line bullet.
-    #[must_use]
-    pub fn terminal_bullet(&self) -> &BulletPreservation<R> {
-        &self.terminal_bullet
-    }
-
-    /// Whether the output utterance is its source unchanged.
-    #[must_use]
-    pub fn is_verbatim(&self) -> bool {
-        matches!(
-            (&self.dependent_tiers, &self.terminal_bullet),
-            (
-                DependentTierPreservation::Verbatim,
-                BulletPreservation::Source
-            )
-        )
-    }
 }
 
 /// A timed utterance bounding a run of untimed ones in its own source.
@@ -280,11 +276,8 @@ impl<I: Copy> UntimedRun<I> {
 /// What a source said about one utterance's place on the timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourcePosition<I> {
-    /// The utterance carries its own recorded start.
-    Timed {
-        /// Recorded start, in milliseconds.
-        start_ms: u64,
-    },
+    /// The utterance carries its own end-of-line bullet, with this timing.
+    Timed(MediaTiming),
     /// The utterance has no bullet; only its run's anchors bound it.
     Untimed(UntimedRun<I>),
 }
@@ -293,7 +286,7 @@ impl<I> SourcePosition<I> {
     /// The recorded start, for a timed utterance.
     pub(super) fn start(&self) -> Option<u64> {
         match self {
-            Self::Timed { start_ms } => Some(*start_ms),
+            Self::Timed(timing) => Some(timing.start_ms),
             Self::Untimed(_) => None,
         }
     }
@@ -332,10 +325,12 @@ impl GuessBasis {
 
 /// A placement no evidence decided: the reference utterance was serialized
 /// before the donor utterance by convention.
+///
+/// Held only by the [`InsertedUtterance`] it places, whose
+/// [`InsertedUtterance::donor`] is the donor utterance the guess is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrderGuess {
     pub(super) reference: ReferenceIdx,
-    pub(super) donor: DonorIdx,
     pub(super) basis: GuessBasis,
 }
 
@@ -344,13 +339,6 @@ impl OrderGuess {
     #[must_use]
     pub fn reference(&self) -> ReferenceIdx {
         self.reference
-    }
-
-    /// The donor utterance placed after it; the output utterance holding this
-    /// guess.
-    #[must_use]
-    pub fn donor(&self) -> DonorIdx {
-        self.donor
     }
 
     /// What the guess rested on.
@@ -385,27 +373,70 @@ impl OrderDecision {
     }
 }
 
-/// The receipt of one output utterance: its origin, how it differs from its
-/// source, and the decisions about its place that evidence alone does not
-/// show.
+/// The receipt of one output utterance, by where it came from: its origin, how
+/// it differs from its source, and the decisions about its place that
+/// evidence alone does not show.
+///
+/// Split by origin so a record the merge cannot make has no value: a retained
+/// reference utterance carries neither a dependent tier record (nothing strips
+/// its tiers) nor order decisions (every decision concerns the donor
+/// frontier).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutputUtterance<R = NoCallerReason> {
-    pub(super) origin: MergeOrigin,
-    pub(super) preservation: Preservation<R>,
+pub enum OutputUtterance<R = NoCallerReason> {
+    /// A File 1 utterance, kept because its speaker is retained.
+    Retained(RetainedUtterance<R>),
+    /// A donor utterance, inserted because its speaker is not retained.
+    Inserted(InsertedUtterance<R>),
+}
+
+/// The receipt of a retained File 1 utterance: cloned whole, so only its
+/// end-of-line bullet can differ from the source, by a draft edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetainedUtterance<R = NoCallerReason> {
+    pub(super) reference: ReferenceIdx,
+    pub(super) terminal_bullet: BulletPreservation<R>,
+}
+
+impl<R> RetainedUtterance<R> {
+    /// The File 1 utterance this is.
+    #[must_use]
+    pub fn reference(&self) -> ReferenceIdx {
+        self.reference
+    }
+
+    /// What became of the source's end-of-line bullet.
+    #[must_use]
+    pub fn terminal_bullet(&self) -> &BulletPreservation<R> {
+        &self.terminal_bullet
+    }
+}
+
+/// The receipt of an inserted donor utterance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InsertedUtterance<R = NoCallerReason> {
+    pub(super) donor: DonorIdx,
+    pub(super) dependent_tiers: DependentTierPreservation,
+    pub(super) terminal_bullet: BulletPreservation<R>,
     pub(super) order: Vec<OrderDecision>,
 }
 
-impl<R> OutputUtterance<R> {
-    /// Where the utterance came from.
+impl<R> InsertedUtterance<R> {
+    /// The donor utterance this is.
     #[must_use]
-    pub fn origin(&self) -> MergeOrigin {
-        self.origin
+    pub fn donor(&self) -> DonorIdx {
+        self.donor
     }
 
-    /// How it differs from its source.
+    /// What became of the source's dependent tiers.
     #[must_use]
-    pub fn preservation(&self) -> &Preservation<R> {
-        &self.preservation
+    pub fn dependent_tiers(&self) -> DependentTierPreservation {
+        self.dependent_tiers
+    }
+
+    /// What became of the source's end-of-line bullet.
+    #[must_use]
+    pub fn terminal_bullet(&self) -> &BulletPreservation<R> {
+        &self.terminal_bullet
     }
 
     /// The decisions about its place, in the order the merge made them.
@@ -413,13 +444,69 @@ impl<R> OutputUtterance<R> {
     pub fn order_decisions(&self) -> &[OrderDecision] {
         &self.order
     }
+}
+
+impl<R> OutputUtterance<R> {
+    /// Where the utterance came from.
+    #[must_use]
+    pub fn origin(&self) -> MergeOrigin {
+        match self {
+            Self::Retained(retained) => MergeOrigin::Retained(retained.reference),
+            Self::Inserted(inserted) => MergeOrigin::Inserted(inserted.donor),
+        }
+    }
+
+    /// What became of the source's end-of-line bullet.
+    #[must_use]
+    pub fn terminal_bullet(&self) -> &BulletPreservation<R> {
+        match self {
+            Self::Retained(retained) => &retained.terminal_bullet,
+            Self::Inserted(inserted) => &inserted.terminal_bullet,
+        }
+    }
+
+    /// The decisions about its place, in the order the merge made them. A
+    /// retained utterance has none: every decision concerns the donor
+    /// frontier.
+    #[must_use]
+    pub fn order_decisions(&self) -> &[OrderDecision] {
+        match self {
+            Self::Retained(_) => &[],
+            Self::Inserted(inserted) => &inserted.order,
+        }
+    }
 
     /// Its bullet edit, when it has one.
     #[must_use]
     pub fn bullet_edit(&self) -> Option<&BulletEdit<R>> {
-        match &self.preservation.terminal_bullet {
+        match self.terminal_bullet() {
             BulletPreservation::Source => None,
             BulletPreservation::Edited(edit) => Some(edit),
+        }
+    }
+
+    /// Whether the output utterance is its source unchanged.
+    #[must_use]
+    pub fn is_verbatim(&self) -> bool {
+        match self {
+            Self::Retained(retained) => {
+                matches!(retained.terminal_bullet, BulletPreservation::Source)
+            }
+            Self::Inserted(inserted) => matches!(
+                (&inserted.dependent_tiers, &inserted.terminal_bullet),
+                (
+                    DependentTierPreservation::Verbatim,
+                    BulletPreservation::Source
+                )
+            ),
+        }
+    }
+
+    /// The bullet record a draft edit updates.
+    pub(super) fn terminal_bullet_mut(&mut self) -> &mut BulletPreservation<R> {
+        match self {
+            Self::Retained(retained) => &mut retained.terminal_bullet,
+            Self::Inserted(inserted) => &mut inserted.terminal_bullet,
         }
     }
 }

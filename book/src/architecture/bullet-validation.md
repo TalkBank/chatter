@@ -117,7 +117,10 @@ One walk over the utterances handles document and speaker order. It yields
 each violation as a typed `SpeakerTimingFinding`: the rule that fired, a
 `TimingRule` (`BackwardDocumentStart`, `BackwardStart`, `ExcessOverlap`),
 and both utterances by `UtteranceIdx` with their speakers and selected
-intervals. Two readers consume that one
+intervals. A finding's `key()` is its identity, a `FindingKey` of the rule's
+payload-free `TimingRuleKind` and the two positions: the same violation
+before and after an edit that changed its timings but did not remove it.
+Two readers consume that one
 walk: `ChatFile::speaker_timing_findings()` (also on every `ReadChatFile`)
 hands the findings to library callers, and validation turns each into its
 diagnostic and attaches it (`ParseError::speaker_timing()`, the

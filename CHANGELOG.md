@@ -143,20 +143,26 @@ version and are listed under "Changed" / "Removed".
   stricter. E707 was registered but never reported until now.
 - **API: a structural merge returns one receipt per output utterance.**
   `Merged::utterances()` and `MergeDraft::utterances()` return
-  `OutputUtterance` records in output order, each with its `origin()`, a
-  `Preservation` (dependent tiers `Verbatim` or `Stripped { count }`, the
-  end-of-line bullet `Source` or `Edited(BulletEdit)`) and its
+  `OutputUtterance` records in output order, split by origin:
+  `Retained(RetainedUtterance)` with its end-of-line bullet record (`Source`
+  or `Edited(BulletEdit)`), or `Inserted(InsertedUtterance)` adding its
+  dependent tiers (`Verbatim` or `Stripped { count }`) and its
   `order_decisions()`. They replace the parallel origin, gem exterior and
   bullet edit vectors; `origins()`, `bullet_edits()` and
   `gem_exterior_placements()` are now iterators over that record, and
-  `DonorFate::Inserted` no longer carries a tier count. Every bullet edit
-  carries a `BulletEditReason`: `Repairs(SpeakerTimingFinding)`, admitted only
-  for a finding that holds in the draft and names the edited utterance and
+  `DonorFate::Inserted` no longer carries a tier count. Output positions are
+  `OutputIdx`. Every bullet edit carries a `BulletEditReason`:
+  `Repairs(SpeakerTimingFinding)`, made only by
+  `MergeDraft::repair_terminal_bullet(finding, FindingTurn, TerminalEdit)`,
+  which edits one of the finding's own turns while the finding holds by its
+  `FindingKey` (so two repairs may cite one finding as first observed) and is
   refused at validation (`MergeError::UnrepairedTimingFinding`) if it still
-  holds, or `Caller(R)` for the caller's own `CallerEditReason`. Two
+  holds; or `Caller(R)` for the caller's own `CallerEditReason`, passed to
+  `set_terminal_bullet` and `withdraw_terminal_bullet`. Two
   placements no evidence decides are recorded as an `OrderGuess` on the later
-  (donor) utterance: equal recorded starts, and unresolved bounds under the
-  flagged draft order, with the untimed run's anchors and length.
+  (donor) utterance, naming the reference utterance: equal recorded starts,
+  and unresolved bounds under the flagged draft order, with each side's
+  admitted timing or its untimed run's anchors and length.
   `DraftOrderReview` now covers section placements only, and
   `MergeError::AmbiguousUtteranceOrder` names a `ReferenceIdx` and a
   `DonorIdx`. No merge output changes.
@@ -195,14 +201,16 @@ version and are listed under "Changed" / "Removed".
   `same_speaker_end_ceiling(current)` an `EndCeiling`, the latest end the
   previous one may have, without a finding. Read either with
   `milliseconds()`.
-- The bullet selection rule as one public function, `select_media_bullet`,
-  over `BulletSlot` values, returning `SelectedMedia` (`Terminal` or
-  `Internal`). `Utterance::selected_media_bullet()` is now public and calls
-  it; `Utterance::media_bullet()` is unchanged.
 - Stable stored names for a caller that writes receipts to a database:
-  `TimingRule::stored_name()`, and in the merge, `BulletEditReason`,
-  `TerminalBulletOutcome`, `OrderDecision`, `GemExterior`, `GuessBasis` and
-  `DraftOrderReason`. `NonEmptyVec::push` is public.
+  `TimingRuleKind::stored_name()` (a finding's rule's kind is
+  `rule().kind()`), and in the merge, `TerminalBulletOutcome`,
+  `OrderDecision`, `GemExterior`, `GuessBasis` and `DraftOrderReason`;
+  `BulletEditReason::stored_name()` returns a `StoredReason`
+  (`Repairs(name)` or `Caller(name)`), so a caller's names and the rule names
+  stay apart. `NonEmptyVec::push` is public.
+- `SpeakerTimingFinding::key()`, a `FindingKey` (the rule's `TimingRuleKind`
+  and the two turns' positions): a finding's identity, unchanged by an edit
+  that moves its turns without removing it.
 - The bullet selection rule as one public function, `select_media_bullet`,
   over `BulletSlot` values, returning `SelectedMedia` (`Terminal` or
   `Internal`). `Utterance::selected_media_bullet()` is now public and makes

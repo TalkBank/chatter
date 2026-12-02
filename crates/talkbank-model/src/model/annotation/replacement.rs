@@ -43,7 +43,9 @@ use talkbank_derive::{SemanticEq, SpanShift};
 ///
 /// Reference:
 /// - <https://talkbank.org/0info/manuals/CHAT.html#Replacement_Scope>
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema, SemanticEq, SpanShift)]
+// Transparent both ways: the JSON form is the word list, and `NonEmptyVec`'s
+// own `Deserialize` refuses an empty one, so no hand-written admission here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(transparent)]
 #[schemars(transparent)]
 pub struct ReplacementWords(NonEmptyVec<Word>);
@@ -118,12 +120,6 @@ impl TryFrom<Vec<Word>> for ReplacementWords {
     /// Admit a raw collection without bypassing the nonempty constraint.
     fn try_from(words: Vec<Word>) -> Result<Self, Self::Error> {
         Self::new(words)
-    }
-}
-
-impl<'de> Deserialize<'de> for ReplacementWords {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(Vec::<Word>::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 

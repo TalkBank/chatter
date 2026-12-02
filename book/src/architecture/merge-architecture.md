@@ -60,12 +60,15 @@ they also cover inputs that produced no output.
 
 ```mermaid
 flowchart LR
-    O["OutputUtterance (one per output, output order)"] --> G["origin: MergeOrigin"]
-    O --> P["Preservation"]
-    P --> T["dependent tiers: Verbatim or Stripped"]
-    P --> B["terminal bullet: Source or Edited(BulletEdit)"]
+    O["OutputUtterance (one per output, output order)"] --> RT["Retained(RetainedUtterance)"]
+    O --> IN["Inserted(InsertedUtterance)"]
+    RT --> RI["reference: ReferenceIdx"]
+    RT --> B["terminal bullet: Source or Edited(BulletEdit)"]
+    IN --> DI["donor: DonorIdx"]
+    IN --> T["dependent tiers: Verbatim or Stripped"]
+    IN --> B
+    IN --> D["order decisions"]
     B --> R["reasons: Repairs(finding) or Caller(R)"]
-    O --> D["order decisions"]
     D --> X["GemExterior: decided by rule"]
     D --> Q["Guess: no evidence ordered the pair"]
 ```
@@ -73,20 +76,35 @@ flowchart LR
 Preservation is stated by construction, not checked afterwards: assembly
 clones a retained utterance whole and removes only `strip_tiers` kinds from
 a donor utterance, and a draft's only edits are to the end-of-line bullet.
-Those are the two variants; the main tier is always the source's.
+The receipt is split by origin, so each difference lives only on the variant
+it can happen to: a retained utterance records its bullet alone, and an
+inserted one adds its stripped tier record and the order decisions about its
+place (every decision concerns the donor frontier). An order decision or a
+tier record on a retained utterance cannot be built. The main tier is always
+the source's.
 
-A bullet edit carries a `BulletEditReason`. `Repairs(finding)` is admitted
-only when the finding holds in the draft at that moment and names the edited
-utterance; `validate` refuses with `MergeError::UnrepairedTimingFinding` when
-a finding of the same rule between the same two turns still holds. Full
-validation would refuse it too (all three speaker timing rules are
-invalidities), so a validated `Repairs` is a proof, and the typed refusal
-says which repair failed. `Caller(R)` is the caller's own reason type,
-stored and returned unread; the merge entry points that never edit use the
-uninhabited `NoCallerReason`.
+A bullet edit carries a `BulletEditReason`. `Repairs(finding)` is made only
+by `MergeDraft::repair_terminal_bullet(finding, turn, edit)`, which edits one
+of the finding's own two turns (`FindingTurn::Previous` or `Current`), so the
+edited output is derived from the finding rather than passed beside it. The
+edit is admitted while the finding holds in the draft by its `FindingKey`
+(rule kind and the two turns' positions), not by equality of the whole
+finding: a repair that moves a turn but not far enough changes the finding's
+timings and overlap without removing it, and a second repair may still cite
+the finding as first observed. `validate` validates first; only when
+validation refuses does it look for a claimed key that still holds, and then
+refuses with `MergeError::UnrepairedTimingFinding` naming that edit. All
+three speaker timing rules are invalidities, so a validated `Repairs` is a
+proof, and the typed refusal says which repair failed. `Caller(R)` is the
+caller's own reason type, passed straight to `set_terminal_bullet` or
+`withdraw_terminal_bullet`, stored and returned unread; the merge entry points
+that never edit use the uninhabited `NoCallerReason`. Output positions are
+`OutputIdx`, a third coordinate space beside `ReferenceIdx` and `DonorIdx`.
 
 Every rule, reason and decision kind has a `stored_name()` for a caller
 that writes receipts to a database; the names are pinned by a wire test.
+A reason's is a `StoredReason`, `Repairs(name)` or `Caller(name)`, so a
+caller's names and the rule names cannot be mistaken for each other.
 
 Each source is admitted in its own coordinate space (`ReferenceIdx`,
 `DonorIdx`), so a frontier comparison holds one of each and its records name
@@ -114,8 +132,9 @@ the donor utterance because both serialize the reference first:
 - Equal recorded starts (`GuessBasis::EqualStart`), under either entry point.
 - Under the flagged draft policy, an utterance pair whose timing bounds
   overlap (`GuessBasis::UnresolvedBounds`). Each side's `SourcePosition` is
-  its own start, or the untimed run it sits in: the timed utterances bounding
-  the run and the run's length. This is the case of a donor line among
+  its own admitted timing, or the untimed run it sits in: the timed utterances
+  bounding the run and the run's length. The guess names the reference
+  utterance; the donor utterance is the `InsertedUtterance` holding it. This is the case of a donor line among
   untimed reference lines whose anchors straddle it.
 
 An untimed line whose run anchors do order it against the other source is

@@ -377,14 +377,21 @@ when a concrete word tier is refused. The timing rules and examples are collecte
 in [bullet validation](../../architecture/bullet-validation.md).
 
 Merged drafts expose one `OutputUtterance` receipt per output utterance
-(`utterances()`), with its origin, its `Preservation` and its
-`order_decisions()`. An unresolved utterance pair is an `OrderGuess` on the
-later (donor) utterance, naming both utterances and what the guess rested on.
+(`utterances()`): `Retained(RetainedUtterance)` with its reference ordinal and
+terminal bullet record, or `Inserted(InsertedUtterance)` with its donor
+ordinal, `dependent_tiers()`, terminal bullet record and `order_decisions()`.
+An unresolved utterance pair is an `OrderGuess` on the later (donor)
+utterance, naming the reference utterance and what the guess rested on.
 Unresolved section placements are `draft_order_reviews()`: each
 `DraftOrderReview` contains a `DraftOrderReason` and an
 `OutputUtteranceBoundary`, whose `utterances_before()` counts output
 utterances, including the boundary before the first utterance. Every rule,
-reason and decision kind has a `stored_name()` for storage. The records
+reason and decision kind has a `stored_name()` for storage; a bullet edit
+reason's is a `StoredReason` that says whether it names a repaired rule or the
+caller's own reason. A draft repairs a speaker timing finding with
+`repair_terminal_bullet(finding, FindingTurn, TerminalEdit)` and makes the
+caller's own edits with `set_terminal_bullet` and `withdraw_terminal_bullet`,
+which name an output by `OutputIdx`. The records
 represent unresolved ordering conventions and live outside the transcript.
 
 ## Admission for dependent-tier regeneration

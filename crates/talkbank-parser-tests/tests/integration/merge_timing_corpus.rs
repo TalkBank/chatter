@@ -4,8 +4,8 @@ use super::*;
 use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::Bullet;
 use talkbank_transform::transcript_merge::{
-    BulletEdit, BulletEditError, BulletEditReason, CallerEditReason, MergeDraft,
-    TerminalBulletOutcome, merge_chat_files_with_donor_selection_draft,
+    BulletEdit, BulletEditError, CallerEditReason, MergeDraft, OutputIdx, TerminalBulletOutcome,
+    merge_chat_files_with_donor_selection_draft,
 };
 
 /// The caller reason these tests give: a timing the test chose. The merge
@@ -19,8 +19,14 @@ impl CallerEditReason for Chosen {
     }
 }
 
-fn chosen() -> BulletEditReason<Chosen> {
-    BulletEditReason::Caller(Chosen)
+/// Output position `n` of a merged draft.
+fn output(n: usize) -> OutputIdx {
+    OutputIdx::new(UtteranceIdx::new(n))
+}
+
+/// An output position past every draft's last utterance.
+fn past_the_end() -> OutputIdx {
+    output(usize::MAX)
 }
 
 /// The timing a replacement record holds; a withdrawal here is a test failure.
@@ -95,13 +101,13 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
         let timing = originals[i].timing;
         edited
             .set_terminal_bullet(
-                i,
+                output(i),
                 Bullet::new(
                     talkbank_model::Location::Unlocated,
                     timing.start_ms,
                     timing.end_ms + 10,
                 ),
-                chosen(),
+                Chosen,
             )
             .expect("replace existing timing");
     }
@@ -111,12 +117,12 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
         originals[0].timing.end_ms + 20,
     );
     edited
-        .set_terminal_bullet(0, latest.clone(), chosen())
+        .set_terminal_bullet(output(0), latest.clone(), Chosen)
         .expect("repeat edit");
     let records: Vec<_> = edited.bullet_edits().collect();
     assert_eq!(records.len(), 2);
-    for (i, (output, record)) in records.iter().enumerate() {
-        assert_eq!(*output, i);
+    for (i, (position, record)) in records.iter().enumerate() {
+        assert_eq!(*position, output(i));
         assert_eq!(record.assembled(), originals[i].timing);
     }
     assert_eq!(replaced(records[0].1), latest.timing);
@@ -131,8 +137,10 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
     // Refusal is transactional even after successful edits.
     let edited_before = edited.file().unvalidated_text().into_unvalidated_string();
     assert_eq!(
-        edited.set_terminal_bullet(usize::MAX, latest, chosen()),
-        Err(BulletEditError::NoSuchUtterance { output: usize::MAX })
+        edited.set_terminal_bullet(past_the_end(), latest, Chosen),
+        Err(BulletEditError::NoSuchUtterance {
+            output: past_the_end()
+        })
     );
     assert_eq!(
         edited.file().unvalidated_text().into_unvalidated_string(),
@@ -141,19 +149,19 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
     assert_eq!(edited.bullet_edits().count(), 2);
 
     edited
-        .set_terminal_bullet(0, originals[0].clone(), chosen())
+        .set_terminal_bullet(output(0), originals[0].clone(), Chosen)
         .expect("restore original");
     assert_eq!(
         edited
             .bullet_edits()
-            .map(|(output, _)| output)
+            .map(|(position, _)| position)
             .collect::<Vec<_>>(),
-        vec![1]
+        vec![output(1)]
     );
     let accepted = edited.validate().expect("edited draft still validates");
     let accepted_edits: Vec<_> = accepted.bullet_edits().collect();
     assert_eq!(accepted_edits.len(), 1);
-    assert_eq!(accepted_edits[0].0, 1);
+    assert_eq!(accepted_edits[0].0, output(1));
     assert_eq!(accepted_edits[0].1.assembled(), originals[1].timing);
     assert_eq!(
         replaced(accepted_edits[0].1).end_ms,
@@ -168,17 +176,17 @@ fn reference_merge_timing_edits_preserve_original_and_latest_evidence() {
     let assembled_before = restored.file().unvalidated_text().into_unvalidated_string();
     restored
         .set_terminal_bullet(
-            0,
+            output(0),
             Bullet::new(
                 talkbank_model::Location::Unlocated,
                 originals[0].timing.start_ms,
                 originals[0].timing.end_ms + 10,
             ),
-            chosen(),
+            Chosen,
         )
         .expect("edit");
     restored
-        .set_terminal_bullet(0, originals[0].clone(), chosen())
+        .set_terminal_bullet(output(0), originals[0].clone(), Chosen)
         .expect("restore");
     assert_eq!(restored.bullet_edits().count(), 0);
     assert_eq!(
@@ -213,8 +221,8 @@ fn reference_merge_timing_refusal_preserves_untimed_speech() {
     let before = edited.file().unvalidated_text().into_unvalidated_string();
     let origins = edited.origins().collect::<Vec<_>>();
     assert_eq!(
-        edited.set_terminal_bullet(0, replacement, chosen()),
-        Err(BulletEditError::NoTerminalBullet { output: 0 })
+        edited.set_terminal_bullet(output(0), replacement, Chosen),
+        Err(BulletEditError::NoTerminalBullet { output: output(0) })
     );
     assert_eq!(
         edited.file().unvalidated_text().into_unvalidated_string(),
@@ -244,9 +252,13 @@ fn reference_merge_withdrawal_keeps_the_line_and_records_assembled_timing() {
     let source = reference("corpus/reference/content/media-bullets.cha");
     let mut edited = draft(&source);
     let origins = edited.origins().collect::<Vec<_>>();
-    let last = edited.utterances_with_origin().count() - 1;
+    let last = output(edited.utterances_with_origin().count() - 1);
     let main_before = |draft: &MergeDraft<Chosen>| {
-        let utterance = draft.file().utterances().nth(last).expect("final turn");
+        let utterance = draft
+            .file()
+            .utterances()
+            .nth(last.utterance().raw())
+            .expect("final turn");
         (
             utterance.main.speaker.clone(),
             utterance.main.content.content.clone(),
@@ -257,7 +269,7 @@ fn reference_merge_withdrawal_keeps_the_line_and_records_assembled_timing() {
     let assembled = edited
         .file()
         .utterances()
-        .nth(last)
+        .nth(last.utterance().raw())
         .and_then(|u| u.main.content.bullet.clone())
         .expect("timed final turn")
         .into_parsed()
@@ -273,16 +285,20 @@ fn reference_merge_withdrawal_keeps_the_line_and_records_assembled_timing() {
                 assembled.start_ms,
                 assembled.end_ms + 10,
             ),
-            chosen(),
+            Chosen,
         )
         .expect("replace");
     edited
-        .withdraw_terminal_bullet(last, chosen())
+        .withdraw_terminal_bullet(last, Chosen)
         .expect("withdraw");
-    let final_turn = edited.file().utterances().nth(last).expect("final turn");
+    let final_turn = edited
+        .file()
+        .utterances()
+        .nth(last.utterance().raw())
+        .expect("final turn");
     assert!(final_turn.main.content.bullet.is_none());
     assert_eq!(main_before(&edited), words, "line and words stay");
-    let records: Vec<(usize, BulletEdit<Chosen>)> = edited
+    let records: Vec<(OutputIdx, BulletEdit<Chosen>)> = edited
         .bullet_edits()
         .map(|(output, edit)| (output, edit.clone()))
         .collect();
@@ -294,20 +310,22 @@ fn reference_merge_withdrawal_keeps_the_line_and_records_assembled_timing() {
     // The bullet is gone: neither edit can reach it again, and the refusal
     // leaves the record as it was.
     assert_eq!(
-        edited.withdraw_terminal_bullet(last, chosen()),
+        edited.withdraw_terminal_bullet(last, Chosen),
         Err(BulletEditError::NoTerminalBullet { output: last })
     );
     assert_eq!(
         edited.set_terminal_bullet(
             last,
             Bullet::new(talkbank_model::Location::Unlocated, 0, 1),
-            chosen()
+            Chosen
         ),
         Err(BulletEditError::NoTerminalBullet { output: last })
     );
     assert_eq!(
-        edited.withdraw_terminal_bullet(usize::MAX, chosen()),
-        Err(BulletEditError::NoSuchUtterance { output: usize::MAX })
+        edited.withdraw_terminal_bullet(past_the_end(), Chosen),
+        Err(BulletEditError::NoSuchUtterance {
+            output: past_the_end()
+        })
     );
     assert_eq!(
         edited

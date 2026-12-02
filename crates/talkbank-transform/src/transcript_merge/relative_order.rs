@@ -72,12 +72,18 @@ impl OrderConstraints {
         Ok(Self { cuts, proposals })
     }
 
-    pub(super) fn precedes(&self, reference: ReferenceIdx, donor: DonorIdx) -> Option<bool> {
+    /// Where the attested order puts `reference` relative to `donor`, when it
+    /// says anything about the pair.
+    pub(super) fn precedes(
+        &self,
+        reference: ReferenceIdx,
+        donor: DonorIdx,
+    ) -> Option<super::ordered::Precedence> {
         let &(lower, upper) = self.cuts.get(reference.utterance().raw())?;
         if donor.utterance().raw() < lower {
-            Some(false)
+            Some(super::ordered::Precedence::After)
         } else if donor.utterance().raw() >= upper {
-            Some(true)
+            Some(super::ordered::Precedence::Before)
         } else {
             None
         }

@@ -32,7 +32,7 @@ outside the transcript, from the draft before validation or the merged result
 afterward.
 
 Competing utterances are an `OrderGuess` in the later (donor) utterance's
-`order_decisions()` (see `utterances()`), naming both utterances and, for an
+`order_decisions()` (see `utterances()`), naming the reference utterance and, for an
 untimed utterance, the timed utterances bounding its untimed run and the run's
 length. Section placements are `draft_order_reviews()`: each carries an
 `OutputUtteranceBoundary`, not a CHAT line index. Its `utterances_before()`

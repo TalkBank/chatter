@@ -342,6 +342,81 @@ impl SpeakerTimingFinding {
     pub const fn code(&self) -> ErrorCode {
         self.rule.code()
     }
+
+    /// The finding's identity: which rule, between which two turns, whatever
+    /// the turns' timings or the measured overlap are.
+    ///
+    /// Two findings with the same key are the same violation observed at two
+    /// moments, for instance before and after a repair edit that moved one
+    /// turn but not far enough. Comparing whole findings would call those
+    /// different, because the timings and the overlap are part of a finding.
+    #[must_use]
+    pub const fn key(&self) -> FindingKey {
+        FindingKey {
+            kind: self.rule.kind(),
+            previous: self.previous.idx,
+            current: self.current.idx,
+        }
+    }
+}
+
+/// The identity of a [`SpeakerTimingFinding`]: its rule's kind and the
+/// positions of its two turns. Only [`SpeakerTimingFinding::key`] makes one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FindingKey {
+    kind: TimingRuleKind,
+    previous: UtteranceIdx,
+    current: UtteranceIdx,
+}
+
+impl FindingKey {
+    /// Which rule fired.
+    #[must_use]
+    pub const fn kind(self) -> TimingRuleKind {
+        self.kind
+    }
+
+    /// The position of the earlier turn among the file's utterances.
+    #[must_use]
+    pub const fn previous(self) -> UtteranceIdx {
+        self.previous
+    }
+
+    /// The position of the turn that violates the rule.
+    #[must_use]
+    pub const fn current(self) -> UtteranceIdx {
+        self.current
+    }
+}
+
+/// Which speaker timing rule fired, without what it measured: the payload-free
+/// counterpart of [`TimingRule`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TimingRuleKind {
+    /// E701; see [`TimingRule::BackwardStart`].
+    BackwardStart,
+    /// E704; see [`TimingRule::ExcessOverlap`].
+    ExcessOverlap,
+    /// E362 document order; see [`TimingRule::BackwardDocumentStart`].
+    BackwardDocumentStart,
+}
+
+impl TimingRuleKind {
+    /// A stable name for this rule, for a caller that stores it (a database
+    /// column, a receipt) and queries it later.
+    ///
+    /// The names match the `finding` tags of the JSON form today, but they are
+    /// their own contract: renaming a variant never changes one, and a stored
+    /// name is never reused for a different rule. Exhaustive, so a new rule
+    /// cannot compile without one.
+    #[must_use]
+    pub const fn stored_name(self) -> &'static str {
+        match self {
+            Self::BackwardStart => "backward_start",
+            Self::ExcessOverlap => "excess_overlap",
+            Self::BackwardDocumentStart => "backward_document_start",
+        }
+    }
 }
 
 /// Which speaker timing rule a [`SpeakerTimingFinding`] reports, and so which
@@ -374,19 +449,14 @@ impl TimingRule {
         }
     }
 
-    /// A stable name for this rule, for a caller that stores it (a database
-    /// column, a receipt) and queries it later.
-    ///
-    /// The names match the `finding` tags of the JSON form today, but they are
-    /// their own contract: renaming a variant never changes one, and a stored
-    /// name is never reused for a different rule. Exhaustive, so a new rule
-    /// cannot compile without one.
+    /// Which rule this is, without what it measured. Its
+    /// [`TimingRuleKind::stored_name`] is the name to store.
     #[must_use]
-    pub const fn stored_name(self) -> &'static str {
+    pub const fn kind(self) -> TimingRuleKind {
         match self {
-            Self::BackwardStart => "backward_start",
-            Self::ExcessOverlap(_) => "excess_overlap",
-            Self::BackwardDocumentStart => "backward_document_start",
+            Self::BackwardStart => TimingRuleKind::BackwardStart,
+            Self::ExcessOverlap(_) => TimingRuleKind::ExcessOverlap,
+            Self::BackwardDocumentStart => TimingRuleKind::BackwardDocumentStart,
         }
     }
 

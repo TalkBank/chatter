@@ -27,9 +27,10 @@ use talkbank_model::model::{Header, Line};
 use talkbank_parser_tests::test_error::{refused_by_validation, valid_edit, valid_fixture};
 use talkbank_transform::transcript_merge::{
     DependentTierPreservation, DonorFate, DonorIdx, GuessBasis, MergeError, MergeOrigin, Merged,
-    OrderDecision, ReferenceFate, ReferenceIdx, SourceBoundDonorSelection, SourcePosition,
-    default_strip_tiers, merge_chat_files, merge_chat_files_by_source_order,
-    merge_chat_files_with_donor_selection, merge_chat_files_with_donor_selection_draft,
+    OrderDecision, OutputIdx, OutputUtterance, ReferenceFate, ReferenceIdx,
+    SourceBoundDonorSelection, SourcePosition, default_strip_tiers, merge_chat_files,
+    merge_chat_files_by_source_order, merge_chat_files_with_donor_selection,
+    merge_chat_files_with_donor_selection_draft,
 };
 
 /// Bind `donor` as its own original, every utterance kept under `parents`,
@@ -220,17 +221,19 @@ fn flagged_draft_order_preserves_sources_and_comments_but_not_contradictions() {
     // turn with the run that left the reference turn unplaced.
     assert!(merged.draft_order_reviews().is_empty());
     let second = ReferenceIdx::new(UtteranceIdx::new(1));
+    assert_eq!(merged.utterances()[1].origin(), MergeOrigin::Inserted(d));
     let [OrderDecision::Guess(guess)] = merged.utterances()[1].order_decisions() else {
         panic!("a guess, not a rule outcome");
     };
-    assert_eq!((guess.reference(), guess.donor()), (r, d));
+    assert_eq!(guess.reference(), r);
     let GuessBasis::UnresolvedBounds {
         reference: SourcePosition::Untimed(run),
-        donor: SourcePosition::Timed { start_ms: 3500 },
+        donor: SourcePosition::Timed(donor_timing),
     } = guess.basis()
     else {
         panic!("the untimed reference run against the timed donor turn");
     };
+    assert_eq!(donor_timing, talkbank_model::MediaTiming::new(3500, 4800));
     assert_eq!(run.previous(), None);
     assert_eq!(
         run.next()
@@ -322,12 +325,8 @@ fn equal_recorded_starts_are_a_recorded_guess_not_a_decision() {
         panic!("the shared start is a guess on the later, donor, utterance");
     };
     assert_eq!(
-        (guess.reference(), guess.donor(), guess.basis()),
-        (
-            reference_idx(1),
-            donor_idx(0),
-            GuessBasis::EqualStart { start_ms: 5000 }
-        )
+        (guess.reference(), guess.basis()),
+        (reference_idx(1), GuessBasis::EqualStart { start_ms: 5000 })
     );
     assert!(
         merged.utterances()[..2]
@@ -347,19 +346,17 @@ fn equal_recorded_starts_are_a_recorded_guess_not_a_decision() {
 #[test]
 fn receipt_stored_names_are_a_fixed_distinct_vocabulary() {
     use talkbank_model::MediaTiming;
-    use talkbank_model::validation::{TimingRule, same_speaker_overlap};
+    use talkbank_model::validation::TimingRuleKind;
     use talkbank_transform::transcript_merge::{
         DraftOrderReason, GemExterior, GemExteriorPlacement, TerminalBulletOutcome,
     };
-    let overlap = same_speaker_overlap(&MediaTiming::new(0, 2000), &MediaTiming::new(0, 3000))
-        .expect("a 2000 ms overlap exceeds the tolerance");
     let columns: [Vec<&str>; 5] = [
         [
-            TimingRule::BackwardStart,
-            TimingRule::ExcessOverlap(overlap),
-            TimingRule::BackwardDocumentStart,
+            TimingRuleKind::BackwardStart,
+            TimingRuleKind::ExcessOverlap,
+            TimingRuleKind::BackwardDocumentStart,
         ]
-        .map(TimingRule::stored_name)
+        .map(TimingRuleKind::stored_name)
         .to_vec(),
         [
             TerminalBulletOutcome::Replaced(MediaTiming::new(0, 1)),
@@ -373,8 +370,8 @@ fn receipt_stored_names_are_a_fixed_distinct_vocabulary() {
         [
             GuessBasis::EqualStart { start_ms: 0 },
             GuessBasis::UnresolvedBounds {
-                reference: SourcePosition::Timed { start_ms: 0 },
-                donor: SourcePosition::Timed { start_ms: 0 },
+                reference: SourcePosition::Timed(MediaTiming::new(0, 0)),
+                donor: SourcePosition::Timed(MediaTiming::new(0, 0)),
             },
         ]
         .iter()
@@ -502,33 +499,44 @@ fn source_bound_relative_order_preserves_untimed_content_and_refuses_conflicts()
     );
 }
 
+/// The caller reason the draft tests give for their own edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Widened;
+
+impl talkbank_transform::transcript_merge::CallerEditReason for Widened {
+    fn stored_name(&self) -> &'static str {
+        "widened"
+    }
+}
+
+/// Output position `n` of a merged draft.
+fn output_idx(n: usize) -> OutputIdx {
+    OutputIdx::new(UtteranceIdx::new(n))
+}
+
+/// A bullet with no source location, for a draft edit.
+fn bullet(start_ms: u64, end_ms: u64) -> talkbank_model::model::Bullet {
+    talkbank_model::model::Bullet::new(talkbank_model::Location::Unlocated, start_ms, end_ms)
+}
+
 /// Draft typestate: the merge the validator refuses for backward starts is
 /// available as a `MergeDraft` that cannot validate as assembled, admits only
-/// end-of-line bullet replacement, keeps its origins and utterance count, and
+/// end-of-line bullet edits, keeps its origins and utterance count, and
 /// validates once its timing is repaired.
 /// Guards: draft bullet repair retains origins assembled timings edit history and final validation
 /// Kind: contract
-/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
-///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
-///   carries complete origin/fate records. Actual numeric edit choices and restored-versus-changed
-///   timing semantics remain runtime policy.
+/// Not a type: `repair_terminal_bullet` derives the edited output from the
+///   finding, so a repair of an utterance the finding does not name cannot be
+///   written; whether a finding still holds, and restored-versus-changed timing,
+///   are runtime facts of the draft.
 /// State: none
 /// Concurrency: none
 #[test]
 fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
-    use talkbank_model::model::Bullet;
     use talkbank_transform::transcript_merge::{
-        BulletEdit, BulletEditError, BulletEditReason, CallerEditReason, RelativeOrderConstraint,
-        TerminalBulletOutcome,
+        BulletEdit, BulletEditError, BulletEditReason, FindingTurn, RelativeOrderConstraint,
+        StoredReason, TerminalBulletOutcome, TerminalEdit,
     };
-    /// The caller's own reason for the follow-up edits.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    struct Widened;
-    impl CallerEditReason for Widened {
-        fn stored_name(&self) -> &'static str {
-            "widened"
-        }
-    }
     let replaced = |edit: &BulletEdit<Widened>| match edit.outcome() {
         TerminalBulletOutcome::Replaced(timing) => timing,
         TerminalBulletOutcome::Withdrawn => panic!("no bullet is withdrawn here"),
@@ -558,26 +566,17 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
             Err(MergeError::InvalidOutput(_))
         ));
         let origins = draft.origins().collect::<Vec<_>>();
-        let count = draft.utterances_with_origin().count();
-        let widened = || BulletEditReason::Caller(Widened);
+        let count = output_idx(draft.utterances_with_origin().count());
         assert_eq!(
-            draft.set_terminal_bullet(
-                count,
-                Bullet::new(talkbank_model::Location::Unlocated, 1, 2),
-                widened()
-            ),
+            draft.set_terminal_bullet(count, bullet(1, 2), Widened),
             Err(BulletEditError::NoSuchUtterance { output: count })
         );
         let untimed_output = draft
             .utterances_with_origin()
             .position(|(u, _)| u.main.content.bullet.is_none());
-        if let Some(untimed_output) = untimed_output {
+        if let Some(untimed_output) = untimed_output.map(output_idx) {
             assert_eq!(
-                draft.set_terminal_bullet(
-                    untimed_output,
-                    Bullet::new(talkbank_model::Location::Unlocated, 1, 2),
-                    widened()
-                ),
+                draft.set_terminal_bullet(untimed_output, bullet(1, 2), Widened),
                 Err(BulletEditError::NoTerminalBullet {
                     output: untimed_output
                 })
@@ -588,49 +587,28 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
         let findings: Vec<_> = draft.file().speaker_timing_findings().collect();
         assert!(!findings.is_empty());
         assert_eq!(draft.bullet_edits().count(), 0);
-        for finding in &findings {
-            // A repair that does not touch the finding's turns is refused.
-            let elsewhere = (0..count)
-                .find(|&output| {
-                    output != finding.previous().idx().raw()
-                        && output != finding.current().idx().raw()
-                })
-                .unwrap();
-            assert_eq!(
-                draft.set_terminal_bullet(
-                    elsewhere,
-                    Bullet::new(talkbank_model::Location::Unlocated, 1, 2),
-                    BulletEditReason::Repairs(finding.clone())
-                ),
-                Err(BulletEditError::RepairElsewhere { output: elsewhere })
-            );
-        }
         let repaired = findings.len();
         for finding in &findings {
             let start = finding.previous().timing().start_ms;
             draft
-                .set_terminal_bullet(
-                    finding.current().idx().raw(),
-                    Bullet::new(talkbank_model::Location::Unlocated, start, start + 1),
-                    BulletEditReason::Repairs(finding.clone()),
+                .repair_terminal_bullet(
+                    finding,
+                    FindingTurn::Current,
+                    TerminalEdit::Replace(bullet(start, start + 1)),
                 )
                 .unwrap();
         }
         // A finding already repaired no longer holds, so citing it again is refused.
         let stale = &findings[0];
         assert_eq!(
-            draft.set_terminal_bullet(
-                stale.current().idx().raw(),
-                Bullet::new(talkbank_model::Location::Unlocated, 1, 2),
-                BulletEditReason::Repairs(stale.clone())
-            ),
+            draft.repair_terminal_bullet(stale, FindingTurn::Current, TerminalEdit::Withdraw),
             Err(BulletEditError::RepairNotHeld {
-                output: stale.current().idx().raw()
+                output: OutputIdx::new(stale.current().idx())
             })
         );
         // The draft records every edit itself, in the utterance's own receipt
         // (so one per utterance, in output order, by construction).
-        let edits: Vec<(usize, BulletEdit<Widened>)> = draft
+        let edits: Vec<(OutputIdx, BulletEdit<Widened>)> = draft
             .bullet_edits()
             .map(|(output, edit)| (output, edit.clone()))
             .collect();
@@ -638,27 +616,20 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
         assert!(edits.iter().all(|(_, edit)| {
             edit.assembled() != replaced(edit)
                 && replaced(edit).end_ms == replaced(edit).start_ms + 1
-                && edit
-                    .reasons()
-                    .iter()
-                    .all(|reason| reason.stored_name() == "backward_document_start")
+                && edit.reasons().iter().all(|reason| {
+                    reason.stored_name() == StoredReason::Repairs("backward_document_start")
+                })
         }));
         // Editing again keeps the assembled timing and adds the new reason;
         // restoring the assembled timing removes the record.
         let (first, first_edit) = edits[0].clone();
         let again = replaced(&first_edit);
         draft
-            .set_terminal_bullet(
-                first,
-                Bullet::new(
-                    talkbank_model::Location::Unlocated,
-                    again.start_ms,
-                    again.end_ms + 5,
-                ),
-                widened(),
-            )
+            .set_terminal_bullet(first, bullet(again.start_ms, again.end_ms + 5), Widened)
             .unwrap();
-        let reedited = draft.utterances()[first].bullet_edit().unwrap();
+        let reedited = draft.utterances()[first.utterance().raw()]
+            .bullet_edit()
+            .unwrap();
         assert_eq!(reedited.assembled(), first_edit.assembled());
         assert_eq!(
             reedited
@@ -666,38 +637,28 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
                 .iter()
                 .map(BulletEditReason::stored_name)
                 .collect::<Vec<_>>(),
-            ["backward_document_start", "widened"]
+            [
+                StoredReason::Repairs("backward_document_start"),
+                StoredReason::Caller("widened")
+            ]
         );
+        let assembled = first_edit.assembled();
         draft
-            .set_terminal_bullet(
-                first,
-                Bullet::new(
-                    talkbank_model::Location::Unlocated,
-                    first_edit.assembled().start_ms,
-                    first_edit.assembled().end_ms,
-                ),
-                widened(),
-            )
+            .set_terminal_bullet(first, bullet(assembled.start_ms, assembled.end_ms), Widened)
             .unwrap();
-        assert!(draft.utterances()[first].preservation().is_verbatim());
+        assert!(draft.utterances()[first.utterance().raw()].is_verbatim());
         // A claimed repair that leaves the finding in place refuses validation
         // and names the edit.
+        let BulletEditReason::Repairs(original) = first_edit.reasons().first() else {
+            panic!("the first edit was a repair");
+        };
         let mut unrepaired = draft.clone();
-        let finding = unrepaired
-            .file()
-            .speaker_timing_findings()
-            .find(|finding| finding.current().idx().raw() == first)
-            .unwrap();
-        let held = finding.current().timing();
+        let held = original.current().timing();
         unrepaired
-            .set_terminal_bullet(
-                first,
-                Bullet::new(
-                    talkbank_model::Location::Unlocated,
-                    held.start_ms,
-                    held.end_ms + 1,
-                ),
-                BulletEditReason::Repairs(finding),
+            .repair_terminal_bullet(
+                original,
+                FindingTurn::Current,
+                TerminalEdit::Replace(bullet(held.start_ms, held.end_ms + 1)),
             )
             .unwrap();
         assert!(matches!(
@@ -705,14 +666,10 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
             Err(MergeError::UnrepairedTimingFinding { output, .. }) if output == first
         ));
         draft
-            .set_terminal_bullet(
-                first,
-                Bullet::new(
-                    talkbank_model::Location::Unlocated,
-                    again.start_ms,
-                    again.end_ms,
-                ),
-                first_edit.reasons().first().clone(),
+            .repair_terminal_bullet(
+                original,
+                FindingTurn::Current,
+                TerminalEdit::Replace(bullet(again.start_ms, again.end_ms)),
             )
             .unwrap();
         assert_eq!(
@@ -720,7 +677,7 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
                 draft.origins().collect::<Vec<_>>(),
                 draft.utterances_with_origin().count()
             ),
-            (origins.clone(), count)
+            (origins.clone(), count.utterance().raw())
         );
         let merged = draft.validate().unwrap();
         assert_eq!(merged.origins().collect::<Vec<_>>(), origins);
@@ -732,6 +689,111 @@ fn a_refused_merge_draft_admits_only_bullet_repair_before_validation() {
             edits
         );
     }
+}
+
+/// Guards: an E704 overlap is repaired by shortening the earlier turn and,
+///   when that cannot reach the bound, moving the later turn's start, both
+///   edits citing the finding as first observed; when the first edit reaches
+///   the bound, citing the finding again is refused.
+/// Kind: contract
+/// Not a type: `FindingKey` makes "the same finding" one comparison at both
+///   checks, but whether a finding still holds after an edit is a fact of the
+///   edited draft's timings, known only by walking it.
+/// State: none
+/// Concurrency: none
+#[test]
+fn an_overlap_repair_may_edit_both_turns_citing_the_first_observed_finding() {
+    use talkbank_model::validation::{
+        TimingRuleKind, same_speaker_end_ceiling, same_speaker_start_floor,
+    };
+    use talkbank_transform::transcript_merge::{
+        BulletEditError, BulletEditReason, FindingTurn, StoredReason, TerminalEdit,
+    };
+    let reference = valid_fixture(FIX_REF_RICH_CHI);
+    let donor = valid_fixture(FIX_ASR_LABELED_RICH);
+    let d = DonorIdx::new(UtteranceIdx::new(0));
+    let bound = select(&reference, &donor, &[d]);
+    let mut draft = merge_chat_files_with_donor_selection_draft::<Widened>(
+        &bound,
+        &[SpeakerCode::new("CHI")],
+        &[],
+    )
+    .unwrap();
+    // CHI 500_3500, INV 3500_4800, CHI 5000_6500. Widening the first CHI turn
+    // to 6000 runs it 1000 ms into the second: E704 between outputs 0 and 2.
+    let (earlier, later) = (output_idx(0), output_idx(2));
+    draft
+        .set_terminal_bullet(earlier, bullet(500, 6000), Widened)
+        .unwrap();
+    let overlap = |draft: &talkbank_transform::transcript_merge::MergeDraft<Widened>| {
+        draft
+            .file()
+            .speaker_timing_findings()
+            .find(|finding| finding.key().kind() == TimingRuleKind::ExcessOverlap)
+    };
+    let observed = overlap(&draft).unwrap();
+    assert_eq!(
+        (observed.key().previous(), observed.key().current()),
+        (earlier.utterance(), later.utterance())
+    );
+    let ceiling = same_speaker_end_ceiling(&observed.current().timing()).milliseconds();
+
+    // One edit reaches the bound: the finding is gone, so citing it again is
+    // refused.
+    let mut once = draft.clone();
+    once.repair_terminal_bullet(
+        &observed,
+        FindingTurn::Previous,
+        TerminalEdit::Replace(bullet(500, ceiling)),
+    )
+    .unwrap();
+    assert!(overlap(&once).is_none());
+    assert_eq!(
+        once.repair_terminal_bullet(&observed, FindingTurn::Current, TerminalEdit::Withdraw),
+        Err(BulletEditError::RepairNotHeld { output: later })
+    );
+    assert!(once.validate().is_ok());
+
+    // The earlier turn cannot be shortened that far (here it keeps 5800), so
+    // the first edit leaves the finding held with a smaller overlap: a
+    // different value with the same key. The second edit cites the finding as
+    // first observed and moves the later start to the floor.
+    draft
+        .repair_terminal_bullet(
+            &observed,
+            FindingTurn::Previous,
+            TerminalEdit::Replace(bullet(500, 5800)),
+        )
+        .unwrap();
+    let held = overlap(&draft).unwrap();
+    assert_ne!(held, observed);
+    assert_eq!(held.key(), observed.key());
+    let floor = same_speaker_start_floor(&held.previous().timing()).milliseconds();
+    draft
+        .repair_terminal_bullet(
+            &observed,
+            FindingTurn::Current,
+            TerminalEdit::Replace(bullet(floor, 6500)),
+        )
+        .unwrap();
+    let merged = draft.validate().unwrap();
+    let reasons = |output: OutputIdx| {
+        merged.utterances()[output.utterance().raw()]
+            .bullet_edit()
+            .unwrap()
+            .reasons()
+            .iter()
+            .map(BulletEditReason::stored_name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        reasons(earlier),
+        [
+            StoredReason::Caller("widened"),
+            StoredReason::Repairs("excess_overlap")
+        ]
+    );
+    assert_eq!(reasons(later), [StoredReason::Repairs("excess_overlap")]);
 }
 
 /// Public merge API regression: the ordered reference projection must
@@ -3098,17 +3160,19 @@ fn an_inserted_utterance_reports_how_many_tiers_were_stripped_from_it() {
     let (_, _, merged) = merge_fixtures(FIX_REF_RICH_CHI, FIX_ASR_INV_WITH_DERIVED);
 
     assert_eq!(merged.donor_fates(), &[DonorFate::Inserted],);
-    let receipt = &merged.utterances()[1];
-    assert_eq!(receipt.origin(), MergeOrigin::Inserted(donor_idx(0)));
+    let OutputUtterance::Inserted(receipt) = &merged.utterances()[1] else {
+        panic!("the second output is the donor utterance");
+    };
+    assert_eq!(receipt.donor(), donor_idx(0));
     assert_eq!(
-        receipt.preservation().dependent_tiers(),
+        receipt.dependent_tiers(),
         DependentTierPreservation::Stripped {
             count: std::num::NonZeroUsize::new(2).unwrap()
         },
         "the donor utterance carries %wor and %mor, both stripped by default, \
          so its receipt must say two rather than implying it arrived untouched"
     );
-    assert!(!receipt.preservation().is_verbatim());
+    assert!(!merged.utterances()[1].is_verbatim());
     // File 1's retained utterances are their sources unchanged.
-    assert!(merged.utterances()[0].preservation().is_verbatim());
+    assert!(merged.utterances()[0].is_verbatim());
 }

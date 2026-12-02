@@ -66,9 +66,15 @@ impl From<DraftOrderReason> for MergeError {
 
 /// A frontier no evidence ordered.
 pub(super) enum Ambiguity {
-    /// Two utterances whose timing bounds overlap: the guess the flagged
-    /// policy would make, boxed because it carries both sources' positions.
-    Utterances(Box<OrderGuess>),
+    /// Two utterances whose timing bounds overlap: the donor frontier
+    /// utterance and the guess the flagged policy would record on it, boxed
+    /// because it carries both sources' positions.
+    Utterances {
+        /// The donor utterance the guess places.
+        donor: DonorIdx,
+        /// The guess.
+        guess: Box<OrderGuess>,
+    },
     /// A frontier involving a section marker.
     Section(DraftOrderReason),
 }
@@ -81,15 +87,22 @@ impl From<DraftOrderReason> for Ambiguity {
 
 /// A boundary counted in output utterances, never CHAT lines or headers.
 ///
-/// Constructed by assembly from its emitted utterances. Zero denotes the
-/// boundary before the first utterance; the terminal boundary is also legal.
+/// The boundary just before an output position, minted only from an
+/// [`OutputIdx`] by assembly. The boundary before the first utterance has
+/// none before it; the terminal boundary (before the position one past the
+/// last utterance) is also legal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OutputUtteranceBoundary(usize);
+pub struct OutputUtteranceBoundary(OutputIdx);
 
 impl OutputUtteranceBoundary {
+    /// The boundary just before output position `next`.
+    pub(super) fn before(next: OutputIdx) -> Self {
+        Self(next)
+    }
+
     /// Number of output utterances preceding this boundary.
     pub fn utterances_before(self) -> usize {
-        self.0
+        self.0.utterance().raw()
     }
 }
 
@@ -103,15 +116,6 @@ pub struct DraftOrderReview {
     pub reason: DraftOrderReason,
 }
 
-/// What the flagged policy did with an ambiguity; both serialize the
-/// reference first.
-pub(super) enum FlaggedResolution {
-    /// A guess about the donor frontier utterance.
-    Guess(OrderGuess),
-    /// A section placement for the header log.
-    Review(DraftOrderReview),
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum DraftOrderPolicy {
     Strict,
@@ -119,29 +123,18 @@ pub(super) enum DraftOrderPolicy {
 }
 
 impl DraftOrderPolicy {
-    /// Refuse under the strict policy; record under the flagged one.
-    pub(super) fn resolve(
-        self,
-        ambiguity: Ambiguity,
-        boundary: usize,
-    ) -> Result<FlaggedResolution, MergeError> {
+    /// Refuse under the strict policy; under the flagged one, hand the
+    /// ambiguity back for assembly to record and serialize reference first.
+    pub(super) fn resolve(self, ambiguity: Ambiguity) -> Result<Ambiguity, MergeError> {
         match (self, ambiguity) {
-            (Self::Strict, Ambiguity::Utterances(guess)) => {
+            (Self::Strict, Ambiguity::Utterances { donor, guess }) => {
                 Err(MergeError::AmbiguousUtteranceOrder {
                     reference: guess.reference,
-                    donor: guess.donor,
+                    donor,
                 })
             }
             (Self::Strict, Ambiguity::Section(reason)) => Err(reason.into()),
-            (Self::FlaggedReferenceFirst, Ambiguity::Utterances(guess)) => {
-                Ok(FlaggedResolution::Guess(*guess))
-            }
-            (Self::FlaggedReferenceFirst, Ambiguity::Section(reason)) => {
-                Ok(FlaggedResolution::Review(DraftOrderReview {
-                    before_output_utterance: OutputUtteranceBoundary(boundary),
-                    reason,
-                }))
-            }
+            (Self::FlaggedReferenceFirst, ambiguity) => Ok(ambiguity),
         }
     }
 }

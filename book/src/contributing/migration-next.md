@@ -100,7 +100,11 @@ E701, E704 or the E362 document order rule can use them instead.
   previous timed turn of the same speaker, or for `BackwardDocumentStart`
   the immediately previous terminal bullet of any speaker, never the latest
   end seen so far. The fields are private, so only validation's walk makes
-  a finding; match `rule()` exhaustively.
+  a finding; match `rule()` exhaustively. `key()` is the finding's identity,
+  a `FindingKey` (`kind()`, a payload-free `TimingRuleKind`, and the
+  `previous()` and `current()` positions); compare keys, not whole findings,
+  to ask whether a violation still holds after an edit. A rule's stored name
+  is `rule().kind().stored_name()`.
 - `ParseError::speaker_timing()` returns the finding a diagnostic carries,
   and the JSON outputs write it as `speaker_timing`; see the
   [diagnostic contract](../chatter/integrating/diagnostic-contract.md#speaker-timing-findings).
@@ -166,39 +170,57 @@ output order. `utterances()[n]` describes output utterance `n`.
 
 - `origins()` returns an iterator: write `origins().collect::<Vec<_>>()`
   where a slice was compared, `origins().next()` for `origins()[0]`.
-- `bullet_edits()` yields `(output, &BulletEdit)` in output order on both
+- Output positions are `OutputIdx` (`OutputIdx::new(UtteranceIdx)`,
+  `utterance()`), a space of their own beside `ReferenceIdx` and `DonorIdx`.
+  `bullet_edits()` yields `(OutputIdx, &BulletEdit)` in output order on both
   the draft and the result. `BulletEdit::output()` is gone (the pair carries
   it), and `BulletEdit` is no longer `Copy`; clone it to keep one.
 - `gem_exterior_placements()` returns an iterator; collect it to index.
-- `DonorFate::Inserted` is a unit variant. The stripped tier count is
-  `utterances()[n].preservation().dependent_tiers()`, `Verbatim` or
-  `Stripped { count }`, on the output utterance whose origin is that donor.
+- Each `OutputUtterance` is `Retained(RetainedUtterance)` (`reference()`,
+  `terminal_bullet()`) or `Inserted(InsertedUtterance)` (`donor()`,
+  `dependent_tiers()`, `terminal_bullet()`, `order_decisions()`). On the
+  enum, `origin()`, `terminal_bullet()`, `bullet_edit()`, `is_verbatim()` and
+  `order_decisions()` (empty for a retained utterance) read either.
+  `Preservation` is gone.
+- `DonorFate::Inserted` is a unit variant. The stripped tier count is the
+  `InsertedUtterance::dependent_tiers()` of the output utterance whose origin
+  is that donor: `Verbatim` or `Stripped { count }`, and
+  `DependentTierPreservation::removed(n)` maps a count to it.
+- A repair of a speaker timing finding is
+  `repair_terminal_bullet(&finding, turn, edit)`, with a finding from
+  `draft.file().speaker_timing_findings()`, `FindingTurn::Previous` or
+  `Current`, and `TerminalEdit::Replace(bullet)` or `Withdraw`. The edited
+  output is the finding's turn. It is admitted while the finding holds by its
+  key, so two edits (say, the earlier turn's end, then the later turn's start)
+  may cite one finding as first observed; citing a finding no longer held is
+  `BulletEditError::RepairNotHeld`. A draft whose claimed repair still holds
+  fails validation with `MergeError::UnrepairedTimingFinding`, naming the
+  edit's `OutputIdx`.
 - `set_terminal_bullet(output, bullet, reason)` and
-  `withdraw_terminal_bullet(output, reason)` take a
-  `BulletEditReason<R>`: `Repairs(finding)` with a finding from
-  `draft.file().speaker_timing_findings()` that names `output`, or
-  `Caller(r)` with your own type implementing `CallerEditReason`
-  (`stored_name()`). A repair is refused with
-  `BulletEditError::RepairElsewhere` or `RepairNotHeld`, and a draft whose
-  claimed repair still holds fails validation with
-  `MergeError::UnrepairedTimingFinding`. Each edit's reason is kept in
-  `BulletEdit::reasons()`.
+  `withdraw_terminal_bullet(output, reason)` take an `OutputIdx` and your own
+  reason `R` directly (a type implementing `CallerEditReason`). Each edit's
+  reason is kept in `BulletEdit::reasons()` as a `BulletEditReason`
+  (`Repairs(finding)` or `Caller(r)`), and its `stored_name()` is a
+  `StoredReason` (`Repairs(name)` or `Caller(name)`), so your names need not
+  avoid the rule names.
 - `Merged` and `MergeDraft` take the reason type as a parameter defaulting to
   `NoCallerReason`. `merge_chat_files_with_donor_selection_draft` is generic
   over it: it is inferred from your edits, and a caller that makes none
   writes `merge_chat_files_with_donor_selection_draft::<NoCallerReason>(..)`.
 - An ambiguous utterance pair under `with_flagged_draft_order` is no longer a
   `DraftOrderReview`: it is an `OrderDecision::Guess(OrderGuess)` in the later
-  (donor) utterance's `order_decisions()`, naming both utterances and the
-  `GuessBasis::UnresolvedBounds` positions (an untimed run's anchors and
+  (donor) utterance's `order_decisions()`, naming the reference utterance
+  (`reference()`; the donor is the `InsertedUtterance` holding it) and the
+  `GuessBasis::UnresolvedBounds` positions (a timed utterance's
+  `SourcePosition::Timed(MediaTiming)`, or an untimed run's anchors and
   length). `DraftOrderReason::Utterances` is removed; section reviews are
   unchanged. Equal recorded starts are now recorded the same way, as
   `GuessBasis::EqualStart`.
 - `MergeError::AmbiguousUtteranceOrder` holds `ReferenceIdx` and `DonorIdx`
   instead of two `MergeOrigin` values.
 - A receipt you re-proved by comparing each output utterance with its source
-  can read `preservation()` instead: the main tier is always the source's,
-  and `is_verbatim()` says when nothing else changed either.
+  can read the receipt instead: the main tier is always the source's, and
+  `is_verbatim()` says when nothing else changed either.
 
 ## A replacement's words are nonempty by type
 

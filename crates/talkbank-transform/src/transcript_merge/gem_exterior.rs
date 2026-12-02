@@ -1,6 +1,6 @@
 //! Opt-in ordering of speech strictly outside a fully timed reference gem.
 use super::*;
-use talkbank_model::model::Bullet;
+use talkbank_model::model::MediaTiming;
 
 /// Which exterior of the reference gem contains a complete donor interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,21 +121,22 @@ impl TimedGem {
         })
     }
 
-    fn classify(&self, bullet: &Bullet) -> Option<GemExterior> {
-        if bullet.timing.start_ms > bullet.timing.end_ms {
+    fn classify(&self, timing: MediaTiming) -> Option<GemExterior> {
+        if timing.start_ms > timing.end_ms {
             return None;
         }
-        if bullet.timing.end_ms < self.start {
+        if timing.end_ms < self.start {
             Some(GemExterior::Before)
-        } else if bullet.timing.start_ms > self.end {
+        } else if timing.start_ms > self.end {
             Some(GemExterior::After)
         } else {
             None
         }
     }
 
-    /// The placement this policy decides for a donor utterance meeting one
-    /// of this gem's markers, when it decides one: a donor interval strictly
+    /// The placement this policy decides for a donor utterance, timed by the
+    /// `timing` admitted with it, meeting one of this gem's markers, when it
+    /// decides one: a donor interval strictly
     /// before the gem precedes its `@Bg`, one strictly after follows its
     /// `@Eg`. Any other marker, label or interval decides nothing here.
     ///
@@ -145,9 +146,9 @@ impl TimedGem {
         &self,
         header: &Header,
         donor: DonorIdx,
-        bullet: &Bullet,
+        timing: MediaTiming,
     ) -> Option<GemExteriorPlacement> {
-        let exterior = self.classify(bullet)?;
+        let exterior = self.classify(timing)?;
         let marker = match (header, exterior) {
             (Header::BeginGem { label: Some(label) }, GemExterior::Before)
             | (Header::EndGem { label: Some(label) }, GemExterior::After) => label,
@@ -157,7 +158,7 @@ impl TimedGem {
             donor,
             label: self.label.clone(),
             reference_interval: self.start..=self.end,
-            donor_interval: bullet.timing.start_ms..=bullet.timing.end_ms,
+            donor_interval: timing.start_ms..=timing.end_ms,
             exterior,
         })
     }

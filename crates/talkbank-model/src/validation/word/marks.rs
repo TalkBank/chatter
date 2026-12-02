@@ -135,26 +135,48 @@ enum MisplacedHyphen {
     BeforeSuffix,
 }
 
-/// Whether a hyphen at the start of a word's text is judged, by the word's
-/// category: CHECK judges an ordinary word, a fragment and a replacement,
-/// and passes a filler, a nonword and an omitted word.
+/// Which marks may open a word's text, by the word's category: the one rule
+/// for the word's first spine step, so the slash and hyphen cases cannot be
+/// derived from the category apart.
+///
+/// CHECK judges an opening hyphen in an ordinary word, a fragment and a
+/// replacement, and passes it in a filler, a nonword and an omitted word. An
+/// opening slash is misplaced only in a phonological fragment (`&+/f`).
 #[derive(Clone, Copy)]
-enum OpeningHyphen {
-    /// An opening hyphen is misplaced.
+enum Opening {
+    /// A phonological fragment: an opening slash or hyphen is misplaced.
+    Fragment,
+    /// An ordinary or CA-omitted word: an opening hyphen is misplaced, an
+    /// opening slash is not (`/f`).
     Judged,
-    /// An opening hyphen is not judged (filler, nonword, omission).
+    /// A filler, nonword or omission: neither is judged.
     NotJudged,
 }
 
-impl OpeningHyphen {
+impl Opening {
     const fn of(category: Option<&WordCategory>) -> Self {
         match category {
+            Some(WordCategory::PhonologicalFragment) => Self::Fragment,
+            None | Some(WordCategory::CAOmission) => Self::Judged,
             Some(WordCategory::Filler | WordCategory::Nonword | WordCategory::Omission) => {
                 Self::NotJudged
             }
-            None | Some(WordCategory::CAOmission | WordCategory::PhonologicalFragment) => {
-                Self::Judged
-            }
+        }
+    }
+
+    /// The slash rule this opening breaks, if any.
+    const fn slash(self) -> Option<MisplacedSlash> {
+        match self {
+            Self::Fragment => Some(MisplacedSlash::OpensFragment),
+            Self::Judged | Self::NotJudged => None,
+        }
+    }
+
+    /// The hyphen rule this opening breaks, if any.
+    const fn hyphen(self) -> Option<MisplacedHyphen> {
+        match self {
+            Self::Fragment | Self::Judged => Some(MisplacedHyphen::Opens),
+            Self::NotJudged => None,
         }
     }
 }
@@ -163,8 +185,7 @@ impl OpeningHyphen {
 /// measures its prosody, so the word is walked once.
 pub(crate) struct MarkPlacement {
     previous: Spine,
-    opening_hyphen: OpeningHyphen,
-    opens_fragment: bool,
+    opening: Opening,
     slash: Option<MisplacedSlash>,
     hyphen: Option<MisplacedHyphen>,
 }
@@ -174,8 +195,7 @@ impl MarkPlacement {
     pub(crate) fn of(word: &Word) -> Self {
         Self {
             previous: Spine::Start,
-            opening_hyphen: OpeningHyphen::of(word.category()),
-            opens_fragment: matches!(word.category(), Some(WordCategory::PhonologicalFragment)),
+            opening: Opening::of(word.category()),
             slash: None,
             hyphen: None,
         }
@@ -223,9 +243,8 @@ impl MarkPlacement {
                 let misplaced = match previous {
                     Spine::Char(SLASH) => Some(MisplacedSlash::Doubled),
                     Spine::Join => Some(MisplacedSlash::AfterJoin),
-                    Spine::Start if self.opens_fragment => Some(MisplacedSlash::OpensFragment),
-                    Spine::Start
-                    | Spine::Char(_)
+                    Spine::Start => self.opening.slash(),
+                    Spine::Char(_)
                     | Spine::Open
                     | Spine::Close
                     | Spine::Phonetic
@@ -235,10 +254,7 @@ impl MarkPlacement {
             }
             Spine::Char(HYPHEN) => {
                 let misplaced = match previous {
-                    Spine::Start => match self.opening_hyphen {
-                        OpeningHyphen::Judged => Some(MisplacedHyphen::Opens),
-                        OpeningHyphen::NotJudged => None,
-                    },
+                    Spine::Start => self.opening.hyphen(),
                     Spine::Join => Some(MisplacedHyphen::AfterJoin),
                     Spine::Open => Some(MisplacedHyphen::OpensShortening),
                     Spine::Char(HYPHEN) => Some(MisplacedHyphen::Doubled),

@@ -60,20 +60,26 @@ selected-source API should retain these relationships rather than serialize
 bare ordinals and reuse them with another document.
 
 `MergeDraft` owns an assembled but unvalidated model. Its only edits are to
-an output utterance's end-of-line bullet, both require an existing parsed
-terminal bullet, and both take a `BulletEditReason` (a repaired
-`SpeakerTimingFinding` that holds in the draft and names the edited
-utterance, or the caller's own reason):
+an output utterance's end-of-line bullet, and every edit requires an existing
+parsed terminal bullet. An edit is a `TerminalEdit`: `Replace(bullet)`
+records the assembled timing beside `TerminalBulletOutcome::Replaced` with the
+new timing, and restoring the assembled timing removes that edit record;
+`Withdraw` removes the bullet, for timing that cannot be repaired (a final
+bullet past the end of the measured media, for example). The utterance's line
+and words stay. The record keeps the assembled timing, even after an earlier
+replacement, beside `TerminalBulletOutcome::Withdrawn`. A withdrawn bullet
+cannot be set or withdrawn again: a draft edit never gives an utterance timing
+it does not have. There are two routes:
 
-- `set_terminal_bullet` replaces it and records the assembled timing beside
-  `TerminalBulletOutcome::Replaced` with the new timing. Restoring the
-  assembled timing removes that edit record.
-- `withdraw_terminal_bullet` removes it, for timing that cannot be repaired
-  (a final bullet past the end of the measured media, for example). The
-  utterance's line and words stay. The record keeps the assembled timing,
-  even after an earlier replacement, beside `TerminalBulletOutcome::Withdrawn`.
-  A withdrawn bullet cannot be set or withdrawn again: a draft edit never
-  gives an utterance timing it does not have.
+- `repair_terminal_bullet(finding, turn, edit)` repairs a
+  `SpeakerTimingFinding` of the draft by editing its `turn`
+  (`FindingTurn::Previous` or `Current`); the target is that turn's output
+  position, so a repair cannot touch an utterance its finding does not name.
+  The cheap refusals (no such utterance, no parsed bullet) come before the
+  walk that checks the finding still holds by its `FindingKey`.
+- `set_terminal_bullet(output, bullet, reason)` and
+  `withdraw_terminal_bullet(output, reason)` edit output position `output`
+  (an `OutputIdx`) for the caller's own reason.
 
 Each record lives in its utterance's `OutputUtterance` receipt, with every
 reason given since the assembled timing; `bullet_edits()` lists them in

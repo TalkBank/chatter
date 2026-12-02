@@ -7,9 +7,10 @@
 //! reference and a donor utterance by type rather than by a [`MergeOrigin`]
 //! that could be either.
 
+use super::draft_order::Ambiguity;
 use super::receipt::{
-    BulletPreservation, DependentTierPreservation, GuessBasis, OrderDecision, OrderGuess,
-    OutputUtterance, Preservation, SourcePosition, TimedAnchor, UntimedRun,
+    BulletPreservation, DependentTierPreservation, GuessBasis, InsertedUtterance, OrderDecision,
+    OrderGuess, OutputUtterance, RetainedUtterance, SourcePosition, TimedAnchor, UntimedRun,
 };
 use super::*;
 use std::collections::{VecDeque, vec_deque::IntoIter};
@@ -23,9 +24,28 @@ pub(super) enum Placement {
 }
 
 /// One source's utterance coordinate space.
-pub(super) trait SourceSide: Copy + Into<MergeOrigin> {}
-impl SourceSide for ReferenceIdx {}
-impl SourceSide for DonorIdx {}
+pub(super) trait SourceSide: Copy + Into<MergeOrigin> {
+    /// What assembly carries from one of this source's utterances to its
+    /// output receipt besides its origin: nothing for a retained reference
+    /// utterance (cloned whole), the stripped tier record for a donor one.
+    type Carried;
+}
+impl SourceSide for ReferenceIdx {
+    type Carried = ();
+}
+impl SourceSide for DonorIdx {
+    type Carried = DependentTierPreservation;
+}
+
+/// Where one item stands relative to another: the answer of every ordering
+/// comparison here, read from the first item's side.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Precedence {
+    /// The first item goes before the other.
+    Before,
+    /// The first item goes after the other.
+    After,
+}
 
 /// Bounds are copied only from selected source AST time anchors. Missing bounds
 /// remain unknown; neither endpoint is a fabricated utterance timestamp.
@@ -35,11 +55,11 @@ struct OrderBounds {
 }
 
 impl OrderBounds {
-    fn precedes(&self, other: &Self) -> Option<bool> {
+    fn precedes(&self, other: &Self) -> Option<Precedence> {
         if matches!((self.upper, other.lower), (Some(left), Some(right)) if left < right) {
-            Some(true)
+            Some(Precedence::Before)
         } else if matches!((other.upper, self.lower), (Some(left), Some(right)) if left < right) {
-            Some(false)
+            Some(Precedence::After)
         } else {
             None
         }
@@ -61,18 +81,18 @@ impl HeaderEvent {
 
 /// Position is admitted once while the immutable utterance enters the source.
 /// Neither the AST nor its position can be edited through an admitted cursor.
-struct PositionedUtterance<I> {
+struct PositionedUtterance<I: SourceSide> {
     utterance: Box<Utterance>,
     origin: I,
     position: SourcePosition<I>,
-    dependent_tiers: DependentTierPreservation,
+    carried: I::Carried,
     order: OrderBounds,
     // Enclosing observed intervals, used only with explicit correspondence.
     // Unlike start-order bounds, overlap does not establish precedence.
     interval_order: CorrespondenceBounds,
 }
 
-impl<I> PositionedUtterance<I> {
+impl<I: SourceSide> PositionedUtterance<I> {
     fn start(&self) -> Option<u64> {
         self.position.start()
     }
@@ -81,12 +101,12 @@ impl<I> PositionedUtterance<I> {
 struct CorrespondenceBounds(OrderBounds);
 
 impl CorrespondenceBounds {
-    fn precedes(&self, other: &Self) -> Option<bool> {
+    fn precedes(&self, other: &Self) -> Option<Precedence> {
         self.0.precedes(&other.0)
     }
 }
 
-enum SourceEvent<I> {
+enum SourceEvent<I: SourceSide> {
     Header(HeaderEvent),
     Section(SectionBoundary),
     Utterance(PositionedUtterance<I>),
@@ -101,12 +121,6 @@ struct SectionBoundary {
     order: OrderBounds,
 }
 
-/// Exactly one direction is supported by the two section brackets.
-enum SectionOrder {
-    Before,
-    After,
-}
-
 impl SectionBoundary {
     fn has_ordered_neighbors(&self) -> bool {
         !matches!((self.previous_end, self.next_start), (Some(before), Some(after)) if before > after)
@@ -115,17 +129,17 @@ impl SectionBoundary {
     fn precedes<I: SourceSide>(
         &self,
         utterance: &PositionedUtterance<I>,
-    ) -> Result<bool, DraftOrderReason> {
+    ) -> Result<Precedence, DraftOrderReason> {
         if self.has_ordered_neighbors() {
             if matches!((self.next_start, utterance.start()), (Some(next), Some(start)) if start >= next)
             {
-                return Ok(true);
+                return Ok(Precedence::Before);
             }
             if self
                 .previous_end
                 .is_some_and(|previous| utterance.start().is_some_and(|start| start < previous))
             {
-                return Ok(false);
+                return Ok(Precedence::After);
             }
         }
         Err(self.ambiguous_utterance(utterance))
@@ -143,15 +157,16 @@ impl SectionBoundary {
         }
     }
 
-    fn precedes_section(&self, other: &Self) -> Result<SectionOrder, DraftOrderReason> {
+    /// Exactly one direction must be supported by the two section brackets.
+    fn precedes_section(&self, other: &Self) -> Result<Precedence, DraftOrderReason> {
         let ordered_neighbors = self.has_ordered_neighbors() && other.has_ordered_neighbors();
         let before = ordered_neighbors
             && matches!((self.next_start, other.previous_end), (Some(left), Some(right)) if left <= right);
         let after = ordered_neighbors
             && matches!((other.next_start, self.previous_end), (Some(left), Some(right)) if left <= right);
         match (before, after) {
-            (true, false) => return Ok(SectionOrder::Before),
-            (false, true) => return Ok(SectionOrder::After),
+            (true, false) => return Ok(Precedence::Before),
+            (false, true) => return Ok(Precedence::After),
             // Neither proof, or mutually contradictory proofs at a shared
             // instant. Utterance tie policy does not order section headers.
             (false, false) | (true, true) => {}
@@ -170,7 +185,7 @@ impl SectionBoundary {
 /// During admission, a section has its preceding neighbor but not yet its
 /// following neighbor, and an untimed utterance has the anchor before its run
 /// but not the one after. Only `finish` can issue the fully bracketed stream.
-enum PendingEvent<I> {
+enum PendingEvent<I: SourceSide> {
     BoundSection(SectionBoundary),
     Header(HeaderEvent),
     Section {
@@ -182,19 +197,18 @@ enum PendingEvent<I> {
     End(HeaderEvent),
 }
 
-struct PendingUtterance<I> {
+struct PendingUtterance<I: SourceSide> {
     utterance: Box<Utterance>,
     origin: I,
     timing: PendingTiming<I>,
-    dependent_tiers: DependentTierPreservation,
+    carried: I::Carried,
 }
 
 /// What admission knows of an utterance's timing before the walk ends.
 enum PendingTiming<I> {
-    Timed {
-        start: u64,
-        end: u64,
-    },
+    /// The admitted end-of-line bullet's timing, carried to the frontier so
+    /// no later step reads the bullet from the AST again.
+    Timed(talkbank_model::model::MediaTiming),
     Untimed {
         /// The timed utterance before the run, if any.
         previous: Option<TimedAnchor<I>>,
@@ -206,11 +220,11 @@ enum PendingTiming<I> {
 
 /// Only the admission walk can construct this queue. Consumers can inspect the
 /// frontier and consume it; there is no sorting or random-access mutation seam.
-struct OrderedSource<I> {
+struct OrderedSource<I: SourceSide> {
     events: Peekable<IntoIter<SourceEvent<I>>>,
 }
 
-struct SourceAdmission<I> {
+struct SourceAdmission<I: SourceSide> {
     events: Vec<PendingEvent<I>>,
     previous: Option<TimedAnchor<I>>,
     previous_end: Option<u64>,
@@ -252,7 +266,7 @@ impl<I: SourceSide> SourceAdmission<I> {
         &mut self,
         utterance: Box<Utterance>,
         origin: I,
-        dependent_tiers: DependentTierPreservation,
+        carried: I::Carried,
     ) -> Result<(), MergeError> {
         if utterance.main.content.has_unparsed_bullets() {
             return Err(MergeError::UnparsedTiming {
@@ -282,10 +296,7 @@ impl<I: SourceSide> SourceAdmission<I> {
                 });
                 self.previous_end = Some(timing.end_ms);
                 self.untimed_run = None;
-                PendingTiming::Timed {
-                    start: timing.start_ms,
-                    end: timing.end_ms,
-                }
+                PendingTiming::Timed(timing)
             }
             (None, Placement::Timed) => {
                 return Err(MergeError::UnpositionedUtterance {
@@ -307,7 +318,7 @@ impl<I: SourceSide> SourceAdmission<I> {
             utterance,
             origin,
             timing,
-            dependent_tiers,
+            carried,
         }));
         Ok(())
     }
@@ -341,7 +352,8 @@ impl<I: SourceSide> SourceAdmission<I> {
                 }),
                 PendingEvent::Utterance(pending) => {
                     let (position, order, interval) = match pending.timing {
-                        PendingTiming::Timed { start, end } => {
+                        PendingTiming::Timed(timing) => {
+                            let (start, end) = (timing.start_ms, timing.end_ms);
                             next = Some(TimedAnchor {
                                 utterance: pending.origin,
                                 start_ms: start,
@@ -349,7 +361,7 @@ impl<I: SourceSide> SourceAdmission<I> {
                             next_end = Some(end);
                             run_length = None;
                             (
-                                SourcePosition::Timed { start_ms: start },
+                                SourcePosition::Timed(timing),
                                 OrderBounds {
                                     lower: Some(start),
                                     upper: Some(start),
@@ -384,7 +396,7 @@ impl<I: SourceSide> SourceAdmission<I> {
                         utterance: pending.utterance,
                         origin: pending.origin,
                         position,
-                        dependent_tiers: pending.dependent_tiers,
+                        carried: pending.carried,
                         order,
                         interval_order: CorrespondenceBounds(interval),
                     })
@@ -399,32 +411,22 @@ impl<I: SourceSide> SourceAdmission<I> {
 }
 
 impl<I: SourceSide> OrderedSource<I> {
-    /// Emit this source's frontier event. An utterance becomes an output
-    /// utterance whose receipt carries `decisions`.
-    fn emit<R>(
-        &mut self,
-        lines: &mut Vec<Line>,
-        outputs: &mut Vec<OutputUtterance<R>>,
-        decisions: impl FnOnce() -> Vec<OrderDecision>,
-    ) {
-        let Some(event) = self.events.next() else {
-            return;
-        };
-        match event {
+    /// Emit this source's frontier event as a line. For an utterance, also
+    /// return its origin and what it carries, for the caller to make the
+    /// receipt of its own side; a header returns nothing.
+    fn emit(&mut self, lines: &mut Vec<Line>) -> Option<(I, I::Carried)> {
+        match self.events.next()? {
             SourceEvent::Header(header) | SourceEvent::End(header) => {
-                lines.push(header.into_line())
+                lines.push(header.into_line());
+                None
             }
-            SourceEvent::Section(boundary) => lines.push(boundary.header.into_line()),
+            SourceEvent::Section(boundary) => {
+                lines.push(boundary.header.into_line());
+                None
+            }
             SourceEvent::Utterance(positioned) => {
                 lines.push(Line::Utterance(positioned.utterance));
-                outputs.push(OutputUtterance {
-                    origin: positioned.origin.into(),
-                    preservation: Preservation {
-                        dependent_tiers: positioned.dependent_tiers,
-                        terminal_bullet: BulletPreservation::Source,
-                    },
-                    order: decisions(),
-                });
+                Some((positioned.origin, positioned.carried))
             }
         }
     }
@@ -446,7 +448,7 @@ struct AdmittedMerge {
 
 /// Only an unresolved ordering frontier is eligible for draft placement.
 enum FrontierRefusal {
-    Ambiguous(super::draft_order::Ambiguity),
+    Ambiguous(Ambiguity),
     Fatal(MergeError),
 }
 
@@ -463,6 +465,26 @@ enum Next {
     Donor,
 }
 
+impl Next {
+    /// The source that goes first when the reference frontier stands in
+    /// `precedence` to the donor frontier.
+    const fn by_reference(precedence: Precedence) -> Self {
+        match precedence {
+            Precedence::Before => Self::Reference,
+            Precedence::After => Self::Donor,
+        }
+    }
+
+    /// The source that goes first when the donor frontier stands in
+    /// `precedence` to the reference frontier.
+    const fn by_donor(precedence: Precedence) -> Self {
+        match precedence {
+            Precedence::Before => Self::Donor,
+            Precedence::After => Self::Reference,
+        }
+    }
+}
+
 /// One frontier outcome: the source that advances and, when the record must
 /// say so, the decision about the donor frontier utterance that it rests on.
 /// Every recorded decision concerns the donor frontier, which stays the
@@ -474,13 +496,9 @@ struct Step {
 
 impl Step {
     /// An outcome the sources and the output already show.
-    fn evident(reference_first: bool) -> Self {
+    const fn evident(next: Next) -> Self {
         Self {
-            next: if reference_first {
-                Next::Reference
-            } else {
-                Next::Donor
-            },
+            next,
             donor_decision: None,
         }
     }
@@ -508,39 +526,35 @@ impl AdmittedMerge {
         let placement = *placement;
         let (reference, donor) = match (reference.events.peek(), donor.events.peek()) {
             (None, None) => return Ok(None),
-            (Some(_), None) => return Ok(Some(Step::evident(true))),
-            (None, Some(_)) => return Ok(Some(Step::evident(false))),
+            (Some(_), None) => return Ok(Some(Step::evident(Next::Reference))),
+            (None, Some(_)) => return Ok(Some(Step::evident(Next::Donor))),
             (Some(reference), Some(donor)) => (reference, donor),
         };
         Ok(Some(match (reference, donor) {
             // End belongs after the donor's remaining source events.
-            (SourceEvent::End(_), _) => Step::evident(false),
-            (SourceEvent::Header(_), _) => Step::evident(true),
+            (SourceEvent::End(_), _) => Step::evident(Next::Donor),
+            (SourceEvent::Header(_), _) => Step::evident(Next::Reference),
             (SourceEvent::Section(_), SourceEvent::Header(_) | SourceEvent::End(_)) => {
-                Step::evident(false)
+                Step::evident(Next::Donor)
             }
             (SourceEvent::Section(reference), SourceEvent::Section(donor)) => {
-                Step::evident(match placement {
-                    Placement::Timed => {
-                        matches!(reference.precedes_section(donor)?, SectionOrder::Before)
-                    }
+                Step::evident(Next::by_reference(match placement {
+                    Placement::Timed => reference.precedes_section(donor)?,
                     Placement::SourceOrder => reference
                         .order
                         .precedes(&donor.order)
                         .ok_or_else(|| reference.ambiguous_section(donor))?,
-                })
+                }))
             }
             (SourceEvent::Section(header), SourceEvent::Utterance(utterance)) => {
-                let placed = timed_gem.as_ref().and_then(|gem| {
-                    let bullet = utterance
-                        .utterance
-                        .main
-                        .content
-                        .bullet
-                        .as_ref()
-                        .and_then(talkbank_model::BulletState::as_parsed)?;
-                    gem.place(&header.header.header, utterance.origin, bullet)
-                });
+                // The gem policy reads the timing admitted with the donor
+                // utterance; an untimed one is not placed by it.
+                let placed = match (timed_gem.as_ref(), utterance.position) {
+                    (Some(gem), SourcePosition::Timed(timing)) => {
+                        gem.place(&header.header.header, utterance.origin, timing)
+                    }
+                    (None, _) | (Some(_), SourcePosition::Untimed(_)) => None,
+                };
                 match placed {
                     Some(placement) => Step {
                         next: match placement.exterior {
@@ -551,26 +565,26 @@ impl AdmittedMerge {
                         },
                         donor_decision: Some(OrderDecision::GemExterior(placement)),
                     },
-                    None => Step::evident(match placement {
+                    None => Step::evident(Next::by_reference(match placement {
                         Placement::Timed => header.precedes(utterance)?,
                         Placement::SourceOrder => header
                             .order
                             .precedes(&utterance.order)
                             .ok_or_else(|| header.ambiguous_utterance(utterance))?,
-                    }),
+                    })),
                 }
             }
             (SourceEvent::Utterance(utterance), SourceEvent::Section(header)) => {
-                Step::evident(match placement {
-                    Placement::Timed => !header.precedes(utterance)?,
-                    Placement::SourceOrder => !header
+                Step::evident(Next::by_donor(match placement {
+                    Placement::Timed => header.precedes(utterance)?,
+                    Placement::SourceOrder => header
                         .order
                         .precedes(&utterance.order)
                         .ok_or_else(|| header.ambiguous_utterance(utterance))?,
-                })
+                }))
             }
             (SourceEvent::Utterance(_), SourceEvent::Header(_) | SourceEvent::End(_)) => {
-                Step::evident(false)
+                Step::evident(Next::Donor)
             }
             (SourceEvent::Utterance(reference), SourceEvent::Utterance(donor)) => {
                 order_utterances(placement, relative_order.as_ref(), reference, donor)?
@@ -607,30 +621,34 @@ fn order_utterances(
     let guess_tie = |start_ms| {
         Step::guessed(OrderGuess {
             reference: reference.origin,
-            donor: donor.origin,
             basis: GuessBasis::EqualStart { start_ms },
         })
     };
     Ok(match (placement, attested, tie) {
         // Timed admission gave both a start; distinct starts order them.
         (Placement::Timed, _, Some(start_ms)) => guess_tie(start_ms),
-        (Placement::Timed, _, None) => Step::evident(reference.start() < donor.start()),
-        (Placement::SourceOrder, Some(reference_first), _) => Step::evident(reference_first),
+        (Placement::Timed, _, None) => Step::evident(if reference.start() < donor.start() {
+            Next::Reference
+        } else {
+            Next::Donor
+        }),
+        (Placement::SourceOrder, Some(attested), _) => Step::evident(Next::by_reference(attested)),
         (Placement::SourceOrder, None, Some(start_ms)) => guess_tie(start_ms),
-        (Placement::SourceOrder, None, None) => {
-            Step::evident(reference.order.precedes(&donor.order).ok_or(
-                FrontierRefusal::Ambiguous(super::draft_order::Ambiguity::Utterances(Box::new(
-                    OrderGuess {
+        (Placement::SourceOrder, None, None) => Step::evident(Next::by_reference(
+            reference
+                .order
+                .precedes(&donor.order)
+                .ok_or(FrontierRefusal::Ambiguous(Ambiguity::Utterances {
+                    donor: donor.origin,
+                    guess: Box::new(OrderGuess {
                         reference: reference.origin,
-                        donor: donor.origin,
                         basis: GuessBasis::UnresolvedBounds {
                             reference: reference.position,
                             donor: donor.position,
                         },
-                    },
-                ))),
-            )?)
-        }
+                    }),
+                }))?,
+        )),
     })
 }
 
@@ -648,21 +666,42 @@ impl AdmittedMerge {
                 Ok(Some(step)) => step,
                 Err(FrontierRefusal::Fatal(error)) => return Err(error),
                 Err(FrontierRefusal::Ambiguous(ambiguity)) => {
-                    match self.draft_order.resolve(ambiguity, outputs.len())? {
-                        super::draft_order::FlaggedResolution::Guess(guess) => Step::guessed(guess),
-                        super::draft_order::FlaggedResolution::Review(review) => {
-                            draft_order_reviews.push(review);
-                            Step::evident(true)
+                    match self.draft_order.resolve(ambiguity)? {
+                        Ambiguity::Utterances { guess, .. } => Step::guessed(*guess),
+                        Ambiguity::Section(reason) => {
+                            draft_order_reviews.push(DraftOrderReview {
+                                // The boundary before the output the next
+                                // emission will be.
+                                before_output_utterance: OutputUtteranceBoundary::before(
+                                    OutputIdx(UtteranceIdx::new(outputs.len())),
+                                ),
+                                reason,
+                            });
+                            Step::evident(Next::Reference)
                         }
                     }
                 }
             };
             donor_decisions.extend(step.donor_decision);
             match step.next {
-                Next::Reference => self.reference.emit(&mut lines, &mut outputs, Vec::new),
-                Next::Donor => self.donor.emit(&mut lines, &mut outputs, || {
-                    std::mem::take(&mut donor_decisions)
-                }),
+                Next::Reference => {
+                    if let Some((reference, ())) = self.reference.emit(&mut lines) {
+                        outputs.push(OutputUtterance::Retained(RetainedUtterance {
+                            reference,
+                            terminal_bullet: BulletPreservation::Source,
+                        }));
+                    }
+                }
+                Next::Donor => {
+                    if let Some((donor, dependent_tiers)) = self.donor.emit(&mut lines) {
+                        outputs.push(OutputUtterance::Inserted(InsertedUtterance {
+                            donor,
+                            dependent_tiers,
+                            terminal_bullet: BulletPreservation::Source,
+                            order: std::mem::take(&mut donor_decisions),
+                        }));
+                    }
+                }
             }
         }
         if let Some(order) = &self.relative_order {
@@ -816,11 +855,7 @@ pub(super) fn merge<R>(
                 let origin = ReferenceIdx(UtteranceIdx::new(reference_fates.len()));
                 let fate = if retained(&utterance.main.speaker) {
                     // Cloned whole: a retained utterance's tiers are the source's.
-                    reference_admission.utterance(
-                        utterance.clone(),
-                        origin,
-                        DependentTierPreservation::Verbatim,
-                    )?;
+                    reference_admission.utterance(utterance.clone(), origin, ())?;
                     ReferenceFate::Retained
                 } else {
                     ReferenceFate::DroppedNotRetained {
@@ -897,11 +932,9 @@ pub(super) fn merge<R>(
                         .dependent_tiers
                         .retain(|tier| !strip_tiers.iter().any(|kind| kind == tier.kind()));
                     // The only change assembly makes to a donor utterance.
-                    let dependent_tiers =
-                        NonZeroUsize::new(before - utterance.dependent_tiers.len())
-                            .map_or(DependentTierPreservation::Verbatim, |count| {
-                                DependentTierPreservation::Stripped { count }
-                            });
+                    let dependent_tiers = DependentTierPreservation::removed(
+                        before - utterance.dependent_tiers.len(),
+                    );
                     donor_admission.utterance(utterance, origin, dependent_tiers)?;
                     DonorFate::Inserted
                 };
@@ -934,7 +967,7 @@ mod section_order_tests {
     /// Guards: Section ordering admits only one consistent direction.
     /// Kind: policy
     /// Not a type: SectionBoundary retains ordered bounds and the surrounding timed events after
-    ///   source admission. SectionOrder closes Before/After; conflicting raw boundary evidence must
+    ///   source admission. Precedence closes Before/After; conflicting raw boundary evidence must
     ///   be refused instead of inventing an order. The supplied earlier/later bounds must order in
     ///   both directions and refuse equal overlapping or contradictory boundary intervals.
     /// State: none
@@ -967,11 +1000,11 @@ mod section_order_tests {
         let later = boundary(100, 100);
         assert!(matches!(
             earlier.precedes_section(&later),
-            Ok(SectionOrder::Before)
+            Ok(Precedence::Before)
         ));
         assert!(matches!(
             later.precedes_section(&earlier),
-            Ok(SectionOrder::After)
+            Ok(Precedence::After)
         ));
         assert!(matches!(
             later.precedes_section(&boundary(100, 100)),
