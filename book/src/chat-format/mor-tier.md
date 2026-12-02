@@ -96,8 +96,19 @@ but contributes two MOR chunks for `%gra`.
 
 `MorTier` requires a `Terminator`; its constructors cannot represent an
 absent MOR terminator. Missing terminators in raw input are rejected during
-parsing, not filled in by the model. Terminator value agreement with the main
-tier is checked separately from item counts.
+parsing (E305), not filled in by the model. Terminator value agreement with
+the main tier is checked separately from item counts (E716).
+
+Because `%mor` carries the utterance's terminator as its last item, `%mor`
+and `%gra` exist only for an utterance whose main tier has a terminator. A
+CA utterance written without one (`@Options: CA`) carries neither tier, in
+any form: one validation edge in the utterance's dependent-tier inventory
+reads the main tier's terminator once and reports E707 on the first `%mor`
+or `%gra` tier of an unterminated utterance, whether that `%mor` invents a
+period, honestly has none, or is absent beside a lone `%gra`. CLAN CHECK
+rejects the invented period (its error 140) but accepts the honest form
+under its CA waiver of delimiters; Chatter is stricter there, recorded in the
+CHECK parity manifest.
 
 The terminator contributes one chunk to `%gra`. Thus the example above has
 two MOR items and four chunks: `pron|it`, the auxiliary post-clitic,
@@ -216,13 +227,11 @@ structure, or every downstream analysis.
 - **E705 / E706:** too few / too many MOR items for the main-tier MOR
   projection. That projection is not the raw content array: retraces,
   replacements and tag markers need the documented domain rules.
+- **E707:** `%mor` or `%gra` on an utterance whose main tier has no
+  terminator (a CA utterance), whatever the tier holds.
 - **E716:** mismatched terminator values.
 - **E720:** MOR chunk count differs from GRA relation count, including the
   MOR terminator and post-clitics.
-
-E707 is a historical presence-mismatch category, not a currently emitted
-raw-input MOR alignment diagnostic. The retained E707 examples are subsumed
-by E305 because missing terminators are handled before that alignment check.
 
 See [dependent tiers](dependent-tiers.md) for tier domains and GRA checks, and
 the [validation error guide](../chatter/user-guide/validation-errors.md) for diagnostic lookup.

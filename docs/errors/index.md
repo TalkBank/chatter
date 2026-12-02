@@ -162,7 +162,7 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E704](E704.md) | A speaker's utterance starts before their previous one ends | Invalidity | ✅ |
 | [E705](E705.md) | %mor has fewer items than the utterance has words | Invalidity | ✅ |
 | [E706](E706.md) | %mor has more items than the utterance has words | Invalidity | ✅ |
-| [E707](E707.md) | %mor terminator does not match the utterance | Invalidity | ⏳ |
+| [E707](E707.md) | %mor or %gra on an utterance without a terminator | Invalidity | ✅ |
 | [E708](E708.md) | Malformed %gra relation | Invalidity | ✅ |
 | [E709](E709.md) | Invalid %gra index | Invalidity | ✅ |
 | [E710](E710.md) | Unexpected %gra content | Invalidity | ✅ |

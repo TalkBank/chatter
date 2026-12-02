@@ -147,7 +147,10 @@ impl<'a> MorAlignmentInput<'a> {
     }
 }
 
-/// Only a present, different main terminator admits this diagnostic.
+/// Only a present, different main terminator admits this diagnostic. A main
+/// tier with no terminator may carry no `%mor` at all: that is the
+/// utterance's one E707 edge (`check_morphosyntax_needs_terminator`), not a
+/// terminator comparison.
 /// The borrowed alignment input still owns the exact pair and its preview.
 struct TerminatorMismatch<'input, 'source> {
     input: &'input MorAlignmentInput<'source>,

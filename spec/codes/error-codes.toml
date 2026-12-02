@@ -1345,7 +1345,7 @@ code = "E707"
 variant = "MorTerminatorPresenceMismatch"
 summary = "`%mor` tier terminator presence does not match main tier."
 kind = "Invalidity"
-status = "not_implemented"
+status = "implemented"
 
 [[code]]
 code = "E708"

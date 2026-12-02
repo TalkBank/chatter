@@ -2,7 +2,7 @@
 
 **Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/rules/E305/README.md)
 
-Every utterance ends with a terminator (`.`, `?`, `!` or one of the `+` forms), before any postcodes and its final bullet. Chatter reports E305 on an utterance with none, on a `%mor` tier that lacks the utterance's, and on a `%flo` tier that does not end with one, and on a `%wor` tier that lacks the one its main tier has. A CA transcript (`@Options: CA`) needs no terminator on its main tier or `%flo`, and its `%wor` then has none either.
+Every utterance ends with a terminator (`.`, `?`, `!` or one of the `+` forms), before any postcodes and its final bullet. Chatter reports E305 on an utterance with none, on a `%mor` tier that lacks the utterance's (an utterance with no terminator carries no `%mor` at all, E707), and on a `%flo` tier that does not end with one, and on a `%wor` tier that lacks the one its main tier has. A CA transcript (`@Options: CA`) needs no terminator on its main tier or `%flo`, and its `%wor` then has none either.
 
 ## The rule
 

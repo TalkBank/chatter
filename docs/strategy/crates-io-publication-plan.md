@@ -1,7 +1,7 @@
 # Historical crates.io Publication Planning
 
 **Status:** Historical evidence; superseded as execution guidance
-**Last modified:** 2026-12-01 23:02 EST
+**Last modified:** 2026-12-02 00:03 EST
 
 Use the maintained [Crates.io Publication chapter](../../book/src/contributing/crates-io-publication.md)
 for package scope, ordering, hold-backs and verification limits. This July record

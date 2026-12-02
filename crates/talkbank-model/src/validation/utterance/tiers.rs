@@ -57,6 +57,58 @@ impl<'a> GraTiers<'a> {
     }
 }
 
+/// Whether an utterance carries morphosyntax (`%mor` or `%gra`, read or
+/// not), and the first such tier's place: the one fact the terminator edge
+/// below needs, recorded in the inventory walk that already visits every
+/// tier, so no later pass looks for these tiers again.
+enum Morphosyntax {
+    /// Neither `%mor` nor `%gra`.
+    Absent,
+    /// At least one, the first at this place.
+    Carried(crate::Location),
+}
+
+impl Morphosyntax {
+    /// Note a `%mor` or `%gra` tier at `location`; the first one is kept.
+    fn record(&mut self, location: crate::Location) {
+        if matches!(self, Self::Absent) {
+            *self = Self::Carried(location);
+        }
+    }
+}
+
+/// E707 when an utterance whose main tier has no terminator carries `%mor`
+/// or `%gra` in any form. The CHAT manual's MOR rules preserve the
+/// utterance's delimiter on `%mor` (and `%gra` gives it a relation), so the
+/// morphosyntactic tiers exist only for a terminated utterance: a CA
+/// utterance written without one carries neither, whether its `%mor` invents
+/// a period (CLAN CHECK rejects it, error 140) or honestly has none (CHECK
+/// accepts it under its CA waiver of delimiters; Chatter is stricter, as CA
+/// transcripts are not given `%mor`). This is the single edge that reads
+/// the main tier's terminator for these tiers; the tiers' own checks (E305
+/// for an unterminated `%mor` body, E716 for a different terminator) are
+/// about their content, not this presence.
+fn check_morphosyntax_needs_terminator(
+    utterance: &Utterance,
+    morphosyntax: Morphosyntax,
+    errors: &impl ErrorSink,
+) {
+    match (&utterance.main.content.terminator, morphosyntax) {
+        (Some(_), _) | (None, Morphosyntax::Absent) => {}
+        (None, Morphosyntax::Carried(location)) => errors.report(
+            ParseError::at_location(
+                ErrorCode::MorTerminatorPresenceMismatch,
+                location,
+                "%mor and %gra need an utterance with a terminator, and this main tier has none",
+            )
+            .with_label_at(utterance.main.location, "Main tier")
+            .with_suggestion(
+                "Remove %mor and %gra from this utterance (a CA transcript is not given them), or end the main tier with its terminator",
+            ),
+        ),
+    }
+}
+
 /// The original tier sequence after duplicate, vocabulary, presence, graph
 /// and local WOR checks. Its later checks straddle alignment reporting.
 pub(crate) struct DependentTierContents<'a>(&'a Utterance);
@@ -69,6 +121,7 @@ pub(crate) fn check_dependent_tier_structure<'a>(
     let mut seen = HashSet::<DependentTierKey<'_>>::new();
     let mut gra = GraTiers::Missing;
     let mut word_timing = SmallVec::<[&WorTier; 1]>::new();
+    let mut morphosyntax = Morphosyntax::Absent;
     let mut mor = if observed.health().is_tier_tainted(ParseHealthTier::Mor) {
         MorphologyAvailability::ParseUncertain
     } else {
@@ -91,9 +144,16 @@ pub(crate) fn check_dependent_tier_structure<'a>(
             );
         }
         match tier {
-            DependentTier::Gra(tier) => gra.add_parsed(tier),
-            DependentTier::UnparsedGra(_) => gra.retain_source(),
+            DependentTier::Gra(gra_tier) => {
+                morphosyntax.record(tier.location());
+                gra.add_parsed(gra_tier);
+            }
+            DependentTier::UnparsedGra(_) => {
+                morphosyntax.record(tier.location());
+                gra.retain_source();
+            }
             DependentTier::Mor(_) | DependentTier::UnparsedMor(_) => {
+                morphosyntax.record(tier.location());
                 mor = MorphologyAvailability::Declared;
             }
             DependentTier::Wor(tier) => word_timing.push(tier),
@@ -137,6 +197,7 @@ pub(crate) fn check_dependent_tier_structure<'a>(
             | DependentTier::Unsupported(_) => {}
         }
     }
+    check_morphosyntax_needs_terminator(utterance, morphosyntax, errors);
     for tier in gra.parsed() {
         check_gra_relation_vocabulary(tier, errors);
     }

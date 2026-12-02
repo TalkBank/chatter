@@ -614,7 +614,6 @@ pub enum ErrorCode {
     MorCountMismatchTooMany,
     /// `%mor` tier terminator presence does not match main tier.
     #[code("E707")]
-    #[status(planned)]
     MorTerminatorPresenceMismatch,
     /// Malformed grammar relation on `%gra` tier.
     #[code("E708")]

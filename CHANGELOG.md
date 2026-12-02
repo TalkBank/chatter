@@ -131,6 +131,15 @@ version and are listed under "Changed" / "Removed".
   `JsonSchema`.
 - English compound numbers are written with a space (`twenty five`), as the
   CHAT manual asks; French and Catalan are unchanged.
+- **`%mor` and `%gra` on an utterance with no terminator are now E707.** In
+  a CA transcript (`@Options: CA`) an utterance may be written without a
+  terminator, and `%mor` carries the utterance's terminator as its last
+  item, so such an utterance carries no `%mor` or `%gra`. Files that gave one
+  a `%mor` ending in an invented period (with its `PUNCT` relation on `%gra`)
+  used to validate and now fail, as they do under CLAN CHECK. A `%mor` with
+  no terminator there (already rejected as E305) and a lone `%gra` (already
+  E604) now also report E707; CLAN CHECK accepts the first, and Chatter is
+  stricter. E707 was registered but never reported until now.
 
 ### Added
 

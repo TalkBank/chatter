@@ -24,3 +24,4 @@ CHAT manual:
 | `trailing-off-and-period.cha` | `+...` with `%mor` ending in `.` | E716 line 7 |
 | `question-mark-and-extra-mor-item.cha` | A question, `%mor` with an extra item and a period | E716 line 7; E706 line 6 |
 | `question-mark-and-mor-item-missing.cha` | A question, `%mor` with an item missing and a period | E716 line 7; E705 line 6 |
+| `conversation-analysis-question-mark-and-period.cha` | A CA question, `%mor` and `%gra` ending in a period | E716 line 8 |

@@ -1054,3 +1054,11 @@ Why CHECK accepts it: `unchecked_tier`.
 CHECK does not parse %wor into words and bullets, so it does not see the missing separator. %wor is a generated tier with a fixed word-then-bullet layout, and a glued bullet is a damaged tier. Chatter rejects it; ruled 2026-11-18.
 
 Fixture: `STRICTER_wor_glued_bullet.cha`. Chatter regression codes: E316.
+
+### A CA utterance written without a terminator, with a %mor and %gra that honestly have none
+
+Why CHECK accepts it: `mode_waiver`.
+
+CHECK waives the utterance delimiter on every tier of a CA transcript (check.cpp, error 21 is skipped when CA is found), so a %mor without a terminator under an unterminated CA main tier passes its size link (140). The CHAT manual's MOR rules keep the utterance's delimiter on %mor, and %gra gives it a relation, so Chatter keeps %mor and %gra to terminated utterances; CA transcripts are not given %mor. The invented-period form CHECK itself rejects (140). Chatter rejects both; ruled 2026-12-01.
+
+Fixture: `STRICTER_ca_mor_without_terminator.cha`. Chatter regression codes: E707.

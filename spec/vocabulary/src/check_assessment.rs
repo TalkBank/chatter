@@ -157,6 +157,11 @@ pub enum CheckAcceptance {
     PermissiveTokenizer,
     /// CHECK does not parse the construct's tier into its parts.
     UncheckedTier,
+    /// CHECK lifts the rule for a whole transcript mode: under
+    /// `@Options: CA` it requires no utterance delimiter on any tier
+    /// (`check.cpp`, its error 21), so a `%mor` without one passes, while
+    /// Chatter keeps `%mor` to terminated utterances.
+    ModeWaiver,
 }
 
 impl CheckAcceptance {
@@ -166,6 +171,7 @@ impl CheckAcceptance {
             Self::PatternWildcard => "pattern_wildcard",
             Self::PermissiveTokenizer => "permissive_tokenizer",
             Self::UncheckedTier => "unchecked_tier",
+            Self::ModeWaiver => "mode_waiver",
         }
     }
 }
