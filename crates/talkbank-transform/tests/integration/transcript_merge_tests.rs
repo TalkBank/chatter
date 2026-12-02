@@ -1115,6 +1115,69 @@ fn an_unlinked_lab_settles_to_linked_when_the_donor_brings_timing() {
     }
 }
 
+/// The unlinked lab after a merge tool placed its own timing on it (a
+/// listening window, say) while its declaration still describes the untimed
+/// source. On its own this is E552; as a merge input it is a pending linkage.
+const FIX_LAB_UNLINKED_PLACED_TIMING: &str = "@UTF8
+@Begin
+@Languages:\teng
+@Participants:\tCHI Target_Child
+@ID:\teng|corpus|CHI|2;06.||||Target_Child|||
+@Media:\tlab, video, unlinked
+*CHI:\tmy birthday was yesterday . \u{15}1000_2000\u{15}
+@End
+";
+
+/// Guards: the deferring admission keeps an `unlinked` `@Media` over timing
+///   the merge tool placed on the input (E552 on its own) as a pending
+///   linkage, exactly as it keeps an untimed one; the timed draft then
+///   settles it to linked and validates. Timing with no `@Media` at all
+///   (E752) has no declaration to settle and is still refused at admission.
+/// Kind: contract
+/// Not a type: whether an input is timed is a fact of its authored bytes;
+///   the deferral's reading of the declaration is typed (`DeferredMedia`).
+/// State: none
+/// Concurrency: none
+#[test]
+fn an_unlinked_lab_with_placed_timing_is_a_pending_linkage() {
+    use talkbank_model::validation::DeferredMedia;
+    use talkbank_transform::media_timing::MediaLinkage;
+    use talkbank_transform::transcript_merge::{MergeInput, NoCallerReason};
+    let lab = admit_deferring(FIX_LAB_UNLINKED_PLACED_TIMING)
+        .expect("an unlinked lab with placed timing is admitted for a merge");
+    assert!(matches!(
+        lab.deferred_timing().media(),
+        Some(DeferredMedia::LinkagePending(_))
+    ));
+    let no_media = FIX_LAB_UNLINKED_PLACED_TIMING.replace("@Media:\tlab, video, unlinked\n", "");
+    assert!(
+        admit_deferring(&no_media).is_err(),
+        "timing with no @Media has nothing to settle"
+    );
+
+    let retain = [SpeakerCode::new("CHI")];
+    let donor = valid_fixture(FIX_ASR_TIMED_VIDEO);
+    let bound = lab_then_donor(&lab, &donor);
+    let mut draft =
+        merge_chat_files_with_donor_selection_draft::<NoCallerReason>(&bound, &retain, &[])
+            .unwrap();
+    assert_eq!(
+        draft
+            .pending_media_obligations()
+            .iter()
+            .map(|o| o.input())
+            .collect::<Vec<_>>(),
+        [MergeInput::Reference]
+    );
+    let settlement = draft.settle_media().unwrap().clone();
+    assert_eq!(
+        (settlement.before(), settlement.after()),
+        (MediaLinkage::Unlinked, MediaLinkage::Linked)
+    );
+    let merged = draft.validate().unwrap();
+    assert_eq!(media_status(merged.report(|_, _| {}).file()), None);
+}
+
 /// Guards: an unlinked lab merged with an untimed donor makes an untimed
 ///   draft; `settle_media` discharges the pending linkage with the
 ///   declaration unchanged (unlinked before and after, no evidence), and the

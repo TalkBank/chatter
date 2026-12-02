@@ -64,7 +64,13 @@ check sequence under a third timing phase (`DeferringTiming`, beside
 complete validation and timing regeneration), which hands back the untimed
 declaration as a `DeferredMedia` (`UntimedLinked`, or `LinkagePending` for
 an `unlinked` one) and the speaker timing findings instead of reporting
-them. A `missing` or `notrans` declaration makes no obligation. Every other
+them. An `unlinked` declaration is pending whether the input is untimed or
+already carries timing a merge tool placed on it (a listening window, a
+placed slot): on its own that second case is E552, but the declaration
+describes the untimed source, and the merged draft's timing decides the
+linkage either way. Timing with no `@Media` at all (E752) has nothing to
+settle and still refuses. A `missing` or `notrans` declaration makes no
+obligation. Every other
 finding still refuses. The result, `DeferredTimingChatFile`, is
 no `ErrorFreeDocument`: no writer or other transform accepts it.
 

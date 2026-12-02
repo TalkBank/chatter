@@ -11,6 +11,14 @@ version and are listed under "Changed" / "Removed".
 
 ### Changed
 
+- Merge admission (`ChatFile::validate_construction_deferring_timing`) keeps
+  an `unlinked` `@Media` over timing as a pending linkage
+  (`DeferredMedia::LinkagePending`) instead of refusing it with E552, as it
+  already did for an untimed `unlinked` input. A merge tool that places its
+  own timing on an untimed source before merging no longer has to predict
+  the linkage; `settle_media` links it from the draft's timing, and an
+  unsettled draft is still refused. Complete validation still reports E552.
+
 - `ReplacementWords` holds a `NonEmptyVec<Word>`: `first()` returns the first word (no `Option`), `rest()` the others, and it dereferences to `[Word]` instead of `Vec<Word>`.
 - **In-place rewrites are portable and no longer carry file metadata.** `fix
   --apply`, in-place experimental transforms, `format --output` over an

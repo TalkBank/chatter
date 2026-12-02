@@ -65,8 +65,9 @@ bare ordinals and reuse them with another document.
 (or `InvalidModel::into_deferred_timing` for a refusal in hand), valid
 save for the untimed `@Media` and speaker timing findings it carries as
 obligations. Its media obligation is a `DeferredMedia`: `UntimedLinked`
-(E544's condition) or `LinkagePending` (an untimed `unlinked` declaration,
-valid on its own, whose linkage the merged draft's timing decides). The reference's and the selection's obligations travel into
+(E544's condition) or `LinkagePending` (an `unlinked` declaration whose
+linkage the merged draft's timing decides: untimed, valid on its own, or
+already timed by the merge tool, E552 on its own). The reference's and the selection's obligations travel into
 the draft; the original's do not, since none of its content is output.
 
 `MergeDraft` owns an assembled but unvalidated model and its inputs'

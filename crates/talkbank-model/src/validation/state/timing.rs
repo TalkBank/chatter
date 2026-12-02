@@ -230,11 +230,12 @@ pub enum DeferredMedia {
     /// A linked declaration with no timing evidence (E544's condition): the
     /// successor must bring timing, or its output is invalid.
     UntimedLinked(MediaTimingObligation),
-    /// An `unlinked` declaration with no timing evidence: valid as it
-    /// stands, but whether it stays unlinked depends on the timing the
-    /// successor adds. A merge that brings timing must link it (an
-    /// `unlinked` declaration with timing is E552), and one that brings none
-    /// keeps it.
+    /// An `unlinked` declaration whose linkage the successor's timing
+    /// decides. The input may be untimed (valid as it stands) or already
+    /// timed (E552 on its own: a merge tool placed timing on a source whose
+    /// declaration still describes the untimed source). A merge whose draft
+    /// is timed must link it (an `unlinked` declaration with timing is
+    /// E552), and one whose draft is untimed keeps it.
     LinkagePending(MediaTimingObligation),
 }
 
@@ -244,7 +245,7 @@ impl DeferredMedia {
         Self::UntimedLinked(MediaTimingObligation { header_location })
     }
 
-    /// An `unlinked` declaration at `header_location` with no timing evidence.
+    /// An `unlinked` declaration at `header_location`, timed or not.
     pub(crate) const fn linkage_pending(header_location: crate::Location) -> Self {
         Self::LinkagePending(MediaTimingObligation { header_location })
     }

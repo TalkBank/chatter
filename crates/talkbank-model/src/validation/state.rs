@@ -452,10 +452,12 @@ impl ChatFile {
     /// Validate an assembled typed document for a successor transform (a
     /// structural merge), with its timing requirements kept as obligations
     /// instead of findings: an untimed linked-media declaration (E544) and
-    /// speaker timing findings (E362 document order, E701, E704). An untimed
-    /// `unlinked` declaration, valid on its own, is kept as a pending
-    /// linkage ([`super::DeferredMedia::LinkagePending`]): timing the
-    /// successor adds would make it E552, so the successor settles it.
+    /// speaker timing findings (E362 document order, E701, E704). An
+    /// `unlinked` declaration is kept as a pending linkage
+    /// ([`super::DeferredMedia::LinkagePending`]), whether the input is
+    /// untimed (valid on its own) or already timed (E552 on its own, when
+    /// the merge tool placed timing on the input): the successor's timing
+    /// decides the linkage, so the successor settles it.
     ///
     /// The same construction admission, alignment and complete check sequence
     /// as [`Self::validate_construction`]; every other finding still refuses.
