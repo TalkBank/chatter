@@ -1190,7 +1190,8 @@ fn authored_language_assignments_drive_counts_and_switching_queries() {
 /// Guards: whole-utterance language rewriting matches its authored control and reaches a fixed point.
 /// Kind: policy
 /// Not a type: Validated parser results and owned edits prevent stale alignment claims.
-///   The four authored controls still determine which markers move to the precode.
+///   The authored controls still determine which markers move to the precode, and that a switch
+///   back to the primary language removes the precode instead of writing one E780 refuses.
 ///   Both backends must reparse the emitted transcript and reach the same fixed point.
 /// State: [diagnostic-corpus-sources]
 /// Concurrency: [immutable-input-owned-models]
@@ -1219,6 +1220,12 @@ fn whole_utterance_rewrite_matches_authored_spec_controls() {
             (
                 "rules/E255/uniform-explicit-markers-require-the-same-rewrite-as-shortcu.cha",
                 "rules/E255/uniform-explicit-language-rewritten-as-a-precode.cha",
+            ),
+            // A switch back to the primary language drops the precode rather
+            // than writing the redundant `[- eng]` that E780 refuses.
+            (
+                "rules/E255/every-word-switches-back-to-the-file-language.cha",
+                "rules/E255/the-file-language-needs-no-precode.cha",
             ),
         ] {
             let source = talkbank_parser_tests::repo_paths::spec_example(input);

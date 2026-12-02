@@ -3103,8 +3103,12 @@ This inverse-property test complements, rather than replaces, authored examples
 of exact forward retagging output.
 The authored `word-features/retag-source.cha` and `retag-expected.cha` pair
 checks exact forward serialization, declaration deduplication, utterance scopes,
-nested and replacement word markers, and unchanged ordinary words. Both files
-must pass required validation. Direct transformed-model equality is inappropriate
+nested and replacement word markers, and unchanged ordinary words. The
+`retag-primary-source.cha` and `retag-primary-expected.cha` pair retags the
+primary language into a declared code: the merged code keeps the primary
+position, and the scope that would name the new primary is removed rather than
+written as a precode E780 refuses. All four files must pass required
+validation. Direct transformed-model equality is inappropriate
 here because words retain original `raw_text` provenance; semantic comparison
 is made after reparsing the serialized result at the wire boundary.
 

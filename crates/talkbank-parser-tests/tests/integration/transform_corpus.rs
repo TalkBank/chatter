@@ -959,7 +959,7 @@ fn reference_normalization_preserves_models_and_is_idempotent() {
 
 /// Guards: language retagging is reversible or refuses without partial changes.
 /// Kind: policy
-/// Not a type: Closed language code types do not determine whether a concrete span notation is supported or whether two successive admitted rewrites preserve the original semantics.
+/// Not a type: Closed language code types do not determine whether a concrete span or mixed-marker notation is supported or whether two successive admitted rewrites preserve the original semantics.
 /// State: [diagnostic-corpus-sources]
 /// Concurrency: [immutable-input-owned-models]
 #[test]
@@ -1025,7 +1025,19 @@ fn reference_language_retagging_is_reversible_or_refuses_atomically() {
                 Err(RetagRefusal::Declaration(reason)) => {
                     panic!("valid reference declaration rejected: {reason}")
                 }
-                Err(RetagRefusal::NamesCodeInSpan) => {
+                // A fresh code merges with nothing, and every source here is
+                // declared: neither shortcut meaning nor an undeclared scope
+                // can refuse it.
+                Err(
+                    refusal
+                    @ (RetagRefusal::ShortcutMeaningChanges | RetagRefusal::UndeclaredScope),
+                ) => {
+                    panic!(
+                        "fresh-code retag refused: {refusal:?}: {}",
+                        fixture.path().display()
+                    )
+                }
+                Err(RetagRefusal::NamesCodeInSpan | RetagRefusal::NamesCodeInMixedMarker) => {
                     assert!(
                         original.semantic_eq(&renamed),
                         "refusal must be atomic: {}",
@@ -1040,16 +1052,22 @@ fn reference_language_retagging_is_reversible_or_refuses_atomically() {
         accepted > 0,
         "reference corpus must exercise successful retagging"
     );
-    assert!(refused > 0, "reference corpus must exercise span refusal");
+    assert!(
+        refused > 0,
+        "reference corpus must exercise unsupported-notation refusal"
+    );
 }
 
-/// Guards: Language retagging rewrites the declaration, utterance scope and
-///   three explicit word markers to produce the independently validated bytes.
+/// Guards: Language retagging rewrites the declaration, utterance scopes and
+///   explicit word markers to produce the independently validated bytes, and a
+///   retag of the primary language keeps its position and removes the scope that
+///   would name the new primary (E780).
 /// Kind: policy
 /// Not a type: Consuming validation permits editing only the admitted source.
 ///   The authored scopes and replacement code still determine the exact
-///   output and edit counts, including spellings that resemble a code.
-/// State: Two authored reference fixtures with shared native parse evidence.
+///   output and edit counts, including spellings that resemble a code and the
+///   declaration order that decides which scope names the language in force.
+/// State: Two authored reference pairs with shared native parse evidence.
 /// Concurrency: Immutable fixtures are cached once; the repair owns its edit.
 #[test]
 fn language_retagging_matches_authored_reference_output() {
@@ -1058,38 +1076,50 @@ fn language_retagging_matches_authored_reference_output() {
 
     let root = workspace_root().join("corpus/reference/word-features");
     let corpus = ChatCorpus::reference().expect("authored reference corpus");
-    let source = corpus
-        .fixture(&root.join("retag-source.cha"))
-        .expect("authored source");
-    let target = corpus
-        .fixture(&root.join("retag-expected.cha"))
-        .expect("authored target");
     let parser = TreeSitterParser::new().expect("parser");
-    let mut actual = source
-        .valid_tree_sitter(&parser)
-        .expect("source passes required validation")
-        .into_editable();
-    let expected = target
-        .valid_tree_sitter(&parser)
-        .expect("target passes required validation");
-    let stats = retag_language(
-        &mut actual,
-        &LanguageCode::new("sun").expect("source code"),
-        &LanguageCode::new("fin").expect("target code"),
-    )
-    .expect("all authored notations supported");
-    assert_eq!(
-        stats,
-        RetagStats {
-            declarations: 1,
-            utterance_scopes: 1,
-            word_markers: 3
-        }
-    );
-    assert_eq!(
-        actual.unvalidated_text().into_unvalidated_string(),
-        expected.unvalidated_text().into_unvalidated_string()
-    );
+    for (source, target, expected_stats) in [
+        (
+            "retag-source.cha",
+            "retag-expected.cha",
+            RetagStats {
+                declarations: 1,
+                utterance_scopes: 1,
+                utterance_scopes_removed: 0,
+                word_markers: 3,
+            },
+        ),
+        (
+            "retag-primary-source.cha",
+            "retag-primary-expected.cha",
+            RetagStats {
+                declarations: 1,
+                utterance_scopes: 0,
+                utterance_scopes_removed: 1,
+                word_markers: 0,
+            },
+        ),
+    ] {
+        let source = corpus.fixture(&root.join(source)).expect("authored source");
+        let target = corpus.fixture(&root.join(target)).expect("authored target");
+        let mut actual = source
+            .valid_tree_sitter(&parser)
+            .expect("source passes required validation")
+            .into_editable();
+        let expected = target
+            .valid_tree_sitter(&parser)
+            .expect("target passes required validation");
+        let stats = retag_language(
+            &mut actual,
+            &LanguageCode::new("sun").expect("source code"),
+            &LanguageCode::new("fin").expect("target code"),
+        )
+        .expect("all authored notations supported");
+        assert_eq!(stats, expected_stats);
+        assert_eq!(
+            actual.unvalidated_text().into_unvalidated_string(),
+            expected.unvalidated_text().into_unvalidated_string()
+        );
+    }
 }
 
 /// Guards: Regenerated tier entries preserve ordering

@@ -17,8 +17,8 @@
 
 use talkbank_model::Location;
 use talkbank_model::model::{
-    Bullet, DependentTier, Header, LanguageCode, LanguagePrecode, Line, MainTier,
-    MainTierLocations, Utterance,
+    Bullet, DeclaredRole, DependentTier, Header, LanguageCode, Line, MainTier, MainTierLocations,
+    Utterance,
 };
 use talkbank_model::validation::MainTierSpeaker;
 
@@ -155,19 +155,34 @@ fn build_typed(
 /// State the description's precode and timing on a main tier, refusing a
 /// fact the tier already states and a precode that is not a switch to a
 /// secondary language.
+///
+/// The precode's language is admitted by the description's own declaration
+/// (`member`), and its role decides both refusals: no membership is
+/// [`UtteranceBuildError::UndeclaredLanguage`], the primary role is
+/// [`UtteranceBuildError::PrimaryLanguage`]. The precode is then written by
+/// [`TierContent::set_utterance_language`](talkbank_model::model::TierContent::set_utterance_language),
+/// the one writer every transform uses, so nothing here compares codes.
 fn state_facts(
     context: &BuildChatContext<'_>,
     main: &mut MainTier,
     facts: StatedFacts,
 ) -> Result<(), UtteranceBuildError> {
-    if let Some(code) = facts.language {
-        // A built utterance has no source for its precode.
-        let precode = LanguagePrecode::new(Location::Unlocated, secondary(context, code)?);
-        state_once(
-            &mut main.content.language_code,
-            precode,
-            UtteranceFact::Language,
-        )?;
+    if let Some(language) = facts.language {
+        let Some(member) = context.declaration().member(&language) else {
+            return Err(UtteranceBuildError::UndeclaredLanguage { language });
+        };
+        match member.role() {
+            // The utterance is in the primary language already; a marker
+            // repeating the language in force is not written (E780).
+            DeclaredRole::Primary => return Err(UtteranceBuildError::PrimaryLanguage { language }),
+            DeclaredRole::Secondary | DeclaredRole::Further => {}
+        }
+        if main.content.language_code.is_some() {
+            return Err(UtteranceBuildError::StatedTwice(UtteranceFact::Language));
+        }
+        // A built utterance has no source for its precode, so the writer
+        // leaves it unlocated.
+        main.content.set_utterance_language(member);
     }
     if let Some(timing) = facts.timing {
         // The description holds an admitted interval, so the bullet written
@@ -180,24 +195,6 @@ fn state_facts(
         )?;
     }
     Ok(())
-}
-
-/// Admit a stated precode language as a secondary language of the
-/// description: declared in `@Languages`, and not the primary (first) one.
-/// The builder writes a precode only to switch language; it never writes
-/// one repeating the language already in force, nor one naming a language
-/// the file does not declare.
-fn secondary(
-    context: &BuildChatContext<'_>,
-    language: LanguageCode,
-) -> Result<LanguageCode, UtteranceBuildError> {
-    if &language == context.primary_lang() {
-        return Err(UtteranceBuildError::PrimaryLanguage { language });
-    }
-    match context.langs().any(|declared| declared == &language) {
-        true => Ok(language),
-        false => Err(UtteranceBuildError::UndeclaredLanguage { language }),
-    }
 }
 
 /// Fill an empty slot of the main tier, or refuse a fact stated twice.

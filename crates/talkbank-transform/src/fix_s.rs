@@ -274,13 +274,14 @@ mod tests {
         assert_eq!(rewritten, expected);
     }
 
-    /// Guards: shortcut resolution updates an existing utterance precode correctly.
+    /// Guards: shortcuts resolving back to the primary language under an existing precode
+    ///   remove that precode rather than writing one naming the language already in force (E780).
     /// Kind: policy
-    /// Not a type: An existing typed precode can disagree with the shortcut's resolved language, which the rewrite must evaluate from the actual declaration and marker values.
+    /// Not a type: An existing typed precode can disagree with the shortcut's resolved language, which the rewrite must evaluate from the actual declaration and marker values; whether the target needs a precode at all is the declaration's primary, read at application.
     /// State: [native-parser-embedded-bytes]
     /// Concurrency: [immutable-input-owned-models]
     #[test]
-    fn rewrites_existing_precode_when_shortcuts_resolve_to_other_language() {
+    fn removes_existing_precode_when_shortcuts_resolve_to_the_primary_language() {
         let input = "@UTF8
 @Begin
 @Languages:\teng, spa
@@ -294,7 +295,7 @@ mod tests {
 @Languages:\teng, spa
 @Participants:\tCHI Target_Child
 @ID:\teng|corpus|CHI|||||Target_Child|||
-*CHI:\t[- eng] hello there .
+*CHI:\thello there .
 @End
 ";
 

@@ -1061,6 +1061,17 @@ pub enum ErrorCode {
     /// on `%flo`.
     #[code("E779")]
     FlowTierTerminatorNotAtEnd,
+    /// A `[- CODE]` utterance precode names the language already in force for
+    /// the utterance: the primary (first) language of `@Languages`, which every
+    /// utterance without a precode is in (`[- eng] hello .` in a file declaring
+    /// `eng, spa`).
+    ///
+    /// The utterance-level case of
+    /// [`RedundantExplicitWordLanguage`](Self::RedundantExplicitWordLanguage)
+    /// (E257): a language marker that repeats the language in force is removed.
+    /// Stricter than CLAN CHECK by maintainer ruling (2026-12-02).
+    #[code("E780")]
+    RedundantUtteranceLanguage,
     /// Unknown or unrecognized error code: the fallback the model gives a
     /// diagnostic built without a specific code. A fault in Chatter, never a
     /// finding about a transcript; no production site reports it.

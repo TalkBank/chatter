@@ -312,9 +312,9 @@ flowchart TD
 ```
 
 Read file facts through `context.shared()`. Its `language_declaration()` returns
-the actual nonempty declaration or its retained error. `default_language()`
-borrows that declaration's primary code. One representation therefore owns both
-questions. Conversation conventions use `ConversationMode`, and rule selection
+the actual nonempty declaration or its retained error, and no second reader
+derives a default language from it: the language in force comes only from
+`UtteranceBaseline`. Conversation conventions use `ConversationMode`, and rule selection
 uses `RuleSelection`. `ConversationMode::from_flags` derives the mode from the
 `@Options` flags themselves, and validators never ask whether a file "is CA":
 each asks for the one `CaOptionEffect` it depends on through
@@ -342,13 +342,17 @@ let context = ValidationContext::builder()
     .with_conversation_mode(ConversationMode::Standard)
     .with_rules(RuleSelection::new())
     .build();
+// Built with the primary in force; a scope with no language at all says so.
 let word_scope = context.clone().with_tier_language(None);
 ```
 
-A tier overlay stores its actual precode. Words without a precode borrow the
-file's default directly. This avoids copying the file default into each
-utterance scope. Whole-utterance switch detection also receives one declaration
-result and derives its default from that same primary. See the
+The context's `tier_language` is the language in force, from one decision,
+`UtteranceBaseline::of(precode, declaration)`: building a context seeds it with
+the baseline of an utterance without a precode (the declaration's primary), and
+the main tier replaces it with its own baseline (its precode, else that
+primary). Word validation reads that field and nothing else, so it cannot
+disagree with E780 or language analysis about which language is in force.
+Whole-utterance switch detection reads the same baseline. See the
 [language-switch dependency graph](../memory-and-ownership.md#one-declaration-through-switch-detection).
 
 ## Source extent through validation

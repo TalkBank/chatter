@@ -118,8 +118,9 @@ log, archived, holds the full record).
   imposes no `@s` declaration requirement either.
 - **Neighbouring rules**: `E255`
   (`WholeUtteranceLanguageSwitchShouldUsePrecode`) covers whole-utterance
-  `@s` runs that should use `[- lang]` precodes, and a `[- lang]` utterance
-  precode whose language is absent from `@Languages` is `E755`.
+  `@s` runs that should use `[- lang]` precodes, a `[- lang]` utterance
+  precode whose language is absent from `@Languages` is `E755`, and one
+  naming the first language of `@Languages`, already in force, is `E780`.
 - **Revisit**: The number is retired and not reused.
 
 ### Decision 4: Mixed-language digit legality, permissive-any rule

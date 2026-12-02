@@ -701,6 +701,24 @@ Word validation uses the same shortcut observation and renders its refusal at
 the word's location. E255 and fix-s consume the same whole-tier decision, which
 requires a target different from the active language.
 
+The baseline itself is one decision, `UtteranceBaseline::of(precode,
+declaration)`: no precode and an admitted declaration is `Default(primary)`,
+no precode and no admitted declaration is `Unresolved`, and a precode is
+`Switched` or `Redundant` by `PrecodeEffect::of`. Language analysis, word
+validation and switch detection read its code; main-tier validation reports
+E780 on `Redundant` without comparing codes again. A code's role in a
+declaration is decided once, by `DeclaredLanguagesRef::member(code)`, whose
+`DeclaredLanguage` proof knows whether the code is the primary, the secondary
+or a further language; `PrecodeEffect` and the bare-`@s` alternate are both
+read from that role. Transforms write an utterance language only through
+`TierContent::set_utterance_language(DeclaredLanguage)`, which writes
+`[- code]` for a switch or removes the precode for the language in force, and
+cannot name an undeclared code. fix-s (`language-runs`) uses it when every
+word under `[- spa]` is marked back to the primary language, and
+retag-language uses it for each scope naming the retagged or target code,
+under the declaration as the retag leaves it; neither can write a precode
+E755 or E780 refuses.
+
 For E257, the borrowed governing marker retains the enclosing span with the
 word. The existing word-validation pass first resolves and checks the word's
 explicit code. It then compares that code with the language the same word

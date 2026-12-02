@@ -47,9 +47,68 @@ impl DeclaredLanguages {
     pub fn extend(&mut self, codes: impl IntoIterator<Item = LanguageCode>) {
         self.additional.extend(codes);
     }
+
+    /// Declare `to` wherever `from` was declared, reporting whether it moved.
+    ///
+    /// DEDUPLICATES rather than duplicating: retagging a code already declared
+    /// merges the two entries (`swe, fin, sun` -> `swe, fin`), the common shape
+    /// for a mislabelled code declared beside the right one.
+    ///
+    /// The merged `to` keeps the EARLIER of the two positions. Order is
+    /// meaning: the first code is the language every utterance without a
+    /// precode is in, and the second is what a bare `@s` switches to. A retag
+    /// relabels, so `sun, swe, fin` -> `fin, swe` keeps the primary language
+    /// the same language under its right name. The primary always survives,
+    /// so the declaration cannot become empty.
+    pub fn retag(&mut self, from: &LanguageCode, to: &LanguageCode) -> bool {
+        // Identity is not deduplication: the existing target is the source
+        // itself, so removing it would erase a declaration.
+        if from == to {
+            return false;
+        }
+        let target = self.additional.iter().position(|code| code == to);
+        if &self.primary == from {
+            // `to` takes the primary place; a later `to` is the duplicate.
+            if let Some(later) = target {
+                self.additional.remove(later);
+            }
+            self.primary = to.clone();
+            return true;
+        }
+        let Some(at) = self.additional.iter().position(|code| code == from) else {
+            return false;
+        };
+        match (&self.primary == to, target) {
+            // `to` is declared earlier (the primary, or before `from`): `from`'s
+            // entry is the duplicate.
+            (true, _) => {
+                self.additional.remove(at);
+            }
+            (false, Some(existing)) if existing < at => {
+                self.additional.remove(at);
+            }
+            // `to` is declared later: it takes `from`'s earlier place.
+            (false, Some(existing)) => {
+                self.additional.remove(existing);
+                self.additional[at] = to.clone();
+            }
+            (false, None) => self.additional[at] = to.clone(),
+        }
+        true
+    }
 }
 
 impl<'a> DeclaredLanguagesRef<'a> {
+    /// Borrow a list whose type already proves it nonempty: total, so a
+    /// caller holding one never handles an emptiness refusal it cannot get.
+    #[must_use]
+    pub fn from_non_empty(codes: &'a crate::model::NonEmptyVec<LanguageCode>) -> Self {
+        Self {
+            primary: codes.first(),
+            additional: codes.rest(),
+        }
+    }
+
     /// Admit a raw list at a public or mutable-header boundary.
     pub fn new(codes: &'a [LanguageCode]) -> Result<Self, LanguageDeclarationError> {
         let (primary, additional) = codes.split_first().ok_or(LanguageDeclarationError::Empty)?;
@@ -82,6 +141,34 @@ impl<'a> DeclaredLanguagesRef<'a> {
         self.iter().any(|declared| declared == code)
     }
 
+    /// Evidence that `code` is declared here, and in which role.
+    ///
+    /// THE ONE place a code's role in the declaration is decided: whether it
+    /// is the primary language (the one in force for an utterance without a
+    /// precode), the secondary (what a bare `@s` from the primary switches
+    /// to), or a further language. `None` is an undeclared code.
+    #[must_use]
+    pub fn member(self, code: &LanguageCode) -> Option<DeclaredLanguage<'a>> {
+        let (code, role) = if self.primary == code {
+            (self.primary, DeclaredRole::Primary)
+        } else {
+            let at = self
+                .additional
+                .iter()
+                .position(|declared| declared == code)?;
+            let role = match at {
+                0 => DeclaredRole::Secondary,
+                _ => DeclaredRole::Further,
+            };
+            (&self.additional[at], role)
+        };
+        Some(DeclaredLanguage {
+            declaration: self,
+            code,
+            role,
+        })
+    }
+
     /// Copy the codes for an explicitly mutable transformation.
     #[must_use]
     pub fn to_vec(self) -> Vec<LanguageCode> {
@@ -94,6 +181,70 @@ impl<'a> DeclaredLanguagesRef<'a> {
         DeclaredLanguages {
             primary: self.primary.clone(),
             additional: self.additional.to_vec(),
+        }
+    }
+}
+
+/// A code's role in the ordered declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeclaredRole {
+    /// The first code: the language in force without a precode.
+    Primary,
+    /// The second code: what a bare `@s` switches to from the primary.
+    Secondary,
+    /// Any later code: declared, but no bare `@s` reaches it or leaves it.
+    Further,
+}
+
+/// Proof that a language is declared, carrying its role and the declaration
+/// it was found in.
+///
+/// Only [`DeclaredLanguagesRef::member`] makes one, so a holder cannot name an
+/// undeclared code or guess a role. Writers of an utterance language take
+/// this proof rather than a bare code, which is what keeps them from writing
+/// an undeclared precode (E755) or one naming the language in force (E780).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeclaredLanguage<'a> {
+    declaration: DeclaredLanguagesRef<'a>,
+    code: &'a LanguageCode,
+    role: DeclaredRole,
+}
+
+impl<'a> DeclaredLanguage<'a> {
+    /// The declared code.
+    #[must_use]
+    pub const fn code(self) -> &'a LanguageCode {
+        self.code
+    }
+
+    /// The code's role in the declaration.
+    #[must_use]
+    pub const fn role(self) -> DeclaredRole {
+        self.role
+    }
+
+    /// Whether a whole-utterance precode for this language would switch, or
+    /// repeat the language already in force.
+    #[must_use]
+    pub(crate) const fn precode_effect(self) -> crate::model::PrecodeEffect {
+        match self.role {
+            DeclaredRole::Primary => crate::model::PrecodeEffect::Repeats,
+            DeclaredRole::Secondary | DeclaredRole::Further => {
+                crate::model::PrecodeEffect::Switches
+            }
+        }
+    }
+
+    /// What a bare `@s` switches to from this language: the secondary from
+    /// the primary, the primary from the secondary, nothing from a further
+    /// language (which needs an explicit code) or from a primary declared
+    /// alone.
+    #[must_use]
+    pub fn shortcut_alternate(self) -> Option<&'a LanguageCode> {
+        match self.role {
+            DeclaredRole::Primary => self.declaration.additional().first(),
+            DeclaredRole::Secondary => Some(self.declaration.primary()),
+            DeclaredRole::Further => None,
         }
     }
 }
@@ -280,6 +431,44 @@ mod admission_tests {
             serde_json::to_value(extended)?,
             serde_json::json!(["eng", "spa", "eng", "fra"])
         );
+        Ok(())
+    }
+
+    /// Guards: Retagging merges a code already declared at the EARLIER of the two positions, so
+    ///   the primary (and every role before the merge point) keeps its language.
+    /// Kind: policy
+    /// Not a type: Declaration order carries meaning (primary, then the bare `@s` alternate) that
+    ///   the non-empty type cannot state; the concrete positions of the two codes decide the merge.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn retag_merges_at_the_earlier_position() -> Result<(), Box<dyn std::error::Error>> {
+        let codes = |list: &[&str]| -> Result<DeclaredLanguages, Box<dyn std::error::Error>> {
+            let parsed = list
+                .iter()
+                .map(|code| LanguageCode::new(*code))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(DeclaredLanguages::new(parsed)?)
+        };
+        let (sun, fin) = (LanguageCode::new("sun")?, LanguageCode::new("fin")?);
+        for (before, after) in [
+            // The primary is retagged into a later code: it keeps first place.
+            (&["sun", "swe", "fin"][..], &["fin", "swe"][..]),
+            // Retagged into the primary: the later entry is the duplicate.
+            (&["fin", "swe", "sun"][..], &["fin", "swe"][..]),
+            // Two additional codes: the earlier place survives.
+            (&["swe", "sun", "fin"][..], &["swe", "fin"][..]),
+            (&["swe", "fin", "sun"][..], &["swe", "fin"][..]),
+            // Not yet declared: replaced in place.
+            (&["swe", "sun"][..], &["swe", "fin"][..]),
+        ] {
+            let mut declared = codes(before)?;
+            assert!(declared.retag(&sun, &fin), "{before:?}");
+            assert_eq!(declared, codes(after)?, "{before:?}");
+        }
+        let mut untouched = codes(&["swe", "fin"])?;
+        assert!(!untouched.retag(&sun, &fin));
+        assert!(!untouched.retag(&fin, &fin));
         Ok(())
     }
 

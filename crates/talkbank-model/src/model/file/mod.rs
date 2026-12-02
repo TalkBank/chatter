@@ -20,10 +20,11 @@ pub(crate) use chat_file::{
     AlignedUtterances, DocumentEnd, UtteranceCoverage, align_for_admission,
 };
 pub use chat_file::{
-    ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguages, DeclaredLanguagesRef, FileRecovery,
-    FileStem, FileStemError, LanguageDeclarationError, LenientChatFile, OwnedFileStem,
-    OwnedTranscriptName, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming, RecoveredParse,
-    RecoveryFault, TranscriptName, TranscriptTimingEvidence, UnvalidatedChatText,
+    ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguage, DeclaredLanguages,
+    DeclaredLanguagesRef, DeclaredRole, FileRecovery, FileStem, FileStemError,
+    LanguageDeclarationError, LenientChatFile, OwnedFileStem, OwnedTranscriptName, ReadChatFile,
+    ReadOnlyChatFile, RecordedTranscriptTiming, RecoveredParse, RecoveryFault, TranscriptName,
+    TranscriptTimingEvidence, UnvalidatedChatText,
 };
 pub use line::{FileRecordLine, HeaderLine, HeaderRecovery, Line};
 pub use unreadable_line::{LineStart, UnreadableBytes, UnreadableLine};
@@ -41,3 +42,4 @@ pub(crate) use utterance::{
 };
 
 pub(crate) use utterance::UtteranceLanguageInput;
+pub(crate) use utterance::{PrecodeEffect, UtteranceBaseline};

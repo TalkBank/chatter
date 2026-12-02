@@ -280,19 +280,6 @@ version and are listed under "Changed" / "Removed".
   for an input's untimed linked obligation, `UntimedLinkedDraft` for a linked
   draft declaration (both were `Untimed`). `validate` refuses a
   pending linkage by name and still runs complete validation.
-- **API: an unsound overlap pairing says what its errors imply.**
-  `UnsoundPairing::implication()` returns an `Implication`:
-  `Proposals(ids)`, the opening of every proposal whose mark an error
-  finding is on (a proposed opening with an E347, or the end a proposed
-  digit leaves closing nothing, E348), to withdraw and ask again;
-  `WrittenMarkBroken`, when every error is on a written mark and the
-  proposals caused at least one; or `FileAsWritten`, when every error is the
-  file's own. `attributed_errors()` pairs each error with its `FindingMark`
-  (`Proposed(ProposalMark::Opening | Closing)` or `Written`). The
-  attribution is the map the pairing wrote the indices from, never a
-  comparison of locations. `UnsoundPairing::errors()` now yields
-  `OverlapErrorFinding` (E347 or E348 only, from `OverlapFinding::error`),
-  and `FileOverlaps::errors()` yields a relation's error findings.
 - **A CA overlap index is admitted at construction.** `OverlapIndex::new`
   returns `Result<OverlapIndex, InvalidOverlapIndex>` and admits only 2 to 9,
   the range E373 enforces; JSON import refuses any other value. Both parsers
@@ -420,6 +407,63 @@ version and are listed under "Changed" / "Removed".
   from, never a comparison of locations. `UnsoundPairing::errors()` now yields
   `OverlapErrorFinding` (E347 or E348 only, from `OverlapFinding::error`),
   and `FileOverlaps::errors()` yields a relation's error findings.
+- **Validation: an utterance precode naming the language already in force
+  is E780.** Every utterance without a precode is in the first language of
+  `@Languages`, so a `[- CODE]` naming that language (`[- eng] hello .` in a
+  file declaring `eng, spa`) switches nowhere. Files with such a precode used
+  to validate and now fail; a precode naming any other declared language
+  (`[- spa]` there, or `[- eng]` in a file declaring `spa, eng`) is
+  unchanged. A speaker's `@ID` language does not change the language in
+  force, and a file without one admitted `@Languages` has none, so no
+  precode there is E780. This is the utterance-level case of the word-level
+  rule (E257); CLAN CHECK accepts these files and, by the maintainer's
+  ruling, Chatter is stricter. `chatter experimental transform language-runs`
+  no longer writes such a precode: when every word of an utterance under
+  `[- spa]` is marked back to the first language, it removes the precode and
+  the markers instead of writing `[- eng]`, and it writes no precode for an
+  undeclared target. See the E780 rule page.
+- **`chatter experimental transform retag-language` keeps every language's
+  meaning, or refuses.** Retagging a code into one the file already declares
+  used to drop the retagged entry, so retagging the primary language
+  (`sun, swe, fin`, `sun` to `fin`) left `swe, fin` and moved every utterance
+  without a precode into Swedish; the merged code now keeps the earlier
+  position (`fin, swe`). A `[- code]` scope the retag leaves naming the
+  primary language (`[- sun]` when `sun` becomes the primary `fin`, or
+  `[- fin]` when the primary `sun` becomes `fin`) is removed instead of
+  written, since the utterance is in that language without it; the summary
+  counts those removals. A file is now REFUSED, unchanged, when the merge
+  would change what a bare `@s` switches to and the file holds a bare `@s`
+  or `<...> [@s]` (`sun, fin, swe` to `fin, swe`; `sun, fin` to `fin`), when
+  it names the retagged code in a mixed or ambiguous marker (`@s:sun+swe`,
+  which used to be skipped silently), or when a `[- code]` names it although
+  `@Languages` does not.
+- **API: one writer and one membership proof for utterance languages.**
+  `DeclaredLanguagesRef::member(code)` returns a `DeclaredLanguage` proof
+  (its `role()` is `DeclaredRole::Primary`, `Secondary` or `Further`, and
+  `shortcut_alternate()` what a bare `@s` switches to). The new
+  `TierContent::set_utterance_language(DeclaredLanguage)` (returning
+  `UtteranceLanguageWrite`) writes `[- code]` for a switch and removes the
+  precode for the language in force; `language-runs`, `retag-language` and
+  `build_chat` write only through it, and `build_chat` decides its
+  `PrimaryLanguage` and `UndeclaredLanguage` refusals from the proof's role.
+  `DeclaredLanguagesRef::from_non_empty` borrows a `NonEmptyVec` declaration
+  with no emptiness refusal. `DeclaredLanguages::retag` replaces
+  `LanguageCodes::retag` (removed), so the merged declaration cannot be
+  empty. `RetagStats::utterance_scopes_removed` and the `RetagRefusal`
+  variants `NamesCodeInMixedMarker`, `UndeclaredScope` and
+  `ShortcutMeaningChanges` are new. `SharedValidationData::default_language`
+  is removed: a built `ValidationContext` starts with `tier_language` set to
+  the declaration's primary, and the main tier sets it to its baseline, so
+  word validation reads one field.
+- **A structural merge refuses a donor whose primary language differs.**
+  The donor's `@Languages` had only to be a subset of the reference's, so a
+  donor declaring `spa, eng` (or only `spa`) under a reference declaring
+  `eng, spa` merged, silently moving every donor utterance without a precode
+  from Spanish into English. Such a pair is now refused with
+  `MergeError::PrimaryLanguageMismatch { reference, donor }` (both
+  `LanguageCode`s): a primary mismatch is a mispaired recording or an ASR run
+  in the wrong language. A donor declaring only the reference's primary is
+  still admitted.
 
 ### Added
 
@@ -464,11 +508,6 @@ version and are listed under "Changed" / "Removed".
   model JSON write it as a `speaker_timing` object. The JSON Schema gains
   `SpeakerTimingFinding`, `TimedTurn`, `SelectedMedia`, `SpeakerOverlap` and
   `UtteranceIdx`.
-- The rules as public functions in `talkbank_model::validation`:
-  `starts_before` (E701 on a speaker's timeline, E362 on the document's)
-  and `same_speaker_overlap` (with the 500 ms tolerance; returns
-  `SpeakerOverlap`), each over two `&MediaTiming` values. Validation calls
-  these functions.
 - The same rules as bounds, for tools that choose a time rather than judge
   one: `same_speaker_start_floor(previous)` returns a `StartFloor`, the
   earliest start a following same-speaker turn may have, and

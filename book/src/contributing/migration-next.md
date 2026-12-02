@@ -600,3 +600,48 @@ of `WorRecordedInterval::is_positive`, which is removed: replace
 `interval.is_positive()` followed by reading the offsets with
 `interval.admit()`, then fold intervals with `MediaTiming::hull` and write
 a bullet with `Bullet::from_timing`.
+
+## Utterance languages: one baseline, one membership proof, one writer
+
+A `[- code]` precode naming the declaration's primary language is now E780,
+and nothing in Chatter writes one.
+
+- `DeclaredLanguagesRef::member(code)` returns `Option<DeclaredLanguage>`, a
+  proof that the code is declared, with `role()` (`DeclaredRole::Primary`,
+  `Secondary` or `Further`) and `shortcut_alternate()` (what a bare `@s`
+  switches to). Decide a code's role through it instead of comparing against
+  `primary()` or `additional()` yourself.
+- To put a whole utterance in a language, call
+  `TierContent::set_utterance_language(declared.member(&code)?)`. It writes
+  `[- code]` for a switch and removes the precode for the primary language,
+  and returns which (`UtteranceLanguageWrite::Precode` or `InForce`). Writing
+  `language_code` directly can produce E755 or E780. `build_chat` writes
+  through it too. A `NonEmptyVec<LanguageCode>` borrows as a declaration with
+  `DeclaredLanguagesRef::from_non_empty`, which cannot refuse.
+- `SharedValidationData::default_language()` is removed. A built
+  `ValidationContext` now starts with `tier_language` set to the
+  declaration's primary language (the language in force for an utterance
+  without a precode); read `tier_language` instead. A word-level caller that
+  set `with_tier_language(None)` to mean "the file default" should leave the
+  field as built.
+- `LanguageCodes::retag` is removed; `DeclaredLanguages::retag` replaces it on
+  the owned non-empty declaration and merges at the earlier position, so the
+  primary language keeps its place.
+- `talkbank_transform::retag_language`: `RetagStats` gains
+  `utterance_scopes_removed`, and `RetagRefusal` gains
+  `NamesCodeInMixedMarker`, `UndeclaredScope` and `ShortcutMeaningChanges`.
+  Update exhaustive matches and struct literals.
+- `Utterance::language_switch_rewrite` returns `None` for a target that the
+  declaration does not list, rather than a rewrite that writes an undeclared
+  precode.
+
+## A merge donor's primary language is the reference's
+
+`merge_chat_files` and the other structural merge entry points refuse a donor
+whose first `@Languages` code is not the reference's first code, with the new
+`MergeError::PrimaryLanguageMismatch { reference: LanguageCode, donor:
+LanguageCode }`, checked after the subset rule (`LanguageMismatch`). Update
+exhaustive matches on `MergeError`. A caller that merged such a pair on
+purpose has a mispaired recording or a donor transcribed in the wrong
+language; fix the donor, since re-expressing it would change the language of
+every unmarked donor utterance.

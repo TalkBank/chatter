@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	sun, swe, fin
+@Participants:	CHI Target_Child
+@ID:	swe|corpus|CHI|||||Target_Child|||
+@Comment:	Constructs: retagging the primary language into a declared code; the merged code keeps the primary position, and a scope naming the new primary is removed.
+*CHI:	ankka on .
+*CHI:	[- fin] kissa .
+*CHI:	[- swe] hej .
+@End

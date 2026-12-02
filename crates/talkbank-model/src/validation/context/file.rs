@@ -3,9 +3,7 @@
 use super::ValidationContext;
 use crate::RuleSelection;
 use crate::model::{CaOptionEffect, ChatOptionFlag, ParticipantRoster, SpeakerCode};
-use crate::model::{
-    DeclaredLanguages, DeclaredLanguagesRef, LanguageCode, LanguageDeclarationError,
-};
+use crate::model::{DeclaredLanguages, DeclaredLanguagesRef, LanguageDeclarationError};
 use std::collections::HashSet;
 
 /// Conversation conventions selected for validation.
@@ -67,7 +65,8 @@ impl ConversationMode {
 
 /// Frozen file facts shared by validation scopes.
 ///
-/// The declaration is the sole source of its default language. Fields are
+/// The declaration is the sole source of the language in force by default;
+/// [`crate::model::UtteranceBaseline`] reads it. Fields are
 /// private and this payload has no mutable accessor or clone implementation.
 /// Configure through [`ValidationContextBuilder`] before validation begins.
 #[derive(Debug)]
@@ -93,15 +92,6 @@ impl SharedValidationData {
             .as_ref()
             .map(DeclaredLanguages::as_ref)
             .map_err(|error| *error)
-    }
-
-    /// Derive the file baseline from its admitted primary language.
-    #[must_use]
-    pub fn default_language(&self) -> Option<&LanguageCode> {
-        match self.language_declaration() {
-            Ok(declared) => Some(declared.primary()),
-            Err(_) => None,
-        }
     }
 
     /// Conversation conventions selected before validation.

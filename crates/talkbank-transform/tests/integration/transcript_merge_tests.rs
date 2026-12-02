@@ -3301,9 +3301,9 @@ const FIX_DONOR_MONOLINGUAL_ENG: &str = "@UTF8
 @End
 ";
 
-/// Reference declares [eng, spa]; donor declares [eng], a strict subset.
-/// This must succeed today it does not (exact-equality check refuses).
-/// Guards: donor language subset is admitted preserving the reference list
+/// Reference declares [eng, spa]; donor declares [eng], a strict subset whose
+/// primary is the reference's primary: the legal control for the primary rule.
+/// Guards: a donor declaring only the reference's primary is admitted, preserving the reference list
 /// Kind: policy
 /// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
 ///   ReferenceIdx and DonorIdx are distinct, draft validation consumes editable state, and Merged
@@ -3324,6 +3324,43 @@ fn merge_succeeds_when_donor_languages_are_a_subset_of_reference() {
         merged.contains("@Languages:\teng, spa"),
         "merged output must carry file1's (reference's) @Languages verbatim.\n{merged}"
     );
+}
+
+/// A donor whose primary language is not the reference's primary is refused,
+/// whether it reorders the reference's languages or declares only its second.
+/// Guards: a donor primary differing from the reference primary refuses with both typed codes,
+///   instead of moving every unmarked donor utterance into the reference's primary language
+/// Kind: policy
+/// Not a type: SourceBoundDonorSelection binds exact reference/original/selected donor provenance;
+///   both declarations are individually admitted, and the cross-source relation between their
+///   primaries is a property of the concrete pair of inputs.
+/// State: none
+/// Concurrency: none
+#[test]
+fn merge_refuses_when_donor_primary_language_differs() {
+    for donor_languages in ["spa, eng", "spa"] {
+        let donor = FIX_DONOR_MONOLINGUAL_ENG
+            .replace(
+                "@Languages:\teng",
+                &format!("@Languages:\t{donor_languages}"),
+            )
+            .replace("@ID:\teng|", "@ID:\tspa|");
+        let err = merge_to_string(
+            FIX_REF_BILINGUAL,
+            &donor,
+            &[SpeakerCode::new("CHI")],
+            &default_strip_tiers(),
+        )
+        .expect_err("a donor primary other than the reference primary must refuse");
+        let MergeError::PrimaryLanguageMismatch { reference, donor } = err else {
+            panic!("expected PrimaryLanguageMismatch for {donor_languages}; got: {err}");
+        };
+        assert_eq!(
+            (reference.as_str(), donor.as_str()),
+            ("eng", "spa"),
+            "{donor_languages}"
+        );
+    }
 }
 
 /// Reference declares [eng] only; donor declares [eng, spa]. Donor is

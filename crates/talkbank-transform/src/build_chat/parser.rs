@@ -1,5 +1,5 @@
 use talkbank_model::ChatParser;
-use talkbank_model::{ErrorCollector, FragmentSemanticContext, LanguageCode, ParseOutcome};
+use talkbank_model::{DeclaredLanguagesRef, ErrorCollector, FragmentSemanticContext, ParseOutcome};
 use talkbank_parser::TreeSitterParser;
 
 use super::{BuildChatError, TranscriptDescription};
@@ -72,13 +72,10 @@ impl<'a> BuildChatContext<'a> {
         self.semantics.interpret_main_tier(main)
     }
 
-    /// Every declared language, primary first.
-    pub(super) fn langs(&self) -> impl Iterator<Item = &'a LanguageCode> {
-        self.description.langs.iter()
-    }
-
-    /// The primary language; total, since the list is nonempty.
-    pub(super) fn primary_lang(&self) -> &'a LanguageCode {
-        self.description.langs.first()
+    /// The description's own language declaration, primary first. Every
+    /// language question the builder asks (the header, the `@ID` language,
+    /// a stated precode's role) is asked of this one value.
+    pub(super) fn declaration(&self) -> DeclaredLanguagesRef<'a> {
+        DeclaredLanguagesRef::from_non_empty(&self.description.langs)
     }
 }

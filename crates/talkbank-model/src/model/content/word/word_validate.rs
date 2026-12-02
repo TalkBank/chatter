@@ -117,10 +117,7 @@ impl crate::validation::Validate for Word {
         // E220/E763: Language-specific word validation (numeric digits, and
         // the prefix marker). Both gate on the WORD's resolved language, not
         // on the file header, so they share one resolution.
-        let tier_language = context
-            .tier_language
-            .as_ref()
-            .or(context.shared().default_language());
+        let tier_language = context.tier_language.as_ref();
 
         // An enclosing `<...> [@s]` span governs a word that carries no marker of
         // its own. Resolving against the TIER language here while the

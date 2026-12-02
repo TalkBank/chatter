@@ -78,26 +78,16 @@ impl<'a> ShortcutLanguage<'a> {
         current: &LanguageCode,
         declared: crate::model::DeclaredLanguagesRef<'a>,
     ) -> Self {
-        let primary = declared.primary();
-        let rest = declared.additional();
-        if current.as_str() == primary.as_str() {
-            return match rest.first() {
-                Some(secondary) => Self::Alternate(secondary),
-                None => Self::MissingAlternate,
-            };
-        }
-        let Some((secondary, rest)) = rest.split_first() else {
+        // The role is decided once, by the declaration's membership proof.
+        let Some(member) = declared.member(current) else {
             return Self::Undeclared;
         };
-        if current.as_str() == secondary.as_str() {
-            Self::Alternate(primary)
-        } else if rest
-            .iter()
-            .any(|language| language.as_str() == current.as_str())
-        {
-            Self::Tertiary
-        } else {
-            Self::Undeclared
+        match (member.role(), member.shortcut_alternate()) {
+            (_, Some(alternate)) => Self::Alternate(alternate),
+            (crate::model::DeclaredRole::Primary, None) => Self::MissingAlternate,
+            (crate::model::DeclaredRole::Secondary | crate::model::DeclaredRole::Further, None) => {
+                Self::Tertiary
+            }
         }
     }
 }
@@ -125,8 +115,11 @@ pub struct ValidationContext {
     /// Shared across clones via `Arc`, cloning copies only the pointer.
     shared: Arc<SharedValidationData>,
 
-    /// Optional tier language override for the active tier.
-    /// Set by the main tier when a language marker is present (for example `*CHI@s:spa`).
+    /// The language in force for the active utterance: its `[- code]`
+    /// precode, else the declaration's primary language, else none. Seeded
+    /// from the declaration when the context is built (an utterance without a
+    /// precode) and set by the main tier from its
+    /// [`crate::model::UtteranceBaseline`], so both come from one decision.
     pub tier_language: Option<LanguageCode>,
 
     /// Location of the field under validation, set by the parent when it
@@ -225,9 +218,14 @@ impl ValidationContext {
     }
 
     fn from_file_data(data: SharedValidationData) -> Self {
+        // An utterance with no precode is in the declaration's primary
+        // language: the same baseline decision the main tier makes.
+        let tier_language = crate::model::UtteranceBaseline::of(None, data.language_declaration())
+            .code()
+            .cloned();
         Self {
             shared: Arc::new(data),
-            tier_language: None,
+            tier_language,
             field_location: Location::Unlocated,
             field_text: None,
             field_label: None,
@@ -239,7 +237,7 @@ impl ValidationContext {
 
     // ── Overlay-field builder methods (mutate inline, cheap) ──
 
-    /// Sets a tier-scoped language override for downstream word checks.
+    /// Sets the language in force for downstream word checks.
     ///
     /// This does not mutate shared file-level metadata; it only changes this
     /// context instance's overlay field.

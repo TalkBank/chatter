@@ -222,6 +222,7 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E776](E776.md) | Plus terminator glued to the word before | Invalidity | ✅ |
 | [E777](E777.md) | Participant code glued to its header label | Invalidity | ✅ |
 | [E779](E779.md) | Flow tier terminator before the end | Invalidity | ✅ |
+| [E780](E780.md) | Redundant utterance language | Invalidity | ✅ |
 | [E999](E999.md) | Unknown error | InternalFailure | ✅ |
 | [W109](W109.md) | Media filename not in canonical Unicode form | Style | ✅ |
 | [W110](W110.md) | Media filename differs from the file name only in letter case | Style | ✅ |

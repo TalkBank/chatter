@@ -57,7 +57,7 @@ Each diagnostic contains:
 | E4xx | Dependent tier structure | E401: Duplicate dependent tier |
 | E5xx | Headers | E501: Duplicate header, E504: Missing @Participants, E505: Invalid @ID format, E553: Header with nothing after its colon |
 | E6xx | Dependent tier validation | E601: Invalid dependent tier, E604: %gra without %mor |
-| E7xx | Alignment, Phon tiers, structure | E705: Main/%mor count mismatch, E721: %gra index error, E747: Blank line, E748: Leading zero in bullet time, E749: Comma glued to next word, E751: Pause glued to word, E752: Timing bullets without @Media, E753: Word only repetition segments, E755: Undeclared utterance language, E756: Empty dependent tier, E757: Bracketed code glued to following word, E759: Annotation at utterance start, E761: %gra relation head not a UD relation, E762: Prefix marker `#` standalone or word-initial, E763: Prefix marker `#` in a language that does not use it, E764: Prefixed form glued to the preceding word, E765: Separator glued to following content, E766: Linker not utterance-initial, E768: @Media filename not representable, E776: `+` terminator glued to the word before it, E777: Participant code glued to its header label |
+| E7xx | Alignment, Phon tiers, structure | E705: Main/%mor count mismatch, E721: %gra index error, E747: Blank line, E748: Leading zero in bullet time, E749: Comma glued to next word, E751: Pause glued to word, E752: Timing bullets without @Media, E753: Word only repetition segments, E755: Undeclared utterance language, E756: Empty dependent tier, E757: Bracketed code glued to following word, E759: Annotation at utterance start, E761: %gra relation head not a UD relation, E762: Prefix marker `#` standalone or word-initial, E763: Prefix marker `#` in a language that does not use it, E764: Prefixed form glued to the preceding word, E765: Separator glued to following content, E766: Linker not utterance-initial, E768: @Media filename not representable, E776: `+` terminator glued to the word before it, E777: Participant code glued to its header label, E780: Precode naming the language already in force |
 | W1xx-W6xx | Warnings | W109: @Media filename spelled in a non-canonical Unicode form |
 
 ## Common Errors and Fixes
@@ -321,6 +321,17 @@ needs NO declaration (`ok@s:eng` in a Cantonese transcript is valid
 as-is), because `@Languages` lists the transcript's substantial
 languages, not every language that appears. Mirrors CLAN CHECK error
 152.
+
+### E780: Precode naming the language already in force
+
+Every utterance without a precode is in the first language of
+`@Languages`, so a `[- CODE]` precode naming that language switches
+nowhere: in a file declaring `eng, spa`, `[- eng] hello there .` is E780
+and `[- spa] hola amigo .` is legal. Remove the precode. A speaker's
+`@ID` language does not change the language in force, and a precode does
+not carry over to the next utterance. This is the utterance-level case
+of E257, which removes a word marker repeating the language in force.
+CLAN CHECK accepts the repetition; Chatter is stricter.
 
 ### E756: Empty dependent tier
 

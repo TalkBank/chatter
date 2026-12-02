@@ -62,7 +62,9 @@ use talkbank_model::UtteranceIdx;
 use talkbank_model::WriteChat;
 use talkbank_model::generated::phon_tier_labels::PhonTierKind;
 use talkbank_model::model::header::{Header, LanguageCodes, ParticipantEntries, ParticipantEntry};
-use talkbank_model::model::{ChatFile, Line, Utterance};
+use talkbank_model::model::{
+    ChatFile, DeclaredLanguage, DeclaredRole, LanguageCode, Line, Utterance,
+};
 use talkbank_model::validation::{DeferredTimingChatRef, DeferredTimingDocument, FindingKey};
 
 /// Which transcript failed a merge-input precondition.
@@ -278,6 +280,23 @@ pub enum MergeError {
         /// File 2's declared `@Languages` code list (empty if the file
         /// had no `@Languages` header at all).
         file2: LanguageCodes,
+    },
+
+    /// File 2 (the donor) declares a different PRIMARY language from File 1
+    /// (the reference). The primary is the language every utterance without
+    /// a `[- code]` precode is in, so merging would silently move each
+    /// unmarked donor utterance into the reference's primary language (and a
+    /// donor `[- reference primary]` precode would be E780). A primary
+    /// mismatch is always a defect, a mispaired recording or an ASR run in
+    /// the wrong language, so the merge refuses rather than re-expressing the
+    /// donor. Checked after the subset rule, so the donor's primary is
+    /// declared by the reference, in another role.
+    #[error("File 2's primary language {donor} differs from File 1's primary language {reference}")]
+    PrimaryLanguageMismatch {
+        /// File 1's primary (first) `@Languages` code.
+        reference: LanguageCode,
+        /// File 2's primary (first) `@Languages` code.
+        donor: LanguageCode,
     },
 
     /// An input lacks readable participant identity headers.
@@ -1393,11 +1412,14 @@ fn merge_with_placement<R: CallerEditReason>(
     // suspicious enough to refuse (a wrong-file pairing, or a language
     // the annotator missed either way needs a human look, not a silent
     // merge). Exact-equality is the special case where both sets match.
+    // The donor's primary must also BE the reference's primary: every
+    // unmarked donor utterance is in it.
     let (reference_input, donor_input) = (f1.deferred_timing_ref(), f2.deferred_timing_ref());
     let reference_languages =
         DeclaredLanguages::admit(reference_input.document(), MergeInput::Reference)?;
-    DeclaredLanguages::admit(donor_input.document(), MergeInput::Donor)?
-        .require_subset_of(&reference_languages)?;
+    let donor_languages = DeclaredLanguages::admit(donor_input.document(), MergeInput::Donor)?;
+    donor_languages.require_subset_of(&reference_languages)?;
+    donor_languages.require_same_primary(&reference_languages)?;
 
     let reference =
         crate::speaker_headers::SpeakerRewriteInput::admit(reference_input).map_err(|reason| {
@@ -1573,6 +1595,22 @@ impl<'a> DeclaredLanguages<'a> {
             });
         }
         Ok(())
+    }
+
+    /// The donor's primary language is the reference's primary, decided by the
+    /// reference declaration's own membership proof (the role comparison every
+    /// "language in force" question uses), not by comparing codes here.
+    fn require_same_primary(&self, reference: &Self) -> Result<(), MergeError> {
+        let donor = self.0.primary();
+        match reference.0.member(donor).map(DeclaredLanguage::role) {
+            Some(DeclaredRole::Primary) => Ok(()),
+            Some(DeclaredRole::Secondary | DeclaredRole::Further) | None => {
+                Err(MergeError::PrimaryLanguageMismatch {
+                    reference: reference.0.primary().clone(),
+                    donor: donor.clone(),
+                })
+            }
+        }
     }
 }
 

@@ -547,6 +547,10 @@ example = "rules/E252/pause-before-all-leading-markers.cha"
 reason = "maintainer ruling 2026-12-02 (\"Yes\", to the stress family recommendation): a syllable pause at a word's edge"
 
 [[stricter]]
+example = "rules/E255/every-word-switches-back-to-the-file-language.cha"
+reason = "maintainer ruling 2026-12-02 (\"Reject\"): a whole-utterance language switch written word by word; the manual gives switched utterances a precode"
+
+[[stricter]]
 example = "rules/E255/grouped-replaced-and-filler-words-share-the-whole-utterance.cha"
 reason = "maintainer ruling 2026-12-02 (\"Reject\"): a whole-utterance language switch written word by word; the manual gives switched utterances a precode"
 
@@ -2112,3 +2116,15 @@ reason = "maintainer ruling 2026-12-02: U+2365 is the yawn delimiter, paired lik
 [[divergence]]
 example = "notation/ca-word-marks/greek-capitals-are-letters.cha"
 reason = "maintainer ruling 2026-12-02: U+03AB and U+1F29 are Greek letters with no notation meaning (the marks are now U+2365 and U+2368); CHECK 117 still reads U+03AB as an unpaired yawn delimiter"
+
+[[stricter]]
+example = "rules/E780/precode-names-the-file-language-in-a-monolingual-file.cha"
+reason = "maintainer ruling 2026-12-02 (\"Definitely flag precode.\"): an utterance precode naming the language already in force, the utterance-level case of the word-marker ruling that E257 enforces"
+
+[[stricter]]
+example = "rules/E780/precode-names-the-file-language.cha"
+reason = "maintainer ruling 2026-12-02 (\"Definitely flag precode.\"): an utterance precode naming the language already in force, the utterance-level case of the word-marker ruling that E257 enforces"
+
+[[stricter]]
+example = "rules/E780/speaker-language-does-not-change-the-language-in-force.cha"
+reason = "maintainer ruling 2026-12-02 (\"Definitely flag precode.\"): an utterance precode naming the language already in force, the utterance-level case of the word-marker ruling that E257 enforces"

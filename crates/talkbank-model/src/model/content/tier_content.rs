@@ -116,6 +116,17 @@ pub struct LanguagePrecode {
     pub location: crate::Location,
 }
 
+/// How [`TierContent::set_utterance_language`] expressed an utterance's
+/// language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UtteranceLanguageWrite {
+    /// The language switches away from the one in force: the tier carries
+    /// `[- code]`.
+    Precode,
+    /// The language is already in force: the tier carries no precode.
+    InForce,
+}
+
 impl LanguagePrecode {
     /// A precode for `code` at `location`.
     pub fn new(location: impl Into<crate::Location>, code: LanguageCode) -> Self {
@@ -172,6 +183,36 @@ impl TierContent {
     pub fn with_language_code(mut self, precode: LanguagePrecode) -> Self {
         self.language_code = Some(precode);
         self
+    }
+
+    /// Put the whole utterance in a declared language.
+    ///
+    /// THE ONE WRITER of an utterance language for transforms. It takes a
+    /// [`DeclaredLanguage`](crate::model::DeclaredLanguage), the proof that the
+    /// code is declared and of its role, so it cannot write an undeclared
+    /// precode (E755). A language other than the one in force is written as
+    /// `[- code]`, keeping the old precode's location; the language already in
+    /// force (the primary) needs no precode, so any precode is removed rather
+    /// than written as one E780 refuses. Both outcomes leave the utterance in
+    /// that language.
+    pub fn set_utterance_language(
+        &mut self,
+        language: crate::model::DeclaredLanguage<'_>,
+    ) -> UtteranceLanguageWrite {
+        match language.precode_effect() {
+            crate::model::PrecodeEffect::Repeats => {
+                self.language_code = None;
+                UtteranceLanguageWrite::InForce
+            }
+            crate::model::PrecodeEffect::Switches => {
+                let location = self
+                    .language_code
+                    .as_ref()
+                    .map_or(crate::Location::Unlocated, |precode| precode.location);
+                self.language_code = Some(LanguagePrecode::new(location, language.code().clone()));
+                UtteranceLanguageWrite::Precode
+            }
+        }
     }
 
     /// Sets terminator token.

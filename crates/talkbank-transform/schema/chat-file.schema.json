@@ -3267,6 +3267,11 @@
           "type": "string"
         },
         {
+          "const": "E780",
+          "description": "A `[- CODE]` utterance precode names the language already in force for\nthe utterance: the primary (first) language of `@Languages`, which every\nutterance without a precode is in (`[- eng] hello .` in a file declaring\n`eng, spa`).\n\nThe utterance-level case of\n[`RedundantExplicitWordLanguage`](Self::RedundantExplicitWordLanguage)\n(E257): a language marker that repeats the language in force is removed.\nStricter than CLAN CHECK by maintainer ruling (2026-12-02).",
+          "type": "string"
+        },
+        {
           "const": "E999",
           "description": "Unknown or unrecognized error code: the fallback the model gives a\ndiagnostic built without a specific code. A fault in Chatter, never a\nfinding about a transcript; no production site reports it.",
           "type": "string"

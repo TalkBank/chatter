@@ -15,6 +15,10 @@ The precode states the utterance's language once, where every program looks for 
 E257 reports a word marker that repeats a governing language. Its correction
 is to remove the marker and keep the governing declaration, precode, or span.
 
+When every word switches back to the file's primary language under a precode
+naming another language, the correction is to remove the precode and the
+markers: a precode naming the primary language is itself redundant (E780).
+
 CHAT manual:
 [Language Precode](https://talkbank.org/0info/manuals/CHAT.html#Language_Precode).
 
@@ -35,3 +39,5 @@ CHAT manual:
 | `uniform-explicit-language-rewritten-as-a-precode.cha` | Uniform explicit language rewritten as a precode | nothing |
 | `uniform-explicit-markers-require-the-same-rewrite-as-shortcu.cha` | Uniform explicit markers require the same rewrite as shortcuts | E255 line 6 |
 | `mixed-explicit-and-shortcut.cha` | An explicit Spanish marker and the bare shortcut resolve to one target and use the same precode as the two-shortcut example | E255 line 6 |
+| `every-word-switches-back-to-the-file-language.cha` | Under `[- spa]`, every word is marked back to the primary language `eng` | E255 line 6 |
+| `the-file-language-needs-no-precode.cha` | Its correction: neither the precode nor the markers remain | nothing |

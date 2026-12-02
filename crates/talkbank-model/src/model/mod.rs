@@ -96,15 +96,15 @@ pub use intern::{
 
 // Re-export file types
 pub use file::{
-    BulletSlot, ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguages, DeclaredLanguagesRef,
-    DependentLowering, DocumentLanguages, FileRecordLine, FileRecovery, FileStem, FileStemError,
-    HeaderLine, HeaderRecovery, LanguageDeclarationError, LanguageSwitchRewrite, LenientChatFile,
-    Line, LineStart, LoweredTiers, OwnedFileStem, OwnedTranscriptName, ParseHealth,
-    ParseHealthState, ParseHealthTier, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming,
-    RecoveredParse, RecoveryFault, RecoveryRecord, ResolvedUtteranceLanguages, SelectedMedia,
-    SelectedMediaBullet, SelectedMediaTiming, TranscriptName, TranscriptTimingEvidence,
-    UnheldRecovery, UnreadableBytes, UnreadableLine, UnvalidatedChatText, Utterance,
-    UtteranceLanguage, UtteranceTiers, select_media_bullet,
+    BulletSlot, ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguage, DeclaredLanguages,
+    DeclaredLanguagesRef, DeclaredRole, DependentLowering, DocumentLanguages, FileRecordLine,
+    FileRecovery, FileStem, FileStemError, HeaderLine, HeaderRecovery, LanguageDeclarationError,
+    LanguageSwitchRewrite, LenientChatFile, Line, LineStart, LoweredTiers, OwnedFileStem,
+    OwnedTranscriptName, ParseHealth, ParseHealthState, ParseHealthTier, ReadChatFile,
+    ReadOnlyChatFile, RecordedTranscriptTiming, RecoveredParse, RecoveryFault, RecoveryRecord,
+    ResolvedUtteranceLanguages, SelectedMedia, SelectedMediaBullet, SelectedMediaTiming,
+    TranscriptName, TranscriptTimingEvidence, UnheldRecovery, UnreadableBytes, UnreadableLine,
+    UnvalidatedChatText, Utterance, UtteranceLanguage, UtteranceTiers, select_media_bullet,
 };
 pub(crate) use file::{TierRecord, UnheldRegions};
 
@@ -319,6 +319,7 @@ pub use content::{
     UntranscribedStatus,
     UntranscribedStretch,
     UtteranceContent,
+    UtteranceLanguageWrite,
     VocalizationKind,
     // Word types
     Word,
@@ -487,8 +488,8 @@ pub use language_metadata::{
 
 pub(crate) use file::{
     AlignedUtterances, DocumentEnd, PhoalnSlots, PhoalnWordBinding, PhonBindingTrust,
-    RecoveredPhonTier, RecoveredTier, SourceSlotCount, UtteranceCoverage, align_for_admission,
-    recovered_tiers_warning,
+    PrecodeEffect, RecoveredPhonTier, RecoveredTier, SourceSlotCount, UtteranceBaseline,
+    UtteranceCoverage, align_for_admission, recovered_tiers_warning,
 };
 
 #[cfg(test)]

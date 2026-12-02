@@ -2,8 +2,7 @@
 
 use super::Utterance;
 use crate::alignment::helpers::{WordItemMut, walk_words_mut};
-use crate::model::{DeclaredLanguagesRef, LanguageCode, LanguagePrecode, UnspannedSwitchTarget};
-use std::marker::PhantomData;
+use crate::model::{DeclaredLanguage, DeclaredLanguagesRef, LanguageCode};
 
 /// An admitted edit borrowing its actual utterance and declaration input.
 ///
@@ -11,8 +10,10 @@ use std::marker::PhantomData;
 /// leaves authored tiers and completed metadata available on the utterance.
 pub struct LanguageSwitchRewrite<'source> {
     utterance: &'source mut Utterance,
-    target: UnspannedSwitchTarget,
-    declaration: PhantomData<DeclaredLanguagesRef<'source>>,
+    /// The admitted target, proven declared in the declaration it was
+    /// admitted under. Application reads its role to decide whether the
+    /// target needs a precode at all.
+    language: DeclaredLanguage<'source>,
 }
 
 impl Utterance {
@@ -25,10 +26,12 @@ impl Utterance {
         let target = self
             .main
             .whole_utterance_language_switch_target(Ok(declared))?;
+        // An undeclared target is no rewrite: its precode would be E755.
+        // (fix-s declares every explicit word code before it asks.)
+        let language = declared.member(target.language())?;
         Some(LanguageSwitchRewrite {
             utterance: self,
-            target,
-            declaration: PhantomData,
+            language,
         })
     }
 }
@@ -37,11 +40,17 @@ impl LanguageSwitchRewrite<'_> {
     /// The admitted target language, for reporting before application.
     #[must_use]
     pub const fn language(&self) -> &LanguageCode {
-        self.target.language()
+        self.language.code()
     }
 
     /// Consume admission and replace every admitted suffix with the tier precode.
     /// At least one word is marked, so each admitted application changes the tier.
+    ///
+    /// A target that is the language already in force (every word switched
+    /// back to the primary language under a precode naming another one) needs
+    /// no precode: [`crate::model::TierContent::set_utterance_language`]
+    /// removes the old one rather than writing `[- primary]`, which E780
+    /// refuses.
     pub fn apply(self) {
         let main = &mut self.utterance.edit_tiers().main;
         walk_words_mut(
@@ -58,14 +67,6 @@ impl LanguageSwitchRewrite<'_> {
                 WordItemMut::Separator(_) => {}
             },
         );
-        let location = main
-            .content
-            .language_code
-            .as_ref()
-            .map_or(crate::Location::Unlocated, |precode| precode.location);
-        main.content.language_code = Some(LanguagePrecode::new(
-            location,
-            self.target.language().clone(),
-        ));
+        main.content.set_utterance_language(self.language);
     }
 }

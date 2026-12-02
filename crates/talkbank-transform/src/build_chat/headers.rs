@@ -32,7 +32,7 @@ pub(super) fn build_header_lines(context: &BuildChatContext<'_>) -> Vec<Line> {
         Line::header(
             talkbank_model::Location::Unlocated,
             Header::Languages {
-                codes: LanguageCodes::new(context.langs().cloned().collect()),
+                codes: LanguageCodes::new(context.declaration().to_vec()),
             },
         ),
         Line::header(
@@ -131,7 +131,7 @@ fn build_participant_entries(desc: &TranscriptDescription) -> Vec<ParticipantEnt
 
 fn build_id_headers(context: &BuildChatContext<'_>) -> Vec<IDHeader> {
     let desc = context.description();
-    let lang_code = context.primary_lang();
+    let lang_code = context.declaration().primary();
 
     desc.participants
         .iter()

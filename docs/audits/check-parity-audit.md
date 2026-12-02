@@ -7,7 +7,7 @@ This is a curated mapping inventory, not a runtime parity report. A mapping does
 - Emitted CHECK codes in the committed reference: 143
 - CHECK codes with curated mappings: 86
 - CHECK codes without curated mappings: 57
-- Compiled Chatter error codes (from the spec registry): 221
+- Compiled Chatter error codes (from the spec registry): 222
 
 ## Evidence and reproduction
 
@@ -286,6 +286,7 @@ These are unmapped codes, not automatically enhancements. Enforcement is read fr
 | `E775` | `PhonologyPauseMisplaced` | Active |
 | `E776` | `PlusTerminatorGluedToWord` | Active |
 | `E777` | `ParticipantGluedToHeaderLabel` | Active |
+| `E780` | `RedundantUtteranceLanguage` | Active |
 | `E999` | `UnknownError` | Active |
 | `W109` | `MediaFilenameNonCanonicalUnicode` | Active |
 | `W110` | `MediaFilenameCaseDiffers` | Active |

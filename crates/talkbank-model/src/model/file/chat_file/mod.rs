@@ -30,7 +30,10 @@ mod accessors;
 mod core;
 mod languages;
 mod lenient;
-pub use languages::{DeclaredLanguages, DeclaredLanguagesRef, LanguageDeclarationError};
+pub use languages::{
+    DeclaredLanguage, DeclaredLanguages, DeclaredLanguagesRef, DeclaredRole,
+    LanguageDeclarationError,
+};
 pub use lenient::{ChatFileRef, LenientChatFile, ReadChatFile, ReadOnlyChatFile, RecoveredParse};
 pub mod transcript_name;
 mod validate;

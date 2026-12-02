@@ -481,13 +481,29 @@ impl crate::validation::Validate for MainTier {
             .with_field_text(""); // the location, not text, is the context
         tier_content.content.validate(&content_context, errors);
 
-        // Determine tier-level language for word validation
-        // Tier can override with language_code (e.g., *CHI@s:spa)
-        let tier_language = tier_content
-            .language_code
-            .as_ref()
-            .map(|precode| precode.code.clone());
-        let word_context = context.clone().with_tier_language(tier_language);
+        // The utterance's baseline language, decided once: its `[- code]`
+        // precode, else the declaration's primary language. Words validate
+        // against it, and the same decision says whether the precode names
+        // the language already in force (E780, stricter than CLAN CHECK by
+        // maintainer ruling; spec/rules/E780/).
+        let baseline = crate::model::UtteranceBaseline::of(
+            tier_content.language_code.as_ref(),
+            context.shared().language_declaration(),
+        );
+        if let crate::model::UtteranceBaseline::Redundant(precode) = baseline {
+            let code = precode.code.as_str();
+            errors.report(
+                ParseError::at_location(
+                    ErrorCode::RedundantUtteranceLanguage,
+                    precode.location,
+                    format!(
+                        "Utterance precode [- {code}] names '{code}', the language already in force (the first language of @Languages)"
+                    ),
+                )
+                .with_suggestion(format!("Remove [- {code}]")),
+            );
+        }
+        let word_context = context.clone().with_tier_language(baseline.code().cloned());
 
         // Validate every word at EVERY depth with the appropriate language.
         //

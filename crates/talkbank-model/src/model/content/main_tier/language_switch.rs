@@ -68,16 +68,11 @@ impl MainTier {
         &'utterance self,
         declared_languages: Result<DeclaredLanguagesRef<'utterance>, LanguageDeclarationError>,
     ) -> Option<UnspannedSwitchTarget> {
-        let default_language = match declared_languages {
-            Ok(declared) => Some(declared.primary()),
-            Err(_) => None,
-        };
-        let tier_language = self
-            .content
-            .language_code
-            .as_ref()
-            .map(|precode| &precode.code)
-            .or(default_language);
+        let tier_language = crate::model::UtteranceBaseline::of(
+            self.content.language_code.as_ref(),
+            declared_languages,
+        )
+        .code();
         let mut shortcut = None;
         let mut target_language: Option<&LanguageCode> = None;
         let mut observe = |word: &'utterance Word, scope: LanguageScope<'_>| {

@@ -162,17 +162,11 @@ impl<'input> UtteranceLanguageInput<'input> {
         utterance: &'input Utterance,
         declaration: Result<DeclaredLanguagesRef<'input>, LanguageDeclarationError>,
     ) -> Self {
-        let baseline = if let Some(code) = utterance.main.content.language_code.as_ref() {
-            UtteranceLanguage::ResolvedTierScoped {
-                code: code.code.clone(),
-            }
-        } else if let Ok(declared) = declaration {
-            UtteranceLanguage::ResolvedDefault {
-                code: declared.primary().clone(),
-            }
-        } else {
-            UtteranceLanguage::Unresolved
-        };
+        let baseline = crate::model::UtteranceBaseline::of(
+            utterance.main.content.language_code.as_ref(),
+            declaration,
+        )
+        .to_language();
         Self {
             utterance,
             declaration,

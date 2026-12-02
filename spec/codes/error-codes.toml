@@ -1775,6 +1775,13 @@ summary = "A `%flo` tier holds a terminator character (`.`, `?` or `!`) before i
 kind = "Invalidity"
 status = "implemented"
 
+[[code]]
+code = "E780"
+variant = "RedundantUtteranceLanguage"
+summary = "A `[- CODE]` utterance precode names the language already in force for\nthe utterance: the primary (first) language of `@Languages`, which every\nutterance without a precode is in (`[- eng] hello .` in a file declaring\n`eng, spa`).\n\nThe utterance-level case of\n[`RedundantExplicitWordLanguage`](Self::RedundantExplicitWordLanguage)\n(E257): a language marker that repeats the language in force is removed.\nStricter than CLAN CHECK by maintainer ruling (2026-12-02)."
+kind = "Invalidity"
+status = "implemented"
+
 # Generic/Unknown. The macro REQUIRES a variant named `UnknownError` and
 # refuses to expand without one; it no longer generates a fallback arm,
 # so nothing resolves a code string to it. Position is NOT irrelevant:

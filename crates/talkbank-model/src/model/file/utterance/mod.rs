@@ -42,6 +42,7 @@ pub use parse_health::{ParseHealth, ParseHealthState, ParseHealthTier, RecoveryR
 pub(crate) use parse_health::{PhonBindingTrust, RecoveredPhonTier};
 pub(crate) use parse_health::{TierRecord, UnheldRegions};
 pub use utterance_language::UtteranceLanguage;
+pub(crate) use utterance_language::{PrecodeEffect, UtteranceBaseline};
 
 pub(crate) use metadata::{
     PhoalnSlots, PhoalnWordBinding, RecoveredTier, SourceSlotCount, recovered_tiers_warning,

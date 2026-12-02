@@ -12,11 +12,16 @@ use super::*;
 /// Implements `chatter experimental transform retag-language --from X --to Y`. A code is named by
 /// `@Languages`, by `[- code]` utterance scopes and by `word@s:code` markers,
 /// and all of them move together; a file naming it with a `<a b> [@s:code]`
-/// span is REFUSED rather than partially retagged, because moving three
-/// notations out of four produces a file that contradicts itself.
+/// span or a mixed `@s:a+b` / `@s:a&b` marker is REFUSED rather than partially
+/// retagged, because moving three notations out of four produces a file that
+/// contradicts itself.
 ///
 /// `--to` is deduplicated in `@Languages`: retagging a code the file already
-/// declares removes the wrong entry rather than producing a duplicate.
+/// declares merges the two entries at the earlier position, so the primary
+/// language keeps its place. A `[- code]` scope that the retag leaves naming
+/// the primary language is removed, since the utterance is in that language
+/// without it (E780). A file where the merge would change what a bare `@s`
+/// switches to is refused, as is a scope naming an undeclared `--from`.
 ///
 /// A file that cannot be opened for in-place editing is reported and
 /// skipped, so one bad file does not kill a multi-file run; see
@@ -34,7 +39,8 @@ pub fn run_retag_language(
     }
 
     let (files, parser) = super::transcripts_and_parser(paths)?;
-    let (mut files_changed, mut declarations, mut scopes, mut markers) = (0usize, 0, 0, 0);
+    let (mut files_changed, mut declarations, mut scopes, mut removed, mut markers) =
+        (0usize, 0, 0, 0, 0);
     let mut refused: Vec<PathBuf> = Vec::new();
     let mut declaration_refusals = 0usize;
 
@@ -54,7 +60,12 @@ pub fn run_retag_language(
                 );
                 continue;
             }
-            Err(RetagRefusal::NamesCodeInSpan) => {
+            Err(
+                RetagRefusal::NamesCodeInSpan
+                | RetagRefusal::NamesCodeInMixedMarker
+                | RetagRefusal::UndeclaredScope
+                | RetagRefusal::ShortcutMeaningChanges,
+            ) => {
                 refused.push(open.path().to_path_buf());
                 continue;
             }
@@ -68,6 +79,7 @@ pub fn run_retag_language(
                 files_changed += 1;
                 declarations += stats.declarations;
                 scopes += stats.utterance_scopes;
+                removed += stats.utterance_scopes_removed;
                 markers += stats.word_markers;
             }
             Ok(Committed::Unchanged) => {}
@@ -91,7 +103,8 @@ pub fn run_retag_language(
     } else {
         outln!(
             "{action} {from} -> {to} in {files_changed} file(s): \
-             {declarations} declaration(s), {scopes} utterance scope(s), {markers} word marker(s)."
+             {declarations} declaration(s), {scopes} utterance scope(s), {markers} word marker(s); \
+             {removed} utterance scope(s) removed as naming the primary language."
         );
     }
 
