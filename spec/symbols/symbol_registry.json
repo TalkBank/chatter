@@ -83,11 +83,11 @@
     },
     {
       "id": "laugh_in_word",
-      "codepoint": "U+1F29",
+      "codepoint": "U+2368",
       "gloss": "Laugh inside a word",
       "parse_role": "word_attached",
       "notation_family": "conversation_analysis",
-      "example": "*PAR:\tἩhello there ."
+      "example": "*PAR:\t⍨hello there ."
     },
     {
       "id": "unsure",
@@ -203,11 +203,11 @@
     },
     {
       "id": "yawn",
-      "codepoint": "U+03AB",
+      "codepoint": "U+2365",
       "gloss": "Yawn",
       "parse_role": "paired_stretch",
       "notation_family": "conversation_analysis",
-      "example": "*PAR:\the said Ϋhello thereΫ today ."
+      "example": "*PAR:\the said ⍥hello there⍥ today ."
     }
   ],
   "character_classes": {

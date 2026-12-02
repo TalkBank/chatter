@@ -116,8 +116,8 @@ const WORD_SEGMENT_FORBIDDEN_REST = WORD_SEGMENT_FORBIDDEN_REST_BASE
 | Category | Characters | Becomes |
 |----------|-----------|---------|
 | Overlap markers | ⌈⌉⌊⌋ | `overlap_point` in `word_body` |
-| CA elements | ↑↓≠∾⁑⤇∙Ἡ↻⤆ | `ca_element` in `word_body` |
-| CA delimiters | ∆∇°▁▔☺♋⁇∬Ϋ∮↫⁎◉§ | `ca_delimiter` in `word_body` |
+| CA elements | ↑↓≠∾⁑⤇∙⍨↻⤆ | `ca_element` in `word_body` |
+| CA delimiters | ∆∇°▁▔☺♋⁇∬⍥∮↫⁎◉§ | `ca_delimiter` in `word_body` |
 | Stress markers | ˈˌ | `stress_marker` in `word_body` |
 | Colons | : | `lengthening` in `word_body` |
 | Underline markers | \x02\x01, \x02\x02 | `underline_begin`/`underline_end` in `word_body` |

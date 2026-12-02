@@ -408,7 +408,7 @@ pub enum Token<'a> {
     CaHardening(&'a str),       // ⁑
     CaHurriedStart(&'a str),    // ⤇
     CaInhalation(&'a str),      // ∙
-    CaLaughInWord(&'a str),     // Ἡ
+    CaLaughInWord(&'a str),     // ⍨
     CaPitchDown(&'a str),       // ↓
     CaPitchReset(&'a str),      // ↻
     CaPitchUp(&'a str),         // ↑
@@ -429,7 +429,7 @@ pub enum Token<'a> {
     CaLouder(&'a str),            // ◉
     CaSmileVoice(&'a str),        // ☺
     CaBreathyVoice(&'a str),      // ♋
-    CaYawn(&'a str),              // Ϋ
+    CaYawn(&'a str),              // ⍥
 
     // ── %mor tier ───────────────────────────────────────────
     /// Rich `MorWord`: POS and lemma+features extracted by tags.

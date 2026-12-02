@@ -4,14 +4,14 @@
 //!
 //! `golden_words_validation` already gates this, and correctly: it returns an
 //! error and says how to regenerate. But it runs over
-//! `golden_words_minimal()`, one representative per feature signature, which
-//! is 47 words. The full `golden_words.txt` is 767, and the only thing
-//! checking it was `validate_golden_words --check-only`, which printed
+//! `golden_words_minimal()`, one representative per feature signature, a
+//! small fraction of the full `golden_words.txt`. The only thing checking
+//! the full list was `validate_golden_words --check-only`, which printed
 //! "Found N invalid words" and then returned `Ok(())`, so it exited 0 on
 //! precisely the state it exists to detect, and CI never ran it either way.
 //!
 //! The minimal list is deliberately the inner loop and stays as it is. This
-//! covers the other 722.
+//! covers every word in the full list.
 
 use crate::gate::tree::RelPath;
 use crate::gate::{Gate, Outcome, ProbeSuite, ReadTree, UnprovenRule, listing};
@@ -41,11 +41,11 @@ const UNPROVEN: &[UnprovenRule] = &[
     ),
     UnprovenRule::new(
         "CORPUS SHRINKAGE, which is not a rule this gate has",
-        "Deleting 700 of the words leaves the rest parsing and the gate reports \
+        "Deleting most of the words leaves the rest parsing and the gate reports \
          clean. The only size rule is `not zero`. This is the gate's largest \
          hole and it is invisible in its own output: `N golden word(s) parse` \
-         reads identically whether N is 769 or 4. A floor belongs here, and \
-         adding one is a code change rather than a probe.",
+         reads the same whether N is the whole list or four words. A floor \
+         belongs here, and adding one is a code change rather than a probe.",
     ),
     UnprovenRule::new(
         "ROUNDTRIP fidelity, MODEL correctness and BACKEND parity",

@@ -27,7 +27,7 @@ carries the symbol.
 | `∾` | U+223E | Constriction | CA | `∾hello there .` |
 | `⤆` | U+2906 | Sudden stop | CA | `⤆hello there .` |
 | `⤇` | U+2907 | Hurried start | CA | `⤇hello there .` |
-| `Ἡ` | U+1F29 | Laugh inside a word | CA | `Ἡhello there .` |
+| `⍨` | U+2368 | Laugh inside a word | CA | `⍨hello there .` |
 
 ### Paired delimiter symbols (`paired_stretch_symbols`)
 
@@ -50,4 +50,4 @@ is rejected (E230).
 | `◉` | U+25C9 | Louder | CA | `he said ◉hello there◉ today .` |
 | `☺` | U+263A | Smile voice | CA | `he said ☺hello there☺ today .` |
 | `♋` | U+264B | Breathy voice | CA | `he said ♋hello there♋ today .` |
-| `Ϋ` | U+03AB | Yawn | CA | `he said Ϋhello thereΫ today .` |
+| `⍥` | U+2365 | Yawn | CA | `he said ⍥hello there⍥ today .` |

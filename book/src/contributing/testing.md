@@ -1039,7 +1039,7 @@ body with that expected tier.
 The former singleton parser-suite factory and compatibility alias are removed,
 along with seventeen singleton loops. The empty golden bug manifest and its
 suppression framework are retired, including six already-compliant tests and
-two TOML decodes. All 768 golden words now run unconditionally. Main-tier context
+two TOML decodes. Every golden word now runs unconditionally. Main-tier context
 comes from typed source headers, covering all 167 files and 852 turns, including
 the 21 option-bearing files previously skipped. The two concrete CA context
 controls share one contract and parser while retaining both native operations.

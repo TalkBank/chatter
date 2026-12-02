@@ -4,137 +4,434 @@
 *206:	dunque: uh prima &~v &~v vedo: un [/] un ragazzo che [/] che è al [*] zoo↑ .
 *206:	e &=rire quest'uomo .
 *BRI:	menjünk a rádiohoz .
+*CHI:	&=clears:throat .
+*CHI:	&=gasps .
+*CHI:	&=head:yes .
+*CHI:	&=laughs [?] [!] hello .
+*CHI:	&=ˈcough &=ˌcough &=„cough &=‡cough &=ca=fé .
+*CHI:	&{l=THUMP tell &{n=THUMP &=nonvocal me .
 *CHI:	&{l=X deal with &}l=X the slightest pressure .
 *CHI:	&{n=BANG} what was that .
+*CHI:	&}l=THUMP &=nonvocal now &}n=THUMP .
 *CHI:	&~baba &~goo mama .
+*CHI:	(out_of)_here we go .
+*CHI:	+" I can read it .
+*CHI:	+" give me your honey .
 *CHI:	+" if you do I will carry you on my back .
+*CHI:	+" please give me all of it .
 *CHI:	+" please give me all of your honey .
+*CHI:	+" please give me your honey .
+*CHI:	++ a book .
 *CHI:	+, I go straight ahead .
+*CHI:	+, cookies .
+*CHI:	+, say something else .
+*CHI:	+, some +/.
+*CHI:	+< +, the dog ran away .
+*CHI:	+^ [- spa] hola , mundo ? [+ ask] [+ context demo] 100_600
+*CHI:	+^ [- zho] 我 要 吃 .
+*CHI:	0 .
 *CHI:	0 [= did nothing] .
+*CHI:	0 [?] [!] hello .
 *CHI:	0 foo 0 〔bar baz〕 .
 *CHI:	0she want her toy .
+*CHI:	<hello there> [<] .
+*CHI:	<&=laughs [=! softly]> [<] .
+*CHI:	<&=laughs> [>] .
+*CHI:	<&{n=THUMP &=nonvocal &}n=THUMP &{n=BANG}> [<] .
+*CHI:	<0 hello> [!] .
+*CHI:	<<dog> [!] cat> [/] dog .
 *CHI:	<<happy and> [?]> [>] .
+*CHI:	<ankka@s:fin on> [!] .
+*CHI:	<ankka@s:sun on> [!] .
+*CHI:	<begin 100_200 here> [% sample] then finish .
+*CHI:	<big dog> [!] ran .
+*CHI:	<café (.) (..) (...) (1:02.5) there> [!] .
+*CHI:	<casa azul> [% color] [@s:spa] .
+*CHI:	<casa verde> [% color] [@s] .
+*CHI:	<dog> [/] dog .
+*CHI:	<go &=cries there> [//] go &=laughs here .
+*CHI:	<hello <there> [!]> [e] after .
+*CHI:	<hello [!] there [e]> [!] after .
+*CHI:	<hello [@s:eng] hola> [@s:spa] after .
+*CHI:	<hello [^ comment] &*MOT:yeah> [<] .
 *CHI:	<ingroup [/]> [<] after .
+*CHI:	<rocket@s:eng jaise jaataa hai> [@s:hin] .
+*CHI:	<rocking+house [: rocking+horse] [*] hello> [<] .
+*CHI:	<the cat> [?] sat .
+*CHI:	<the dog> [* s:r] [/] the dog .
+*CHI:	<we (already) saw it> [/] we (soon) saw it .
+*CHI:	<“hello” [=! softly]> [<] .
+*CHI:	<“plant” [//] [=! softly] plant> [<] .
 *CHI:	A B C D E .
 *CHI:	I (.) want (3.) a cookie (..) please (...) .
+*CHI:	I (re)member <the red chair> [/] the blue chair .
 *CHI:	I [/] I want that .
 *CHI:	I believe that it [^ my car] is stupid .
 *CHI:	I can hear the music .
+*CHI:	I counted <uno dos tres> [@s] and cuatro@s .
+*CHI:	I did .
+*CHI:	I do(n't) know .
 *CHI:	I forgot .
+*CHI:	I found another picture .
+*CHI:	I found it .
+*CHI:	I found the paint+brush .
+*CHI:	I like [^ emphasis] this story .
 *CHI:	I see a cat .
+*CHI:	I wan(t) thi:s .
+*CHI:	I want +/.
+*CHI:	I want agua@s:spa please .
 *CHI:	I want cereal .
 *CHI:	I want ice+cream .
 *CHI:	I want some cookies .
 *CHI:	I want the [///] give me that .
+*CHI:	I want ⌈ cookie ⌉ please .
+*CHI:	I was going to +//.
 *CHI:	I was going to the +...
+*CHI:	Mary_Jane saw Santa_Claus .
 *CHI:	María .
 *CHI:	Mom [<1] !
 *CHI:	Mom [<] !
 *CHI:	Mommy .
 *CHI:	Mommy look at me .
+*CHI:	PersonA PersonA .
+*CHI:	PersonA+bud .
 *CHI:	Qay .
+*CHI:	Ro(se) (Ro)se .
+*CHI:	Ro:se Rose+bud flower+Rose .
+*CHI:	Rose .
+*CHI:	Rose+bud .
+*CHI:	Rose-Marie Rose .
+*CHI:	Rosebud .
+*CHI:	[- deu] guten Morgen .
+*CHI:	[- eng] <al# bayt> [@s:ara] means house .
+*CHI:	[- fin] sun messun asunut .
+*CHI:	[- fra] bonjour .
+*CHI:	[- ita] buongiorno .
+*CHI:	[- spa] (pues) café allí . 100_400
+*CHI:	[- spa] buenos días .
+*CHI:	[- spa] leo <one two> [@s] y three@s .
+*CHI:	[- spa] quiero galletas .
+*CHI:	[- spa] yes@s sí .
+*CHI:	[- sun] sun messun asunut .
 *CHI:	[- zho] 我 要 吃 .
+*CHI:	[- zho] 球 . 2000_2400
 *CHI:	[^ freecode 1] [^ freecode 2] this is child speaking .
 *CHI:	[^ freecode 1] this is child speaking .
+*CHI:	[^ pointing] that one . [+ bch]
+*CHI:	[^ yawning] I want cereal .
 *CHI:	a (2:3.) b (3.4) c (2:3.4) d .
 *CHI:	a kiedy byłaś malutka ?
 *CHI:	a u drugoj ruci je imao kobasice u vreći .
 *CHI:	aai .
+*CHI:	aap .
+*CHI:	after .
 *CHI:	aga neid luuras üks hunt ta kodu oli kitseste [: kitsetest] kaugemal .
+*CHI:	again .
+*CHI:	al# bayt .
+*CHI:	amar lekalbo , “shhh (..) shhh (..)” .
 *CHI:	ana [//] an .
+*CHI:	and (1:30.5) then we eat .
+*CHI:	and the bear said +"/.
 *CHI:	and then she +...
+*CHI:	and then the bear said +"/.
 *CHI:	and then the little bear said +"/.
+*CHI:	antidisestablishmentarianism caf(é)@c xxx .
+*CHI:	appel .
+*CHI:	baby .
+*CHI:	baby sleeping .
+*CHI:	ballon .
+*CHI:	before .
+*CHI:	bird [=? lark] [% guess] .
+*CHI:	boneca .
+*CHI:	but what if they +!?
+*CHI:	but ⌈2 I ⌉2 really want one .
+*CHI:	ca(f)é(s) (a)mi(go) (a)mi(g)o ca(f)é(s)ito .
+*CHI:	ca:(fé) (a)ga:in ca(f)é: .
+*CHI:	café ca^fé .
 *CHI:	can we go outside ?
+*CHI:	cat . 0_300
+*CHI:	cat . 100_600
+*CHI:	cat dog .
+*CHI:	cent .
+*CHI:	cero .
 *CHI:	cesitli hayvanlari kurbaga zannediyor .
 *CHI:	chaussures Victor .
+*CHI:	chip butter .
+*CHI:	chir(p)@o (bu)ba@b ca(f)é@c pla(n)@s (a)migo@s ami(g)o@s .
+*CHI:	chir(p)@o [: chirp] ca(f)é [: café] (a)migo [: amigo] .
+*CHI:	cien .
+*CHI:	cien mil .
+*CHI:	ciento noventa y nueve .
+*CHI:	ciento once mil .
+*CHI:	ciento uno .
 *CHI:	cocuk bir kurbaga yakaliyor .
 *CHI:	cocuk sabah kalkinca .
 *CHI:	dada .
+*CHI:	de^finitely .
+*CHI:	dere [: there] 0aux [*] 0det [*] duck .
+*CHI:	deux cents .
+*CHI:	diez mil .
+*CHI:	dix mille .
+*CHI:	dog .
+*CHI:	dog [* p:w] [/] dog .
+*CHI:	doggie cat .
 *CHI:	doggy@c run@x fast okay@q merci@q .
+*CHI:	done . 50_60
+*CHI:	done . 90_100
+*CHI:	dos mil .
+*CHI:	dos mil uno .
+*CHI:	doscientos .
+*CHI:	doscientos uno .
 *CHI:	draugur .
+*CHI:	eighteen quintillion four hundred forty six quadrillion seven hundred forty four trillion seventy three billion seven hundred nine million five hundred fifty one thousand six hundred fifteen .
+*CHI:	eighties .
+*CHI:	einhundert .
+*CHI:	eintausend .
+*CHI:	einundzwanzig .
 *CHI:	elas kord üks talumees tal olid kitsed .
 *CHI:	elefanto grande .
+*CHI:	eleven hundreds .
 *CHI:	eu (es)tava brincando com o meu primo Leonardo eu e ele caimos <um tombo> [!] <lá em casa> [!] .
 *CHI:	eu (es)tou doente [!] a mãe vai me levar hoje no médico (...) e eu vomitei no ônibus .
 *CHI:	eu cai um tombão <lá em casa> [!] <aqui ó> [/] aqui ó [= indica a parte machucada do corpo] .
+*CHI:	finish .
+*CHI:	first .
+*CHI:	five quintillion .
 *CHI:	fiðrildi .
 *CHI:	foo &=head:no bar .
+*CHI:	forty two .
+*CHI:	four quadrillion .
+*CHI:	get down .
+*CHI:	go 0out_of_here now .
+*CHI:	good morning .
+*CHI:	goodbye .
 *CHI:	gíraffi .
 *CHI:	he said &*MOT:yeah and left .
+*CHI:	he's .
+*CHI:	he's Ro(se) (Ro)se Rose .
+*CHI:	hello +!?
+*CHI:	hello +"/.
+*CHI:	hello +.
+*CHI:	hello +...
+*CHI:	hello +..?
+*CHI:	hello +/.
+*CHI:	hello +//.
+*CHI:	hello +//?
+*CHI:	hello +/?
+*CHI:	hello .
+*CHI:	hello . 100_200
+*CHI:	hello . 700_1200
+*CHI:	hello . [+ bch]
 *CHI:	hello . [+ bch] [+ foo]
+*CHI:	hello : world .
+*CHI:	hello [/] [?] [!] hello .
+*CHI:	hello changed . 1300_1800
 *CHI:	hello there .
 *CHI:	hello there . 2041689_2042652
+*CHI:	hello world .
 *CHI:	hello world . 100_600
+*CHI:	hello world again now . 0_500
+*CHI:	hello world again today now . 50_1000
+*CHI:	hello world now . 100_600
+*CHI:	hello „ .
+*CHI:	here . 100_200
+*CHI:	here . 30_40
+*CHI:	here . 50_60
+*CHI:	here hola@s .
 *CHI:	hey [= foo] man <what in the world> [= bar] isn't [= baz] this ?
 *CHI:	hey there what is hao3@s ?
 *CHI:	hey there what is hao3@s:eng+zho+fra ?
 *CHI:	hey there what is hao3@s:zho ?
+*CHI:	hi .
+*CHI:	horsie [: horse] go .
 *CHI:	i: onda je doš(a)o dječak iz dućana .
 *CHI:	i: pas je već pojeo pola kobasice .
 *CHI:	i: počeo ga je lovit(i) .
+*CHI:	ice+cream .
+*CHI:	ik weet niet <how to do it> [@s] .
+*CHI:	it fit [* fit-0es] [*] .
 *CHI:	it is going to fall down !
 *CHI:	it was lowering concrete girders off a lorry „ wasn't it ?
+*CHI:	it xxx xxx .
 *CHI:	it's I want cookies .
+*CHI:	it's a cookie .
 *CHI:	ja siis tahtis kitsepoeg tahtis ee nagu niimoodi juua vett aga ta kukkus vette .
+*CHI:	ja^ja^ja .
 *CHI:	jedan pas je vidio miša .
 *CHI:	junk here .
 *CHI:	jó .
 *CHI:	jött az az anyuci (.) nincs (.) ement (.) ott kint az anyuci .
 *CHI:	kurbaga kaciyor .
 *CHI:	la soupe manger veut pas Grégoire .
+*CHI:	later .
+*CHI:	let us read .
+*CHI:	listen .
+*CHI:	look . 10_20
+*CHI:	look . 220_300
 *CHI:	look a butterfly !
 *CHI:	look at my tower .
 *CHI:	look at that !
 *CHI:	look at the doggy .
+*CHI:	look at this . 100_400
+*CHI:	look here .
 *CHI:	maci .
+*CHI:	male [: female] [* s:r] [/] male [: female] [* s:r] .
 *CHI:	mama !
 *CHI:	mama I want to go to the park and play on the swings and the slide and the monkey bars .
 *CHI:	mamo , jak ty byłaś malutka i ja , to nas tata woził w wózeczku ?
+*CHI:	mane .
+*CHI:	maybe [% guess] [?] .
 *CHI:	maybe blocks and stuff .
 *CHI:	merci !
+*CHI:	mil .
+*CHI:	mil cien .
+*CHI:	mil ciento uno .
+*CHI:	mille .
+*CHI:	mine [% reply] [!!] .
 *CHI:	mira a mi [/] mira a mi .
+*CHI:	mira@s:spa the perro@s:spa is running .
+*CHI:	more annotation .
 *CHI:	muszę zobaczyć , czy zimno , Halinka czy [*] może iść na spacer .
 *CHI:	my foo [>] [<] bar is broken .
 *CHI:	nana@wp loves me .
+*CHI:	nine thousand nine hundred and ninety ninth .
+*CHI:	nineteen fifties .
+*CHI:	nineteen hundreds .
+*CHI:	nineties .
 *CHI:	no you just go !
+*CHI:	no:: .
 *CHI:	no:: I do:n't wa:nt to .
-*CHI:	non ‹0il y a› pas .
+*CHI:	noise [% aside] [e] .
+*CHI:	non ‹il y a› pas .
+*CHI:	novecientos noventa y nueve .
+*CHI:	novecientos noventa y nueve mil novecientos noventa y nueve .
+*CHI:	null .
+*CHI:	o^kay .
+*CHI:	och foo@s:fin [: bar@s:fin] .
+*CHI:	och foo@s:sun [: bar@s:sun] .
+*CHI:	oh I don't know .
+*CHI:	old [% retry] [///] a new plan .
+*CHI:	once mil .
+*CHI:	one .
+*CHI:	one hundred and first .
+*CHI:	one hundred and twentieth .
+*CHI:	one hundred and twenty first .
+*CHI:	one hundred one .
+*CHI:	one hundredth .
+*CHI:	one million .
+*CHI:	one million one .
+*CHI:	one thousand and first .
+*CHI:	one thousand and tenth .
+*CHI:	one thousand one hundredth .
+*CHI:	one thousand two hundred and thirty fourth .
+*CHI:	one thousand two hundred thirty four .
+*CHI:	one thousandth .
 *CHI:	otta bácsi .
+*CHI:	paper key .
+*CHI:	parc(e) qu'il veut .
+*CHI:	ready [% reply] [!] .
 *CHI:	s'il te plaît .
+*CHI:	see , here ‡ Mom .
+*CHI:	seventeen-year-old .
+*CHI:	she'll sing .
+*CHI:	shi@k u@k .
 *CHI:	siis hunt luuras ja siis jooksis ja siis ja siis .
 *CHI:	siis tuli kitseema .
 *CHI:	so I went home .
 *CHI:	so after the tower +/.
+*CHI:	start .
+*CHI:	start [% retry] [/-] another idea .
 *CHI:	stelpa .
 *CHI:	suda kurbagayi buluyor .
 *CHI:	tell me a story .
+*CHI:	ten thousand one .
+*CHI:	tens .
+*CHI:	that is what I said +".
+*CHI:	the bear said +".
 *CHI:	the chocolate ones !
+*CHI:	the chocolate ones . [+ pref] [+ food]
+*CHI:	the clock is ticking .
 *CHI:	the dog ran .
+*CHI:	the dog ran away .
 *CHI:	the little bear said +".
 *CHI:	the merry-go-round is fun .
+*CHI:	the next one is mine .
+*CHI:	the teacup broke .
+*CHI:	then [<] [//] and now .
+*CHI:	there [= pointing] [% near window] .
+*CHI:	there too . 1000_1400
 *CHI:	they play with the toys .
 *CHI:	thingy there .
 *CHI:	this .
 *CHI:	this is [e] child speaking .
 *CHI:	this is child [% a+er b] speaking .
 *CHI:	this is child [: a+er b] speaking .
+*CHI:	this is child [: children] [e] speaking .
+*CHI:	this is child [: children] speaking . 100_500
+*CHI:	this is child [: younger child] speaking . 500_900
 *CHI:	this is child [= a+er b] speaking .
 *CHI:	this is child [=! a+er b] speaking .
 *CHI:	this is child [?] speaking .
 *CHI:	this is child@x speaking . [+ post1 arg] [+ post2 arg]
+*CHI:	three trillion .
+*CHI:	three-star .
+*CHI:	tika@u [: kitty] [* p:n] [//] kitty is nice .
+*CHI:	today we'll walk .
 *CHI:	tromma .
+*CHI:	twelfth .
+*CHI:	twelve euros .
+*CHI:	twelve pounds .
+*CHI:	twelve rubles .
+*CHI:	twelve rupees .
+*CHI:	twelve won .
+*CHI:	twelve yen .
+*CHI:	twenties .
+*CHI:	twentieth .
+*CHI:	twenty first .
+*CHI:	twenty nine nineties .
+*CHI:	twenty one twenty two .
+*CHI:	twenty one twenty two twenty three .
+*CHI:	twenty tens .
+*CHI:	twenty thousand .
+*CHI:	twenty+five .
+*CHI:	two billion .
+*CHI:	two million .
+*CHI:	two thousand .
+*CHI:	two thousands .
+*CHI:	two thousandth .
+*CHI:	veintiuno .
+*CHI:	vingt et un .
 *CHI:	walking .
+*CHI:	wanna [: want to] play .
+*CHI:	watch it spin +".
+*CHI:	we are out_(of_here) now .
+*CHI:	we need to  do something .
 *CHI:	we need  to do  something .
+*CHI:	we'd've found café icecream .
+*CHI:	we've been waiting .
 *CHI:	well , I think so .
+*CHI:	well , you know „ friend ‡ listen .
+*CHI:	what ?
 *CHI:	what [^c] why now ?
 *CHI:	when+ever [=! foo bar] [=? ah+er] will you go ?
 *CHI:	whenn [*] is it ?
 *CHI:	where did the ball go ?
 *CHI:	wow it is so big !
+*CHI:	xxx .
+*CHI:	xxx [% heard] [= blue bird] .
+*CHI:	xxx one xxx two xxx .
+*CHI:	xxx one xxx xxx two xxx .
+*CHI:	yes [% reply] [>] .
 *CHI:	yo tengo muchos huevos para ti .
 *CHI:	yo tengo un regalo para ti .
+*CHI:	yo@k u@k bu@k shi@k yo@k u@k . [+ mlue]
+*CHI:	yyy you 0don't 0want me 0to show you .
+*CHI:	zehntausend .
+*CHI:	zweihundert .
+*CHI:	zéro .
 *CHI:	äh ja (.) ba ma (.) ja (2.) sa (1.) .
 *CHI:	öh .
+*CHI:	ˈhello .
 *CHI:	и 0она полетел [: полетела] [*] на дерево , лиса хотела тоже эту рыбу взять , но не могла .
 *CHI:	лиса хотела у птицы забрать эту рыбу .
 *CHI:	она тогда убежала .
@@ -142,8 +439,26 @@
 *CHI:	יוצא קקי ו#פיפי .
 *CHI:	כן .
 *CHI:	קקי ו#פיפי .
-*CHI:	“&~foo and more” .
+*CHI:	“hello and more” .
+*CHI:	“hello” [?] [!] .
+*CHI:	“plant” [//] plant .
+*CHI:	⌈ plea:se ⌉ .
 *CHI:	パパ .
+*CHI:	一 .
+*CHI:	一万 .
+*CHI:	一万零一 .
+*CHI:	一亿零一 .
+*CHI:	一亿零一万零一 .
+*CHI:	一億零一 .
+*CHI:	一億零一萬零一 .
+*CHI:	一千零一 .
+*CHI:	一百零一 .
+*CHI:	一萬 .
+*CHI:	一萬零一 .
+*CHI:	二十一 .
+*CHI:	你好 .
+*CHI:	十 .
+*CHI:	十二 .
 *CHI:	对 .
 *CHI:	怎么 今天 变成 动物 课 ?
 *CHI:	这 一 个 这 礼拜 不是 <动> [/] 动物 .
@@ -153,28 +468,52 @@
 *EX1:	что можно сказать про эту картинку ? 2990_5238
 *EXP:	foo bar +.
 *EXP:	yeah .
+*EXP:	yes .
+*FAT:	let him ⌈ have ⌉ just one .
+*FAT:	⌈ come ⌉ on .
 *FAT:	はい .
 *FAT:	今天 变 动物 课 啊 .
 *FAT:	动物 课 吗 ?
-*F_A'-T:	she wants her toy .
+*F_A_T:	she wants her toy .
 *GES:	angle kept going .
 *GES:	twirled up the hill .
 *GES:	until he got to the to .
+*GRA:	we put it back .
+*INV:	&=baz}qux ok .
+*INV:	&=foo{bar} ok .
+*INV:	&=name$suffix done .
+*INV:	&=points^upward yes .
+*INV:	+< &=reads:boardLas^_Palmas .
+*INV:	<&=clears:throat> [>] .
 *INV:	conta pra mim como é que foi o tombo que tu caiu [: caiste] .
+*INV:	hello .
 *INV:	ok .
+*INV:	tell me more .
 *INV:	uma coisa Denise que aconteceu contigo , qualquer coisa (.) uma historinha .
+*INV:	who found the book ?
+*INV:	yes . 25_26
 *LAR:	jeg kan ikke høre hvad du siger næsten .
 *LAR:	nej var det en god film (.) hvad <kan du> [>] huske hvad drengen han hed hvad hed drengen i filmen (.) kan du ikke huske det .
 *LAR:	så kan vi sidde her og snakke lidt (.) se det er Buster han er i skole (.) men nu har vi jo ikke øh [//] men nu har vi ikke haft båndoptageren tændt mens vi så filmen .
 *LSN:	+≈ continuing here .
 *LSN:	+≋ continuing here .
+*LSN:	<⌈ doggie [: dog] ⌉> [/] yes . 6000_7000
 *LSN:	CA uses (parens) for uncertain words .
 *LSN:	e f ⌊ g h⌋ .
-*LSN:	ΫyawnΫ and ∮singing∮ .
+*LSN:	that is (1:02.5) a long pause .
+*LSN:	what did you +/.
+*LSN:	word ⌋ . 3000_4000
+*LSN:	°↑↓complex° .
 *LSN:	≡ his counsel says he will not permit him to plead .
 *LSN:	≡ nothing that adds to what we had earlier .
+*LSN:	⌈°overlapping+soft⌉° .
 *LSN:	⌊ one ⌋ .
+*LSN:	⌊ yes . 2000_3000
+*LSN:	⌊ yes ⌋ . 1000_2000
+*LSN:	⌊2 okay ⌋2 . 1000_2000
 *LSN:	⌊2 two ⌋2 .
+*LSN:	⌊2 yes ⌋2 ⌊2 right ⌋2 . 100_400
+*LSN:	⍥yawn⍥ and ∮singing∮ .
 *LSN:	▁lowpitch▁ and ▔highpitch▔ and ☺smilevoice☺ .
 *LSN:	♋breathyvoice♋ and ⁇unsure⁇ and ∬whisper∬ .
 *MAM:	nie , Basiu , jak mama była malutka to ciebie jeszcze nie było , a jak ty byłaś to mama już była duża .
@@ -182,68 +521,153 @@
 *MOT:	&=laughs that is funny .
 *MOT:	&=yawn who are you &=cough ?
 *MOT:	&{l=PAR is &{n=THUMP &=nonvocal this &=nonvocal &{l=X one &}l=X working &}n=THUMP &}l=PAR ?
+*MOT:	&~a:h what have you got ?
+*MOT:	+" bring your book .
+*MOT:	+" sit beside me .
 *MOT:	++ went to the store .
+*MOT:	+< +" give me that .
 *MOT:	+< and then what .
+*MOT:	+< and then what ?
 *MOT:	+^ yes he did .
+*MOT:	<&=vocalizes> [<] .
+*MOT:	<&{l=X deal with &}l=X pressure> [>] .
+*MOT:	<0 [=! points] &=head:yes> [>] .
 *MOT:	<<see the> [?] working> [<] .
+*MOT:	<hello 1000_1200 there> [>] .
+*MOT:	<hello &=laughs> [<] .
 *MOT:	<honey we need> [<2] to go .
 *MOT:	<the big> [/] the small dog .
+*MOT:	<“plant” [=! softly] [//] plant> [>] .
+*MOT:	<‹A› B 〔bar baz〕> [>] .
+*MOT:	<⌈hello⌉ , (.) bye> [>] .
 *MOT:	A B C .
+*MOT:	I brought +...
+*MOT:	I see . 600_900
 *MOT:	Mommy will get them .
+*MOT:	[- spa] dame la leche .
+*MOT:	af~gedroog .
+*MOT:	agua .
 *MOT:	and then she wouldn't +//.
 *MOT:	anything . 4092_4533
+*MOT:	anything you have to do or +..?
 *MOT:	anything you have to do to belong to the club or +..?
+*MOT:	are you going to tell me ?
+*MOT:	baby willn't fit ?
+*MOT:	beautiful butterfly .
 *MOT:	but what if they +!?
+*MOT:	can you find the tool+box ?
+*MOT:	clack@o !
 *MOT:	cuando salgas de la clase es la hora de la comida .
+*MOT:	dog [/] [* p:w] dog .
+*MOT:	done . 350_400
+*MOT:	good . 35_45
+*MOT:	good . 50_60
+*MOT:	good . 90_100
+*MOT:	good . 95_105
+*MOT:	good morning .
+*MOT:	hallo [@s] .
 *MOT:	hao3@s:zho means good@s:eng+zho .
+*MOT:	he cannot do it .
 *MOT:	hello sweetie .
+*MOT:	here is the book .
+*MOT:	here we go . 0_65
+*MOT:	here we go . 15_45
+*MOT:	here's baby .
 *MOT:	hey@s:spa there what is hao3@s:eng&zho&fra ?
+*MOT:	hm: ?
 *MOT:	how are you ? 5041689_5042652
 *MOT:	how are you ? 700_1200
 *MOT:	if we have <some time> [>1] we can get <tickets to> [>2] the opera .
 *MOT:	if we have <some time> [>] we can get tickets .
+*MOT:	is it too big ?
+*MOT:	it rolled slo:wly .
 *MOT:	it rolled under the table .
 *MOT:	it was lowering concrete girders off a lorry ‡ wasn't it ?
 *MOT:	ja das ist die Eisenbahn (.) und da (.) bimmel limmel lim (1.) .
 *MOT:	just say something . 3117_4092
+*MOT:	kijk <one two three> [@s:eng] .
 *MOT:	let us get some .
+*MOT:	let us read a book .
 *MOT:	let's see if we clean this if it works any better . 0_3042
+*MOT:	le~ha .
+*MOT:	lɛɾɪ@u [: later] [* p:n] [//] later in the day .
+*MOT:	ma@s:eng&zho .
 *MOT:	mama@f is here sweetie .
 *MOT:	maybe after lunch we can go .
+*MOT:	middle .
+*MOT:	muts ja .
+*MOT:	no [<] .
+*MOT:	okay (0.5) let me get one .
+*MOT:	okay . 55_65
+*MOT:	okay I see you .
 *MOT:	okay let me get a bowl .
 *MOT:	once upon a time there was a little bear .
+*MOT:	parcequ(e) tu veux .
 *MOT:	ple:ase eat your dinner .
+*MOT:	put it back .
+*MOT:	ready .
+*MOT:	ready . 0_5
+*MOT:	ready . 0_50
 *MOT:	rocking+house [: rocking+horse] [*] ?
+*MOT:	she said +"/.
 *MOT:	she said “I want cookies” .
+*MOT:	she said “hello” .
 *MOT:	sure let us get your shoes .
+*MOT:	thanks !
 *MOT:	that is a big tower .
+*MOT:	that is something else .
+*MOT:	that was the story .
 *MOT:	the book [/-] the magazine is here .
-*MOT:	the dog ; the cat ; the bird .
 *MOT:	the dog [//] the cat ran .
+*MOT:	the duck spoke +"/.
+*MOT:	the toy+box fell .
+*MOT:	then [% pause] [//] and now .
+*MOT:	there's a butterfly .
 *MOT:	this is [^ huh] mother [^ right] speaking .
 *MOT:	und wer ist da (.) gleich danach hört man ein Rufen aus dem Brommelbärenschlag (.) vierzehn Hasen rufen heiter (.) Caroline guten Tag (15.) .
+*MOT:	wait (0.25) a (0.125) little (0.1234) longer .
 *MOT:	was isn da Caroline (.) .
 *MOT:	we can make some together .
+*MOT:	what ?
 *MOT:	what about choo+choo's wheel ?
 *MOT:	what do they do with +/.
+*MOT:	what have you got here ?
 *MOT:	what is it ?
+*MOT:	what kind ? [+ ask]
 *MOT:	what kind of cookies ?
 *MOT:	what kind of things would they have in a +/?
 *MOT:	what shall we get ?
+*MOT:	what was she going to +//?
+*MOT:	what were you going to +/?
 *MOT:	what were you going to say about +//?
 *MOT:	where is the cat ?
+*MOT:	yes . 15_25
+*MOT:	yes . 55_65
+*MOT:	yes . 70_80
 *MOT:	yes I see it .
 *MOT:	yes he is a nice doggy .
 *MOT:	yes it is a big cat .
 *MOT:	yes that is a nice song .
+*MOT:	yes the dog is running .
 *MOT:	you [!!] said that .
 *MOT:	you [!] did that .
+*MOT:	you want cookies ?
+*MOT:	zero .
 *MOT:	הגרי , מה .
 *MOT:	מה קקי ו#פיפי ?
+*MOT:	“hello” [=! softly] .
 *MOT:	‹A› B C .
+*MOT:	⌊ fine ⌋ .
+*MOT:	⌊ no ⌋ .
+*MOT:	⌊ no ⌋ way .
+*MOT:	⌊ no ⌋ you cannot .
+*MOT:	⌊2 no ⌋2 .
 *MOT:	ありがとう .
 *MOT:	これ 何 ?
 *MOT:	また バナナ くれる の ?
+*NAR:	'Twas brillig , and the slithy toves +. 0_2640
+*OBS:	⌈3 four ⌉3 ⌈2 five ⌉2 .
+*OBS:	⌊2 agreed ⌋2 .
 *PAR0:	Καφέ .
 *PAR0:	好 请 中 二 班 的 阿 尔 法 来 用 维 语 来 给 我们 讲 一下 这个 故 事 开始 吧 . 1070_6270
 *PAR0:	用 维 语 哦 你 让 他 说 维 语 . 6470_10290
@@ -252,29 +676,115 @@
 *PAR1:	Είναι μια κουζίνα [/] κουζίνα ηλεκτρική , με ροχή της , ντουλάπια , παράθυρο με κουρτίνα , πάτομα και η κυρία σκουπίζει τα πιάτα .
 *PAR1:	Ζάχαρη , τι είναι , στο άλλο η κυρία πλένει τα πιάτα .
 *PAR1:	Ναι να σας τα πω , είναι ένα παιδάκι , ταχτοποιεί κάτι στο ντουλάπι , ζάχαρη , καφέ τι είναι .
+*PAR:	and then &*INV:a:nda@i quietly .
+*PAR:	correct &*INV:yeah_mhm .
+*PAR:	easy &-you_know &*INV:oh_hm .
+*PAR:	hello .
+*PAR:	ok &*INV:mhm ?
+*PAR:	right &*INV:hm: indeed .
+*PAR:	so she said &*INV:anda@i .
+*PAR:	the &*INV:a:h yeah .
+*PAR:	what &*INV:ah: I see .
+*PAR:	wow &*INV:oh !
+*PAR:	yeah sure &*INV:ah .
+*SIS:	+, ++ in the park !
 *SOF:	l'escargot dort parc(e) qu'il fait beau dehors . 2930_7293
+*SOF:	un nuage arrive et fait tomber la pluie ! 9996_14239
 *SPE:	Triangle kept going .
 *SPE:	and he twirled up the hill until he got to the top .
-*SPK:	CA can use xx , XX , and even XXX .
+*SPK:	&+gr &+br: &+k:ra &+↫b-b↫ba &+tʃ@u .
+*SPK:	&-hm cedar .
+*SPK:	&-hmm: &-h:um &-erm@b .
+*SPK:	&~ba^ba &~ba^ba^ba &~ba^ba^ba^ba^ba &~ba⁎ba:⁎ .
+*SPK:	&~baba@b &~ba: &~ba:ba:bu: &~ba:ba:bu &~ba:ba: .
+*SPK:	+, [- eng] birch grove ? [+ second] 200_300
+*SPK:	+< +^ [- zho] bamboo forest . [+ bch] 100_200
+*SPK:	+^ +< fern garden ! [+ fourth] 400_500
+*SPK:	<ash elm> [!] .
+*SPK:	<moss <larch elm> [!]> [!] ! [+ fourth] 400_500
 *SPK:	I didn't give you anything today ≡
+*SPK:	I was (0.5) wondering about that .
+*SPK:	I went to the store .
+*SPK:	[- zho] cedar tree . [+ third] 300_400
+*SPK:	alder cedar . [+ bch] [+ first] 100_200
 *SPK:	also hard⁑ening inside a word .
+*SPK:	anchor maple drift ? [+ second] 200_300
+*SPK:	and then (..) she left .
+*SPK:	and then (2.3) I came back .
+*SPK:	bo^nito@s:spa sol+luna@s:spa anchor .
+*SPK:	bo↫oo-oo↫k and &-↫w-w-w↫ .
+*SPK:	café opening .
+*SPK:	café ready .
+*SPK:	chir:rup@o chirrup:@o chir:rup:ing@o chir:rup:@o chi::rp@o chirp::@o .
+*SPK:	chir^rup@o chir^rup^ing@o chir^rup^ing^ly@o .
+*SPK:	chirrup@o$n café@s:spa$n murmur@s$n sol+luna@s:spa$n con~ella@s:spa$pro cari(ño)@s:spa$n anchor .
+*SPK:	dog$n run$v big$adj quickly$adv she$pro:per the$det:art in$prep after$post and$conj because$comp not$part can$mod is$aux all$qn two$num .
 *SPK:	falling to low ⇘
 *SPK:	falling to mid ↘
-*SPK:	in∙halation and constriction∾ and lauἩgh .
+*SPK:	finch closing .
+*SPK:	finch steady ?
+*SPK:	hazel . [+ fifth] [+ final] 500_600
+*SPK:	he said (...) nothing .
+*SPK:	hello world . 0_1000
+*SPK:	hello$co oh$int wow$intj symbol$sym comma$punct comma$cm end$end begin$beg Alice$n:prop running$n:gerund unknown$zzzunknown .
+*SPK:	in∙halation and constriction∾ and lau⍨gh .
 *SPK:	level pitch →
 *SPK:	no break continuation ⇘ ≈
+*SPK:	one two three ⌈ four five ⌉ . 1000_2000
 *SPK:	p↑itch up and p↓itch down .
+*SPK:	ra~mi~na ra~mi~na~lo ra~mi~na~lo~su ra~mi~na~lo~su~te ra~mi~na~lo~su~te~vi .
+*SPK:	ri::ver ri:::ver ri:ver:bank: ri:ver: ri:ver:bank .
 *SPK:	right ≡
 *SPK:	rising to high ⇗
 *SPK:	rising to mid ↗
+*SPK:	river .
 *SPK:	rub-b-b≠bber is blocked .
+*SPK:	so I went to the +...
+*SPK:	spruce@u .
+*SPK:	sun+flower+seed rain+water+storage+tank blue+green+garden+stone+path red+blue+green+flow(er)+seed+box .
 *SPK:	technical break continuation ⇗ ≋
 *SPK:	unmarked ending ∞
+*SPK:	vo^ca^bu^la vo^ca^bu [: vocabulary] vo^ca [: vocal] .
+*SPK:	wave:let ri:ver sea:side ↑rainbow .
+*SPK:	well (.) I think so .
+*SPK:	willow [: branch] .
+*SPK:	willow pine . [+ third] 300_400
+*SPK:	word ⌈ . 5000_6000
+*SPK:	word ⌉ . 3000_4000
+*SPK:	°ca:fé° °tea:° .
+*SPK:	°silver lining° .
+*SPK:	°°pianissimo°° .
+*SPK:	°↑hello° .
+*SPK:	ŋa@u tʃɛ:@u ˌtʃ:ɛ~ɪ+mə^n(ə)↑@u$n .
+*SPK:	ˈbirch .
+*SPK:	ˈriver ˈriver: reˈmark [: remark] ˈriˌver .
+*SPK:	⁇hidden trail⁇ .
+*SPK:	⁎velvet moss⁎ .
+*SPK:	↑harbor lantern↓ ↓meadow ⌈∙willow .
 *SPK:	↫s-s-s↫segment repetition .
 *SPK:	↻pitch reset here .
+*SPK:	∆(near) (far)∆ .
 *SPK:	∆faster∆ and ∇slower∇ and ⁎creaky⁎ and °softer° .
+*SPK:	∆rolling stone∆ .
+*SPK:	∇gentle current∇ .
+*SPK:	⌈ (.) ⌉ . 4000_5000
 *SPK:	⌈ a b⌉ c d .
+*SPK:	⌈ hello . 2000_3000
 *SPK:	⌈ one ⌉ ⌈2 two ⌉2 .
+*SPK:	⌈(later)⌉ .
+*SPK:	⌈(maybe) (soon)⌉ .
+*SPK:	⌈(re)ma::rk boundary⌉ .
+*SPK:	⌈(re)mark boundary⌉ .
+*SPK:	⌈2 one ⌉2 ⌈2 two ⌉2 . 0_1000
+*SPK:	⌈2 three ⌉2 . 1000_2000
+*SPK:	⌈anchor &-uh⌉ .
+*SPK:	⌈garden ∙café sunrise moonlight .
+*SPK:	⌈°pearl mist°⌉ .
+*SPK:	⌈ˈriver boundary⌉ .
+*SPK:	⌈⌊orchid⌋⌉ ⌈thistle⌉ ⌈clo↑ver⌉ ⌈la~ven+der⌉ ⌈peˈtal⌉ ⌈ir^is⌉ .
+*SPK:	⌊3 yes ⌋3 ⌊2 good ⌋2 .
+*SPK:	▔higher ridge▔ .
+*SPK:	☺sunlit garden☺ .
 *SPK:	⤇quick start and then a sudden cutoff⤆ .
 *STU:	<ja> [<] mm <Buster> [<] .
 *STU:	ja .

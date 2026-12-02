@@ -1,43 +1,72 @@
 ---
 source: crates/talkbank-parser-tests/tests/parser_suite/snapshot_tests.rs
-assertion_line: 70
 expression: "rows.join(\"\\n\\n\")"
 ---
-[tree-sitter] word `&~baba`
+[tree-sitter] word `sea:side`
 {
-  "raw_text": "&~baba",
-  "cleaned_text": "baba",
+  "raw_text": "\u0002\u0001sea\u0002\u0002:side",
+  "cleaned_text": "seaside",
   "content": [
     {
+      "type": "underlinebegin",
+      "content": {}
+    },
+    {
       "type": "text",
-      "content": "baba"
+      "content": "sea"
+    },
+    {
+      "type": "underlineend",
+      "content": {}
+    },
+    {
+      "type": "lengthening",
+      "content": {}
+    },
+    {
+      "type": "text",
+      "content": "side"
     }
-  ],
-  "category": "nonword"
+  ]
 }
 
-[tree-sitter] word `&~don`
+[tree-sitter] word `sunrise`
 {
-  "raw_text": "&~don",
-  "cleaned_text": "don",
+  "raw_text": "\u0002\u0001sun\u0002\u0002rise",
+  "cleaned_text": "sunrise",
   "content": [
     {
+      "type": "underlinebegin",
+      "content": {}
+    },
+    {
       "type": "text",
-      "content": "don"
+      "content": "sun"
+    },
+    {
+      "type": "underlineend",
+      "content": {}
+    },
+    {
+      "type": "text",
+      "content": "rise"
     }
-  ],
-  "category": "nonword"
+  ]
 }
 
-[tree-sitter] word `&~goo`
+[tree-sitter] word `&+br:`
 {
-  "raw_text": "&~goo",
-  "cleaned_text": "goo",
+  "raw_text": "&+br:",
+  "cleaned_text": "br",
   "content": [
     {
       "type": "text",
-      "content": "goo"
+      "content": "br"
+    },
+    {
+      "type": "lengthening",
+      "content": {}
     }
   ],
-  "category": "nonword"
+  "category": "phonologicalfragment"
 }

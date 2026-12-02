@@ -2,9 +2,9 @@
 // DO NOT EDIT MANUALLY.
 
 pub const PAIRED_STRETCH_SYMBOLS: &[&str] = &[
-    "⁇", "§", "⁎", "°", "↫", "∆", "∇", "∬", "∮", "▁", "▔", "◉", "☺", "♋", "Ϋ",
+    "⁇", "§", "⁎", "°", "↫", "∆", "∇", "∬", "∮", "▁", "▔", "◉", "☺", "♋", "⍥",
 ];
-pub const WORD_ATTACHED_SYMBOLS: &[&str] = &["⁑", "↑", "↓", "↻", "≠", "∙", "∾", "⤆", "⤇", "Ἡ"];
+pub const WORD_ATTACHED_SYMBOLS: &[&str] = &["⁑", "↑", "↓", "↻", "≠", "∙", "∾", "⤆", "⤇", "⍨"];
 pub const WORD_SEGMENT_FORBIDDEN_START_SYMBOLS: &[&str] = &[
     ",", ";", ":", "!", "?", ".", "(", ")", "[", "]", "{", "}", "⌈", "⌉", "⌊", "⌋", "〔", "〕",
     "\\", "^", "ˈ", "ˌ", "←", "→", "↖", "↗", "↘", "↙", "⇗", "⇘", "<", ">", "≈", "≋",
@@ -187,7 +187,7 @@ pub const fn is_word_segment_rest_char(character: char) -> bool {
             | '\u{223E}'
             | '\u{2906}'
             | '\u{2907}'
-            | '\u{1F29}'
+            | '\u{2368}'
             | '\u{2047}'
             | '\u{A7}'
             | '\u{204E}'
@@ -202,12 +202,12 @@ pub const fn is_word_segment_rest_char(character: char) -> bool {
             | '\u{25C9}'
             | '\u{263A}'
             | '\u{264B}'
-            | '\u{3AB}'
+            | '\u{2365}'
     )
 }
 /// JSON Schema pattern for a character word text may not hold: the
 /// complement of [`is_word_segment_rest_char`].
-pub const WORD_SEGMENT_FORBIDDEN_PATTERN: &str = "[\\u002c\\u003b\\u003a\\u0021\\u003f\\u002e\\u0028\\u0029\\u005b\\u005d\\u007b\\u007d\\u2308\\u2309\\u230a\\u230b\\u3014\\u3015\\u005c\\u005e\\u02c8\\u02cc\\u2190\\u2192\\u2196\\u2197\\u2198\\u2199\\u21d7\\u21d8\\u003c\\u003e\\u2248\\u224b\\u0015\\u0001\\u0002\\u0003\\u0004\\u0007\\u0008\\u0009\\u000a\\u000d\\u0020\\u2039\\u203a\\u0022\\u201c\\u201d\\u2018\\u2019\\u201e\\u0040\\u002a\\u0026\\u0025\\u2021\\u002b\\u003d\\u007e\\u005f\\u221e\\u2261\\u0024\\u2051\\u2191\\u2193\\u21bb\\u2260\\u2219\\u223e\\u2906\\u2907\\u1f29\\u2047\\u00a7\\u204e\\u00b0\\u21ab\\u2206\\u2207\\u222c\\u222e\\u2581\\u2594\\u25c9\\u263a\\u264b\\u03ab]";
+pub const WORD_SEGMENT_FORBIDDEN_PATTERN: &str = "[\\u002c\\u003b\\u003a\\u0021\\u003f\\u002e\\u0028\\u0029\\u005b\\u005d\\u007b\\u007d\\u2308\\u2309\\u230a\\u230b\\u3014\\u3015\\u005c\\u005e\\u02c8\\u02cc\\u2190\\u2192\\u2196\\u2197\\u2198\\u2199\\u21d7\\u21d8\\u003c\\u003e\\u2248\\u224b\\u0015\\u0001\\u0002\\u0003\\u0004\\u0007\\u0008\\u0009\\u000a\\u000d\\u0020\\u2039\\u203a\\u0022\\u201c\\u201d\\u2018\\u2019\\u201e\\u0040\\u002a\\u0026\\u0025\\u2021\\u002b\\u003d\\u007e\\u005f\\u221e\\u2261\\u0024\\u2051\\u2191\\u2193\\u21bb\\u2260\\u2219\\u223e\\u2906\\u2907\\u2368\\u2047\\u00a7\\u204e\\u00b0\\u21ab\\u2206\\u2207\\u222c\\u222e\\u2581\\u2594\\u25c9\\u263a\\u264b\\u2365]";
 /// Registry character-class membership for an event description.
 /// NUL is reserved for physical end of input by the native lexer.
 #[inline]
@@ -276,7 +276,7 @@ pub const fn is_event_segment_char(character: char) -> bool {
             | '\u{223E}'
             | '\u{2906}'
             | '\u{2907}'
-            | '\u{1F29}'
+            | '\u{2368}'
             | '\u{2047}'
             | '\u{A7}'
             | '\u{204E}'
@@ -291,12 +291,12 @@ pub const fn is_event_segment_char(character: char) -> bool {
             | '\u{25C9}'
             | '\u{263A}'
             | '\u{264B}'
-            | '\u{3AB}'
+            | '\u{2365}'
             | '\u{0}'
     )
 }
 /// JSON Schema pattern for forbidden event-description characters.
-pub const EVENT_SEGMENT_FORBIDDEN_PATTERN: &str = "[\\u0026\\u002c\\u003b\\u0021\\u003f\\u002e\\u0028\\u0029\\u005b\\u005d\\u2308\\u2309\\u230a\\u230b\\u3014\\u3015\\u005c\\u2190\\u2192\\u2196\\u2197\\u2198\\u2199\\u21d7\\u21d8\\u003c\\u003e\\u2248\\u224b\\u0015\\u0001\\u0002\\u0003\\u0004\\u0007\\u0008\\u0009\\u000a\\u000d\\u0020\\u2039\\u203a\\u0022\\u201c\\u201d\\u0040\\u002a\\u0025\\u002b\\u007e\\u221e\\u2261\\u2051\\u2191\\u2193\\u21bb\\u2260\\u2219\\u223e\\u2906\\u2907\\u1f29\\u2047\\u00a7\\u204e\\u00b0\\u21ab\\u2206\\u2207\\u222c\\u222e\\u2581\\u2594\\u25c9\\u263a\\u264b\\u03ab\\u0000]";
+pub const EVENT_SEGMENT_FORBIDDEN_PATTERN: &str = "[\\u0026\\u002c\\u003b\\u0021\\u003f\\u002e\\u0028\\u0029\\u005b\\u005d\\u2308\\u2309\\u230a\\u230b\\u3014\\u3015\\u005c\\u2190\\u2192\\u2196\\u2197\\u2198\\u2199\\u21d7\\u21d8\\u003c\\u003e\\u2248\\u224b\\u0015\\u0001\\u0002\\u0003\\u0004\\u0007\\u0008\\u0009\\u000a\\u000d\\u0020\\u2039\\u203a\\u0022\\u201c\\u201d\\u0040\\u002a\\u0025\\u002b\\u007e\\u221e\\u2261\\u2051\\u2191\\u2193\\u21bb\\u2260\\u2219\\u223e\\u2906\\u2907\\u2368\\u2047\\u00a7\\u204e\\u00b0\\u21ab\\u2206\\u2207\\u222c\\u222e\\u2581\\u2594\\u25c9\\u263a\\u264b\\u2365\\u0000]";
 /// Registry membership for a character no %pho or %mod word may hold:
 /// the characters that divide the tier into words and groups.
 #[inline]

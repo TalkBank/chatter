@@ -2093,3 +2093,22 @@ reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by
 [[stricter]]
 example = "rules/E775/the-main-tier-pause-comes-first-the-pho-pause-second.cha"
 reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a pause misplaced against the main tier"
+
+# The laugh-in-word element and the yawn delimiter were the Greek capitals
+# U+1F29 and U+03AB, so a Greek transcript could not write those letters.
+# The CHAT maintainer replaced them on 2026-12-02 with U+2368 and U+2365,
+# APL symbols no alphabet uses; the two Greek capitals are now ordinary
+# letters. CLAN CHECK still knows only the old characters until it follows:
+# it accepts an unpaired U+2365 as an ordinary character, and it rejects a
+# lone U+03AB as an unpaired yawn delimiter (its error 117).
+[[stricter]]
+example = "rules/E230/yawn-delete-only-the-first-marker.cha"
+reason = "maintainer ruling 2026-12-02: U+2365 is the yawn delimiter, paired like every CA delimiter; CHECK still knows only U+03AB and reads U+2365 as an ordinary character"
+
+[[stricter]]
+example = "rules/E230/yawn-delete-only-the-second-marker.cha"
+reason = "maintainer ruling 2026-12-02: U+2365 is the yawn delimiter, paired like every CA delimiter; CHECK still knows only U+03AB and reads U+2365 as an ordinary character"
+
+[[divergence]]
+example = "notation/ca-word-marks/greek-capitals-are-letters.cha"
+reason = "maintainer ruling 2026-12-02: U+03AB and U+1F29 are Greek letters with no notation meaning (the marks are now U+2365 and U+2368); CHECK 117 still reads U+03AB as an unpaired yawn delimiter"

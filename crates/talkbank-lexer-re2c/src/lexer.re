@@ -1199,7 +1199,7 @@ impl<'a> Iterator for Lexer<'a> {
         <MAIN_CONTENT> "\u2051" { emit!(CaHardening); }         // ⁑
         <MAIN_CONTENT> "\u2907" { emit!(CaHurriedStart); }      // ⤇
         <MAIN_CONTENT> "\u2219" { emit!(CaInhalation); }        // ∙
-        <MAIN_CONTENT> "\u1F29" { emit!(CaLaughInWord); }       // Ἡ
+        <MAIN_CONTENT> "\u2368" { emit!(CaLaughInWord); }       // ⍨
         <MAIN_CONTENT> "\u2193" { emit!(CaPitchDown); }         // ↓
         <MAIN_CONTENT> "\u21BB" { emit!(CaPitchReset); }        // ↻
         <MAIN_CONTENT> "\u2191" { emit!(CaPitchUp); }           // ↑
@@ -1220,7 +1220,7 @@ impl<'a> Iterator for Lexer<'a> {
         <MAIN_CONTENT> "\u25C9" { emit!(CaLouder); }            // ◉
         <MAIN_CONTENT> "\u263A" { emit!(CaSmileVoice); }        // ☺
         <MAIN_CONTENT> "\u264B" { emit!(CaBreathyVoice); }      // ♋
-        <MAIN_CONTENT> "\u03AB" { emit!(CaYawn); }              // Ϋ
+        <MAIN_CONTENT> "\u2365" { emit!(CaYawn); }              // ⍥
 
         // ── Word suffix markers (tagged) ──
         // grammar.js: form_marker = token.immediate(/@(?:u|b|...|z)(?::[a-zA-Z0-9_]+)?/)

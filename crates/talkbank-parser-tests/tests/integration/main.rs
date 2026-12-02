@@ -38,6 +38,7 @@ mod alignment_units_from_source;
 mod async_corpus;
 mod bracketed_contents_from_source;
 mod ca_symbols_from_registry;
+mod ca_word_marks_from_source;
 #[path = "../../../talkbank-cache/tests/integration/shim.rs"]
 mod cache_shim;
 mod chat_corpus;

@@ -58,7 +58,7 @@ pub enum CAElementType {
     SuddenStop,
     /// `⤇` U+2907: Hurried start
     HurriedStart,
-    /// `Ἡ` U+1F29: Laugh inside a word
+    /// `⍨` U+2368: Laugh inside a word
     LaughInWord,
 }
 
@@ -90,7 +90,7 @@ impl CAElementType {
             Self::Constriction => "∾",
             Self::SuddenStop => "⤆",
             Self::HurriedStart => "⤇",
-            Self::LaughInWord => "Ἡ",
+            Self::LaughInWord => "⍨",
         }
     }
 
@@ -110,7 +110,7 @@ impl CAElementType {
             '\u{223E}' => Some(Self::Constriction),
             '\u{2906}' => Some(Self::SuddenStop),
             '\u{2907}' => Some(Self::HurriedStart),
-            '\u{1F29}' => Some(Self::LaughInWord),
+            '\u{2368}' => Some(Self::LaughInWord),
             _ => None,
         }
     }
@@ -162,7 +162,7 @@ impl CAElementType {
             Self::Constriction => "*PAR:\t∾hello there .",
             Self::SuddenStop => "*PAR:\t⤆hello there .",
             Self::HurriedStart => "*PAR:\t⤇hello there .",
-            Self::LaughInWord => "*PAR:\tἩhello there .",
+            Self::LaughInWord => "*PAR:\t⍨hello there .",
         }
     }
 }
@@ -214,7 +214,7 @@ pub enum CADelimiterType {
     SmileVoice,
     /// `♋` U+264B: Breathy voice
     BreathyVoice,
-    /// `Ϋ` U+03AB: Yawn
+    /// `⍥` U+2365: Yawn
     Yawn,
 }
 
@@ -256,7 +256,7 @@ impl CADelimiterType {
             Self::Louder => "◉",
             Self::SmileVoice => "☺",
             Self::BreathyVoice => "♋",
-            Self::Yawn => "Ϋ",
+            Self::Yawn => "⍥",
         }
     }
 
@@ -281,7 +281,7 @@ impl CADelimiterType {
             '\u{25C9}' => Some(Self::Louder),
             '\u{263A}' => Some(Self::SmileVoice),
             '\u{264B}' => Some(Self::BreathyVoice),
-            '\u{3AB}' => Some(Self::Yawn),
+            '\u{2365}' => Some(Self::Yawn),
             _ => None,
         }
     }
@@ -350,7 +350,7 @@ impl CADelimiterType {
             Self::Louder => "*PAR:\the said ◉hello there◉ today .",
             Self::SmileVoice => "*PAR:\the said ☺hello there☺ today .",
             Self::BreathyVoice => "*PAR:\the said ♋hello there♋ today .",
-            Self::Yawn => "*PAR:\the said Ϋhello thereΫ today .",
+            Self::Yawn => "*PAR:\the said ⍥hello there⍥ today .",
         }
     }
 }

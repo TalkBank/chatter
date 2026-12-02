@@ -47,9 +47,10 @@ static WORD_RE: LazyLock<Regex> =
 )]
 /// Command-line arguments for this tool.
 struct Args {
-    /// Path to golden words file.
-    #[arg(long, default_value = "talkbank-parser-tests/golden_words.txt")]
-    input: PathBuf,
+    /// Path to golden words file (default: the list in this crate's
+    /// directory that the tests compile in, wherever this runs from).
+    #[arg(long)]
+    input: Option<PathBuf>,
 
     /// Write cleaned golden words to this file (default: overwrite input).
     #[arg(long)]
@@ -63,11 +64,15 @@ struct Args {
 /// Entry point for this binary target.
 fn main() -> Result<(), TestError> {
     let args = Args::parse();
+    let input = args
+        .input
+        .clone()
+        .unwrap_or_else(|| talkbank_parser_tests::golden::GOLDEN_WORD_FILE.path());
 
     let parser = TreeSitterParser::new().map_err(|err| TestError::ParserInit(err.to_string()))?;
 
     let line_parser = LineParser;
-    let content = fs::read_to_string(&args.input)?;
+    let content = fs::read_to_string(&input)?;
     let mut valid_words = Vec::new();
     let mut invalid_words = Vec::new();
 
@@ -120,14 +125,14 @@ fn main() -> Result<(), TestError> {
         return Err(TestError::Failure(format!(
             "{} invalid word(s) in {}; run without --check-only to clean",
             invalid_words.len(),
-            args.input.display()
+            input.display()
         )));
     }
 
     // Write cleaned file
     let output_path = match args.output.as_ref() {
         Some(path) => path,
-        None => &args.input,
+        None => &input,
     };
     let mut file = File::create(output_path)?;
 

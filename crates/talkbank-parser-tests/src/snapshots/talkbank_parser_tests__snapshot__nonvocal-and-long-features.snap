@@ -351,7 +351,7 @@ expression: snapshot
                   "type": "text"
                 }
               ],
-              "raw_text": "lauἩgh",
+              "raw_text": "lau⍨gh",
               "type": "word"
             }
           ],
@@ -915,7 +915,7 @@ expression: snapshot
                   "type": "ca_delimiter"
                 }
               ],
-              "raw_text": "ΫyawnΫ",
+              "raw_text": "⍥yawn⍥",
               "type": "word"
             },
             {

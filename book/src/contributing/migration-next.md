@@ -11,6 +11,30 @@ refusal where it used to get a wrong file. The re2c lexer moved to its own
 crate with renamed token types, and the speaker timing rules gained public
 functions; neither changes a verdict.
 
+## The laugh and yawn marks are new characters
+
+Two CA marks changed character. The old ones were Greek capitals, so a
+Greek transcript could not write those letters.
+
+| Mark | Was | Is now |
+| --- | --- | --- |
+| Laugh inside a word (`CAElementType::LaughInWord`) | `Ἡ` U+1F29 | `⍨` U+2368 |
+| Yawn delimiter (`CADelimiterType::Yawn`) | `Ϋ` U+03AB | `⍥` U+2365 |
+
+- **Convert transcripts that use the old marks.** Replace U+1F29 with
+  U+2368 and U+03AB with U+2365 wherever they were written as notation
+  (`lauἩgh` becomes `lau⍨gh`, `ΫyawnΫ` becomes `⍥yawn⍥`). Leave them
+  where they are Greek text. Nothing flags an unconverted mark: the old
+  characters are ordinary letters now, so `ΫyawnΫ` reads as one plain word
+  with no yawn in the model.
+- The variant names and their JSON spellings (`laugh_in_word`, `yawn`) are
+  unchanged. `CAElementType::from_char('\u{1F29}')` and
+  `CADelimiterType::from_char('\u{3AB}')` now return `None`; the new
+  characters return the variants, and `to_symbol()` returns them.
+- Model JSON written before the change keeps the old characters in each
+  word's written text (`raw_text`); regenerate it from the converted
+  transcript.
+
 ## Word text holds only word-segment characters
 
 `WordText::new`, `WrittenWordText::new`, `word_text!` and JSON import admit

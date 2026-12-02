@@ -11,6 +11,22 @@ version and are listed under "Changed" / "Removed".
 
 ### Changed
 
+- **Notation: the laugh-in-word and yawn marks are no longer Greek
+  letters.** The CA laugh inside a word is `⍨` (U+2368, APL FUNCTIONAL
+  SYMBOL TILDE DIAERESIS), replacing `Ἡ` (U+1F29), and the yawn delimiter is
+  `⍥` (U+2365, APL FUNCTIONAL SYMBOL CIRCLE DIAERESIS), replacing `Ϋ`
+  (U+03AB), a decision of the CHAT maintainer. The old marks were real Greek
+  capitals, so a Greek transcript could not use those letters; the new ones
+  belong to no alphabet. The new marks keep exactly the old semantics (the
+  laugh is a word-internal element, the yawn a delimiter paired within the
+  utterance, E230 when unpaired), and `Ἡ` and `Ϋ` are now ordinary letters
+  with no notation meaning: `ΠΡΟΫΠΟΘΕΣΗ` is one plain word. A transcript
+  written with the old marks must be converted (see the migration guide).
+  `CAElementType::LaughInWord` and `CADelimiterType::Yawn` keep their names
+  and JSON spellings; their `from_char` and `to_symbol` now use the new
+  characters. CLAN CHECK still knows only the old characters until it
+  follows; the examples where its verdict differs are recorded in
+  `spec/check-divergences.toml`.
 - Error-free admission (`ErrorFreeChatFile::admit`, and the same check in
   JSON import, edits and construction validation) refuses a main tier
   holding a media bullet kept as rejected source or a freecode with no code

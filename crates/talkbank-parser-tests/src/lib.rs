@@ -131,22 +131,74 @@ pub use feature_signature::WordFeatureSignature;
 pub mod golden {
     //! Golden test helpers for parser implementations.
 
+    use std::path::{Path, PathBuf};
     use talkbank_model::ChatParser;
     use talkbank_model::ErrorCollector;
     use talkbank_model::ParseOutcome;
     use talkbank_model::model::WriteChat;
     use talkbank_parser::TreeSitterParser;
 
-    const GOLDEN_WORD_FILE: &str = include_str!("../golden_words.txt");
-    const GOLDEN_WORD_FEATURED_FILE: &str = include_str!("../golden_words_featured.txt");
-    const GOLDEN_WORD_MINIMAL_FILE: &str = include_str!("../golden_words_minimal.txt");
-    const GOLDEN_MAIN_TIER_FILE: &str = include_str!("../golden_main_tiers.txt");
-    const GOLDEN_MOR_TIER_FILE: &str = include_str!("../golden_mor_tiers.txt");
-    const GOLDEN_GRA_TIER_FILE: &str = include_str!("../golden_gra_tiers.txt");
-    const GOLDEN_PHO_TIER_FILE: &str = include_str!("../golden_pho_tiers.txt");
-    const GOLDEN_SIN_TIER_FILE: &str = include_str!("../golden_sin_tiers.txt");
-    const GOLDEN_WOR_TIER_FILE: &str = include_str!("../golden_wor_tiers.txt");
-    const GOLDEN_COM_TIER_FILE: &str = include_str!("../golden_com_tiers.txt");
+    /// One golden list this crate owns: its file's name in the crate
+    /// directory and the bytes compiled in from that file.
+    ///
+    /// Only the `golden_list!` macro, inside this module, makes one, from a single
+    /// literal, so the file a generator writes ([`Self::path`]) and the file
+    /// the loaders compile in cannot be two spellings that drift. They were:
+    /// `audit_golden_words` wrote to whatever directory it was run from, and
+    /// a run from the repository root left tracked copies there that nothing
+    /// read.
+    pub struct GoldenList {
+        /// The file's name, in this crate's directory.
+        file_name: &'static str,
+        /// The file's bytes as of this build.
+        compiled: &'static str,
+    }
+
+    /// The [`GoldenList`] for `$file`, a file in this crate's directory.
+    macro_rules! golden_list {
+        ($file:literal) => {
+            GoldenList {
+                file_name: $file,
+                compiled: include_str!(concat!("../", $file)),
+            }
+        };
+    }
+
+    impl GoldenList {
+        /// Where the list lives: the file in this crate's directory that the
+        /// next build compiles in. A generator writes here, wherever it is
+        /// run from.
+        #[must_use]
+        pub fn path(&self) -> PathBuf {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(self.file_name)
+        }
+
+        /// The file's name, for messages and generated comments.
+        #[must_use]
+        pub const fn file_name(&self) -> &'static str {
+            self.file_name
+        }
+
+        /// The entries compiled into this build.
+        fn entries(&self) -> Vec<&'static str> {
+            entries_in(self.compiled)
+        }
+    }
+
+    /// The full golden word list that `generate_golden_words` writes and
+    /// `validate_golden_words` checks.
+    pub const GOLDEN_WORD_FILE: GoldenList = golden_list!("golden_words.txt");
+    /// The featured word subset that `audit_golden_words` writes.
+    pub const GOLDEN_WORD_FEATURED_FILE: GoldenList = golden_list!("golden_words_featured.txt");
+    /// The minimal word subset that `audit_golden_words` writes.
+    pub const GOLDEN_WORD_MINIMAL_FILE: GoldenList = golden_list!("golden_words_minimal.txt");
+    const GOLDEN_MAIN_TIER_FILE: GoldenList = golden_list!("golden_main_tiers.txt");
+    const GOLDEN_MOR_TIER_FILE: GoldenList = golden_list!("golden_mor_tiers.txt");
+    const GOLDEN_GRA_TIER_FILE: GoldenList = golden_list!("golden_gra_tiers.txt");
+    const GOLDEN_PHO_TIER_FILE: GoldenList = golden_list!("golden_pho_tiers.txt");
+    const GOLDEN_SIN_TIER_FILE: GoldenList = golden_list!("golden_sin_tiers.txt");
+    const GOLDEN_WOR_TIER_FILE: GoldenList = golden_list!("golden_wor_tiers.txt");
+    const GOLDEN_COM_TIER_FILE: GoldenList = golden_list!("golden_com_tiers.txt");
 
     /// The entries of one golden list: every line that is not blank and not a
     /// comment.
@@ -176,37 +228,40 @@ pub mod golden {
     ///
     /// For expensive cross-parser equivalence tests, use `golden_words_featured()` instead.
     pub fn golden_words() -> Vec<&'static str> {
-        entries_in(GOLDEN_WORD_FILE)
+        GOLDEN_WORD_FILE.entries()
     }
 
     /// Load the MINIMAL word list for fast core tests (<1 second).
     ///
-    /// This is the smallest possible test set (~47 words) with:
-    /// - EXACTLY ONE representative per unique feature signature
-    /// - 2-3 plain text representatives
+    /// This is the smallest possible test set, a subset of `golden_words()`:
+    /// - EXACTLY ONE representative per unique feature signature that is not
+    ///   plain text
+    /// - one representative for each of at most three plain-text signatures
     ///
     /// Use this for:
     /// - Fast CI tests (runs in <1 second)
     /// - Core feature regression detection
     /// - TDD feedback loop
     ///
-    /// For more comprehensive testing, use `golden_words_featured()` (84 words).
-    /// For full corpus validation, use `golden_words()` (768 words).
+    /// For more comprehensive testing, use `golden_words_featured()`.
+    /// For full corpus validation, use `golden_words()`.
     ///
     /// Regenerate with:
     /// `cargo run -p talkbank-parser-tests --bin audit_golden_words`
     pub fn golden_words_minimal() -> Vec<&'static str> {
-        entries_in(GOLDEN_WORD_MINIMAL_FILE)
+        GOLDEN_WORD_MINIMAL_FILE.entries()
     }
 
     /// Load the curated featured word list for cross-parser equivalence testing.
     ///
-    /// This is a subset (~84 words) of `golden_words.txt` with:
-    /// - 1-3 representatives per unique feature signature
-    /// - 5 plain text representatives
+    /// This is a subset of `golden_words.txt` with:
+    /// - 1-3 representatives per unique feature signature that is not plain
+    ///   text
+    /// - at most 5 plain text representatives
     ///
-    /// Use this for expensive cross-parser equivalence tests where testing all 768 words
-    /// would be wasteful (36% are plain text exercising identical code paths).
+    /// Use this for expensive cross-parser equivalence tests where testing every
+    /// word would be wasteful: the plain-text words, much of the full list,
+    /// exercise identical code paths.
     ///
     /// Use `golden_words_minimal()` for fast core tests.
     /// Use `golden_words()` for cheap round-trip sanity tests.
@@ -214,7 +269,7 @@ pub mod golden {
     /// Regenerate with:
     /// `cargo run -p talkbank-parser-tests --bin audit_golden_words`
     pub fn golden_words_featured() -> Vec<&'static str> {
-        entries_in(GOLDEN_WORD_FEATURED_FILE)
+        GOLDEN_WORD_FEATURED_FILE.entries()
     }
 
     /// Load the canonical main tier list used by golden tests.
@@ -224,7 +279,7 @@ pub mod golden {
     /// `cargo run -p talkbank-parser-tests --bin generate-golden-main-tiers -- --corpus-root corpus/reference`
     /// after editing the reference corpus to regenerate the list.
     pub fn golden_main_tiers() -> Vec<&'static str> {
-        entries_in(GOLDEN_MAIN_TIER_FILE)
+        GOLDEN_MAIN_TIER_FILE.entries()
     }
 
     /// Load the canonical %mor tier list used by golden tests.
@@ -234,7 +289,7 @@ pub mod golden {
     /// `cargo run -p talkbank-parser-tests --bin generate-golden-mor-tiers -- --corpus-root corpus/reference`
     /// after editing the reference corpus to regenerate the list.
     pub fn golden_mor_tiers() -> Vec<&'static str> {
-        entries_in(GOLDEN_MOR_TIER_FILE)
+        GOLDEN_MOR_TIER_FILE.entries()
     }
 
     /// Load the canonical %gra tier list used by golden tests.
@@ -244,7 +299,7 @@ pub mod golden {
     /// `cargo run -p talkbank-parser-tests --bin generate-golden-gra-tiers -- --corpus-root corpus/reference`
     /// after editing the reference corpus to regenerate the list.
     pub fn golden_gra_tiers() -> Vec<&'static str> {
-        entries_in(GOLDEN_GRA_TIER_FILE)
+        GOLDEN_GRA_TIER_FILE.entries()
     }
 
     /// Load the canonical %pho tier list used by golden tests.
@@ -254,7 +309,7 @@ pub mod golden {
     /// `cargo run -p talkbank-parser-tests --bin generate-golden-pho-tiers -- --corpus-root corpus/reference`
     /// after editing the reference corpus to regenerate the list.
     pub fn golden_pho_tiers() -> Vec<&'static str> {
-        entries_in(GOLDEN_PHO_TIER_FILE)
+        GOLDEN_PHO_TIER_FILE.entries()
     }
 
     /// Load the canonical %sin tier list used by golden tests.
@@ -264,7 +319,7 @@ pub mod golden {
     /// `cargo run -p talkbank-parser-tests --bin generate_golden_sin_tiers -- --corpus-root corpus/reference`
     /// after editing the reference corpus to regenerate the list.
     pub fn golden_sin_tiers() -> Vec<&'static str> {
-        entries_in(GOLDEN_SIN_TIER_FILE)
+        GOLDEN_SIN_TIER_FILE.entries()
     }
 
     /// Load the canonical %wor tier list used by golden tests.
@@ -274,7 +329,7 @@ pub mod golden {
     /// `cargo run -p talkbank-parser-tests --bin generate_golden_wor_tiers -- --corpus-root corpus/reference`
     /// after editing the reference corpus to regenerate the list.
     pub fn golden_wor_tiers() -> Vec<&'static str> {
-        entries_in(GOLDEN_WOR_TIER_FILE)
+        GOLDEN_WOR_TIER_FILE.entries()
     }
 
     /// Load the canonical %com tier list used by golden tests.
@@ -284,7 +339,7 @@ pub mod golden {
     /// `cargo run -p talkbank-parser-tests --bin generate_golden_com_tiers -- --corpus-root corpus/reference`
     /// after editing the reference corpus to regenerate the list.
     pub fn golden_com_tiers() -> Vec<&'static str> {
-        entries_in(GOLDEN_COM_TIER_FILE)
+        GOLDEN_COM_TIER_FILE.entries()
     }
 
     /// Returns whether blank or comment.

@@ -13,6 +13,12 @@ CA delimiters (faster `∆`, slower `∇`, softer `°`, and the others) mark a s
 
 A delimiter without its partner leaves the stretch it marks without an end, so a reader cannot tell which speech was faster or softer. CLAN CHECK rejects these files (its error 117) except the unpaired close after a retraced replacement, which it accepts; Chatter is stricter there.
 
+The yawn delimiter is `⍥` (U+2365) since 2026-12-02, replacing the Greek
+capital `Ϋ`. CHECK still knows only the old character, so it reads `⍥` as
+an ordinary character and accepts an unpaired one; Chatter holds it to the
+same pairing as every other delimiter, and the divergence is recorded until
+CHECK follows.
+
 CHAT manual:
 [CA Delimiters](https://talkbank.org/0info/manuals/CHAT.html#CA_Delimiters).
 
@@ -43,6 +49,9 @@ CHAT manual:
 | `highpitch-pair-spans-two-words.cha` | HighPitch pair spans two words | nothing |
 | `highpitch-delete-only-the-second-marker.cha` | HighPitch: delete only the second marker | E230 line 7 |
 | `highpitch-delete-only-the-first-marker.cha` | HighPitch: delete only the first marker | E230 line 7 |
+| `yawn-pair-spans-two-words.cha` | Yawn (`⍥`) pair spans two words | nothing |
+| `yawn-delete-only-the-second-marker.cha` | Yawn: delete only the second marker | E230 line 7 |
+| `yawn-delete-only-the-first-marker.cha` | Yawn: delete only the first marker | E230 line 7 |
 | `different-delimiter-types-pair-independently.cha` | Different delimiter types pair independently | nothing |
 | `delete-only-the-faster-close-from-overlapping-stretches.cha` | Delete only the Faster close from overlapping stretches | E230 line 7 |
 | `delete-only-the-softer-close-from-overlapping-stretches.cha` | Delete only the Softer close from overlapping stretches | E230 line 7 |

@@ -128,8 +128,8 @@ The generated exclusion sets, not this overview, own the complete inventory.
 | Category | Characters | CST node type |
 |----------|-----------|---------------|
 | Overlap markers | `⌈` `⌉` `⌊` `⌋` | `overlap_point` |
-| CA elements | `↑` `↓` `≠` `∾` `⁑` `⤇` `∙` `Ἡ` `↻` `⤆` | `ca_element` |
-| CA delimiters | `∆` `∇` `°` `▁` `▔` `☺` `♋` `⁇` `∬` `Ϋ` `∮` `↫` `⁎` `◉` `§` | `ca_delimiter` |
+| CA elements | `↑` `↓` `≠` `∾` `⁑` `⤇` `∙` `⍨` `↻` `⤆` | `ca_element` |
+| CA delimiters | `∆` `∇` `°` `▁` `▔` `☺` `♋` `⁇` `∬` `⍥` `∮` `↫` `⁎` `◉` `§` | `ca_delimiter` |
 | Stress markers | `ˈ` `ˌ` | `stress_marker` |
 | Colons | `:` | `lengthening` |
 | Underline markers | `\x02\x01`, `\x02\x02` | `underline_begin` / `underline_end` |
@@ -389,8 +389,8 @@ character-filtering implementation, owns that context.
 | `Lengthening` | `:` `::` `:::` | No | Prosodic marker, not spoken |
 | `StressMarker` | `ˈ` `ˌ` | No | Prosodic marker, not spoken |
 | `OverlapPoint` | `⌈` `⌉` `⌊` `⌋` | No | Timing marker, not spoken |
-| `CAElement` | `↑` `↓` `≠` `∾` `⁑` `⤇` `∙` `Ἡ` `↻` `⤆` | No | Prosodic annotation |
-| `CADelimiter` | `∆` `∇` `°` `▁` `▔` `☺` `♋` `⁇` `∬` `Ϋ` `∮` `↫` `⁎` `◉` `§` | No | Voice quality annotation |
+| `CAElement` | `↑` `↓` `≠` `∾` `⁑` `⤇` `∙` `⍨` `↻` `⤆` | No | Prosodic annotation |
+| `CADelimiter` | `∆` `∇` `°` `▁` `▔` `☺` `♋` `⁇` `∬` `⍥` `∮` `↫` `⁎` `◉` `§` | No | Voice quality annotation |
 | `UnderlineBegin` | `\x02\x01` | No | Formatting marker |
 | `UnderlineEnd` | `\x02\x02` | No | Formatting marker |
 
