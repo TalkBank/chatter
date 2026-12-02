@@ -281,6 +281,7 @@ pub use content::{
     OverlapIndex,
     OverlapPoint,
     OverlapPointKind,
+    OverlapSpelling,
     // Content items
     ParsedPauseDuration,
     Pause,

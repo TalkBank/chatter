@@ -195,10 +195,13 @@ version and are listed under "Changed" / "Removed".
   unparsable-content error from re2c). `OverlapIndex::FIRST`, `LAST` and
   `next_in_cycle` give the cycle 2, 3, ..., 9, 2 a writer numbering
   successive concurrent sets follows.
+  `OverlapSpelling::read(text)` reads a mark's spelling (its glyph, then an
+  optional index digit) and is the one reader both parsers use.
 
 ### Added
 
-- `ChatFile::validate_construction_deferring_timing(rules, sink, name)`: one admission for every input of a timing-producing transform (a structural merge), into `DeferredTimingChatFile`, with empty obligations when nothing is deferred, so valid and deferred inputs are one type.
+- `ChatFile::validate_construction_deferring_timing(rules, sink, name)`: one admission for every input of a timing-producing transform (a structural merge), into `DeferredTimingChatFile`, with empty obligations when nothing is deferred, so valid and deferred inputs are one type. `InvalidModel::into_deferred_timing` is that admission applied to a refusal in hand.
+- `DeferredTimingChatFile::into_document()` releases the model, consuming the admission and withdrawing its provenance and alignments, as `ErrorFreeChatFile::into_document` does, so a caller rebuilding an input for a report no longer clones `document()`.
 - `WrittenSeparator::lexed`, the total constructor for a separator a lexer
   rule matched by a pattern admitting exactly what `WrittenSeparator::admit`
   accepts. The re2c parser maps the lexer's `ColonTab` to it, so a header
@@ -259,25 +262,33 @@ version and are listed under "Changed" / "Removed".
   for an onset-only region, to the end of its utterance (`RegionExtent`).
   Converters compare these with their source instead of slicing CHAT text.
 - **`talkbank_transform::overlap_indices::splice_overlap_indices`** writes
-  admitted overlap-index proposals into the admitted transcript they were
-  made for, byte-exact: only the digits after each proposed mark (and its
-  region's bare end) are new, checked by the splice engine's byte gate. The
-  result is admitted again and returned with its recomputed `FileOverlaps`
-  (`OverlapSplice`); proposals for another transcript, marks not at their
-  locations and results that fail admission are refused
-  (`OverlapSpliceError`). `PointFacts::mark_location` gives a mark's own
-  location.
-- **The overlap pairing query.** `OverlapQuery::of(file)` holds a file and its
-  `FileOverlaps`; `IndexProposals::new(&query, [(opening, index), ...])`
-  admits indices for unindexed openings of that file (refusing unknown,
-  already indexed or repeated openings), and `pair()` answers how Chatter
-  would pair the file with them written in: each set settled with its
-  partners, ambiguous, or the finding it would produce. The answer comes from
+  a `SoundPairing` into the admitted transcript it was made for,
+  byte-exact: only the digits after each proposed mark (and its region's
+  bare end) are new, checked by the splice engine's byte gate. The pairing
+  comes from an `AdmittedOverlapQuery` (the overlap query over the admitted
+  transcript itself), so proposals for another transcript, and proposals
+  whose result would have E347 or E348, cannot be passed. The result is
+  admitted again and returned with its recomputed `FileOverlaps`
+  (`OverlapSplice`); a mark not at its location and a result that fails
+  admission are refused (`OverlapSpliceError`). `PointFacts::mark_location`
+  gives a mark's own location, `OverlapPointKind::glyph` a kind's glyph, and
+  `OpeningId::kind` and `closing_kind` the kinds of an opening and its end.
+- **The overlap pairing query.** `OverlapQuery::of(document)` holds a
+  document (any `OverlapDocument`: a `ChatFile`, or an admitted transcript)
+  and its file's `FileOverlaps`; `IndexProposals::new(&query, [(opening,
+  index), ...])` admits indices for unindexed openings of that file
+  (refusing unknown, already indexed or repeated openings), and `pair()`
+  answers how Chatter would pair the file with them written in: each set
+  settled with its partners, ambiguous, or the finding it would produce.
+  `PairingAnswer::sound()` consumes the answer into a `SoundPairing` when it
+  has no E347 or E348, or an `UnsoundPairing` naming those errors. The answer comes from
   the pairing and the finding classification validation uses
   (`FileOverlaps::findings`, `OverlapFinding`), so it cannot disagree with
-  validation of the written file. `FileOverlaps::unsettled_unindexed` lists
-  the unindexed openings no rule settles; `bottom_ids` and `Region::opening`
-  complete the read API.
+  validation of the written file. `FileOverlaps::unsettled_unindexed` yields
+  the unindexed openings no rule settles; `FileOverlaps::openings` yields
+  every opening with its id and status in document order (`Opening`),
+  `FileOverlaps::region_of` the region an opening begins, and `bottom_ids`,
+  `Region::opening` and `Region::closing_facts` complete the read API.
 
 ### Development
 

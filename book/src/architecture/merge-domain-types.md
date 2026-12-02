@@ -61,7 +61,8 @@ bare ordinals and reuse them with another document.
 
 `SourceBoundDonorSelection::bind` takes each input as a
 `DeferredTimingDocument`: a valid document (deferring nothing) or a
-`DeferredTimingChatFile` from `InvalidModel::into_deferred_timing`, valid
+`DeferredTimingChatFile` from `ChatFile::validate_construction_deferring_timing`
+(or `InvalidModel::into_deferred_timing` for a refusal in hand), valid
 save for an untimed linked `@Media` and speaker timing findings it carries as
 obligations. The reference's and the selection's obligations travel into
 the draft; the original's do not, since none of its content is output.

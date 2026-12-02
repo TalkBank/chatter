@@ -399,9 +399,14 @@ represent unresolved ordering conventions and live outside the transcript.
 A merge input refused standalone only because the merge will supply or
 repair its timing (an untimed linked `@Media`, E544, or its own speaker
 timing findings, E362, E701 and E704) is admitted with those requirements as
-obligations. Classify the refusal (`ValidationFailure::classify`); an
-`Invalid(model)` becomes a `DeferredTimingChatFile` through
-`model.into_deferred_timing(&sink)`, which still refuses any other finding.
+obligations. Admit every input once with
+`ChatFile::validate_construction_deferring_timing(rules, &sink, name)`,
+which returns a `DeferredTimingChatFile` (with no obligation for a valid
+input) and still refuses any other finding; a caller already holding a
+refusal classifies it (`ValidationFailure::classify`) and passes an
+`Invalid(model)` through `model.into_deferred_timing(&sink)`, the same
+admission. `DeferredTimingChatFile::into_document` releases the model when
+the input is not merged after all.
 Bind it like a valid input (`SourceBoundDonorSelection::bind` reads every
 input as a `DeferredTimingDocument`) and take the draft
 (`merge_chat_files_with_donor_selection_draft`). The draft lists the

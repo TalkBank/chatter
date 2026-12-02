@@ -15,6 +15,7 @@ readme = "README.md"
 crossbeam-channel = { workspace = true, optional = true }
 dashmap = { workspace = true }
 indexmap = { workspace = true }
+itertools = { workspace = true }
 miette = { workspace = true }
 parking_lot = { workspace = true }
 phf = { workspace = true }

@@ -7,7 +7,7 @@
 
 use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, OverlapPointNode, SourceBound};
-use crate::model::{OverlapIndex, OverlapPoint, OverlapPointKind, UtteranceContent};
+use crate::model::{OverlapPoint, OverlapSpelling, UtteranceContent};
 use crate::parser::node_span::span_of;
 use talkbank_model::ParseOutcome;
 
@@ -45,65 +45,48 @@ pub(crate) fn parse_overlap_point_token<'tree>(
     let node = typed.raw_node();
     let source = typed.source();
     let text = typed.text();
-
-    let mut chars = text.chars();
-
-    // First character: overlap marker (⌈⌉⌊⌋)
-    let marker = match chars.next() {
-        Some(c) => c,
-        None => {
-            errors.report(ParseError::new(
-                ErrorCode::TreeParsingError,
-                DiagnosticLocation::new(span_of(node)),
-                ErrorContext::new(source, span_of(node), text),
-                "Empty overlap point token".to_string(),
-            ));
-            return ParseOutcome::rejected();
-        }
-    };
-
-    // Map marker character to kind
-    let kind = match marker {
-        '\u{2308}' => OverlapPointKind::TopOverlapBegin, // ⌈
-        '\u{2309}' => OverlapPointKind::TopOverlapEnd,   // ⌉
-        '\u{230A}' => OverlapPointKind::BottomOverlapBegin, // ⌊
-        '\u{230B}' => OverlapPointKind::BottomOverlapEnd, // ⌋
-        other => {
-            errors.report(ParseError::new(
-                ErrorCode::UnbalancedOverlap,
-                DiagnosticLocation::new(span_of(node)),
-                ErrorContext::new(source, span_of(node), text),
-                format!(
-                    "Unknown overlap point marker '{}' (U+{:04X})",
-                    other, other as u32
-                ),
-            ));
-            return ParseOutcome::rejected();
-        }
-    };
-
-    // Second character (optional): the index digit. The grammar reads 1-9;
-    // the model admits only 2-9, so `⌈1` is reported here (E373) and builds
-    // no point.
     let span = span_of(node);
-    let index = match chars.next().and_then(|digit_char| digit_char.to_digit(10)) {
-        None => None,
-        Some(digit) => match OverlapIndex::new(digit) {
-            Ok(index) => Some(index),
-            Err(refused) => {
-                errors.report(
-                    ParseError::new(
-                        ErrorCode::InvalidOverlapIndex,
-                        DiagnosticLocation::new(span),
-                        ErrorContext::new(source, span, text),
-                        format!("Overlap index {} is invalid", refused.value()),
-                    )
-                    .with_suggestion("Overlap indices must be a single digit from 2 to 9"),
-                );
-                return ParseOutcome::rejected();
-            }
-        },
-    };
 
-    ParseOutcome::parsed(OverlapPoint::new(span, kind, index))
+    // The model's spelling reader reads the glyph and its optional index
+    // digit, as both re2c paths do. The grammar reads a digit 1-9; the model
+    // admits only 2-9, so `⌈1` is reported here (E373) and builds no point.
+    match OverlapSpelling::read(text) {
+        Some(Ok(spelling)) => {
+            ParseOutcome::parsed(OverlapPoint::new(span, spelling.kind(), spelling.index()))
+        }
+        Some(Err(refused)) => {
+            errors.report(
+                ParseError::new(
+                    ErrorCode::InvalidOverlapIndex,
+                    DiagnosticLocation::new(span),
+                    ErrorContext::new(source, span, text),
+                    format!("Overlap index {} is invalid", refused.value()),
+                )
+                .with_suggestion("Overlap indices must be a single digit from 2 to 9"),
+            );
+            ParseOutcome::rejected()
+        }
+        // The grammar's token always starts with a glyph; a token that does
+        // not is reported as before, empty or with its unknown character.
+        None => {
+            errors.report(match text.chars().next() {
+                None => ParseError::new(
+                    ErrorCode::TreeParsingError,
+                    DiagnosticLocation::new(span),
+                    ErrorContext::new(source, span, text),
+                    "Empty overlap point token".to_string(),
+                ),
+                Some(other) => ParseError::new(
+                    ErrorCode::UnbalancedOverlap,
+                    DiagnosticLocation::new(span),
+                    ErrorContext::new(source, span, text),
+                    format!(
+                        "Unknown overlap point marker '{}' (U+{:04X})",
+                        other, other as u32
+                    ),
+                ),
+            });
+            ParseOutcome::rejected()
+        }
+    }
 }

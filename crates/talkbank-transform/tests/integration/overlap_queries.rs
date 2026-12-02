@@ -3,13 +3,14 @@
 //! content of a region. Every input is authored minimal CHAT.
 
 use talkbank_model::model::overlaps::{
-    BottomStatus, IndexProposals, OpeningId, OverlapFinding, OverlapQuery, PairingEvidence,
-    ProposalError, RegionExtent, RegionItem, StrictRule, TopStatus, UnresolvedBottom,
+    BottomStatus, IndexProposals, OpeningId, OverlapDocument, OverlapFinding, OverlapQuery,
+    PairingEvidence, ProposalError, RegionExtent, RegionItem, StrictRule, TopStatus,
+    UnresolvedBottom,
 };
 use talkbank_model::model::{OverlapIndex, TranscriptName};
 use talkbank_model::{ErrorCode, NullErrorSink};
 use talkbank_parser::TreeSitterParser;
-use talkbank_transform::overlap_indices::{OverlapSpliceError, splice_overlap_indices};
+use talkbank_transform::overlap_indices::{AdmittedOverlapQuery, splice_overlap_indices};
 use talkbank_transform::{AdmittedSourceChat, parse_source_with_parser};
 
 // Test state authored-constants: every transcript is a compiled-in constant
@@ -48,11 +49,11 @@ fn admit(source: &str) -> AdmittedSourceChat<'_> {
 
 /// The ids of a relation's openings, tops then bottoms, in document order
 /// within each side.
-fn top(query: &OverlapQuery<'_>, position: usize) -> OpeningId {
+fn top<D: OverlapDocument + ?Sized>(query: &OverlapQuery<'_, D>, position: usize) -> OpeningId {
     OpeningId::Top(query.overlaps().top_ids().nth(position).expect("top"))
 }
 
-fn bottom(query: &OverlapQuery<'_>, position: usize) -> OpeningId {
+fn bottom<D: OverlapDocument + ?Sized>(query: &OverlapQuery<'_, D>, position: usize) -> OpeningId {
     OpeningId::Bottom(query.overlaps().bottom_ids().nth(position).expect("bottom"))
 }
 
@@ -73,7 +74,7 @@ fn a_set_the_rule_settles_needs_no_index() {
     let source = transcript(&["*MOT:\tI ⌈ want ⌉ it .", "*CHI:\t⌊ no ⌋ ."]);
     let admitted = admit(&source);
     let query = OverlapQuery::of(admitted.document());
-    assert!(query.overlaps().unsettled_unindexed().is_empty());
+    assert!(query.overlaps().unsettled_unindexed().next().is_none());
     let answer = IndexProposals::none(&query).pair();
     assert_eq!(answer.overlaps(), query.overlaps());
     assert!(codes(answer.findings()).is_empty());
@@ -96,7 +97,7 @@ fn a_set_the_rule_settles_needs_no_index() {
 }
 
 /// Guards: A bottom that could answer two turns is ambiguous without an index, and an index
-///   proposed on it and on the intended top settles it on that top.
+///   proposed on it and on the intended top settles it on that top, soundly.
 /// Kind: contract
 /// Not a type: Ambiguity depends on the authored turn order; the settled answer must be the
 ///   one the indexed matching produces when those digits are written.
@@ -108,7 +109,12 @@ fn a_proposed_index_settles_an_ambiguous_bottom() {
     let admitted = admit(&source);
     let query = OverlapQuery::of(admitted.document());
     let (mot, chi) = (top(&query, 0), bottom(&query, 0));
-    assert!(query.overlaps().unsettled_unindexed().contains(&chi));
+    assert!(
+        query
+            .overlaps()
+            .unsettled_unindexed()
+            .any(|opening| opening == chi)
+    );
     let OpeningId::Bottom(chi_id) = chi else {
         unreachable!("a bottom id")
     };
@@ -118,22 +124,21 @@ fn a_proposed_index_settles_an_ambiguous_bottom() {
     ));
 
     let two = OverlapIndex::FIRST;
-    let proposals = IndexProposals::new(&query, [(mot, two), (chi, two)]).expect("proposals");
-    let answer = proposals.pair();
+    let sound = IndexProposals::new(&query, [(mot, two), (chi, two)])
+        .expect("proposals")
+        .pair()
+        .sound()
+        .expect("settling the set produces no E347 or E348");
     let OpeningId::Top(mot_id) = mot else {
         unreachable!("a top id")
     };
     assert_eq!(
-        answer.overlaps().bottom(chi_id).status(),
+        sound.overlaps().bottom(chi_id).status(),
         &BottomStatus::Settled {
             top: mot_id,
             evidence: PairingEvidence::Indexed(two),
         }
     );
-    assert!(!codes(answer.findings()).iter().any(|code| matches!(
-        code,
-        ErrorCode::UnbalancedOverlap | ErrorCode::StrayOverlapEnd
-    )));
 }
 
 /// The valid file whose bare top region encloses a numbered one; numbering
@@ -145,24 +150,28 @@ const NESTED: [&str; 3] = [
 ];
 
 /// Guards: A proposal that would leave an indexed top unanswered and an end closing nothing
-///   is reported as E347 and E348, and an opening that already has an index is refused.
+///   is unsound, naming E347 and E348, so it never reaches the splice; an opening that
+///   already has an index, one proposed twice and an id naming no opening of the file are
+///   refused before any pairing.
 /// Kind: contract
 /// Not a type: The findings arise from the interaction of the proposed digit with digits
 ///   already written; only the real pairing and closing over the authored file decide them.
 /// State: [authored-constants]
 /// Concurrency: [own-parse]
 #[test]
-fn a_proposal_that_breaks_pairing_reports_its_findings() {
+fn a_proposal_that_breaks_pairing_is_unsound() {
     let source = transcript(&NESTED);
     let admitted = admit(&source);
-    let query = OverlapQuery::of(admitted.document());
+    let query = AdmittedOverlapQuery::of(&admitted);
     let two = OverlapIndex::FIRST;
-    let answer = IndexProposals::new(&query, [(top(&query, 0), two), (bottom(&query, 0), two)])
+    let unsound = IndexProposals::new(&query, [(top(&query, 0), two), (bottom(&query, 0), two)])
         .expect("proposals")
-        .pair();
-    let found = codes(answer.findings());
-    assert!(found.contains(&ErrorCode::UnbalancedOverlap), "{found:?}");
-    assert!(found.contains(&ErrorCode::StrayOverlapEnd), "{found:?}");
+        .pair()
+        .sound()
+        .expect_err("the proposals break pairing and closing");
+    let errors = codes(unsound.errors());
+    assert!(errors.contains(&ErrorCode::UnbalancedOverlap), "{errors:?}");
+    assert!(errors.contains(&ErrorCode::StrayOverlapEnd), "{errors:?}");
 
     assert_eq!(
         IndexProposals::new(&query, [(top(&query, 1), two)]).map(|_| ()),
@@ -175,9 +184,16 @@ fn a_proposal_that_breaks_pairing_reports_its_findings() {
         IndexProposals::new(&query, [(top(&query, 0), two), (top(&query, 0), two)]).map(|_| ()),
         Err(ProposalError::Duplicate(top(&query, 0)))
     );
+    let simple_source = transcript(&AMBIGUOUS[..1]);
+    let simple = admit(&simple_source);
+    let simple_query = AdmittedOverlapQuery::of(&simple);
+    assert_eq!(
+        IndexProposals::new(&simple_query, [(top(&query, 1), two)]).map(|_| ()),
+        Err(ProposalError::UnknownOpening(top(&query, 1)))
+    );
 }
 
-/// Guards: Writing proposed indices changes only the bytes after each proposed mark and its
+/// Guards: Writing a sound pairing changes only the bytes after each proposed mark and its
 ///   region's end, the result is admitted, and its relation pairs as the answer said.
 /// Kind: contract
 /// Not a type: The splice engine checks the untouched bytes; that the digits land after the
@@ -189,20 +205,22 @@ fn a_proposal_that_breaks_pairing_reports_its_findings() {
 fn the_splice_inserts_only_the_digits() {
     let source = transcript(&AMBIGUOUS);
     let admitted = admit(&source);
-    let query = OverlapQuery::of(admitted.document());
+    let query = AdmittedOverlapQuery::of(&admitted);
     let two = OverlapIndex::FIRST;
     let (mot, chi) = (top(&query, 0), bottom(&query, 0));
-    let proposals = IndexProposals::new(&query, [(mot, two), (chi, two)]).expect("proposals");
-    let answer = proposals.pair();
+    let pairing = IndexProposals::new(&query, [(mot, two), (chi, two)])
+        .expect("proposals")
+        .pair()
+        .sound()
+        .expect("the proposals settle the set without an error");
+    let OpeningId::Bottom(chi_id) = chi else {
+        unreachable!("a bottom id")
+    };
+    let answered = pairing.overlaps().bottom(chi_id).status().clone();
     let parser = TreeSitterParser::new().expect("parser");
-    let spliced = splice_overlap_indices(
-        &admitted,
-        &proposals,
-        &parser,
-        TranscriptName::Anonymous,
-        &NullErrorSink,
-    )
-    .expect("the spliced transcript is admitted");
+    let spliced =
+        splice_overlap_indices(pairing, &parser, TranscriptName::Anonymous, &NullErrorSink)
+            .expect("the spliced transcript is admitted");
     assert_eq!(
         spliced.admitted().source(),
         transcript(&[
@@ -211,58 +229,7 @@ fn the_splice_inserts_only_the_digits() {
             "*CHI:\t⌊2 three ⌋2 ."
         ])
     );
-    let OpeningId::Bottom(chi_id) = chi else {
-        unreachable!("a bottom id")
-    };
-    assert_eq!(
-        spliced.overlaps().bottom(chi_id).status(),
-        answer.overlaps().bottom(chi_id).status()
-    );
-}
-
-/// Guards: The splice refuses proposals made for another transcript and proposals whose
-///   written result is not admitted, and a proposal naming no opening of the file is
-///   refused before any splice.
-/// Kind: boundary
-/// Not a type: Proposals are bound to their query by reference, but the admitted transcript
-///   handed to the splice is a separate value; and only readmission of the real bytes shows
-///   that the proposed digits break pairing.
-/// State: [authored-constants]
-/// Concurrency: [own-parse]
-#[test]
-fn the_splice_refuses_foreign_and_breaking_proposals() {
-    let source = transcript(&NESTED);
-    let (first, second) = (admit(&source), admit(&source));
-    let query = OverlapQuery::of(first.document());
-    let two = OverlapIndex::FIRST;
-    let proposals = IndexProposals::new(&query, [(top(&query, 0), two), (bottom(&query, 0), two)])
-        .expect("proposals");
-    let parser = TreeSitterParser::new().expect("parser");
-    let splice = |admitted: &AdmittedSourceChat<'_>| {
-        splice_overlap_indices(
-            admitted,
-            &proposals,
-            &parser,
-            TranscriptName::Anonymous,
-            &NullErrorSink,
-        )
-    };
-    assert!(matches!(
-        splice(&second),
-        Err(OverlapSpliceError::ForeignProposals)
-    ));
-    assert!(matches!(
-        splice(&first),
-        Err(OverlapSpliceError::Readmission(_))
-    ));
-
-    let simple_source = transcript(&AMBIGUOUS[..1]);
-    let simple = admit(&simple_source);
-    let simple_query = OverlapQuery::of(simple.document());
-    assert_eq!(
-        IndexProposals::new(&simple_query, [(top(&query, 1), two)]).map(|_| ()),
-        Err(ProposalError::UnknownOpening(top(&query, 1)))
-    );
+    assert_eq!(spliced.overlaps().bottom(chi_id).status(), &answered);
 }
 
 /// A region item as the words a converter compares: a word's cleaned text,

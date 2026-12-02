@@ -246,11 +246,13 @@ pub fn valid_fixture(
 }
 
 /// Parse `text`, require standalone validation (default rules, no name) to
-/// refuse it for invalidity, and admit the refused model with its timing
-/// requirements deferred: the fixture form of a merge input that is valid
-/// save for timing the merge will supply or repair. Returns the deferral (the
-/// deferred input, or its own refusal for a model invalid for any other
-/// reason) and the standalone refusal's diagnostics.
+/// refuse it for invalidity, and admit the model with its timing
+/// requirements deferred, by the direct route every merge input takes
+/// (`ChatFile::validate_construction_deferring_timing`): the fixture form of
+/// a merge input that is valid save for timing the merge will supply or
+/// repair. Returns the deferral (the deferred input, or its own refusal for
+/// a model invalid for any other reason) and the standalone refusal's
+/// diagnostics, for comparing the two.
 ///
 /// # Panics
 /// Panics when the parse is not error-free, standalone validation accepts
@@ -266,30 +268,33 @@ pub fn deferred_timing_fixture(
     >,
     Vec<talkbank_model::ParseError>,
 ) {
-    let failure = match talkbank_parser::TreeSitterParser::new()
-        .expect("native parser")
-        .parse_chat_file(text)
-        .expect_error_free()
-        .align()
-        .validated(
-            talkbank_model::RuleSelection::new(),
-            &talkbank_model::NullErrorSink,
-            talkbank_model::model::TranscriptName::Anonymous,
-        ) {
-        Ok(_) => panic!("fixture unexpectedly validates standalone"),
-        Err(failure) => failure,
+    let parse = || {
+        talkbank_parser::TreeSitterParser::new()
+            .expect("native parser")
+            .parse_chat_file(text)
+            .expect_error_free()
     };
-    let standalone = failure.diagnostics().to_vec();
-    match failure.classify() {
-        talkbank_model::validation::ClassifiedFailure::Invalid(model) => (
-            model.into_deferred_timing(&talkbank_model::NullErrorSink),
-            standalone,
-        ),
-        talkbank_model::validation::ClassifiedFailure::Internal(failure)
-        | talkbank_model::validation::ClassifiedFailure::Incomplete(failure) => {
-            panic!("fixture refused other than for invalidity: {failure}")
-        }
-    }
+    let rules = talkbank_model::RuleSelection::new();
+    let name = talkbank_model::model::TranscriptName::Anonymous;
+    let standalone = match parse()
+        .align()
+        .validated(rules, &talkbank_model::NullErrorSink, name)
+    {
+        Ok(_) => panic!("fixture unexpectedly validates standalone"),
+        Err(failure) => match failure.classify() {
+            talkbank_model::validation::ClassifiedFailure::Invalid(model) => {
+                model.failure().diagnostics().to_vec()
+            }
+            talkbank_model::validation::ClassifiedFailure::Internal(failure)
+            | talkbank_model::validation::ClassifiedFailure::Incomplete(failure) => {
+                panic!("fixture refused other than for invalidity: {failure}")
+            }
+        },
+    };
+    let deferral = parse()
+        .into_document()
+        .validate_construction_deferring_timing(rules, &talkbank_model::NullErrorSink, name);
+    (deferral, standalone)
 }
 
 /// Validate a completed fixture edit (default rules, no name): the only route

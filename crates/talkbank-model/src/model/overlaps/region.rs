@@ -4,9 +4,10 @@
 //! words, not CHAT text: slicing text between two glyphs re-derives where a
 //! word starts, what a replacement contributes and what counts as spoken.
 //! The region reader walks the model with the same walk the relation's
-//! collection uses ([`walk_utterance`]), counting points the same way, so the
-//! opening and closing marks it starts and stops at are the ones the
-//! relation names.
+//! collection uses ([`walk_utterance`]), which numbers every point (inside a
+//! word too) with its [`PointWithin`], so the opening and closing marks it
+//! starts and stops at are the ones the relation names, and it counts
+//! nothing itself.
 //!
 //! What a region holds:
 //!
@@ -18,8 +19,9 @@
 //! - a replaced word contributes its spoken word, never the replacement;
 //!   retraced material is included, as it is spoken.
 
-use super::collect::{Walked, walk_utterance, word_points};
-use super::{ClosedRegion, OpeningId, OverlapQuery, PointFacts, Region};
+use super::collect::{Walked, walk_utterance};
+use super::{OpeningId, OverlapDocument, OverlapQuery, PointFacts, PointWithin};
+use crate::indices::UtteranceIdx;
 use crate::model::{Event, OtherSpokenEvent, Word};
 
 /// Where a region's content stops.
@@ -63,90 +65,86 @@ impl<'file> RegionContent<'file> {
     }
 }
 
-/// A mark the walk must find: its utterance and its place among that
-/// utterance's points.
-#[derive(Clone, Copy)]
-struct Mark {
-    utterance: usize,
-    within: usize,
+/// Where the walk stands relative to the region.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Before the opening mark.
+    Before,
+    /// Between the opening mark and the closing mark.
+    Inside,
+    /// Past the closing mark: nothing further belongs to the region.
+    After,
 }
 
-impl Mark {
-    const fn of(facts: &PointFacts) -> Self {
-        Self {
-            utterance: facts.utterance.raw(),
-            within: facts.within.0,
+/// The two marks a region's walk turns at, as places the walk yields.
+struct Turns {
+    start: (UtteranceIdx, PointWithin),
+    end: Option<(UtteranceIdx, PointWithin)>,
+}
+
+impl Turns {
+    /// The phase after the point at `place`, from the phase before it.
+    fn step(&self, phase: Phase, place: (UtteranceIdx, PointWithin)) -> Phase {
+        match phase {
+            Phase::Before if place == self.start => Phase::Inside,
+            Phase::Inside if Some(place) == self.end => Phase::After,
+            Phase::Before | Phase::Inside | Phase::After => phase,
         }
     }
 }
 
-impl<'file> OverlapQuery<'file> {
+impl<'file, D: OverlapDocument + ?Sized> OverlapQuery<'file, D> {
     /// The spoken content of the region `opening` begins, or `None` when
     /// the id names no opening of this file.
     #[must_use]
     pub fn region_content(&self, opening: OpeningId) -> Option<RegionContent<'file>> {
         let begin = self.opening_facts(opening)?;
-        let (end, extent) = match self.region_of(opening)? {
-            Region::Closed(ClosedRegion::Top { end, .. }) => {
-                (Some(Mark::of(end.facts())), RegionExtent::ClosingMark)
-            }
-            Region::Closed(ClosedRegion::Bottom { end, .. }) => {
-                (Some(Mark::of(end.facts())), RegionExtent::ClosingMark)
-            }
-            Region::OnsetOnly(_) => (None, RegionExtent::UtteranceEnd),
+        let closing = self.region_of(opening)?.closing_facts();
+        let extent = match closing {
+            Some(_) => RegionExtent::ClosingMark,
+            None => RegionExtent::UtteranceEnd,
         };
-        let start = Mark::of(begin);
-        let last = end.map_or(start.utterance, |end| end.utterance);
+        let turns = Turns {
+            start: begin.place(),
+            end: closing.map(PointFacts::place),
+        };
+        let first = turns.start.0;
+        let last = turns.end.map_or(first, |(utterance, _)| utterance);
         let mut items = Vec::new();
-        let mut active = false;
+        let mut phase = Phase::Before;
         let utterances = self
             .file()
             .utterances()
             .enumerate()
-            .skip(start.utterance)
-            .take(last - start.utterance + 1);
+            .skip(first.raw())
+            .take(last.raw() - first.raw() + 1);
         for (ordinal, utterance) in utterances {
             // A region is one speaker's; another speaker's line between its
             // marks is not part of it.
             if utterance.main.speaker != *begin.speaker() {
                 continue;
             }
-            let mut within = 0;
-            // Step past one point: open at the opening mark, close at the end.
-            let mut step = |active: &mut bool| {
-                let here = Mark {
-                    utterance: ordinal,
-                    within,
-                };
-                within += 1;
-                if here.utterance == start.utterance && here.within == start.within {
-                    *active = true;
-                }
-                if end
-                    .is_some_and(|end| here.utterance == end.utterance && here.within == end.within)
-                {
-                    *active = false;
-                }
-            };
+            let ordinal = UtteranceIdx::new(ordinal);
             walk_utterance(utterance, &mut |walked| match walked {
-                Walked::Point(_) => step(&mut active),
+                Walked::Point(within, _) => phase = turns.step(phase, (ordinal, within)),
                 Walked::Word(word) => {
-                    let mut touched = active;
-                    for _ in word_points(word) {
-                        step(&mut active);
-                        touched |= active;
+                    // A word holding either mark belongs to the region.
+                    let mut touched = phase == Phase::Inside;
+                    for (within, _) in word.points() {
+                        phase = turns.step(phase, (ordinal, within));
+                        touched |= phase == Phase::Inside;
                     }
                     if touched {
-                        items.push(RegionItem::Word(word));
+                        items.push(RegionItem::Word(word.word()));
                     }
                 }
                 Walked::Event(event) => {
-                    if active {
+                    if phase == Phase::Inside {
                         items.push(RegionItem::Event(event));
                     }
                 }
                 Walked::OtherSpokenEvent(event) => {
-                    if active {
+                    if phase == Phase::Inside {
                         items.push(RegionItem::OtherSpokenEvent(event));
                     }
                 }

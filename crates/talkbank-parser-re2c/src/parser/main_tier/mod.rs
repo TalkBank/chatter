@@ -23,7 +23,6 @@
 
 use chumsky::prelude::*;
 use talkbank_model::model::NonEmptyVec;
-use talkbank_model::model::OverlapPointKind;
 
 use crate::ast::*;
 use crate::source_text::SourceText;

@@ -1,25 +1,36 @@
 //! Write proposed CA overlap indices into an admitted transcript, byte-exact.
 //!
-//! A converter writes unindexed overlap marks, asks the pairing query
-//! ([`IndexProposals::pair`]) which indices settle its sets, and then needs
-//! those digits in the text. [`splice_overlap_indices`] inserts each digit
-//! right after its mark (the opening, and the bare end of its region when
-//! the region is closed) through the splice engine, so every other byte is
-//! the input's ([`crate::splice::MappedPlan::apply_verified`] checks the
-//! untouched bytes before the text is read), then admits the result again
-//! and returns it with its recomputed relation.
+//! A converter writes unindexed overlap marks, asks the pairing query which
+//! indices settle its sets, and then needs those digits in the text. The
+//! query is built over the admitted transcript itself
+//! ([`AdmittedOverlapQuery`]), so the proposals, the answer and the
+//! [`SoundPairing`] the splice consumes all carry that transcript: the
+//! source the digits go into is reached through the types, and proposals
+//! made for another transcript cannot be handed in.
+//!
+//! [`splice_overlap_indices`] takes only a sound pairing, one whose written
+//! result has no E347 and no E348. It inserts each digit right after its
+//! mark (the opening, and the bare end of its region when the region is
+//! closed) through the splice engine, so every other byte is the input's
+//! ([`crate::splice::MappedPlan::apply_verified`] checks the untouched bytes
+//! before the text is read), then admits the result again and returns it
+//! with its recomputed relation.
 //!
 //! ```text
-//! AdmittedSourceChat + IndexProposals (of OverlapQuery::of(admitted.document()))
+//! &AdmittedSourceChat --AdmittedOverlapQuery::of--> AdmittedOverlapQuery
+//!     --IndexProposals::new--> IndexProposals --pair--> PairingAnswer
+//!     --sound--> SoundPairing
 //!     --splice_overlap_indices--> OverlapSplice { AdmittedSourceChat, FileOverlaps }
 //! ```
 //!
 //! Canonical rewriting is a separate pass: nothing here re-serializes the
 //! model.
 
-use talkbank_model::model::overlaps::{FileOverlaps, IndexProposals, OpeningId, PointFacts};
-use talkbank_model::model::{OverlapIndex, OverlapPoint, OverlapPointKind, TranscriptName};
-use talkbank_model::{DocumentParser, ErrorSink, Location, Span};
+use talkbank_model::model::overlaps::{
+    FileOverlaps, OpeningId, OverlapDocument, OverlapQuery, PointFacts, SoundPairing,
+};
+use talkbank_model::model::{ChatFile, OverlapIndex, OverlapPointKind, TranscriptName};
+use talkbank_model::{DocumentParser, ErrorSink, Span};
 
 use crate::splice::{
     EditProvenance, EditTarget, GateError, Replacement, SpliceEdit, TransformName,
@@ -29,6 +40,22 @@ use crate::{AdmittedSourceChat, ValidatedParseError, parse_source_with_parser};
 
 /// The name the splice gives its edits' provenance.
 const TRANSFORM: &str = "overlap-index";
+
+/// An admitted transcript's model is the file its overlap query is about;
+/// the query keeps the transcript, and with it the source the splice
+/// writes into.
+impl OverlapDocument for AdmittedSourceChat<'_> {
+    fn chat_file(&self) -> &ChatFile {
+        self.document()
+    }
+}
+
+/// An overlap query over an admitted transcript: the transcript, held by
+/// reference, and the relation built from its document. Build it with
+/// `AdmittedOverlapQuery::of(&admitted)`; proposals admitted against it,
+/// and the pairing answers they produce, carry the transcript to
+/// [`splice_overlap_indices`].
+pub type AdmittedOverlapQuery<'a> = OverlapQuery<'a, AdmittedSourceChat<'a>>;
 
 /// An admitted transcript with proposed indices written in, and its
 /// relation as validation builds it.
@@ -67,16 +94,28 @@ pub enum ProposedMark {
     Closing(OpeningId),
 }
 
+impl ProposedMark {
+    /// The kind of mark the source holds at its location.
+    #[must_use]
+    pub const fn kind(self) -> OverlapPointKind {
+        match self {
+            Self::Opening(opening) => opening.kind(),
+            Self::Closing(opening) => opening.closing_kind(),
+        }
+    }
+}
+
 /// Why proposed indices were not written.
 #[derive(Debug, thiserror::Error)]
 pub enum OverlapSpliceError {
-    /// The proposals were admitted against another file than `admitted`.
-    #[error("the proposals were made for another transcript")]
-    ForeignProposals,
     /// A mark carries no source location, so its bytes cannot be found.
+    /// Chatter's parsers locate every mark; a model admitted through another
+    /// `DocumentParser` (the trait is open) need not.
     #[error("{0:?} has no source location")]
     Unlocated(ProposedMark),
-    /// The bytes at a mark's location are not that unindexed mark.
+    /// The bytes at a mark's location are not that unindexed mark. Chatter's
+    /// parsers locate a mark at exactly its glyph; another `DocumentParser`
+    /// need not, and a digit written at a wrong location could be admitted.
     #[error("the source at {span:?} is not the unindexed mark {mark:?}")]
     NotAnUnindexedMark {
         /// The mark.
@@ -87,48 +126,37 @@ pub enum OverlapSpliceError {
     /// The splice engine refused the edits or the byte check failed.
     #[error(transparent)]
     Splice(#[from] GateError),
-    /// The spliced text is not admitted: a proposal produced a finding
-    /// (E347, E348) or another error.
+    /// The spliced text is not admitted. A sound pairing produces no E347 or
+    /// E348, so this is another refusal of the written text.
     #[error(transparent)]
     Readmission(Box<ValidatedParseError>),
 }
 
-/// Insert each proposal's index after its opening mark (and after the bare
-/// end of its region, when closed), admit the result, and return it with its
-/// relation.
+/// Insert each proposal of a sound pairing after its opening mark (and after
+/// the bare end of its region, when closed), admit the result, and return it
+/// with its relation.
+///
+/// The relation is built again from the readmitted transcript: the
+/// pairing's relation has the same pairing but the input's byte locations,
+/// which every inserted digit shifts.
 ///
 /// # Errors
-/// [`OverlapSpliceError`]: proposals made for another transcript, a mark
-/// whose bytes are not where its location says, an engine refusal, or a
-/// spliced text that does not pass parsing and full validation.
+/// [`OverlapSpliceError`]: a mark whose bytes are not where its location
+/// says, an engine refusal, or a spliced text that does not pass parsing and
+/// full validation.
 pub fn splice_overlap_indices(
-    admitted: &AdmittedSourceChat<'_>,
-    proposals: &IndexProposals<'_, '_>,
+    pairing: SoundPairing<'_, '_, AdmittedSourceChat<'_>>,
     parser: &impl DocumentParser,
     name: TranscriptName<'_>,
     errors: &impl ErrorSink,
 ) -> Result<OverlapSplice, OverlapSpliceError> {
-    if !std::ptr::eq(proposals.query().file(), admitted.document()) {
-        return Err(OverlapSpliceError::ForeignProposals);
-    }
-    let source = admitted.source();
+    let source = pairing.proposals().query().document().source();
     let mut edits = Vec::new();
-    for proposal in proposals.proposals() {
+    for proposal in pairing.proposals().proposals() {
         let opening = proposal.opening();
-        let (open_kind, close_kind) = match opening {
-            OpeningId::Top(_) => (
-                OverlapPointKind::TopOverlapBegin,
-                OverlapPointKind::TopOverlapEnd,
-            ),
-            OpeningId::Bottom(_) => (
-                OverlapPointKind::BottomOverlapBegin,
-                OverlapPointKind::BottomOverlapEnd,
-            ),
-        };
         edits.push(digit_after(
             source,
             ProposedMark::Opening(opening),
-            open_kind,
             proposal.opening_facts(),
             proposal.index(),
         )?);
@@ -136,7 +164,6 @@ pub fn splice_overlap_indices(
             edits.push(digit_after(
                 source,
                 ProposedMark::Closing(opening),
-                close_kind,
                 closing,
                 proposal.index(),
             )?);
@@ -158,11 +185,10 @@ pub fn splice_overlap_indices(
 }
 
 /// The edit inserting `index` right after one unindexed mark, once the
-/// bytes at the mark's location are that mark.
+/// bytes at the mark's location are that mark's bare glyph.
 fn digit_after(
     source: &str,
     mark: ProposedMark,
-    kind: OverlapPointKind,
     facts: &PointFacts,
     index: OverlapIndex,
 ) -> Result<SpliceEdit, OverlapSpliceError> {
@@ -170,9 +196,7 @@ fn digit_after(
         .mark_location()
         .span()
         .ok_or(OverlapSpliceError::Unlocated(mark))?;
-    // The model's own writer spells the bare mark; no glyph is written here.
-    let bare = OverlapPoint::new(Location::Unlocated, kind, None).to_string();
-    if source.get(span.start()..span.end()) != Some(bare.as_str()) {
+    if source.get(span.start()..span.end()) != Some(mark.kind().glyph()) {
         return Err(OverlapSpliceError::NotAnUnindexedMark { mark, span });
     }
     Ok(SpliceEdit::new(

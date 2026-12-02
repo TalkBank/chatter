@@ -25,25 +25,36 @@ use crate::model::overlaps::{
     PointFacts, RequiredCloseIndex, TopId, Unresolved, UnresolvedBottom, UnresolvedTop,
 };
 use crate::model::{ChatFile, OverlapIndex, OverlapPoint, OverlapPointKind};
-use crate::{ErrorCode, ErrorSink, ParseError};
+use crate::{ErrorSink, ParseError};
 
 /// Report every finding of `file`'s overlap relation.
 pub(super) fn check_overlaps(file: &ChatFile, errors: &impl ErrorSink) {
     let overlaps = FileOverlaps::of(file);
     for finding in overlaps.findings() {
-        let code = finding.code();
-        errors.report(match finding {
-            OverlapFinding::UnresolvedIndexed(unresolved) => {
-                unresolved_diagnostic(&overlaps, code, "indexed", unresolved)
-            }
-            OverlapFinding::UnresolvedUnindexed(unresolved) => {
-                unresolved_diagnostic(&overlaps, code, "unindexed", unresolved)
-            }
-            OverlapFinding::StrayEnd(stray) => {
-                stray_end_diagnostic(&overlaps, code, stray.end(), stray.fault())
-            }
-        });
+        errors.report(diagnostic(&overlaps, finding));
     }
+}
+
+/// What a diagnostic says, before the finding's code is attached.
+struct Wording {
+    location: Location,
+    message: String,
+    suggestion: String,
+}
+
+/// The diagnostic for one finding, under the code the finding carries.
+fn diagnostic(overlaps: &FileOverlaps, finding: OverlapFinding<'_>) -> ParseError {
+    let wording = match finding {
+        OverlapFinding::UnresolvedIndexed(unresolved, index) => {
+            unresolved_wording(overlaps, unresolved, Some(index))
+        }
+        OverlapFinding::UnresolvedUnindexed(unresolved) => {
+            unresolved_wording(overlaps, unresolved, None)
+        }
+        OverlapFinding::StrayEnd(stray) => stray_end_wording(overlaps, stray.end(), stray.fault()),
+    };
+    ParseError::at_location(finding.code(), wording.location, wording.message)
+        .with_suggestion(wording.suggestion)
 }
 
 /// A marker as written, glyph and index, by the marker's own writer.
@@ -59,17 +70,19 @@ fn speaker_of_bottom(overlaps: &FileOverlaps, id: BottomId) -> &str {
     overlaps.bottom(id).opening().facts().speaker().as_str()
 }
 
-/// The diagnostic for an unresolved opening, under the finding's code
-/// (E347 indexed, W347 unindexed).
-fn unresolved_diagnostic(
+/// The wording for an unresolved opening; `index` is the one an indexed
+/// finding (E347) carries, `None` for an unindexed one (W347).
+fn unresolved_wording(
     overlaps: &FileOverlaps,
-    code: ErrorCode,
-    indexing: &str,
     unresolved: Unresolved<'_>,
-) -> ParseError {
+    index: Option<OverlapIndex>,
+) -> Wording {
     let facts: &PointFacts = unresolved.facts();
     let speaker = facts.speaker().as_str();
-    let index = facts.index();
+    let indexing = match index {
+        Some(_) => "indexed",
+        None => "unindexed",
+    };
     let top = marker(OverlapPointKind::TopOverlapBegin, index);
     let bottom = marker(OverlapPointKind::BottomOverlapBegin, index);
     let (message, suggestion) = match unresolved {
@@ -154,16 +167,15 @@ fn unresolved_diagnostic(
             )
         }
     };
-    ParseError::at_location(code, facts.location(), message).with_suggestion(suggestion)
+    Wording {
+        location: facts.location(),
+        message,
+        suggestion,
+    }
 }
 
-/// E348, an invalidity like E347.
-fn stray_end_diagnostic(
-    overlaps: &FileOverlaps,
-    code: ErrorCode,
-    end: &Closing,
-    fault: EndFault,
-) -> ParseError {
+/// The wording for an end that closes nothing (E348).
+fn stray_end_wording(overlaps: &FileOverlaps, end: &Closing, fault: EndFault) -> Wording {
     let facts = end.facts();
     let speaker = facts.speaker().as_str();
     let (end_kind, opening_kind) = match end {
@@ -178,13 +190,7 @@ fn stray_end_diagnostic(
     };
     let written = marker(end_kind, facts.index());
     let own_opening = marker(opening_kind, None);
-    let open_marker = |open: OpeningId| {
-        let glyph = match open {
-            OpeningId::Top(_) => OverlapPointKind::TopOverlapBegin,
-            OpeningId::Bottom(_) => OverlapPointKind::BottomOverlapBegin,
-        };
-        marker(glyph, overlaps.opening_facts(open).index())
-    };
+    let open_marker = |open: OpeningId| marker(open.kind(), overlaps.opening_facts(open).index());
     let why = match fault {
         EndFault::NoOpenRegion => {
             format!("closes nothing: '{speaker}' has no open {own_opening} region")
@@ -210,20 +216,21 @@ fn stray_end_diagnostic(
                         .to_owned()
                 }
             };
-            let message = format!(
-                "Overlap end {written} on speaker '{speaker}' needs the index of its numbered opening"
-            );
-            return ParseError::at_location(code, facts.location(), message)
-                .with_suggestion(suggestion);
+            return Wording {
+                location: facts.location(),
+                message: format!(
+                    "Overlap end {written} on speaker '{speaker}' needs the index of its numbered \
+                     opening"
+                ),
+                suggestion,
+            };
         }
     };
-    ParseError::at_location(
-        code,
-        facts.location(),
-        format!("Overlap end {written} on speaker '{speaker}' {why}"),
-    )
-    .with_suggestion(
-        "Remove the stray end, or correct it to close the region it belongs to; an overlap \
-         that is only opened needs no end",
-    )
+    Wording {
+        location: facts.location(),
+        message: format!("Overlap end {written} on speaker '{speaker}' {why}"),
+        suggestion: "Remove the stray end, or correct it to close the region it belongs to; an \
+                     overlap that is only opened needs no end"
+            .to_owned(),
+    }
 }

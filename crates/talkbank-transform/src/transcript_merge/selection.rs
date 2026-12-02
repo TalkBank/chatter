@@ -83,7 +83,7 @@ impl<'a> SourceBoundDonorSelection<'a> {
     /// and for the merge.
     ///
     /// Each input is valid, or valid save for timing it deferred
-    /// ([`talkbank_model::validation::InvalidModel::into_deferred_timing`]).
+    /// ([`talkbank_model::ChatFile::validate_construction_deferring_timing`]).
     /// The reference's and the selection's obligations travel into the
     /// draft ([`MergeDraft::timing_obligations`],
     /// [`MergeDraft::pending_media_obligations`]). The original's are not

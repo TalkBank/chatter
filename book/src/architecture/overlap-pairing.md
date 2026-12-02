@@ -38,6 +38,14 @@ flowchart TD
     FO -->|"inspect overlaps"| RP["file, start and stray_end records"]
 ```
 
+`FileOverlaps::openings()` yields every opening with its id and status
+(`Opening::Top` or `Opening::Bottom`), tops and bottoms merged in document
+order without sorting, since each arena is already in that order. The
+unresolved openings validation reports and the unindexed openings a
+converter still owes an index are both filters of it. Every opening begins
+exactly one region and regions are kept in the order of their openings, so
+`region_of` finds an opening's region by binary search.
+
 What each type rules out:
 
 - **Phases.** `TurnsGrouped::collect` observes points and turns of one
@@ -178,41 +186,63 @@ a finding. It asks the relation instead of re-deriving the matching rule:
 
 ```mermaid
 flowchart LR
-    F["&ChatFile"] -->|"OverlapQuery::of"| Q["OverlapQuery: the file + its FileOverlaps"]
+    F["&D: OverlapDocument (ChatFile, AdmittedSourceChat)"] -->|"OverlapQuery::of"| Q["OverlapQuery over D: the document + its FileOverlaps"]
     Q -->|"overlaps().unsettled_unindexed()"| U["unindexed openings not settled (W347 or preference only)"]
     Q -->|"IndexProposals::new(query, (OpeningId, OverlapIndex)...)"| P["IndexProposals: each an unindexed opening of this file"]
-    P -->|"pair()"| A["PairingAnswer: FileOverlaps with the indices written in + findings()"]
+    P -->|"pair()"| A["PairingAnswer: the proposals + FileOverlaps with the indices written in + findings()"]
+    A -->|"sound()"| S["SoundPairing: no E347, no E348"]
+    A -->|"sound()"| X["UnsoundPairing: errors()"]
 ```
 
+- The query is generic over the document it was built from
+  (`OverlapDocument`, implemented by `ChatFile` and, in
+  `talkbank-transform`, by `AdmittedSourceChat`). It reads the document's
+  file once, when built, and keeps the document, so whatever the document
+  holds besides the model (an admitted transcript's source text) travels
+  with the relation built from it.
 - `IndexProposals::new` admits each proposal against the queried file: an
   id that names no opening of it (`UnknownOpening`), an opening that already
   has an index (`AlreadyIndexed`) or one proposed twice (`Duplicate`) is
   refused. A proposal numbers the opening's region: when the region is
   closed, its bare end carries the same index, as the closing rule requires.
-- `pair` collects the file's points once more, writes the proposed indices
-  into them (`TurnsGrouped::reindex`), and runs the one `pair`. With
-  `IndexProposals::none` the answer is the relation as written.
+- `pair` consumes the proposals and collects the file's points once more,
+  giving each proposed point its index as it is collected (the collection
+  looks the point's place up in the proposals), and runs the one `pair`.
+  With `IndexProposals::none` the answer is the relation as written. A
+  converter trying several proposal sets builds proposals and pairs once
+  per set.
 - `PairingAnswer::findings` is `FileOverlaps::findings`, the classification
   `check_overlaps` reports from, so the answer and validation of the written
   result cannot disagree. The answer's ids are the queried file's (proposals
   add no point); its locations are the unwritten file's.
+- `PairingAnswer::sound` is the consuming transition to a `SoundPairing`,
+  made only when no finding is an error (no E347, no E348; a W347 warning
+  does not count). Otherwise it returns an `UnsoundPairing`, whose
+  `errors()` are the findings that refuse it and which gives the answer
+  back.
 
 ### Writing the indices
 
-`talkbank_transform::overlap_indices::splice_overlap_indices(&admitted,
-&proposals, &parser, name, &errors)` writes admitted proposals into the
-admitted transcript (`AdmittedSourceChat`) they were made for. For each
-proposal it inserts the digit right after the opening mark and after its
-region's bare end, through the splice engine
+`talkbank_transform::overlap_indices` builds the query over the admitted
+transcript itself: `AdmittedOverlapQuery::of(&admitted)` is an
+`OverlapQuery<AdmittedSourceChat>`. Proposals and answers built from it
+carry the transcript, so `splice_overlap_indices(sound_pairing, &parser,
+name, &errors)` takes nothing but the `SoundPairing` and reaches the source
+it writes into through the types: proposals made for another transcript,
+and proposals whose result would have E347 or E348, cannot be handed in.
+For each proposal it inserts the digit right after the opening mark and
+after its region's bare end, through the splice engine
 (`mapped_edit_sites(..).apply_verified()`), which checks that every other
-byte is the input's. It refuses proposals made for another transcript
-(`ForeignProposals`: the query's file must be the admitted document), a mark
-whose bytes are not where its location says (`NotAnUnindexedMark`,
-`Unlocated`), and a result that does not pass parsing and full validation
-again (`Readmission`: a proposal produced E347, E348 or another error). It
-returns the new admitted transcript with its recomputed `FileOverlaps`.
-Canonical rewriting is a separate pass; nothing here re-serializes the
-model.
+byte is the input's. It still refuses a mark whose bytes are not its bare
+glyph at its location (`NotAnUnindexedMark`) or that has no location
+(`Unlocated`): Chatter's parsers locate every mark at exactly its glyph,
+but `DocumentParser` is an open trait, and a transcript admitted through
+another implementation need not. A result that does not pass parsing and
+full validation again is refused (`Readmission`). It returns the new
+admitted transcript with its `FileOverlaps` built again from it: the sound
+pairing's relation has the same pairing, but the input's byte locations,
+which every inserted digit shifts. Canonical rewriting is a separate pass;
+nothing here re-serializes the model.
 
 ### Reading a region's words
 
@@ -227,11 +257,14 @@ region runs to the end of its utterance, `RegionExtent::UtteranceEnd`. A
 word holding either mark (`butt⌈er⌉`) is part of the region, a replaced
 word contributes its spoken word, and retraced material is included.
 
-The reader finds the marks without source locations: collection records
-each point's place among its own utterance's points (`PointWithin`), and
-both collection and the reader walk an utterance with one shared function
-(`collect::walk_utterance`, with `word_points` for points inside a word),
-so they count the same points in the same order.
+The reader finds the marks without source locations. One shared walk
+(`collect::walk_utterance`) numbers every point within its utterance as it
+yields it (`PointWithin`), a point inside a word included; collection
+records that number in each point's facts, and the reader compares each
+point's `(UtteranceIdx, PointWithin)` with the opening's and the closing
+end's. Neither counts points itself, so they cannot disagree about which
+mark is which. The reader's state is a phase (before the opening, inside the
+region, past its end), not a flag.
 
 ## `chatter inspect overlaps`
 

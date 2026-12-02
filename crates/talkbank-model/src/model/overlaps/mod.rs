@@ -44,14 +44,16 @@
 //!
 //! # Asking about a file that is not written yet
 //!
-//! [`OverlapQuery`] holds a file with its relation; [`IndexProposals`]
-//! admits indices for some of its unindexed openings, and
-//! [`IndexProposals::pair`] answers with the relation the file would have
-//! with them written in, through the same collection and pairing. Findings
-//! ([`OverlapFinding`]) are classified once, by [`FileOverlaps::findings`],
-//! for validation and for that answer. [`OverlapQuery::region_content`]
+//! [`OverlapQuery`] holds a document (any [`OverlapDocument`]) with its
+//! file's relation; [`IndexProposals`] admits indices for some of its
+//! unindexed openings, and [`IndexProposals::pair`] answers with the
+//! relation the file would have with them written in, through the same
+//! collection and pairing. Findings ([`OverlapFinding`]) are classified
+//! once, by [`FileOverlaps::findings`], for validation and for that answer;
+//! [`PairingAnswer::sound`] turns an answer with no error finding into the
+//! [`SoundPairing`] a writer of the indices takes. [`OverlapQuery::region_content`]
 //! reads the words and events of one region from the model, finding its
-//! marks by the same walk the collection counts them in.
+//! marks by the same walk that numbers them for the collection.
 //!
 //! # The matching rule
 //!
@@ -72,14 +74,19 @@ mod region;
 mod turns;
 
 pub use findings::OverlapFinding;
-pub use query::{IndexProposal, IndexProposals, OverlapQuery, PairingAnswer, ProposalError};
+pub use query::{
+    IndexProposal, IndexProposals, OverlapDocument, OverlapQuery, PairingAnswer, ProposalError,
+    SoundPairing, UnsoundPairing,
+};
 pub use region::{RegionContent, RegionExtent, RegionItem};
 
-use std::collections::HashMap;
+use itertools::Itertools as _;
 
 use crate::Location;
 use crate::indices::UtteranceIdx;
-use crate::model::{ChatFile, MediaTiming, NonEmptyVec, OverlapIndex, SpeakerCode};
+use crate::model::{
+    ChatFile, MediaTiming, NonEmptyVec, OverlapIndex, OverlapPointKind, SpeakerCode,
+};
 
 /// How many utterances back an unindexed bottom may look for its top, and
 /// how far forward an unindexed top's partner may lie.
@@ -95,8 +102,9 @@ const OVERLAP_HORIZON: usize = 2 * OVERLAP_REACH;
 pub struct DocumentOrder(usize);
 
 /// A point's position among its own utterance's overlap points, in the
-/// order the shared walk yields them. With the utterance it finds the point
-/// again in the model without a source location.
+/// order the shared walk yields them; only that walk numbers one. With the
+/// utterance it finds the point again in the model without a source
+/// location.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PointWithin(usize);
 
@@ -114,6 +122,12 @@ pub struct PointFacts {
 }
 
 impl PointFacts {
+    /// Where the walk finds the point: its utterance and its number within
+    /// it.
+    const fn place(&self) -> (UtteranceIdx, PointWithin) {
+        (self.utterance, self.within)
+    }
+
     /// The point's place in document order.
     #[must_use]
     pub const fn order(&self) -> DocumentOrder {
@@ -219,6 +233,26 @@ pub enum OpeningId {
     Top(TopId),
     /// A `⌊`.
     Bottom(BottomId),
+}
+
+impl OpeningId {
+    /// The kind of the opening mark (`⌈` or `⌊`).
+    #[must_use]
+    pub const fn kind(self) -> OverlapPointKind {
+        match self {
+            Self::Top(_) => OverlapPointKind::TopOverlapBegin,
+            Self::Bottom(_) => OverlapPointKind::BottomOverlapBegin,
+        }
+    }
+
+    /// The kind of the end that closes its region (`⌉` or `⌋`).
+    #[must_use]
+    pub const fn closing_kind(self) -> OverlapPointKind {
+        match self {
+            Self::Top(_) => OverlapPointKind::TopOverlapEnd,
+            Self::Bottom(_) => OverlapPointKind::BottomOverlapEnd,
+        }
+    }
 }
 
 /// What makes a pairing settled. There is no preference variant: a
@@ -598,6 +632,17 @@ impl Region {
             Self::OnsetOnly(opening) => *opening,
         }
     }
+
+    /// The facts of the end that closes the region, or `None` for an
+    /// onset-only region.
+    #[must_use]
+    pub const fn closing_facts(&self) -> Option<&PointFacts> {
+        match self {
+            Self::Closed(ClosedRegion::Top { end, .. }) => Some(end.facts()),
+            Self::Closed(ClosedRegion::Bottom { end, .. }) => Some(end.facts()),
+            Self::OnsetOnly(_) => None,
+        }
+    }
 }
 
 /// A closing mark of either side.
@@ -698,6 +743,53 @@ impl StrayEnd {
     }
 }
 
+/// An opening of either side with its id and status: one item of
+/// [`FileOverlaps::openings`].
+#[derive(Clone, Copy, Debug)]
+pub enum Opening<'a> {
+    /// A `⌈` and its status.
+    Top(TopId, &'a Top),
+    /// A `⌊` and its status.
+    Bottom(BottomId, &'a Bottom),
+}
+
+impl<'a> Opening<'a> {
+    /// The opening's id.
+    #[must_use]
+    pub const fn id(&self) -> OpeningId {
+        match self {
+            Self::Top(id, _) => OpeningId::Top(*id),
+            Self::Bottom(id, _) => OpeningId::Bottom(*id),
+        }
+    }
+
+    /// The opening's facts.
+    #[must_use]
+    pub const fn facts(&self) -> &'a PointFacts {
+        match self {
+            Self::Top(_, top) => top.opening.facts(),
+            Self::Bottom(_, bottom) => bottom.opening.facts(),
+        }
+    }
+
+    /// The opening with its reason, when the relation leaves it unresolved.
+    #[must_use]
+    pub const fn unresolved(&self) -> Option<Unresolved<'a>> {
+        match self {
+            Self::Top(_, top) => match &top.status {
+                TopStatus::Unresolved(reason) => Some(Unresolved::Top(&top.opening, reason)),
+                TopStatus::Settled(_) | TopStatus::Proposed(_) => None,
+            },
+            Self::Bottom(_, bottom) => match &bottom.status {
+                BottomStatus::Unresolved(reason) => {
+                    Some(Unresolved::Bottom(&bottom.opening, reason))
+                }
+                BottomStatus::Settled { .. } | BottomStatus::Proposed { .. } => None,
+            },
+        }
+    }
+}
+
 /// An unresolved opening of either side, for document-order iteration.
 #[derive(Clone, Copy, Debug)]
 pub enum Unresolved<'a> {
@@ -741,24 +833,24 @@ impl FileOverlaps {
     /// the file says.
     #[must_use]
     pub fn of(file: &ChatFile) -> Self {
-        Self::with_indices(file, &HashMap::new())
+        Self::with_indices(file, &collect::ProposedIndices::new())
     }
 
     /// Build the relation the file would have with these indices written at
-    /// these points: the pairing query's route into the one pairing.
-    fn with_indices(file: &ChatFile, indices: &HashMap<DocumentOrder, OverlapIndex>) -> Self {
-        let Some(mut grouped) = turns::TurnsGrouped::collect(file) else {
+    /// these points: the pairing query's route into the one collection and
+    /// pairing.
+    fn with_indices(file: &ChatFile, proposed: &collect::ProposedIndices) -> Self {
+        match turns::TurnsGrouped::collect(file, proposed) {
+            Some(grouped) => pair::pair(grouped),
             // A file without a single CA overlap point: the relation is
             // empty, and no speaker turn needs grouping.
-            return Self {
+            None => Self {
                 tops: Vec::new(),
                 bottoms: Vec::new(),
                 regions: Vec::new(),
                 stray_ends: Vec::new(),
-            };
-        };
-        grouped.reindex(indices);
-        pair::pair(grouped)
+            },
+        }
     }
 
     /// Whether the file has no CA overlap point at all.
@@ -804,6 +896,16 @@ impl FileOverlaps {
         (0..self.bottoms.len()).map(BottomId)
     }
 
+    /// Whether `id` names an opening of this relation. An id minted by
+    /// another file's relation may not.
+    #[must_use]
+    pub const fn contains(&self, id: OpeningId) -> bool {
+        match id {
+            OpeningId::Top(TopId(position)) => position < self.tops.len(),
+            OpeningId::Bottom(BottomId(position)) => position < self.bottoms.len(),
+        }
+    }
+
     /// The facts of either opening.
     #[must_use]
     pub fn opening_facts(&self, id: OpeningId) -> &PointFacts {
@@ -824,25 +926,41 @@ impl FileOverlaps {
             })
     }
 
-    /// Every unresolved opening, tops and bottoms merged in document order.
-    #[must_use]
-    pub fn unresolved(&self) -> Vec<Unresolved<'_>> {
-        let tops = self.tops.iter().filter_map(|top| match &top.status {
-            TopStatus::Unresolved(reason) => Some(Unresolved::Top(&top.opening, reason)),
-            TopStatus::Settled(_) | TopStatus::Proposed(_) => None,
-        });
+    /// Every opening with its id and status, tops and bottoms merged in
+    /// document order. Each arena is already in document order, so the
+    /// merge collects and sorts nothing.
+    pub fn openings(&self) -> impl Iterator<Item = Opening<'_>> {
+        let tops = self
+            .tops
+            .iter()
+            .enumerate()
+            .map(|(position, top)| Opening::Top(TopId(position), top));
         let bottoms = self
             .bottoms
             .iter()
-            .filter_map(|bottom| match &bottom.status {
-                BottomStatus::Unresolved(reason) => {
-                    Some(Unresolved::Bottom(&bottom.opening, reason))
-                }
-                BottomStatus::Settled { .. } | BottomStatus::Proposed { .. } => None,
-            });
-        let mut merged: Vec<_> = tops.chain(bottoms).collect();
-        merged.sort_unstable_by_key(|unresolved| unresolved.facts().order());
-        merged
+            .enumerate()
+            .map(|(position, bottom)| Opening::Bottom(BottomId(position), bottom));
+        tops.merge_by(bottoms, |top, bottom| {
+            top.facts().order() < bottom.facts().order()
+        })
+    }
+
+    /// Every unresolved opening, tops and bottoms merged in document order.
+    pub fn unresolved(&self) -> impl Iterator<Item = Unresolved<'_>> {
+        self.openings().filter_map(|opening| opening.unresolved())
+    }
+
+    /// The region `id` begins. Every opening begins exactly one region, and
+    /// regions are in document order of their openings, so the region is
+    /// found by binary search, not by a scan.
+    #[must_use]
+    pub fn region_of(&self, id: OpeningId) -> &Region {
+        let order = self.opening_facts(id).order();
+        let at = self
+            .regions
+            .partition_point(|region| self.opening_facts(region.opening()).order() < order);
+        // In bounds: the opening's own region is at `at`.
+        &self.regions[at]
     }
 
     /// Every region, in document order of its opening.

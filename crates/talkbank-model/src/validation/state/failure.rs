@@ -412,10 +412,12 @@ impl InvalidModel {
     /// E701, E704).
     ///
     /// The model moves with the parse provenance validation observed, as in
-    /// [`Self::into_timing_regeneration`], and the complete check sequence
-    /// runs once more under the failure's rules and name, with those
-    /// requirements handed back as [`super::DeferredTiming`] instead of
-    /// reported. Every other finding still refuses.
+    /// [`Self::into_timing_regeneration`], into
+    /// [`ChatFile::validate_construction_deferring_timing`] under the
+    /// failure's rules and name: the complete check sequence runs once more,
+    /// with those requirements handed back as [`super::DeferredTiming`]
+    /// instead of reported. Every other finding still refuses. A caller that
+    /// has not validated yet admits with that method directly.
     ///
     /// # Errors
     /// The new refusal when the model is invalid for any other reason.
@@ -429,8 +431,7 @@ impl InvalidModel {
             name,
             ..
         } = self.0;
-        super::PreparedConstruction::of_raw(*document, rules, errors, name.borrow())?
-            .validate_deferring(rules, errors, name.borrow())
+        (*document).validate_construction_deferring_timing(rules, errors, name.borrow())
     }
 
     /// The refusal itself, for any other use of a failure.

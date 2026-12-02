@@ -3,13 +3,11 @@
 //! A turn is a maximal run of one speaker's consecutive utterances. Pairing
 //! uses the whole turn, so a bottom may answer a top several utterances earlier.
 
-use std::collections::HashMap;
 use std::ops::Range;
 
-use super::DocumentOrder;
-use super::collect::{PointEvent, PointsCollected};
+use super::collect::{PointEvent, PointsCollected, ProposedIndices};
 use crate::indices::UtteranceIdx;
-use crate::model::{ChatFile, NonEmptyVec, OverlapIndex, SpeakerCode};
+use crate::model::{ChatFile, NonEmptyVec, SpeakerCode};
 
 /// Ordinal of a speaker turn within the retained timeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,15 +59,17 @@ pub(super) struct TurnsGrouped<'file> {
 impl<'file> TurnsGrouped<'file> {
     /// No point, no timeline allocation. Once started, retain each following
     /// utterance because a same-speaker turn without bottom marks can bound
-    /// how far a later answer reaches back.
-    pub(super) fn collect(file: &'file ChatFile) -> Option<Self> {
+    /// how far a later answer reaches back. `proposed` numbers unindexed
+    /// points as if their indices were written (empty for the file as
+    /// written).
+    pub(super) fn collect(file: &'file ChatFile, proposed: &ProposedIndices) -> Option<Self> {
         let mut points = PointsCollected::default();
         let mut timeline: Option<TurnTimeline<'_>> = None;
         for (ordinal, utterance) in file.utterances().enumerate() {
             let ordinal = UtteranceIdx::new(ordinal);
             let first_event = points.events.len();
             let first_top = points.tops.len();
-            points.record_utterance(ordinal, utterance);
+            points.record_utterance(ordinal, utterance, proposed);
             let events = &points.events[first_event..];
             if timeline.is_none() && events.is_empty() {
                 continue;
@@ -106,11 +106,6 @@ impl<'file> TurnsGrouped<'file> {
             }
         }
         timeline.map(|timeline| Self { points, timeline })
-    }
-
-    /// Write proposed indices into the collected points before pairing.
-    pub(super) fn reindex(&mut self, indices: &HashMap<DocumentOrder, OverlapIndex>) {
-        self.points.reindex(indices);
     }
 
     pub(super) fn into_parts(self) -> (PointsCollected, TurnTimeline<'file>) {

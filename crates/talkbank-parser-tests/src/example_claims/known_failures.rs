@@ -48,7 +48,8 @@ pub const fn spelling(parser: ParserKind) -> &'static str {
 }
 
 /// Text an entry must actually say: a reason or an owner. Blank text is
-/// refused when the file is read, so no reader re-checks it.
+/// refused when the file is read, so no reader re-checks it. The CHECK
+/// divergence file's reasons are read as the same type.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(try_from = "String")]
 pub struct Statement(String);
@@ -58,7 +59,9 @@ impl TryFrom<String> for Statement {
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
         match text.trim().is_empty() {
-            true => Err("an entry needs a reason and an owner; blank text records neither"),
+            true => Err(
+                "an entry needs its reason (and, where asked, its owner); blank text records nothing",
+            ),
             false => Ok(Self(text)),
         }
     }

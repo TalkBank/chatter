@@ -55,9 +55,11 @@ A merge input is judged standalone, but two of its requirements belong to
 the merged output rather than to the input: a linked `@Media` needs timing
 evidence (E544), which the other input may bring, and the speaker timing
 rules (E362 document order, E701, E704) concern bullets the draft can
-repair. `InvalidModel::into_deferred_timing` admits a refused input with
-those requirements as obligations: it runs the complete check sequence once
-more under a third timing phase (`DeferringTiming`, beside complete
+repair. `ChatFile::validate_construction_deferring_timing` admits every
+input once, with those requirements as obligations (empty for a valid
+input), and `InvalidModel::into_deferred_timing` hands a refusal already in
+hand to the same admission. It runs the complete check sequence under a
+third timing phase (`DeferringTiming`, beside complete
 validation and timing regeneration), which hands back the untimed
 declaration and the speaker timing findings instead of reporting them.
 Every other finding still refuses. The result, `DeferredTimingChatFile`, is
@@ -65,7 +67,8 @@ no `ErrorFreeDocument`: no writer or other transform accepts it.
 
 ```mermaid
 flowchart LR
-    S["standalone validation refuses"] -->|classify: Invalid| D["into_deferred_timing"]
+    I["each merge input"] -->|validate_construction_deferring_timing| D["deferring admission"]
+    S["a refusal in hand"] -->|"classify: Invalid, into_deferred_timing"| D
     D -->|other findings| X["refused, as before"]
     D --> F["DeferredTimingChatFile: obligations"]
     F -->|SourceBoundDonorSelection::bind| M["MergeDraft: obligations placed at OutputIdx"]

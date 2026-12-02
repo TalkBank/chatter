@@ -4,7 +4,7 @@
 //! A merge input read through
 //! [`DeferredTimingDocument`](talkbank_model::validation::DeferredTimingDocument)
 //! may defer two kinds of requirement that the merged output, not the input,
-//! has to meet ([`talkbank_model::validation::InvalidModel::into_deferred_timing`]):
+//! has to meet ([`talkbank_model::ChatFile::validate_construction_deferring_timing`]):
 //!
 //! - an untimed linked `@Media` declaration (E544's condition), when the
 //!   other input brings the timing, becomes a [`MediaObligation`], discharged
@@ -21,7 +21,7 @@
 //!
 //! ```mermaid
 //! flowchart LR
-//!     I[input: InvalidModel::into_deferred_timing] --> A[MergeDraft: obligations placed at output positions]
+//!     I[input: ChatFile::validate_construction_deferring_timing] --> A[MergeDraft: obligations placed at output positions]
 //!     A -->|repair_terminal_bullet| T[timing finding no longer held]
 //!     A -->|settle_media| M[MediaSettlement receipt]
 //!     T --> V[validate: no undischarged obligation, then complete validation]

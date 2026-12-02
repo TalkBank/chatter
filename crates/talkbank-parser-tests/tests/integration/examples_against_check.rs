@@ -27,10 +27,12 @@
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use talkbank_model::{ErrorCode, ParserKind};
+use talkbank_parser_tests::example_claims::known_failures::Statement;
 use talkbank_parser_tests::example_claims::{Claim, ExampleName, Reported};
 use talkbank_parser_tests::repo_paths::workspace_root;
 use talkbank_spec_vocabulary::rule_profile::RuleProfile;
@@ -44,37 +46,15 @@ const BASELINE: &str = "spec/check-stricter-baseline.txt";
 /// The environment variable that selects [`BaselineMode`].
 const BASELINE_MODE_VARIABLE: &str = "CHATTER_STRICTER_BASELINE";
 
-/// A recorded reason, refused when blank where the file is read, so no reader
-/// re-checks it.
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(try_from = "String")]
-struct Reason(String);
-
-impl TryFrom<String> for Reason {
-    type Error = &'static str;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        match text.trim().is_empty() {
-            true => Err("a recorded divergence needs a reason: the ruling or the parity entry"),
-            false => Ok(Self(text)),
-        }
-    }
-}
-
-impl std::fmt::Display for Reason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 /// One entry of `spec/check-divergences.toml`, in either table.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordedEntry {
     /// The example, relative to `spec/`.
     example: ExampleName,
-    /// The ruling, or the CHECK parity manifest entry, that decides it.
-    reason: Reason,
+    /// The ruling, or the CHECK parity manifest entry, that decides it;
+    /// refused when blank where the file is read, so no reader re-checks it.
+    reason: Statement,
 }
 
 /// The divergence file: one table per direction.
@@ -94,9 +74,9 @@ struct DivergenceFile {
 #[derive(Debug)]
 enum Recorded {
     /// `[[divergence]]`: Chatter accepts it although CHECK rejects it.
-    Acceptance(Reason),
+    Acceptance(Statement),
     /// `[[stricter]]`: Chatter rejects it although CHECK accepts it.
-    Stricter(Reason),
+    Stricter(Statement),
 }
 
 /// Read the divergence file into one record per example, refusing an example
@@ -231,6 +211,90 @@ enum Judgement {
     Unjudged,
 }
 
+/// The tally a judged example counts under in the run's summary line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Tally {
+    Agree,
+    RecordedAcceptances,
+    RuledStricter,
+    UnruledStricter,
+    InProblems,
+    Unjudged,
+}
+
+impl Tally {
+    /// The tally `judgement` counts under.
+    const fn of(judgement: &Judgement) -> Self {
+        match judgement {
+            Judgement::Unjudged => Self::Unjudged,
+            Judgement::Judged(Standing::Agree) => Self::Agree,
+            Judgement::Judged(Standing::RecordedAcceptance) => Self::RecordedAcceptances,
+            Judgement::Judged(Standing::RecordedStricter) => Self::RuledStricter,
+            Judgement::Judged(Standing::UnruledStricter { .. }) => Self::UnruledStricter,
+            Judgement::Judged(Standing::UnrecordedAcceptance { .. } | Standing::StaleRecord(_)) => {
+                Self::InProblems
+            }
+        }
+    }
+
+    /// How the summary line names it.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Agree => "agree",
+            Self::RecordedAcceptances => "recorded acceptances",
+            Self::RuledStricter => "ruled stricter",
+            Self::UnruledStricter => "unruled stricter",
+            Self::InProblems => "in problems",
+            Self::Unjudged => "unjudged",
+        }
+    }
+}
+
+/// Why a baseline line no longer holds.
+#[derive(Debug, Clone, Copy)]
+enum StaleReason {
+    /// The maintainer's ruling is recorded under `[[stricter]]`.
+    Ruled,
+    /// Chatter and CHECK now reach the same verdict.
+    Agreed,
+    /// Chatter now accepts the example.
+    Accepted,
+    /// Its record in the divergence file does not hold either.
+    RecordStale,
+    /// It is no longer an example.
+    Gone,
+}
+
+impl StaleReason {
+    /// Why the line is stale, for a baseline line that is not still an
+    /// unruled stricter example; `None` while it is one, or when the run
+    /// reached no verdict on it.
+    const fn of(judgement: Option<&Judgement>) -> Option<Self> {
+        match judgement {
+            Some(Judgement::Judged(Standing::UnruledStricter { .. }) | Judgement::Unjudged) => None,
+            Some(Judgement::Judged(Standing::RecordedStricter)) => Some(Self::Ruled),
+            Some(Judgement::Judged(Standing::Agree)) => Some(Self::Agreed),
+            Some(Judgement::Judged(
+                Standing::RecordedAcceptance | Standing::UnrecordedAcceptance { .. },
+            )) => Some(Self::Accepted),
+            Some(Judgement::Judged(Standing::StaleRecord(_))) => Some(Self::RecordStale),
+            None => Some(Self::Gone),
+        }
+    }
+}
+
+impl std::fmt::Display for StaleReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Ruled => "its ruling is recorded under [[stricter]] now",
+            Self::Agreed => "Chatter and CHECK reach the same verdict on it now",
+            Self::Accepted => "Chatter accepts it now",
+            Self::RecordStale => "its record in the divergence file does not hold either",
+            Self::Gone => "it is not an example",
+        })
+    }
+}
+
 /// What the run does with the baseline, chosen by
 /// [`BASELINE_MODE_VARIABLE`]; an unknown value is refused.
 #[derive(Debug, Clone, Copy)]
@@ -309,15 +373,16 @@ fn render_baseline(entries: &BTreeMap<ExampleName, ErrorCode>) -> String {
         groups.entry(code.as_str()).or_default().push(name);
     }
     let mut text = String::from(BASELINE_HEADER);
-    text.push_str("# Code   Examples\n");
+    // Writing into a `String` cannot fail.
+    let _ = writeln!(text, "# Code   Examples");
     for (code, names) in &groups {
-        text.push_str(&format!("# {code:<6} {:>8}\n", names.len()));
+        let _ = writeln!(text, "# {code:<6} {:>8}", names.len());
     }
-    text.push_str(&format!("# {:<6} {:>8}\n", "Total", entries.len()));
+    let _ = writeln!(text, "# {:<6} {:>8}", "Total", entries.len());
     for (code, names) in &groups {
-        text.push_str(&format!("\n# {code}\n"));
+        let _ = writeln!(text, "\n# {code}");
         for name in names {
-            text.push_str(&format!("{name}\n"));
+            let _ = writeln!(text, "{name}");
         }
     }
     text
@@ -346,7 +411,7 @@ fn replace_file(path: &Path, text: &str) -> Result<(), String> {
 /// Kind: contract
 /// Not a type: What an external CLAN release decides about committed bytes is
 ///   observable only by running it. The three facts meet in the closed
-///   `Standing` match and blank reasons are refused by `Reason` when the file
+///   `Standing` match and blank reasons are refused by `Statement` when the file
 ///   is read; whether CHECK still agrees is a fact about running it.
 /// State: [example-specification-files] plus the external CLAN executable and
 ///   wrapper named by CHATTER_CLAN_RUN; with CHATTER_STRICTER_BASELINE=shrink
@@ -455,26 +520,26 @@ fn every_example_agrees_with_check_or_records_why() -> Result<(), String> {
 
     // The ratchet: every unruled stricter example is listed, and every listed
     // example is still one.
-    let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let mut unruled: BTreeMap<ExampleName, ErrorCode> = BTreeMap::new();
-    for (name, judgement) in &judgements {
-        let label = match judgement {
-            Judgement::Unjudged => "unjudged",
-            Judgement::Judged(Standing::Agree) => "agree",
-            Judgement::Judged(Standing::RecordedAcceptance) => "recorded acceptances",
-            Judgement::Judged(Standing::RecordedStricter) => "ruled stricter",
-            Judgement::Judged(Standing::UnruledStricter { code }) => {
-                unruled.insert(name.clone(), *code);
-                "unruled stricter"
-            }
-            Judgement::Judged(Standing::UnrecordedAcceptance { .. } | Standing::StaleRecord(_)) => {
-                "in problems"
-            }
-        };
-        *counts.entry(label).or_default() += 1;
+    let mut counts: BTreeMap<Tally, usize> = BTreeMap::new();
+    for judgement in judgements.values() {
+        *counts.entry(Tally::of(judgement)).or_default() += 1;
     }
+    let unruled: BTreeMap<&ExampleName, ErrorCode> = judgements
+        .iter()
+        .filter_map(|(name, judgement)| match judgement {
+            Judgement::Judged(Standing::UnruledStricter { code }) => Some((name, *code)),
+            Judgement::Judged(
+                Standing::Agree
+                | Standing::RecordedAcceptance
+                | Standing::RecordedStricter
+                | Standing::UnrecordedAcceptance { .. }
+                | Standing::StaleRecord(_),
+            )
+            | Judgement::Unjudged => None,
+        })
+        .collect();
     for (name, code) in &unruled {
-        if !listed.contains(name) {
+        if !listed.contains(*name) {
             problems.push(format!(
                 "{}: Chatter rejects it ({code}) but CHECK accepts it, and no ruling records \
                  that stricter choice. Record the maintainer's ruling and its reason under \
@@ -484,33 +549,19 @@ fn every_example_agrees_with_check_or_records_why() -> Result<(), String> {
             ));
         }
     }
-    let mut survivors: BTreeMap<ExampleName, ErrorCode> = BTreeMap::new();
-    let mut stale = Vec::new();
-    let mut unjudged_listed = false;
-    for name in &listed {
-        match judgements.get(name) {
-            Some(Judgement::Judged(Standing::UnruledStricter { code })) => {
-                survivors.insert(name.clone(), *code);
-            }
-            Some(Judgement::Unjudged) => unjudged_listed = true,
-            Some(Judgement::Judged(Standing::RecordedStricter)) => {
-                stale.push((name, "its ruling is recorded under [[stricter]] now"));
-            }
-            Some(Judgement::Judged(Standing::Agree)) => {
-                stale.push((name, "Chatter and CHECK reach the same verdict on it now"));
-            }
-            Some(Judgement::Judged(
-                Standing::RecordedAcceptance | Standing::UnrecordedAcceptance { .. },
-            )) => stale.push((name, "Chatter accepts it now")),
-            Some(Judgement::Judged(Standing::StaleRecord(_))) => {
-                stale.push((
-                    name,
-                    "its record in the divergence file does not hold either",
-                ));
-            }
-            None => stale.push((name, "it is not an example")),
-        }
-    }
+    // The lines that still hold are the unruled examples the baseline lists.
+    let survivors: BTreeMap<ExampleName, ErrorCode> = unruled
+        .iter()
+        .filter(|(name, _)| listed.contains(**name))
+        .map(|(name, code)| ((*name).clone(), *code))
+        .collect();
+    let stale: Vec<(&ExampleName, StaleReason)> = listed
+        .iter()
+        .filter_map(|name| StaleReason::of(judgements.get(name)).map(|why| (name, why)))
+        .collect();
+    let unjudged_listed = listed
+        .iter()
+        .any(|name| matches!(judgements.get(name), Some(Judgement::Unjudged)));
     let written = render_baseline(&survivors);
     match (mode, unjudged_listed) {
         // A listed example with no verdict cannot be kept or dropped by this
@@ -547,7 +598,7 @@ fn every_example_agrees_with_check_or_records_why() -> Result<(), String> {
         "examples against CHECK: {}; {} problems",
         counts
             .iter()
-            .map(|(label, count)| format!("{count} {label}"))
+            .map(|(tally, count)| format!("{count} {}", tally.label()))
             .collect::<Vec<_>>()
             .join(", "),
         problems.len()

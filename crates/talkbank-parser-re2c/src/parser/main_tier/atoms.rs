@@ -52,15 +52,21 @@ pub(super) fn separator<'tokens, 'a: 'tokens>(
 /// Parse an overlap point token.
 pub(super) fn overlap_point<'tokens, 'a: 'tokens>()
 -> impl Parser<'tokens, Tokens<'tokens, 'a>, ContentItem<'a>, Faulted> + Clone {
+    // The token variant only routes here; the glyph in its lexeme names the
+    // kind, read once by the model's spelling reader.
     select! {
-        Token::OverlapTopBegin(s) => overlap_item(OverlapPointKind::TopOverlapBegin, s),
-        Token::OverlapTopEnd(s) => overlap_item(OverlapPointKind::TopOverlapEnd, s),
-        Token::OverlapBottomBegin(s) => overlap_item(OverlapPointKind::BottomOverlapBegin, s),
-        Token::OverlapBottomEnd(s) => overlap_item(OverlapPointKind::BottomOverlapEnd, s),
+        Token::OverlapTopBegin(s)
+        | Token::OverlapTopEnd(s)
+        | Token::OverlapBottomBegin(s)
+        | Token::OverlapBottomEnd(s) => s,
     }
     // A written index outside 2-9 builds no point; the token is refused at
-    // its place.
-    .try_map(|item, span| item.ok_or(TokenFault::at(span)))
+    // its place. The grammar's fault names a place only, so the refusal's
+    // reason (`InvalidOverlapIndex`) ends at this edge.
+    .try_map(|raw, span| match overlap_item(raw) {
+        Some(Ok(item)) => Ok(item),
+        Some(Err(_)) | None => Err(TokenFault::at(span)),
+    })
 }
 
 /// Parse structural marker tokens (underlines, long features, nonvocals).
@@ -177,19 +183,24 @@ pub(super) fn event<'tokens, 'a: 'tokens>(
         })
 }
 
-/// Build an overlap content item, admitting the index digit once.
+/// Build an overlap content item from a token's lexeme, read by the model's
+/// [`OverlapSpelling`](talkbank_model::model::OverlapSpelling), the one owner
+/// of "glyph, then an index digit" that the Tree-sitter parser and the re2c
+/// word-body scanner read with too.
 ///
-/// The "index is the second character" rule had been written three times in
-/// the converter; recording it at construction leaves one owner. `None` when
-/// a digit is written but is not an admitted index (2-9).
-pub(super) fn overlap_item(kind: OverlapPointKind, raw: &str) -> Option<ContentItem<'_>> {
-    let index = match raw.chars().nth(1).and_then(|c| c.to_digit(10)) {
-        Some(digit) => Some(talkbank_model::model::OverlapIndex::new(digit).ok()?),
-        None => None,
-    };
-    Some(ContentItem::OverlapPoint {
-        kind,
-        index,
-        text: raw,
-    })
+/// `None` when the lexeme does not start with an overlap glyph (the lexer
+/// emits these tokens only for one); the refusal when a digit is written
+/// but is not an admitted index (2-9).
+pub(super) fn overlap_item(
+    raw: &str,
+) -> Option<Result<ContentItem<'_>, talkbank_model::model::InvalidOverlapIndex>> {
+    Some(
+        talkbank_model::model::OverlapSpelling::read(raw)?.map(|spelling| {
+            ContentItem::OverlapPoint {
+                kind: spelling.kind(),
+                index: spelling.index(),
+                text: raw,
+            }
+        }),
+    )
 }

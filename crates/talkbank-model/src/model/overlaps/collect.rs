@@ -56,20 +56,22 @@ struct UtteranceContext<'a> {
     speaker: &'a SpeakerCode,
     location: Location,
     timing: Option<MediaTiming>,
-    /// Where this utterance's points start in the event sequence.
-    first_event: usize,
 }
 
+/// Indices proposed for unindexed points, by their place in document order:
+/// the pairing query's way to collect a file as if they were written.
+pub(super) type ProposedIndices = HashMap<DocumentOrder, OverlapIndex>;
+
 /// One step of the walk every overlap reader shares: the collection here
-/// and the region reader ([`super::region`]). Both count points in the order
-/// this walk yields them, so a point's [`DocumentOrder`] and its place
-/// within its utterance mean the same to both.
+/// and the region reader ([`super::region`]). The walk numbers each point
+/// within its utterance as it yields it, so a point's [`PointWithin`] means
+/// the same to both and neither counts.
 pub(super) enum Walked<'u> {
     /// A point standing as a content item of its own.
-    Point(&'u OverlapPoint),
-    /// A spoken word; its points, if any, are [`word_points`]. A replaced
-    /// word yields its spoken word, never the editorial replacement.
-    Word(&'u Word),
+    Point(PointWithin, &'u OverlapPoint),
+    /// A spoken word with its points, if any, numbered. A replaced word
+    /// yields its spoken word, never the editorial replacement.
+    Word(NumberedWord<'u>),
     /// A sound event (`&=laughs`).
     Event(&'u Event),
     /// Another speaker's interjected word (`&*SPK:word`).
@@ -78,13 +80,57 @@ pub(super) enum Walked<'u> {
     Silent,
 }
 
-/// Walk one utterance's main-tier content in document order.
+/// A word as the walk yields it: the word and the number its first point,
+/// if any, has within the utterance. Made only by [`walk_utterance`].
+pub(super) struct NumberedWord<'u> {
+    word: &'u Word,
+    first: PointWithin,
+}
+
+impl<'u> NumberedWord<'u> {
+    /// The word.
+    pub(super) const fn word(&self) -> &'u Word {
+        self.word
+    }
+
+    /// The points inside the word, in its content order, each with its
+    /// number within the utterance.
+    pub(super) fn points(&self) -> impl Iterator<Item = (PointWithin, &'u OverlapPoint)> {
+        let first = self.first.0;
+        word_points(self.word)
+            .enumerate()
+            .map(move |(offset, point)| (PointWithin(first + offset), point))
+    }
+}
+
+/// The next number a point of the utterance being walked gets.
+struct Numbering(usize);
+
+impl Numbering {
+    /// Number one point standing on its own.
+    const fn point(&mut self) -> PointWithin {
+        let within = PointWithin(self.0);
+        self.0 += 1;
+        within
+    }
+
+    /// Number a word's points, which follow one another from `first`.
+    fn word<'u>(&mut self, word: &'u Word) -> Walked<'u> {
+        let first = PointWithin(self.0);
+        self.0 += word_points(word).count();
+        Walked::Word(NumberedWord { word, first })
+    }
+}
+
+/// Walk one utterance's main-tier content in document order, numbering its
+/// points within the utterance: the one place the numbering is kept.
 pub(super) fn walk_utterance<'u>(utterance: &'u Utterance, f: &mut impl FnMut(Walked<'u>)) {
+    let mut numbering = Numbering(0);
     walk_content(&utterance.main.content.content, None, &mut |item| {
-        f(match item {
-            ContentItem::OverlapPoint(point) => Walked::Point(point),
-            ContentItem::Word(word) => Walked::Word(word),
-            ContentItem::ReplacedWord(replaced) => Walked::Word(&replaced.word),
+        let walked = match item {
+            ContentItem::OverlapPoint(point) => Walked::Point(numbering.point(), point),
+            ContentItem::Word(spoken) => numbering.word(spoken),
+            ContentItem::ReplacedWord(replaced) => numbering.word(&replaced.word),
             ContentItem::Event(event) => Walked::Event(event),
             ContentItem::OtherSpokenEvent(event) => Walked::OtherSpokenEvent(event),
             ContentItem::Separator(_)
@@ -101,12 +147,13 @@ pub(super) fn walk_utterance<'u>(utterance: &'u Utterance, f: &mut impl FnMut(Wa
             | ContentItem::NonvocalBegin(_)
             | ContentItem::NonvocalEnd(_)
             | ContentItem::NonvocalSimple(_) => Walked::Silent,
-        });
+        };
+        f(walked);
     });
 }
 
 /// The points inside one word, in its content order.
-pub(super) fn word_points(word: &Word) -> impl Iterator<Item = &OverlapPoint> {
+fn word_points(word: &Word) -> impl Iterator<Item = &OverlapPoint> {
     word.content().iter().filter_map(|content| {
         if let WordContent::OverlapPoint(point) = content {
             Some(point)
@@ -117,8 +164,14 @@ pub(super) fn word_points(word: &Word) -> impl Iterator<Item = &OverlapPoint> {
 }
 
 impl PointsCollected {
-    /// Observe the points belonging to this utterance.
-    pub(super) fn record_utterance(&mut self, ordinal: UtteranceIdx, utterance: &Utterance) {
+    /// Observe the points belonging to this utterance, giving an unindexed
+    /// point the index `proposed` holds for its place, as if it were written.
+    pub(super) fn record_utterance(
+        &mut self,
+        ordinal: UtteranceIdx,
+        utterance: &Utterance,
+        proposed: &ProposedIndices,
+    ) {
         let main = &utterance.main;
         let context = UtteranceContext {
             utterance: ordinal,
@@ -132,13 +185,12 @@ impl PointsCollected {
                 .as_ref()
                 .and_then(BulletState::as_parsed)
                 .map(|bullet| bullet.timing),
-            first_event: self.events.len(),
         };
         walk_utterance(utterance, &mut |walked| match walked {
-            Walked::Point(point) => self.record(&context, point),
+            Walked::Point(within, point) => self.record(&context, within, point, proposed),
             Walked::Word(word) => {
-                for point in word_points(word) {
-                    self.record(&context, point);
+                for (within, point) in word.points() {
+                    self.record(&context, within, point, proposed);
                 }
             }
             Walked::Event(_) | Walked::OtherSpokenEvent(_) | Walked::Silent => {}
@@ -146,13 +198,22 @@ impl PointsCollected {
     }
 
     /// Admit one point into its arena (openings) and the event sequence.
-    fn record(&mut self, context: &UtteranceContext<'_>, point: &OverlapPoint) {
+    fn record(
+        &mut self,
+        context: &UtteranceContext<'_>,
+        within: PointWithin,
+        point: &OverlapPoint,
+        proposed: &ProposedIndices,
+    ) {
+        let order = DocumentOrder(self.events.len());
         let facts = PointFacts {
-            order: DocumentOrder(self.events.len()),
+            order,
             utterance: context.utterance,
-            within: PointWithin(self.events.len() - context.first_event),
+            within,
             speaker: context.speaker.clone(),
-            index: point.index,
+            // A proposal only ever numbers an unindexed point (proposal
+            // admission refuses an indexed one), so a written index wins.
+            index: point.index.or_else(|| proposed.get(&order).copied()),
             location: point.location,
             utterance_location: context.location,
             utterance_timing: context.timing,
@@ -172,30 +233,5 @@ impl PointsCollected {
             OverlapPointKind::BottomOverlapEnd => PointEvent::BottomEnd(BottomEnd(facts)),
         };
         self.events.push(event);
-    }
-
-    /// Give the points at these document positions the proposed index, as
-    /// if it were written there. Openings live in the arenas; ends only in
-    /// the event sequence.
-    pub(super) fn reindex(&mut self, proposed: &HashMap<DocumentOrder, OverlapIndex>) {
-        if proposed.is_empty() {
-            return;
-        }
-        let apply = |facts: &mut PointFacts| {
-            if let Some(&index) = proposed.get(&facts.order) {
-                facts.index = Some(index);
-            }
-        };
-        self.tops.iter_mut().for_each(|top| apply(&mut top.0));
-        self.bottoms
-            .iter_mut()
-            .for_each(|bottom| apply(&mut bottom.0));
-        for event in &mut self.events {
-            match event {
-                PointEvent::TopEnd(end) => apply(&mut end.0),
-                PointEvent::BottomEnd(end) => apply(&mut end.0),
-                PointEvent::TopBegin(_) | PointEvent::BottomBegin(_) => {}
-            }
-        }
     }
 }

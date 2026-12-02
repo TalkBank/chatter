@@ -158,7 +158,7 @@ pub enum MergeError {
         finding: Box<talkbank_model::validation::SpeakerTimingFinding>,
     },
     /// The draft still has obligations its inputs were admitted with
-    /// ([`talkbank_model::validation::InvalidModel::into_deferred_timing`]):
+    /// ([`talkbank_model::ChatFile::validate_construction_deferring_timing`]):
     /// a media declaration [`MergeDraft::settle_media`] has not settled, or an
     /// input's speaker timing finding the draft still holds. Every one is
     /// named, in the order the draft lists them (media first).
@@ -849,8 +849,8 @@ impl<R> Merged<R> {
 ///
 /// # Obligations
 ///
-/// An input read with deferred timing
-/// ([`talkbank_model::validation::InvalidModel::into_deferred_timing`])
+/// An input admitted with deferred timing
+/// ([`talkbank_model::ChatFile::validate_construction_deferring_timing`])
 /// brings its obligations into the draft: an untimed linked `@Media`
 /// ([`MergeDraft::pending_media_obligations`], discharged by
 /// [`MergeDraft::settle_media`]) and its speaker timing findings placed at

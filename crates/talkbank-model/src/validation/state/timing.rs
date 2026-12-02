@@ -349,6 +349,15 @@ impl DeferredTimingChatFile {
     pub fn name(&self) -> TranscriptName<'_> {
         self.name.borrow()
     }
+
+    /// Release a mutable model, consuming the admission: provenance and
+    /// computed alignments are withdrawn, as every admitted owner releases
+    /// its model, so no mutable copy sits beside a proof that still vouches
+    /// for it. The deferred obligations go with the admission.
+    #[must_use]
+    pub fn into_document(self) -> ChatFile {
+        self.document.into_unadmitted()
+    }
 }
 
 mod deferred_sealed {

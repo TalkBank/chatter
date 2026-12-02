@@ -146,6 +146,19 @@ pub enum OverlapPointKind {
     BottomOverlapEnd,
 }
 
+impl OverlapPointKind {
+    /// The glyph that spells this kind, without an index.
+    #[must_use]
+    pub const fn glyph(self) -> &'static str {
+        match self {
+            Self::TopOverlapBegin => "\u{2308}",
+            Self::TopOverlapEnd => "\u{2309}",
+            Self::BottomOverlapBegin => "\u{230A}",
+            Self::BottomOverlapEnd => "\u{230B}",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, JsonSchema, SemanticEq, SpanShift)]
 #[serde(transparent)]
 /// Numeric disambiguator for concurrent CA overlap regions: a single digit
@@ -229,6 +242,88 @@ impl std::fmt::Display for OverlapIndex {
     }
 }
 
+/// An overlap point's spelling, read from the start of some text: a glyph
+/// (`⌈⌉⌊⌋`), then an optional index digit.
+///
+/// The one reader of that spelling. Both parsers read a point with it (the
+/// Tree-sitter token, the re2c main-tier token and the re2c word-body
+/// scanner), so "the digit right after the glyph is the index, and only 2 to
+/// 9 is admitted" has one owner instead of three copies of the rule.
+///
+/// ```
+/// use talkbank_model::model::{OverlapPointKind, OverlapSpelling};
+///
+/// let read = OverlapSpelling::read("⌊2rest").expect("a glyph").expect("an index");
+/// assert_eq!(read.kind(), OverlapPointKind::BottomOverlapBegin);
+/// assert_eq!(read.index().map(|index| index.get()), Some(2));
+/// assert_eq!(&"⌊2rest"[read.byte_len()..], "rest");
+/// assert!(OverlapSpelling::read("x").is_none());
+/// assert_eq!(OverlapSpelling::read("⌈1").map(|read| read.map_err(|refused| refused.value())), Some(Err(1)));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverlapSpelling {
+    kind: OverlapPointKind,
+    index: Option<OverlapIndex>,
+    byte_len: usize,
+}
+
+impl OverlapSpelling {
+    /// Read the spelling at the start of `source`.
+    ///
+    /// `None` when `source` does not start with an overlap glyph. An ASCII
+    /// digit 1-9 right after the glyph is its index, refused unless it is
+    /// admitted ([`OverlapIndex::new`]: only `1` is refused); any other
+    /// following character, `0` included, is not part of the spelling.
+    ///
+    /// # Errors
+    /// [`InvalidOverlapIndex`] when the glyph's digit is not an admitted
+    /// index.
+    pub fn read(source: &str) -> Option<Result<Self, InvalidOverlapIndex>> {
+        let glyph = source.chars().next()?;
+        let kind = match glyph {
+            '\u{2308}' => OverlapPointKind::TopOverlapBegin,
+            '\u{2309}' => OverlapPointKind::TopOverlapEnd,
+            '\u{230A}' => OverlapPointKind::BottomOverlapBegin,
+            '\u{230B}' => OverlapPointKind::BottomOverlapEnd,
+            _ => return None,
+        };
+        let glyph_len = glyph.len_utf8();
+        Some(match source.as_bytes().get(glyph_len) {
+            Some(&digit @ b'1'..=b'9') => {
+                OverlapIndex::new(u32::from(digit - b'0')).map(|index| Self {
+                    kind,
+                    index: Some(index),
+                    byte_len: glyph_len + 1,
+                })
+            }
+            Some(_) | None => Ok(Self {
+                kind,
+                index: None,
+                byte_len: glyph_len,
+            }),
+        })
+    }
+
+    /// The marker shape the glyph spells.
+    #[must_use]
+    pub const fn kind(self) -> OverlapPointKind {
+        self.kind
+    }
+
+    /// The admitted index written after the glyph, if any.
+    #[must_use]
+    pub const fn index(self) -> Option<OverlapIndex> {
+        self.index
+    }
+
+    /// How many bytes of the source the spelling takes: the glyph and its
+    /// digit, if any.
+    #[must_use]
+    pub const fn byte_len(self) -> usize {
+        self.byte_len
+    }
+}
+
 #[derive(
     Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
 )]
@@ -294,12 +389,7 @@ impl OverlapPoint {
 
     /// Returns delimiter glyph without numeric suffix.
     const fn base_char(&self) -> &'static str {
-        match self.kind {
-            OverlapPointKind::TopOverlapBegin => "\u{2308}", // ⌈
-            OverlapPointKind::TopOverlapEnd => "\u{2309}",   // ⌉
-            OverlapPointKind::BottomOverlapBegin => "\u{230A}", // ⌊
-            OverlapPointKind::BottomOverlapEnd => "\u{230B}", // ⌋
-        }
+        self.kind.glyph()
     }
 
     /// Returns optional disambiguation index.
@@ -329,7 +419,7 @@ impl std::fmt::Display for OverlapPoint {
 
 #[cfg(test)]
 mod overlap_index_admission {
-    use super::OverlapIndex;
+    use super::{OverlapIndex, OverlapPointKind, OverlapSpelling};
 
     /// Guards: Numeric construction and untrusted wire input admit exactly the CA range 2 to 9.
     /// Kind: wire
@@ -364,5 +454,48 @@ mod overlap_index_admission {
         .map(OverlapIndex::get)
         .collect();
         assert_eq!(cycle, [2, 3, 4, 5, 6, 7, 8, 9, 2]);
+    }
+
+    /// Guards: The spelling reader takes a glyph and at most one ASCII index digit, leaving
+    ///   every other byte (a zero, a second digit, a fullwidth digit) to the caller, and
+    ///   refuses the digit 1.
+    /// Kind: boundary
+    /// Not a type: `OverlapSpelling` carries the decoded kind and index; how many source bytes
+    ///   the spelling consumes is a byte-level fact about the text, observable only on text.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn spelling_takes_a_glyph_and_one_index_digit() -> Result<(), Box<dyn std::error::Error>> {
+        for (source, kind, index, rest) in [
+            ("⌈2rest", OverlapPointKind::TopOverlapBegin, Some(2), "rest"),
+            ("⌉0rest", OverlapPointKind::TopOverlapEnd, None, "0rest"),
+            (
+                "⌊92rest",
+                OverlapPointKind::BottomOverlapBegin,
+                Some(9),
+                "2rest",
+            ),
+            (
+                "⌋２rest",
+                OverlapPointKind::BottomOverlapEnd,
+                None,
+                "２rest",
+            ),
+        ] {
+            let read = OverlapSpelling::read(source).ok_or("a glyph")??;
+            assert_eq!(read.kind(), kind, "{source:?}");
+            assert_eq!(read.index().map(OverlapIndex::get), index, "{source:?}");
+            assert_eq!(&source[read.byte_len()..], rest, "{source:?}");
+        }
+        for source in ["", "x", "2⌈"] {
+            assert!(OverlapSpelling::read(source).is_none(), "{source:?}");
+        }
+        for source in ["⌈1", "⌋1", "⌊12"] {
+            assert!(
+                matches!(OverlapSpelling::read(source), Some(Err(refused)) if refused.value() == 1),
+                "{source:?}"
+            );
+        }
+        Ok(())
     }
 }

@@ -246,9 +246,10 @@ To merge an input that standalone validation refuses only for timing the
 merge will supply or repair, replace what you did around the merge:
 
 - Instead of marking the lab's `@Media` `unlinked` (or otherwise hiding
-  E544) before the merge and comparing headers afterwards, classify the
-  refusal, defer (`ClassifiedFailure::Invalid(model) =>
-  model.into_deferred_timing(&sink)`), bind the `DeferredTimingChatFile`,
+  E544) before the merge and comparing headers afterwards, admit the input
+  with `ChatFile::validate_construction_deferring_timing(rules, &sink,
+  name)` (or, holding a refusal already, `ClassifiedFailure::Invalid(model)
+  => model.into_deferred_timing(&sink)`), bind the `DeferredTimingChatFile`,
   and call `draft.settle_media()` before `validate()`. It links the draft's
   `@Media` when the draft is timed (an `unlinked` status is removed) and
   refuses an untimed draft. The settlement (`before()`, `after()` as a
@@ -287,3 +288,6 @@ importing and failing validation with E373. `Validate` is no longer
 implemented for `OverlapIndex` or `OverlapPoint`: their only check moved to
 construction. A parser reading `⌈1` reports the error and builds no point,
 so no model holds index 1.
+Code that reads a mark from text (a glyph followed by an optional digit)
+calls `OverlapSpelling::read`, which returns the kind, the admitted index
+and the spelling's length, or the `InvalidOverlapIndex` refusal for `1`.
