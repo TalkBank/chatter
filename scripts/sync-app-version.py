@@ -422,7 +422,38 @@ def changelog_gaps(version: AppVersion) -> list[str]:
         gaps.append(f"a `## [{missing}]` section")
     for missing in sorted(required - definitions):
         gaps.append(f"a `[{missing}]:` link reference")
+    for name, length in section_lengths(text).items():
+        if name in ("Unreleased", version.value) and length > MAX_RELEASE_NOTES_LINES:
+            gaps.append(
+                f"a `## [{name}]` section of at most {MAX_RELEASE_NOTES_LINES} lines"
+                f" (it has {length}; move detail to the book)"
+            )
     return gaps
+
+
+# Release notes are a short user-facing summary; detail lives in the book.
+# The 0.35.0 release failed to publish because its notes were 3,307 lines,
+# over the argument-size limit of the release step. Only the section being
+# released and `Unreleased` (which becomes the next release) are held to the
+# limit; published history stays as it was released.
+MAX_RELEASE_NOTES_LINES = 120
+
+
+def section_lengths(text: str) -> dict[str, int]:
+    """Line count of each `## [X]` section, heading included, up to the next
+    `## [` heading or the first link reference definition."""
+    lengths: dict[str, int] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        heading = re.match(r"^## \[([^\]]+)\]", line)
+        if heading:
+            current = heading.group(1)
+            lengths[current] = 0
+        elif re.match(r"^\[[^\]]+\]: \S", line):
+            current = None
+        if current is not None:
+            lengths[current] += 1
+    return lengths
 
 
 @dataclass(frozen=True)

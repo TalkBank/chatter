@@ -518,6 +518,39 @@ example = { path = "crates/example", version = "9.8.7" }
             {name: (self.root / name).read_bytes() for name in original}, original
         )
 
+    def test_release_notes_over_the_limit_refuse_but_old_history_does_not(
+        self,
+    ) -> None:
+        """Release notes for the version being cut stay a short summary.
+
+        Guards: a `## [X.Y.Z]` section for the version being released (or
+          `Unreleased`) longer than the limit fails `--check`; an equally long
+          section for an already published release does not.
+        Kind: policy (the release-notes length limit over CHANGELOG bytes).
+        Not a type: the input is Markdown text edited by hand; the limit is a
+          count over its lines, which no type in this script can carry.
+        State: [sync-app-version-state]
+        Concurrency: [sync-app-version-isolation]
+        """
+        long_body = "".join(f"- line {n}\n" for n in range(200))
+        published = f"## [0.19.0]\n{long_body}"
+        links = (
+            "[0.20.0]: https://example.test/release\n"
+            "[0.19.0]: https://example.test/old\n"
+        )
+        self.lock.write_text(json.dumps(self.data, indent=2) + "\n")
+        changelog = self.root / "CHANGELOG.md"
+        changelog.write_text(f"## [0.20.0]\n- short\n{published}{links}")
+        result = self.run_command("--check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        changelog.write_text(f"## [0.20.0]\n{long_body}{published}{links}")
+        original = self.snapshot()
+        result = self.run_command("--check")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("at most", result.stdout + result.stderr)
+        self.assertEqual(self.snapshot(), original)
+
 
 if __name__ == "__main__":
     unittest.main()
