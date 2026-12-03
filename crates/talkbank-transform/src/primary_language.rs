@@ -41,6 +41,8 @@ use talkbank_model::model::{
     PromotedLanguages, Promotion,
 };
 
+use crate::retag_language::holds_bare_shortcut;
+
 /// What a promotion did to one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrimaryLanguageOutcome {
@@ -161,6 +163,8 @@ fn reinterpreted_shortcut_words(
 ) -> usize {
     chat_file
         .utterances()
+        // Only a word under a bare shortcut can resolve differently.
+        .filter(|utterance| holds_bare_shortcut(&utterance.main.content.content))
         .map(|utterance| {
             let (_, old) = utterance.resolve_languages(Ok(before)).into_parts();
             let (_, new) = utterance.resolve_languages(Ok(after)).into_parts();

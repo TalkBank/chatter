@@ -83,6 +83,7 @@ use talkbank_model::model::{
 };
 
 use crate::language_vetting::MainTierLine;
+use crate::retag_language::holds_bare_shortcut;
 use crate::vetted_repair::{Judgement, Scope, VettedRepair};
 
 /// What the detector's reading of an unmarked utterance means for it: the
@@ -276,21 +277,39 @@ impl VettedRepair for TagLanguages {
     }
 
     fn apply(&self, licence: TagLicence<'_>, utterance: &mut Utterance) -> TaggedUtterance {
-        let declaration = Ok(licence.declaration);
-        let (_, before) = utterance.resolve_languages(declaration).into_parts();
-        utterance
-            .edit_tiers()
-            .main
-            .content
-            .write_switch_language(licence.language);
-        let (_, after) = utterance.resolve_languages(declaration).into_parts();
+        let code = licence.language.code().clone();
+        // Only a word under a bare shortcut can resolve differently, so the
+        // words are resolved before and after only when there is one.
+        let shortcut_words_reinterpreted =
+            match holds_bare_shortcut(&utterance.main.content.content) {
+                false => {
+                    write_tag(utterance, licence.language);
+                    0
+                }
+                true => {
+                    let declaration = Ok(licence.declaration);
+                    let (_, before) = utterance.resolve_languages(declaration).into_parts();
+                    write_tag(utterance, licence.language);
+                    let (_, after) = utterance.resolve_languages(declaration).into_parts();
+                    before.shortcut_words_changed(&after)
+                }
+            };
         TaggedUtterance {
-            code: licence.language.code().clone(),
+            code,
             reason: licence.reason,
             detector: licence.detector,
-            shortcut_words_reinterpreted: before.shortcut_words_changed(&after),
+            shortcut_words_reinterpreted,
         }
     }
+}
+
+/// Write the tag the licence proves a switch.
+fn write_tag(utterance: &mut Utterance, language: SwitchLanguage<'_>) {
+    utterance
+        .edit_tiers()
+        .main
+        .content
+        .write_switch_language(language);
 }
 
 #[cfg(test)]

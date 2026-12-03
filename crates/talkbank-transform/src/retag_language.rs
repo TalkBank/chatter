@@ -44,7 +44,7 @@ use talkbank_model::alignment::helpers::{
 };
 use talkbank_model::model::{
     ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, LanguageCode, Line, PrecodeReexpression,
-    Relabel, RelabelledHeaders, TierContent, Word, WordLanguageMarker,
+    Relabel, RelabelledHeaders, TierContent, UtteranceContent, Word, WordLanguageMarker,
 };
 
 /// What a retag changed, per notation, so a caller can report the work done
@@ -245,21 +245,27 @@ fn shortcut_pair<'a>(
     )
 }
 
-/// Whether any word or span carries a bare `@s`, whose language the
-/// declaration's primary/secondary pair decides.
+/// Whether any word or span of any utterance carries a bare `@s`.
 fn holds_shortcut(chat_file: &ChatFile) -> bool {
-    any_utterance(chat_file, |content| {
-        let mut found = false;
-        walk_code_switch_spans(content, &mut |span| {
-            found |= matches!(span, CodeSwitchSpan::Shortcut);
+    any_utterance(chat_file, holds_bare_shortcut)
+}
+
+/// Whether a word or span of one main tier carries a bare `@s`, whose
+/// language the declaration's primary/secondary pair and the utterance's
+/// precode decide. Only such a word can resolve differently when either
+/// changes, so a caller counting reinterpreted words resolves an utterance
+/// only when this holds.
+pub(crate) fn holds_bare_shortcut(content: &[UtteranceContent]) -> bool {
+    let mut found = false;
+    walk_code_switch_spans(content, &mut |span| {
+        found |= matches!(span, CodeSwitchSpan::Shortcut);
+    });
+    walk_words(content, None, &mut |item| {
+        for_each_word(item, |word| {
+            found |= matches!(word.language_marker(), Some(WordLanguageMarker::Shortcut));
         });
-        walk_words(content, None, &mut |item| {
-            for_each_word(item, |word| {
-                found |= matches!(word.language_marker(), Some(WordLanguageMarker::Shortcut));
-            });
-        });
-        found
-    })
+    });
+    found
 }
 
 /// Whether any mixed or ambiguous word marker names `from`.
@@ -294,10 +300,7 @@ fn scope_names(chat_file: &ChatFile, code: &LanguageCode) -> bool {
 }
 
 /// Whether `test` holds for the main-tier content of any utterance.
-fn any_utterance(
-    chat_file: &ChatFile,
-    mut test: impl FnMut(&[talkbank_model::model::UtteranceContent]) -> bool,
-) -> bool {
+fn any_utterance(chat_file: &ChatFile, mut test: impl FnMut(&[UtteranceContent]) -> bool) -> bool {
     chat_file.lines().iter().any(|line| match line {
         Line::Utterance(utterance) => test(&utterance.main.content.content),
         Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => false,
