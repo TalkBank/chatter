@@ -757,7 +757,7 @@ dependencies = [
 
 [[package]]
 name = "chatter-desktop"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ansi-to-html",
  "arc-swap",
@@ -2076,7 +2076,7 @@ dependencies = [
 
 [[package]]
 name = "generators"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6041,7 +6041,7 @@ dependencies = [
 
 [[package]]
 name = "send2clan"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "cc",
 ]
@@ -6448,7 +6448,7 @@ dependencies = [
 
 [[package]]
 name = "spec-runtime-tools"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6920,7 +6920,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-build"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "dunce",
  "talkbank-repo",
@@ -6930,7 +6930,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-cache"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "blake3",
  "dirs 7.0.0",
@@ -6946,7 +6946,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-chatter"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -6989,7 +6989,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-chatter-languages"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "clap",
  "crossbeam-channel",
@@ -7004,7 +7004,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-derive"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7018,7 +7018,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-language-audit"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "lingua",
  "serde",
@@ -7033,7 +7033,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-lexer-re2c"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "serde",
  "strum 0.28.0",
@@ -7043,7 +7043,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-llm"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "dunce",
  "httpmock",
@@ -7059,7 +7059,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-lsp"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "dashmap 6.2.1",
  "insta",
@@ -7083,7 +7083,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-model"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "crossbeam-channel",
  "dashmap 6.2.1",
@@ -7114,7 +7114,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-parser"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "divan",
  "indexmap 2.14.2",
@@ -7135,7 +7135,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-parser-re2c"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "chumsky",
  "divan",
@@ -7161,7 +7161,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-parser-tests"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "clap",
  "crossbeam-channel",
@@ -7217,7 +7217,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-transform"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "blake3",
  "crossbeam-channel",
@@ -9476,7 +9476,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "serde",
  "serde_json",

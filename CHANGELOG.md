@@ -7,7 +7,7 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Before 1.0, breaking changes to the CLI or library APIs bump the minor
 version and are listed under "Changed" / "Removed".
 
-## [Unreleased]
+## [0.36.0] - 2026-12-03
 
 This pre-1.0 minor release changes what Chatter accepts, adds a separate
 language-audit program with repairs driven by its readings, and changes much
@@ -6487,7 +6487,8 @@ release because the book did not record one; dates are those the book gave.
   once file and fragment participant recovery agreed and both lexers preserved
   single logical line breaks.
 
-[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/TalkBank/chatter/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/TalkBank/chatter/compare/v0.34.3...v0.35.0
 [0.34.3]: https://github.com/TalkBank/chatter/compare/v0.34.2...v0.34.3
 [0.34.2]: https://github.com/TalkBank/chatter/compare/v0.34.1...v0.34.2
