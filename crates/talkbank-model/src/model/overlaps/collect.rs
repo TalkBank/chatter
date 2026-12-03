@@ -21,8 +21,9 @@ use crate::Location;
 use crate::alignment::helpers::{ContentItem, ContentItemMut, walk_content, walk_content_mut};
 use crate::indices::UtteranceIdx;
 use crate::model::{
-    BulletState, ChatFile, Event, OtherSpokenEvent, OverlapIndex, OverlapPoint, OverlapPointKind,
-    SpeakerCode, Utterance, UtteranceContent, Word, WordContent, WrittenTiming,
+    BulletState, ChatFile, Event, LongFeatureBegin, LongFeatureEnd, NonvocalBegin, NonvocalEnd,
+    NonvocalSimple, OtherSpokenEvent, OverlapIndex, OverlapPoint, OverlapPointKind, SpeakerCode,
+    Utterance, UtteranceContent, Word, WordContent, WrittenTiming,
 };
 
 /// One overlap point as the closing phase reads it, in document order. The
@@ -109,8 +110,9 @@ pub(super) struct ProposedPoint {
     pub(super) mark: ProposalMark,
 }
 
-/// One step of the walk every overlap reader shares: the collection here
-/// and the region reader ([`super::region`]). The walk numbers each point
+/// One step of the walk every overlap reader shares: the collection here,
+/// the region reader ([`super::region`]) and the point-segment reader
+/// ([`super::segment`]). The walk numbers each point
 /// within its utterance as it yields it, so a point's [`PointWithin`] means
 /// the same to both and neither counts.
 pub(super) enum Walked<'u> {
@@ -123,7 +125,17 @@ pub(super) enum Walked<'u> {
     Event(&'u Event),
     /// Another speaker's interjected word (`&*SPK:word`).
     OtherSpokenEvent(&'u OtherSpokenEvent),
-    /// Content that carries no point and is neither a word nor an event.
+    /// A long feature's begin marker (`&{l=LABEL`).
+    LongFeatureBegin(&'u LongFeatureBegin),
+    /// A long feature's end marker (`&}l=LABEL`).
+    LongFeatureEnd(&'u LongFeatureEnd),
+    /// A nonvocal scope's begin marker (`&{n=LABEL`).
+    NonvocalBegin(&'u NonvocalBegin),
+    /// A nonvocal scope's end marker (`&}n=LABEL`).
+    NonvocalEnd(&'u NonvocalEnd),
+    /// A nonvocal event in one marker (`&{n=LABEL}`).
+    NonvocalSimple(&'u NonvocalSimple),
+    /// Content that carries no point and is none of the above.
     Silent,
 }
 
@@ -147,6 +159,16 @@ impl<'u> NumberedWord<'u> {
         word_points(self.word)
             .enumerate()
             .map(move |(offset, point)| (PointWithin(first + offset), point))
+    }
+
+    /// The points inside the word with the position each holds among the
+    /// word's content items, numbered as [`Self::points`] numbers them: what
+    /// a reader cutting the word at a point needs to know where to cut.
+    pub(super) fn point_items(&self) -> impl Iterator<Item = (usize, PointWithin)> + 'u {
+        let first = self.first.0;
+        word_point_items(self.word)
+            .enumerate()
+            .map(move |(offset, (item, _))| (item, PointWithin(first + offset)))
     }
 }
 
@@ -236,6 +258,11 @@ pub(super) fn walk_utterance<'u>(utterance: &'u Utterance, f: &mut impl FnMut(Wa
             ContentItem::ReplacedWord(replaced) => numbering.word(&replaced.word),
             ContentItem::Event(event) => Walked::Event(event),
             ContentItem::OtherSpokenEvent(event) => Walked::OtherSpokenEvent(event),
+            ContentItem::LongFeatureBegin(marker) => Walked::LongFeatureBegin(marker),
+            ContentItem::LongFeatureEnd(marker) => Walked::LongFeatureEnd(marker),
+            ContentItem::NonvocalBegin(marker) => Walked::NonvocalBegin(marker),
+            ContentItem::NonvocalEnd(marker) => Walked::NonvocalEnd(marker),
+            ContentItem::NonvocalSimple(marker) => Walked::NonvocalSimple(marker),
             ContentItem::Separator(_)
             | ContentItem::Pause(_)
             | ContentItem::Action(_)
@@ -243,27 +270,42 @@ pub(super) fn walk_utterance<'u>(utterance: &'u Utterance, f: &mut impl FnMut(Wa
             | ContentItem::OrphanAnnotation(_)
             | ContentItem::Unreadable(_)
             | ContentItem::InternalBullet(_)
-            | ContentItem::LongFeatureBegin(_)
-            | ContentItem::LongFeatureEnd(_)
             | ContentItem::UnderlineBegin(_)
-            | ContentItem::UnderlineEnd(_)
-            | ContentItem::NonvocalBegin(_)
-            | ContentItem::NonvocalEnd(_)
-            | ContentItem::NonvocalSimple(_) => Walked::Silent,
+            | ContentItem::UnderlineEnd(_) => Walked::Silent,
         };
         f(walked);
     });
 }
 
+/// The points inside one word, in its content order, each with its position
+/// among the word's content items: the one statement of a word's points,
+/// which every numbering of them ([`word_points`],
+/// [`NumberedWord::point_items`]) reads.
+fn word_point_items(word: &Word) -> impl Iterator<Item = (usize, &OverlapPoint)> {
+    word.content()
+        .iter()
+        .enumerate()
+        .filter_map(|(item, content)| match content {
+            WordContent::OverlapPoint(point) => Some((item, point)),
+            WordContent::Text(_)
+            | WordContent::Phonetic(_)
+            | WordContent::Shortening(_)
+            | WordContent::CAElement(_)
+            | WordContent::CADelimiter(_)
+            | WordContent::StressMarker(_)
+            | WordContent::Lengthening(_)
+            | WordContent::SyllablePause(_)
+            | WordContent::UnderlineBegin(_)
+            | WordContent::UnderlineEnd(_)
+            | WordContent::CompoundMarker(_)
+            | WordContent::CliticBoundary(_)
+            | WordContent::LinkageMarker(_) => None,
+        })
+}
+
 /// The points inside one word, in its content order.
 fn word_points(word: &Word) -> impl Iterator<Item = &OverlapPoint> {
-    word.content().iter().filter_map(|content| {
-        if let WordContent::OverlapPoint(point) = content {
-            Some(point)
-        } else {
-            None
-        }
-    })
+    word_point_items(word).map(|(_, point)| point)
 }
 
 impl PointsCollected {
@@ -296,7 +338,14 @@ impl PointsCollected {
                     self.record(&context, within, point, proposed);
                 }
             }
-            Walked::Event(_) | Walked::OtherSpokenEvent(_) | Walked::Silent => {}
+            Walked::Event(_)
+            | Walked::OtherSpokenEvent(_)
+            | Walked::LongFeatureBegin(_)
+            | Walked::LongFeatureEnd(_)
+            | Walked::NonvocalBegin(_)
+            | Walked::NonvocalEnd(_)
+            | Walked::NonvocalSimple(_)
+            | Walked::Silent => {}
         });
     }
 

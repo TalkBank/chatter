@@ -148,7 +148,14 @@ impl<'file, D: OverlapDocument + ?Sized> OverlapQuery<'file, D> {
                         items.push(RegionItem::OtherSpokenEvent(event));
                     }
                 }
-                Walked::Silent => {}
+                // Region content is words and sound events; feature and
+                // nonvocal markers belong to the point-segment reader.
+                Walked::LongFeatureBegin(_)
+                | Walked::LongFeatureEnd(_)
+                | Walked::NonvocalBegin(_)
+                | Walked::NonvocalEnd(_)
+                | Walked::NonvocalSimple(_)
+                | Walked::Silent => {}
             });
         }
         Some(RegionContent { extent, items })

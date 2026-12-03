@@ -5,7 +5,8 @@
 use talkbank_model::model::overlaps::{
     AdmittedImplication, BottomStatus, FileOverlaps, FindingMark, Implication, IndexProposals,
     OpeningId, OverlapDocument, OverlapFinding, OverlapQuery, PairingEvidence, ProposalError,
-    ProposalMark, RegionExtent, RegionItem, StrictRule, TopStatus, UnresolvedBottom,
+    ProposalMark, RegionExtent, RegionItem, SegmentEnd, SegmentItem, StrictRule, TopStatus,
+    UnresolvedBottom, WordPart,
 };
 use talkbank_model::model::{NonEmptyVec, OverlapIndex, SemanticEq, TranscriptName};
 use talkbank_model::{ErrorCode, NullErrorSink};
@@ -536,4 +537,188 @@ fn region_content_reads_closed_and_onset_only_regions() {
     assert_eq!(onset_only.extent(), RegionExtent::UtteranceEnd);
     let words: Vec<String> = onset_only.items().iter().map(spoken).collect();
     assert_eq!(words, ["no", "&=laughs", "way"]);
+}
+
+/// A segment item as text: a word's cleaned text, a cut word's part with its
+/// side, an event's description after `&=`, and a marker's label.
+fn segment_text(item: &SegmentItem<'_>) -> String {
+    match item {
+        SegmentItem::Word(word) => word.cleaned_text().to_owned(),
+        SegmentItem::PartialWord(part) => {
+            let side = match part.part() {
+                WordPart::Head => "head",
+                WordPart::Middle => "middle",
+                WordPart::Tail => "tail",
+            };
+            format!("{side}:{}", part.text())
+        }
+        SegmentItem::Event(event) => format!("&={}", event.event_type),
+        SegmentItem::OtherSpokenEvent(event) => format!("&*{event:?}"),
+        SegmentItem::LongFeatureBegin(marker) => format!("l{{{}", marker.label),
+        SegmentItem::LongFeatureEnd(marker) => format!("l}}{}", marker.label),
+        SegmentItem::NonvocalBegin(marker) => format!("n{{{}", marker.label),
+        SegmentItem::NonvocalEnd(marker) => format!("n}}{}", marker.label),
+        SegmentItem::NonvocalSimple(marker) => format!("n{{{}}}", marker.label),
+    }
+}
+
+/// The segment after `opening` as text, with where it ends.
+fn segment<D: OverlapDocument + ?Sized>(
+    query: &OverlapQuery<'_, D>,
+    opening: OpeningId,
+) -> (SegmentEnd, Vec<String>) {
+    let segment = query
+        .segment_after(opening)
+        .expect("an opening of this file");
+    (
+        segment.end(),
+        segment.items().iter().map(segment_text).collect(),
+    )
+}
+
+/// Guards: A point segment runs from its opening to the next overlap point of any kind in
+///   the utterance, or to the utterance end, and a word a point cuts contributes only its
+///   part on the segment's side, spelled as the word's cleaned text spells it (a shortened
+///   sound restored).
+/// Kind: contract
+/// Not a type: Where each point falls among a word's letters, and which point comes next,
+///   is a fact of the authored utterances; the reader's answer on them is the evidence.
+/// State: [authored-constants]
+/// Concurrency: [own-parse]
+#[test]
+fn segment_after_stops_at_the_next_point_and_cuts_words_at_points() {
+    let source = transcript(&[
+        "*MOT:	we probab⌈ly can ⌉ go .",
+        "*CHI:	⌊ no ⌋ .",
+        "*MOT:	⌈ we (be)cau⌉se so .",
+        "*CHI:	⌊ yes ⌋ .",
+        "*MOT:	the butt⌈er⌉ is here .",
+        "*CHI:	⌊ oh ⌋ .",
+        "*MOT:	⌈ no &=laughs way .",
+        "*CHI:	⌊ sure ⌋ .",
+    ]);
+    let admitted = admit(&source);
+    let query = OverlapQuery::of(admitted.document());
+
+    // The opening cuts `probably`: its tail, then whole words to `⌉`.
+    assert_eq!(
+        segment(&query, top(&query, 0)),
+        (
+            SegmentEnd::NextPoint,
+            vec!["tail:ly".to_owned(), "can".to_owned()]
+        )
+    );
+    // The next point cuts `(be)cause`: its head, the shortened sound restored.
+    assert_eq!(
+        segment(&query, top(&query, 1)),
+        (
+            SegmentEnd::NextPoint,
+            vec!["we".to_owned(), "head:becau".to_owned()]
+        )
+    );
+    // Both points inside one word: the part between them.
+    assert_eq!(
+        segment(&query, top(&query, 2)),
+        (SegmentEnd::NextPoint, vec!["middle:er".to_owned()])
+    );
+    // No point after the opening: to the utterance end, events included.
+    assert_eq!(
+        segment(&query, top(&query, 3)),
+        (
+            SegmentEnd::UtteranceEnd,
+            vec!["no".to_owned(), "&=laughs".to_owned(), "way".to_owned()]
+        )
+    );
+    // A bottom's segment stops at its closing point like any other.
+    assert_eq!(
+        segment(&query, bottom(&query, 0)),
+        (SegmentEnd::NextPoint, vec!["no".to_owned()])
+    );
+}
+
+/// Guards: After the second of two points side by side inside a word (`hap⌋⌊py`) the
+///   segment holds the word's tail, the first point's segment stops at the word's head, and
+///   long-feature and nonvocal markers come through with their labels.
+/// Kind: contract
+/// Not a type: Which part of a word lies after which point, and which markers fall in a
+///   segment, are facts of the authored utterances.
+/// State: [authored-constants]
+/// Concurrency: [own-parse]
+#[test]
+fn segment_after_cuts_after_adjacent_points_and_keeps_feature_and_nonvocal_labels() {
+    let source = transcript(&[
+        "*MOT:	⌈ so ⌉ and ⌈2 &{l=SING happy &}l=SING ⌉2 .",
+        "*CHI:	⌊ we hap⌋⌊2py &{n=WHISTLE} ⌋2 .",
+    ]);
+    let admitted = admit(&source);
+    let query = OverlapQuery::of(admitted.document());
+
+    assert_eq!(
+        segment(&query, top(&query, 1)),
+        (
+            SegmentEnd::NextPoint,
+            vec!["l{SING".to_owned(), "happy".to_owned(), "l}SING".to_owned()]
+        )
+    );
+    // After `⌊2` inside `hap⌋⌊2py`: the tail, then the nonvocal marker.
+    assert_eq!(
+        segment(&query, bottom(&query, 1)),
+        (
+            SegmentEnd::NextPoint,
+            vec!["tail:py".to_owned(), "n{WHISTLE}".to_owned()]
+        )
+    );
+    // The first bottom's segment stops at `⌋` inside the same word.
+    assert_eq!(
+        segment(&query, bottom(&query, 0)),
+        (
+            SegmentEnd::NextPoint,
+            vec!["we".to_owned(), "head:hap".to_owned()]
+        )
+    );
+}
+
+/// Guards: A point at a word's edge leaves an empty part, which is skipped (`so⌈`); a part
+///   holding all of a word but its points is the whole word (`⌈hello⌉`); a point in a
+///   replaced word cuts the spoken word, never the replacement; and an opening directly
+///   followed by another point gives an empty segment that ends at that point.
+/// Kind: contract
+/// Not a type: Where points sit in the authored words, and what a replacement says, are
+///   facts of the authored utterances.
+/// State: [authored-constants]
+/// Concurrency: [own-parse]
+#[test]
+fn segment_after_skips_empty_parts_and_reads_whole_and_replaced_words() {
+    let source = transcript(&[
+        "*MOT:\tso⌈ can ⌉ go .",
+        "*CHI:\t⌊ no ⌋ .",
+        "*MOT:\t⌈hello⌉ there .",
+        "*CHI:\t⌊ yes ⌋ .",
+        "*MOT:\tthe butt⌈er [: better] is ⌉ here .",
+        "*CHI:\t⌊ oh ⌋ .",
+        "*MOT:\tthe butt⌈⌉er is here .",
+        "*CHI:\t⌊ ok ⌋ .",
+    ]);
+    let admitted = admit(&source);
+    let query = OverlapQuery::of(admitted.document());
+
+    assert_eq!(
+        segment(&query, top(&query, 0)),
+        (SegmentEnd::NextPoint, vec!["can".to_owned()])
+    );
+    assert_eq!(
+        segment(&query, top(&query, 1)),
+        (SegmentEnd::NextPoint, vec!["hello".to_owned()])
+    );
+    assert_eq!(
+        segment(&query, top(&query, 2)),
+        (
+            SegmentEnd::NextPoint,
+            vec!["tail:er".to_owned(), "is".to_owned()]
+        )
+    );
+    assert_eq!(
+        segment(&query, top(&query, 3)),
+        (SegmentEnd::NextPoint, Vec::<String>::new())
+    );
 }

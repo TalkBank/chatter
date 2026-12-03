@@ -372,6 +372,46 @@ end's. Neither counts points itself, so they cannot disagree about which
 mark is which. The reader's state is a phase (before the opening, inside the
 region, past its end), not a flag.
 
+### Reading the content after one opening
+
+`OverlapQuery::segment_after(opening)` returns a `PointSegment`: what
+follows an opening mark up to the next overlap point of any kind, side or
+index in the same utterance (`SegmentEnd::NextPoint`), or up to the
+utterance end when none follows (`SegmentEnd::UtteranceEnd`). This is a
+different extent from a region: a source that records the text after each
+bracket (a TRN transcript does) is compared with this, not with the region
+to its close. Its items are words, events, interjected words and the
+long-feature and nonvocal markers with their labels.
+
+A word that holds a point is cut there. The reader walks the same
+`walk_utterance` as the region reader, and a numbered word also yields each
+of its points with the position it holds among the word's content items
+(`NumberedWord::point_items`), so the word splits into parts at those
+positions: the part before its first point (`WordPart::Head`), the parts
+between two points (`Middle`) and the part after its last point (`Tail`).
+Each part the segment covers is spelled from the word's own lexical walk
+(`Word::lexical_parts`, filtered to the part's positions), so a shortened
+sound is restored and markers left out exactly as `Word::cleaned_text`
+spells the whole word, and repetition context carries across the cut. A
+part holding all of the word but its points (`⌈hello⌉`) is reported as the
+whole word, not a cut. A part that spells nothing (`so⌈` at a word's end,
+`butt⌈⌉er` between two adjacent points) is skipped, which is why
+`PartialWord` holds a `NonEmptyString`. All of a word's points, with their
+positions among its content items, come from one iterator
+(`word_point_items`), which the relation's numbering reads too, so the cut
+positions cannot drift from the numbers.
+
+```mermaid
+flowchart LR
+    W[walk_utterance] -->|Point within| S{phase}
+    W -->|Word, point_items| C[cut at points]
+    C -->|part inside| P[PartialWord]
+    W -->|word, event, marker| K[keep when inside]
+    S -->|start point| I[Inside]
+    I -->|any next point| D[Done: NextPoint]
+    I -->|utterance ends| E[UtteranceEnd]
+```
+
 ## Follow-ups
 
 - **One walk definition for reading and writing points.** The writer finds

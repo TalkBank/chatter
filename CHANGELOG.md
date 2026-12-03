@@ -503,6 +503,19 @@ version and are listed under "Changed" / "Removed".
 
 ### Added
 
+- **API: the content after one overlap opening, up to the next point.**
+  `OverlapQuery::segment_after(opening) -> Option<PointSegment>` (`None`
+  only for an id not in the file) gives what follows an opening mark up to
+  the next overlap point of any kind, side and index in its utterance
+  (`SegmentEnd::NextPoint`), or to the utterance end
+  (`SegmentEnd::UtteranceEnd`), never across utterances. Its items
+  (`SegmentItem`) are whole words, sound events, interjected words and
+  long-feature and nonvocal markers with their labels; a word a point cuts
+  contributes only its part on the segment's side (`PartialWord`, with
+  `WordPart::{Head, Middle, Tail}` and the part's cleaned spelling, a
+  shortened sound restored), and a part that spells nothing is skipped. It
+  is what a converter matching an opening to a source that records the text
+  after each bracket compares, without slicing CHAT text.
 - **API: a timed pause from a length.** `TimedPause::from_length(PauseLength)`
   writes a pause as CHAT writes one (`S.F` below a minute, `M:SS.F` from a
   minute up, hours as minutes, the fraction's trailing zeros dropped), and

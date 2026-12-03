@@ -79,6 +79,7 @@ mod findings;
 mod pair;
 mod query;
 mod region;
+mod segment;
 mod turns;
 
 pub use apply::{IndexWriteFailure, IndexedChatFile};
@@ -89,6 +90,7 @@ pub use query::{
     ProposalMark, SoundPairing, Unchecked, UnsoundPairing,
 };
 pub use region::{RegionContent, RegionExtent, RegionItem};
+pub use segment::{PartialWord, PointSegment, SegmentEnd, SegmentItem, WordPart};
 
 use itertools::Itertools as _;
 
