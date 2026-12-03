@@ -86,6 +86,7 @@ you install, and check the release page for available artifacts.
 | [`talkbank-derive`](crates/talkbank-derive/) | Derive macros for the data model |
 | [`talkbank-cache`](crates/talkbank-cache/) | SQLite-backed pass/fail cache for validation and roundtrip results |
 | [`talkbank-llm`](crates/talkbank-llm/) | Opt-in OpenAI-compatible HTTP judgment provider with a persistent response cache; backs holistic speaker-id |
+| [`talkbank-language-audit`](crates/talkbank-language-audit/) | Experimental language audit: compares transcripts' language labels with a language detector (`lingua`, models compiled in) |
 | [`send2clan`](crates/send2clan/) | Rust bindings for "open in CLAN" (macOS Apple Events, Windows WM_APP) |
 
 ### User-facing tools
@@ -93,6 +94,7 @@ you install, and check the release page for available artifacts.
 | Component | What it is |
 |---|---|
 | [`talkbank-chatter`](crates/chatter/), the `chatter` binary | The flagship CLI: validate, normalize, convert (JSON), watch, plus experimental speaker-id reconciliation and interactive adjudication |
+| [`talkbank-chatter-languages`](crates/chatter-languages/), the `chatter-languages` binary | Experimental language audit of transcripts' language labels; its own program because the detector's models make it about 216 MB |
 | [`talkbank-lsp`](crates/talkbank-lsp/), the `talkbank-lsp` binary | Language Server Protocol implementation; powers real-time validation, hover, go-to-definition, and cross-tier alignment in any LSP-aware editor |
 | [`apps/chatter-desktop/`](apps/chatter-desktop/) | Desktop validation app (Tauri) for researchers who do not use a terminal; runs the same validation engine as the CLI, with the same cache |
 
@@ -190,6 +192,7 @@ flowchart TD
     model["talkbank-model + talkbank-derive<br/>(data model, validation rules,<br/>error codes, alignment)"]
     transform["talkbank-transform + talkbank-cache<br/>(CHAT to JSON, normalize,<br/>merge, redact, pipelines)"]
     cli["chatter<br/>(CLI)"]
+    languages["chatter-languages<br/>(language audit)"]
     lsp["talkbank-lsp<br/>(LSP server)"]
     desktop["chatter-desktop<br/>(Tauri desktop app)"]
 
@@ -200,6 +203,7 @@ flowchart TD
     parser --> transform
     re2c -. "cross-checks" .-> parser
     transform --> cli
+    transform --> languages
     transform --> lsp
     transform --> desktop
 ```

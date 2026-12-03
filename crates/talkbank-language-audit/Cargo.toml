@@ -1,0 +1,36 @@
+[package]
+name = "talkbank-language-audit"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Audit CHAT transcripts' language labels against a language detector"
+# Not published yet: the detection policy is experimental until it has been
+# run against the corpora and reviewed.
+publish = false
+
+# A library: the release binary is `chatter-languages` (package
+# talkbank-chatter-languages). Opt out so cargo-dist makes no artifact here.
+[package.metadata.dist]
+dist = false
+
+# lingua compiles each enabled language's model into the binary (about 210 MB
+# for the languages TalkBank declares), which is why the audit is its own
+# crate and its own release binary rather than part of `chatter`.
+[dependencies]
+lingua = { workspace = true }
+serde = { workspace = true }
+talkbank-model = { workspace = true }
+# Only the extraction and the error-free parse type: no validation runner.
+talkbank-transform = { workspace = true, default-features = false }
+thiserror = { workspace = true }
+unicode-script = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+talkbank-parser = { workspace = true }
+talkbank-repo = { path = "../talkbank-repo" }
+
+[lints]
+workspace = true

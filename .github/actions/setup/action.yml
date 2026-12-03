@@ -105,7 +105,11 @@ runs:
         SAVE: ${{ github.ref == 'refs/heads/main' }}
       run: echo "save-caches=$SAVE" >> "$GITHUB_OUTPUT"
 
+    # setup-uv keeps its own cache and, left to its default, saves it on
+    # every ref, candidate branches included; it takes the one rule too.
     - uses: astral-sh/setup-uv@v10.4.1
+      with:
+        save-cache: ${{ steps.save.outputs.save-caches }}
 
     - name: Install just
       uses: taiki-e/install-action@v2

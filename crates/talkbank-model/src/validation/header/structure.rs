@@ -60,6 +60,9 @@ enum PrologueSlot {
     Types,
     Media,
     Videos,
+    /// `@PID`: a file has one persistent identifier (maintainer ruling,
+    /// 2026-12-03; CLAN CHECK accepts a repeat, Chatter is stricter).
+    Pid,
     End,
 }
 
@@ -68,12 +71,13 @@ impl PrologueSlot {
     /// is E501, as the E501 page has always said); it still records as
     /// `CheckPlacement` in [`PrologueSlots::record`], so the placement of a
     /// repeat is checked as well as its count.
-    const SINGLE: [Self; 8] = [
+    const SINGLE: [Self; 9] = [
         Self::Languages,
         Self::Participants,
         Self::Types,
         Self::Media,
         Self::Videos,
+        Self::Pid,
         Self::Utf8,
         Self::Begin,
         Self::End,
@@ -97,6 +101,7 @@ impl PrologueSlot {
                 StructuredKind::Comment | StructuredKind::Options | StructuredKind::Page => None,
             },
             HeaderKind::Plain(PlainKind::Text(TextKind::Videos)) => Some(Self::Videos),
+            HeaderKind::Plain(PlainKind::Text(TextKind::Pid)) => Some(Self::Pid),
             HeaderKind::Plain(PlainKind::Text(_) | PlainKind::Gem(_))
             | HeaderKind::Qualified(_)
             | HeaderKind::Unknown => None,
@@ -113,6 +118,7 @@ impl PrologueSlot {
             Self::Types => HeaderKind::Plain(PlainKind::Structured(StructuredKind::Types)),
             Self::Media => HeaderKind::Plain(PlainKind::Structured(StructuredKind::Media)),
             Self::Videos => HeaderKind::Plain(PlainKind::Text(TextKind::Videos)),
+            Self::Pid => HeaderKind::Plain(PlainKind::Text(TextKind::Pid)),
         }
     }
 }

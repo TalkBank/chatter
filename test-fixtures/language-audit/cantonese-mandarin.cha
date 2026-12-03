@@ -1,0 +1,18 @@
+@UTF8
+@Begin
+@Languages:	zho, yue
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	zho|test|CHI|3;00.00||||Target_Child|||
+@ID:	zho|test|MOT|||||Mother|||
+*MOT:	你 想 吃 什么 东西 ?
+*CHI:	我 要 吃 红色 的 苹果 .
+*MOT:	苹果 在 桌子 上面 .
+*CHI:	妈妈 帮 我 拿 一下 .
+*MOT:	你 自己 去 拿 好不好 ?
+*CHI:	我 现在 不 想 走路 .
+*MOT:	那 我们 一起 去 吧 .
+*CHI:	我们 等 一下 再 去 .
+*MOT:	[- yue] 佢 哋 去 咗 公園 玩 .
+*CHI:	[- yue] 我 唔 想 食 嘢 呀 .
+*MOT:	[- yue] 今日 天氣 好 好 .
+@End

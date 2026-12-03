@@ -1,0 +1,475 @@
+//! The verdict policy over the authored fixtures, with a detector double.
+//!
+//! Each fixture under `test-fixtures/language-audit/` is parsed for real, so
+//! the runs come from the same extraction and language resolution the
+//! command uses; only the detector is a stand-in. The double reads a few
+//! function words per language and answers decisively (0.95 for a clear
+//! majority, an even split on a tie), so a test states what the policy does
+//! with a detector's answers, not how well lingua detects.
+
+use unicode_script::{Script, UnicodeScript};
+
+use lingua::Language;
+
+use super::*;
+use talkbank_transform::parse_source_with_parser;
+
+/// Function words the double recognizes, per language. A word may belong to
+/// several languages (`la` is Italian and Spanish); the double counts it for
+/// each one it is choosing among.
+const LEXICON: &[(Language, &[&str])] = &[
+    (
+        Language::German,
+        &[
+            "was", "du", "denn", "ich", "das", "ist", "nicht", "mir", "die", "dem", "im", "dann",
+            "sie", "zu", "wir", "und",
+        ],
+    ),
+    (
+        Language::Italian,
+        &["la", "nel", "con", "il", "dove", "le", "sono"],
+    ),
+    (
+        Language::English,
+        &[
+            "the", "you", "it", "and", "for", "to", "with", "is", "in", "we", "not", "that", "a",
+            "my", "i", "am", "where", "your",
+        ],
+    ),
+    (
+        Language::Spanish,
+        &["el", "por", "yo", "al", "mi", "que", "en", "la", "con"],
+    ),
+    (
+        Language::Croatian,
+        &[
+            "je", "sam", "u", "li", "mi", "te", "se", "s", "ga", "ne", "onda", "sada", "tu", "kod",
+            "na", "jako", "mogu",
+        ],
+    ),
+    (Language::French, &["oui", "non", "merci"]),
+];
+
+/// A detector that counts function words among its languages.
+struct Double {
+    among: Vec<Detectable>,
+}
+
+impl LanguageDetector for Double {
+    fn scores(&self, text: &JudgeableText<'_>) -> Result<Option<Scores>, NotAProbability> {
+        let mut counts: Vec<(Detectable, usize)> = Vec::new();
+        for word in text.as_str().split(' ') {
+            let lower = word.to_lowercase();
+            let han = word
+                .chars()
+                .any(|character| character.script() == Script::Han);
+            for &language in &self.among {
+                // Han script stands for Chinese; every other language is
+                // known by its function words.
+                let known = (language == Detectable::CHINESE && han)
+                    || LEXICON.iter().any(|(entry, words)| {
+                        *entry == language.language() && words.contains(&lower.as_str())
+                    });
+                if known {
+                    match counts.iter_mut().find(|(seen, _)| *seen == language) {
+                        Some((_, count)) => *count += 1,
+                        None => counts.push((language, 1)),
+                    }
+                }
+            }
+        }
+        counts.sort_by_key(|count| std::cmp::Reverse(count.1));
+        let scored = match counts.as_slice() {
+            [] => Vec::new(),
+            [(only, _)] => vec![(*only, 1.0)],
+            [(first, top), (second, next), ..] if top > next => {
+                vec![(*first, 0.95), (*second, 0.05)]
+            }
+            [(first, _), (second, _), ..] => vec![(*first, 0.5), (*second, 0.5)],
+        };
+        Scores::admit(scored)
+    }
+}
+
+/// An open detector that gives one authored answer for any text.
+struct OpenAnswer(Vec<(Detectable, f64)>);
+
+impl LanguageDetector for OpenAnswer {
+    fn scores(&self, _text: &JudgeableText<'_>) -> Result<Option<Scores>, NotAProbability> {
+        Scores::admit(self.0.iter().copied())
+    }
+}
+
+/// The double's family: function-word detectors per file, and a fixed open
+/// answer.
+struct Doubles {
+    open: OpenAnswer,
+}
+
+impl Doubles {
+    fn open_says(answer: &[(Detectable, f64)]) -> Self {
+        Self {
+            open: OpenAnswer(answer.to_vec()),
+        }
+    }
+}
+
+impl DetectorFamily for Doubles {
+    fn among(&self, candidates: &Candidates) -> Box<dyn LanguageDetector + '_> {
+        Box::new(Double {
+            among: candidates.iter().collect(),
+        })
+    }
+
+    fn open(&self) -> &dyn LanguageDetector {
+        &self.open
+    }
+}
+
+/// Audit one fixture with `detectors`.
+fn audit_fixture(name: &str, detectors: &dyn DetectorFamily) -> LanguageAudit {
+    let path = talkbank_repo::root()
+        .expect("chatter checkout")
+        .join("test-fixtures/language-audit")
+        .join(name);
+    let source = std::fs::read_to_string(&path).expect("fixture readable");
+    let parser = talkbank_parser::TreeSitterParser::new().expect("parser");
+    let file = parse_source_with_parser(&parser, &source)
+        .admit_error_free(&talkbank_model::NullErrorSink)
+        .expect("fixture parses without error");
+    audit_transcript(&file, detectors).expect("fixture declares its languages")
+}
+
+fn code(text: &str) -> talkbank_model::model::LanguageCode {
+    talkbank_model::model::LanguageCode::new(text).expect("code")
+}
+
+// Test state language-audit-fixture-state: reads one committed fixture from
+// test-fixtures/language-audit/ and builds an in-memory parser and detector
+// double; nothing is written.
+
+/// Guards: a transcript whose `@Languages` order is reversed (`ita, deu` with untagged German
+///   lines and `[- ita]` Italian lines) is reported as `default-language-mismatch` naming German,
+///   with line-numbered examples; this is the case E780 surfaced only where Italian was tagged.
+/// Kind: policy
+/// Not a type: which declared language wins a vote is a decision over the detector's answers
+///   for many runs; the types admit any vote count, and the threshold is the policy under test.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn reversed_declaration_is_a_default_language_mismatch() {
+    let audit = audit_fixture(
+        "reversed-languages.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::German), 0.9)]),
+    );
+    let DefaultLanguageFinding::Mismatch {
+        primary,
+        winner,
+        examples,
+        ..
+    } = &audit.default_language
+    else {
+        panic!("expected a mismatch, got {:?}", audit.default_language);
+    };
+    assert_eq!(primary, &code("ita"));
+    assert_eq!(winner, &Detected::Language(code("deu")));
+    assert_eq!(examples.len(), MAX_EXAMPLES);
+    assert_eq!(examples[0].line.map(std::num::NonZeroUsize::get), Some(7));
+    assert_eq!(audit.verdicts(), vec![Verdict::DefaultLanguageMismatch]);
+    // The `[- ita]` lines are Italian, as tagged.
+    assert!(matches!(
+        audit.tags,
+        TagFinding::NoneFound { tagged_runs: 3 }
+    ));
+}
+
+/// Guards: a correctly ordered bilingual file (English untagged, Spanish under `[- spa]`, one
+///   `@s` word) raises no verdict, and the one-word `@s` run abstains as too short rather than
+///   being judged.
+/// Kind: policy
+/// Not a type: agreement between labels and detector answers is a run-time observation over
+///   the file's words; the false-alarm boundary is the thresholds' policy.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn correctly_ordered_bilingual_file_raises_nothing() {
+    let audit = audit_fixture(
+        "ordered-bilingual.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::English), 0.9)]),
+    );
+    assert_eq!(audit.verdicts(), Vec::<Verdict>::new());
+    assert!(matches!(
+        audit.default_language,
+        DefaultLanguageFinding::Consistent { .. }
+    ));
+    assert!(matches!(
+        audit.undeclared_language,
+        UndeclaredFinding::WithinDeclaration {
+            detected,
+            ..
+        } if detected == Detectable::from(Language::English)
+    ));
+    assert_eq!(audit.runs.too_short, 1, "the agua@s run");
+}
+
+/// Guards: in a `jpn, eng` file written in romaji, no Latin-script run is judged (all ten,
+///   unmarked and `[- eng]` alike, are counted as possibly romanized) and the undeclared check
+///   abstains naming `jpn`, because Japanese's model reads only Japanese script; the corpus run
+///   of 2026-12-02 reported romaji Japanese as Swahili or English before this rule.
+/// Kind: policy
+/// Not a type: whether a run's letters are mostly Latin is a property of its text, found by
+///   counting; which declared languages a Latin run could be is the policy under test.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn romanized_text_is_not_judged_by_a_model_for_another_script() {
+    let audit = audit_fixture(
+        "romanized.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::Swahili), 0.95)]),
+    );
+    assert_eq!(audit.runs.romanized, 10);
+    assert_eq!(audit.runs.judged, 0);
+    assert!(matches!(
+        &audit.undeclared_language,
+        UndeclaredFinding::Abstained(FileAbstention::Romanized { code: named }) if *named == code("jpn")
+    ));
+    assert_eq!(audit.verdicts(), Vec::<Verdict>::new());
+}
+
+/// Guards: a file whose unmarked lines are half English and half Spanish under `@Languages:
+///   eng, spa` is `mixed-default-language`, with examples drawn only from the Spanish lines; it
+///   is neither called consistent (half its unmarked lines carry the wrong label) nor a
+///   mismatch (reordering `@Languages` would mislabel the other half).
+/// Kind: policy
+/// Not a type: whether any declared language holds the unmarked lines clearly is a share of
+///   the detector's answers over many runs; the threshold between the three outcomes is the
+///   policy under test.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn half_and_half_default_lines_are_mixed() {
+    let audit = audit_fixture(
+        "mixed-default.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::English), 0.9)]),
+    );
+    let DefaultLanguageFinding::Mixed {
+        primary, examples, ..
+    } = &audit.default_language
+    else {
+        panic!("expected mixed, got {:?}", audit.default_language);
+    };
+    assert_eq!(primary, &code("eng"));
+    // The first Spanish line is line 8; every example is a Spanish line
+    // (the even lines 8 to 16).
+    assert_eq!(examples.len(), MAX_EXAMPLES);
+    assert!(
+        examples
+            .iter()
+            .filter_map(|example| example.line.map(std::num::NonZeroUsize::get))
+            .all(|line| line % 2 == 0 && (8..=16).contains(&line)),
+        "examples are the Spanish lines: {examples:?}"
+    );
+    assert_eq!(audit.verdicts(), vec![Verdict::MixedDefaultLanguage]);
+}
+
+/// Guards: a run whose precode names the wrong declared language (Croatian lines under
+///   `[- eng]`) is reported as `tag-mismatch` with its label, the detected language and its line,
+///   while a correctly tagged English line is not.
+/// Kind: policy
+/// Not a type: whether a mark matches its words is an observation about text, not structure.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn a_mistagged_precode_run_is_a_tag_mismatch() {
+    let audit = audit_fixture(
+        "mistagged-run.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::Croatian), 0.9)]),
+    );
+    assert_eq!(audit.verdicts(), vec![Verdict::TagMismatch]);
+    let TagFinding::Mismatches { mismatches } = &audit.tags else {
+        panic!("expected mismatches, got {:?}", audit.tags);
+    };
+    let found: Vec<_> = mismatches
+        .iter()
+        .map(|mismatch| {
+            (
+                mismatch.label.provenance,
+                mismatch.label.code.as_str().to_owned(),
+                mismatch.detected.clone(),
+                mismatch.example.line.map(std::num::NonZeroUsize::get),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            (
+                Provenance::Precode,
+                "eng".to_owned(),
+                Detected::Language(code("hrv")),
+                Some(16)
+            ),
+            (
+                Provenance::Precode,
+                "eng".to_owned(),
+                Detected::Language(code("hrv")),
+                Some(17)
+            ),
+        ]
+    );
+}
+
+/// Guards: a `zho, yue` file abstains from the default-language check as undecidable (one
+///   Chinese model cannot separate them), a `[- yue]` run holding a Cantonese-only character
+///   agrees with its mark, and one without such a character abstains as undecidable.
+/// Kind: policy
+/// Not a type: which Sinitic language Han text is written in is a property of its characters;
+///   the inseparable pair is typed, and what the Cantonese rule decides is the policy.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn cantonese_and_mandarin_together_are_undecidable() {
+    let audit = audit_fixture(
+        "cantonese-mandarin.cha",
+        &Doubles::open_says(&[(Detectable::CHINESE, 1.0)]),
+    );
+    let DefaultLanguageFinding::Abstained(FileAbstention::Undecidable { languages }) =
+        &audit.default_language
+    else {
+        panic!(
+            "expected an undecidable abstention, got {:?}",
+            audit.default_language
+        );
+    };
+    let codes: Vec<_> = languages.iter().map(|code| code.as_str()).collect();
+    assert_eq!(codes, ["zho", "yue"]);
+    assert!(matches!(
+        audit.tags,
+        TagFinding::NoneFound { tagged_runs: 3 }
+    ));
+    assert_eq!(
+        audit.runs.undecidable, 1,
+        "the [- yue] line without 嘅 唔 咗 ..."
+    );
+    assert_eq!(audit.verdicts(), Vec::<Verdict>::new());
+}
+
+/// Guards: short utterances are never judged: every run abstains as too short, the default
+///   check abstains for too few judged runs, and the open check abstains for too little text.
+/// Kind: policy
+/// Not a type: a run's length in letters is measured from its text at run time.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn short_utterances_abstain_as_too_short() {
+    let audit = audit_fixture(
+        "short-utterances.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::English), 1.0)]),
+    );
+    assert_eq!(audit.runs.runs, 6);
+    assert_eq!(audit.runs.too_short, 6);
+    assert_eq!(audit.runs.judged, 0);
+    assert!(matches!(
+        audit.default_language,
+        DefaultLanguageFinding::Abstained(FileAbstention::TooFewJudgedRuns { judged: 0, .. })
+    ));
+    assert!(matches!(
+        audit.undeclared_language,
+        UndeclaredFinding::Abstained(FileAbstention::TooShort(_))
+    ));
+    assert_eq!(audit.verdicts(), Vec::<Verdict>::new());
+}
+
+/// Guards: the open detector's answer decides check 2 by language family: a confident
+///   undeclared language is `undeclared-language`, a weak one is only `unclear`, and Bosnian
+///   read in a Croatian file counts as declared because the detector cannot separate them.
+/// Kind: policy
+/// Not a type: the family sum and its threshold are decisions over detector scores.
+/// State: reads one committed fixture per case and builds an in-memory parser; no writes.
+/// Concurrency: none
+#[test]
+fn open_detector_answers_decide_the_undeclared_check() {
+    let undeclared = audit_fixture(
+        "ordered-bilingual.cha",
+        &Doubles::open_says(&[
+            (Detectable::from(Language::Swedish), 0.9),
+            (Detectable::from(Language::English), 0.1),
+        ]),
+    );
+    assert!(matches!(
+        undeclared.undeclared_language,
+        UndeclaredFinding::Undeclared {
+            detected,
+            ..
+        } if detected == Detectable::from(Language::Swedish)
+    ));
+    assert_eq!(undeclared.verdicts(), vec![Verdict::UndeclaredLanguage]);
+
+    let unclear = audit_fixture(
+        "ordered-bilingual.cha",
+        &Doubles::open_says(&[
+            (Detectable::from(Language::Swedish), 0.6),
+            (Detectable::from(Language::English), 0.4),
+        ]),
+    );
+    assert!(matches!(
+        unclear.undeclared_language,
+        UndeclaredFinding::Unclear {
+            detected,
+            ..
+        } if detected == Detectable::from(Language::Swedish)
+    ));
+
+    let kin = audit_fixture(
+        "mistagged-run.cha",
+        &Doubles::open_says(&[
+            (Detectable::from(Language::Bosnian), 0.5),
+            (Detectable::from(Language::Croatian), 0.45),
+            (Detectable::from(Language::Slovene), 0.05),
+        ]),
+    );
+    let UndeclaredFinding::WithinDeclaration {
+        detected,
+        confidence,
+    } = kin.undeclared_language
+    else {
+        panic!(
+            "expected within the declaration, got {:?}",
+            kin.undeclared_language
+        );
+    };
+    assert_eq!(detected, Detectable::from(Language::Bosnian));
+    assert!((confidence.value() - 0.95).abs() < 1e-9);
+}
+
+/// Guards: the confidence admission refuses NaN and values outside `[0, 1]`, so a faulty
+///   detector score becomes a counted fault rather than a clamped vote.
+/// Kind: boundary
+/// Not a type: a float's range is a run-time property of the detector's output.
+/// State: none
+/// Concurrency: none
+#[test]
+fn confidence_admits_only_probabilities() {
+    assert!(Confidence::new(0.0).is_ok());
+    assert!(Confidence::new(1.0).is_ok());
+    assert!(Confidence::new(f64::NAN).is_err());
+    assert!(Confidence::new(-0.1).is_err());
+    assert!(Confidence::new(1.5).is_err());
+}
+
+/// Guards: letters are counted by kind (a Han character weighs three letters, punctuation and
+///   digits nothing), which is what lets four Han characters meet the same minimum as a short
+///   English clause.
+/// Kind: policy
+/// Not a type: a character's script is a property of its code point, read at run time.
+/// State: none
+/// Concurrency: none
+#[test]
+fn letters_are_weighed_by_script() {
+    let han = LetterCount::of("我要吃苹果");
+    assert_eq!((han.alphabetic(), han.syllabic(), han.weight()), (0, 5, 15));
+    let latin = LetterCount::of("où ? 42 , ok");
+    assert_eq!((latin.alphabetic(), latin.syllabic()), (4, 0));
+    assert!(LetterCount::of("我要吃果").meets(MIN_RUN_LETTERS));
+    assert!(!LetterCount::of("look at it").meets(MIN_RUN_LETTERS));
+}

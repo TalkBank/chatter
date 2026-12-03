@@ -1,0 +1,13 @@
+@UTF8
+@Begin
+@Languages:	eng, fra
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|test|CHI|2;00.00||||Target_Child|||
+@ID:	eng|test|MOT|||||Mother|||
+*MOT:	yes .
+*CHI:	no .
+*MOT:	look .
+*CHI:	mama .
+*MOT:	[- fra] oui .
+*CHI:	[- fra] non merci .
+@End

@@ -53,7 +53,7 @@ pub fn dispatch_command(command: Commands) -> crate::exit_codes::CommandResult {
                     conflict.to_string(),
                 )
             }
-            let paths = super::inputs::NonEmpty::new(path).ok_or_else(|| {
+            let paths = talkbank_model::model::NonEmptyVec::try_from(path).map_err(|_| {
                 usage(
                     clap::error::ErrorKind::MissingRequiredArgument,
                     "validate needs at least one path".to_owned(),

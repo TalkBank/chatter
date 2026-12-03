@@ -1,0 +1,17 @@
+@UTF8
+@Begin
+@Languages:	jpn, eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	jpn|test|CHI|3;00.00||||Target_Child|||
+@ID:	jpn|test|MOT|||||Mother|||
+*MOT:	kore wa nan desu ka ?
+*CHI:	sore wa akai kuruma desu .
+*MOT:	issho ni asobimashou ka ?
+*CHI:	watashi wa ringo ga suki desu .
+*MOT:	kyou wa ii tenki desu ne .
+*CHI:	okaasan , mizu o kudasai .
+*MOT:	ashita gakkou ni ikimasu ka ?
+*CHI:	inu to sanpo ni ikitai desu .
+*MOT:	[- eng] where did you put the red ball ?
+*CHI:	[- eng] I left it under the kitchen table .
+@End

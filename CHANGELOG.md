@@ -503,6 +503,40 @@ version and are listed under "Changed" / "Removed".
 
 ### Added
 
+- **`chatter-languages` (experimental): a language audit, released as its
+  own program beside `chatter`.** It
+  compares each transcript's resolved language labels (the primary
+  `@Languages` language for unmarked words, or a precode, `@s` mark or span)
+  with what a language detector says each run of words is, and reports
+  `default-language-mismatch` (the unmarked lines are clearly in another
+  declared language: a reversed `@Languages` order, tagged or not),
+  `mixed-default-language` (no declared language clearly holds the unmarked
+  lines, so many of them carry the wrong label), `undeclared-language` and
+  `tag-mismatch`. Runs too short to judge,
+  languages the detector cannot separate (two Sinitic languages in Han
+  characters, unless a Cantonese-only character decides) and languages it
+  does not model, and Latin-script runs in a file declaring a language
+  whose detector model reads another script (possibly romanized), are
+  reported as typed abstentions. Text output or `--format
+  json` (one object per file and a summary), in input order and identical
+  for any `--jobs`, with files audited in parallel on the shared worker
+  pool. Exits 0 when every file was audited, whatever it found, 1 when a
+  file could not be audited, and 3 on a tool fault. The logic is the new
+  `talkbank-language-audit` library; the program is the new
+  `talkbank-chatter-languages` package (binary `chatter-languages`, with its
+  own installers). The detector is the `lingua` crate with the languages
+  TalkBank transcripts declare compiled in, which makes the program 216 MB
+  on macOS ARM64; `chatter` links none of it and stays 33 MB.
+  `Utterance::baseline_language` exposes the model's one baseline-language
+  decision.
+- **API: `talkbank_transform::paths::inputs`** (`readable_transcripts`,
+  `readable_transcripts_under`, `InputRefusal`, `Transcripts`), moved from
+  the `chatter` binary so every program reads its path arguments the same
+  way; a population is a `NonEmptyVec`, and `chatter`'s private `NonEmpty`
+  copy of that type is gone. **`talkbank_transform::json_lines`**
+  (`write_json_line`, `wire_path`) likewise. **`PoolOutcome::shortfalls`**
+  is the one reading of a worker pool's coverage (faults, missing and
+  surplus outcomes), shared by `chatter to-json` and `chatter-languages`.
 - **API: one word comparison key for transcript and recognizer words.**
   `Word::lexical_key() -> Result<LexicalKey, NoLexicalKey>` and
   `LexicalKey::from_external_token(NonEmptyStr) -> Result<LexicalKey,

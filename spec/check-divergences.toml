@@ -1191,6 +1191,10 @@ example = "rules/E501/second-types.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a once-only header repeated"
 
 [[stricter]]
+example = "rules/E501/second-pid.cha"
+reason = "maintainer ruling 2026-12-03: a file has one persistent identifier, so a repeated @PID is a once-only header repeated (CHECK accepts it)"
+
+[[stricter]]
 example = "rules/E501/second-videos.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a once-only header repeated"
 

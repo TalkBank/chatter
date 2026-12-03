@@ -1,0 +1,37 @@
+[package]
+name = "talkbank-chatter-languages"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "chatter-languages: audit CHAT transcripts' language labels against a language detector"
+readme = "README.md"
+publish = false
+
+# Its own release binary, beside `chatter` (Franklin, 2026-12-03): the
+# detector's compiled-in language models make it about 210 MB larger than
+# `chatter`, which stays small for everyone who does not audit languages.
+[package.metadata.dist]
+dist = true
+
+[[bin]]
+name = "chatter-languages"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+crossbeam-channel = { workspace = true }
+serde = { workspace = true }
+talkbank-language-audit = { workspace = true }
+talkbank-model = { workspace = true }
+talkbank-parser = { workspace = true }
+talkbank-transform = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+talkbank-repo = { path = "../talkbank-repo" }
+
+[lints]
+workspace = true

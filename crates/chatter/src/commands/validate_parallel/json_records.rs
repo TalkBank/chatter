@@ -231,20 +231,14 @@ pub(crate) fn refusal_record<'a>(
     })
 }
 
-/// A path as the records carry it.
-// Reason: the JSON records carry the host path as text for the reader, never as a key.
-#[allow(clippy::disallowed_methods)]
-pub(crate) fn wire_path(path: &Path) -> Cow<'_, str> {
-    path.to_string_lossy()
-}
+pub(crate) use talkbank_transform::json_lines::{wire_path, write_json_line};
 
 impl JsonRecord<'_> {
-    /// Write the record as one line to `out`, serialized straight into it
-    /// (no intermediate string). The records have no non-string map key, so
-    /// serialization cannot fail; a write can, and is returned.
+    /// Write the record as one line to `out`. The records have no
+    /// non-string map key, so serialization cannot fail; a write can, and is
+    /// returned.
     pub(crate) fn write_line(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
-        serde_json::to_writer(&mut *out, self).map_err(std::io::Error::from)?;
-        out.write_all(b"\n")
+        write_json_line(out, self)
     }
 }
 

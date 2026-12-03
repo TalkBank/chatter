@@ -82,7 +82,7 @@ usage() {
 # writes the subject first, but an editor-authored message can be preceded by
 # comment lines, and a template can start with a blank one.
 subject_of_msgfile() {
-    grep -v '^#' "$1" | grep -m1 -v '^[[:space:]]*$' || true
+    grep -m1 -v '^[[:space:]]*$' < <(grep -v '^#' "$1") || true
 }
 
 gate_commit() {
@@ -90,7 +90,7 @@ gate_commit() {
     [ -f "$msgfile" ] || { echo "no such message file: $msgfile" >&2; exit 2; }
     subject=$(subject_of_msgfile "$msgfile")
 
-    if ! printf '%s' "$subject" | grep -Eq "$BREAKING_SUBJECT"; then
+    if ! grep -Eq "$BREAKING_SUBJECT" <<< "$subject"; then
         return 0
     fi
     if touches_changelog --staged; then
@@ -120,7 +120,7 @@ report_since() {
     # Read the log as NUL-free lines of "<sha> <subject>"; a subject cannot
     # contain a newline, so a plain read loop is exact here.
     while read -r sha subject; do
-        printf '%s' "$subject" | grep -Eq "$BREAKING_SUBJECT" || continue
+        grep -Eq "$BREAKING_SUBJECT" <<< "$subject" || continue
         if touches_changelog "$sha"; then
             continue
         fi

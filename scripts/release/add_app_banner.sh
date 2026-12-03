@@ -20,7 +20,7 @@ esac
 ver="${tag#v}"
 
 body="$(gh release view "$tag" --repo "$repo" --json body --jq '.body')"
-if printf '%s' "$body" | grep -qF "Most people want the app"; then
+if grep -qF "Most people want the app" <<< "$body"; then
   echo "add_app_banner: banner already present on $tag; nothing to do"
   exit 0
 fi

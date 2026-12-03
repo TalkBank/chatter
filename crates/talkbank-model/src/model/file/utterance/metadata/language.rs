@@ -140,6 +140,23 @@ impl Utterance {
         }
     }
 
+    /// The language this utterance's unmarked words are in, with its
+    /// provenance (the declaration's primary language, or a precode), decided
+    /// without resolving any word.
+    ///
+    /// The public face of the one baseline decision (`UtteranceBaseline`),
+    /// for a consumer that walks the words itself (the language audit pairs
+    /// each extracted word with the utterance's baseline) and must not
+    /// re-derive "a precode if present, else the primary" by hand.
+    #[must_use]
+    pub fn baseline_language(
+        &self,
+        declaration: Result<DeclaredLanguagesRef<'_>, LanguageDeclarationError>,
+    ) -> UtteranceLanguage {
+        crate::model::UtteranceBaseline::of(self.main.content.language_code.as_ref(), declaration)
+            .to_language()
+    }
+
     /// Retain the actual utterance and its language site through a word traversal.
     pub(crate) fn language_input<'input>(
         &'input self,
@@ -162,11 +179,7 @@ impl<'input> UtteranceLanguageInput<'input> {
         utterance: &'input Utterance,
         declaration: Result<DeclaredLanguagesRef<'input>, LanguageDeclarationError>,
     ) -> Self {
-        let baseline = crate::model::UtteranceBaseline::of(
-            utterance.main.content.language_code.as_ref(),
-            declaration,
-        )
-        .to_language();
+        let baseline = utterance.baseline_language(declaration);
         Self {
             utterance,
             declaration,

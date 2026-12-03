@@ -24,7 +24,7 @@ use super::validate_parallel::{ValidateDirectoryOptions, validate_paths_parallel
 /// runtime, and this is the one place `chatter validate` decides its exit
 /// status, from the run's outcome.
 pub fn run_validate_command(
-    paths: crate::commands::inputs::NonEmpty<PathBuf>,
+    paths: talkbank_model::model::NonEmptyVec<PathBuf>,
     options: ValidateDirectoryOptions,
 ) -> crate::exit_codes::CommandResult {
     // The summary's label: the first argument as typed (the directory, for

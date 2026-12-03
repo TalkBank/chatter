@@ -1,6 +1,6 @@
 # E501: Duplicate header
 
-**Last modified:** 2026-12-02 09:50 EST
+**Last modified:** 2026-12-03 05:28 EST
 
 Some headers say one thing about the whole transcript and appear once:
 `@Languages`, `@Participants`, `@Media` and the like. Chatter reports
@@ -21,7 +21,10 @@ holds; an identical repeat is a copy that will drift. The maintainer ruled it il
 and 77, and 157 for the conflicting recording) and accepts a repeated
 identical `@Media` and participants split over two `@Participants`
 headers; Chatter is stricter there. CHECK V 18-Nov-2026 11:00 also accepts
-the repeated `@UTF8`, `@Types` and `@Videos` examples below.
+the repeated `@UTF8`, `@Types` and `@Videos` examples below. A repeated
+`@PID` is E501 by a maintainer ruling of 2026-12-03 (CHECK accepts it): a
+file has one persistent identifier, and two leave which one identifies it
+undecided.
 
 CHAT manual:
 [Headers](https://talkbank.org/0info/manuals/CHAT.html#Headers).
@@ -43,6 +46,7 @@ CHAT manual:
 | `conflicting-media.cha` | Two `@Media` naming different recordings | E501 line 7 |
 | `second-types.cha` | `@Types` twice, even with identical fields | E501 line 7 |
 | `second-videos.cha` | `@Videos` twice, naming different views | E501 line 7 |
+| `second-pid.cha` | `@PID` twice: a file has one persistent identifier (CHECK accepts it; Chatter is stricter) | E501 line 3 |
 | `second-participants.cha` | `@Participants` twice, the same speaker in each (CHECK error 13) | E501 line 5 |
 | `participants-split-over-two-headers.cha` | Two `@Participants` declaring different speakers: one header declares them all (CHECK accepts it; Chatter is stricter) | E501 line 5 |
 | `second-end.cha` | A second `@End` after the completed file | E316 line 8 |
@@ -53,6 +57,7 @@ CHAT manual:
 | `one-bilingual-languages.cha` | One `@Languages` with two codes | nothing |
 | `one-media-timed.cha` | One `@Media` in a timed transcript | nothing |
 
-The single-header controls for `@Types` and `@Videos` are
-`spec/notation/headers/custom-types.cha` and
-`spec/notation/headers/more-headers.cha`.
+The single-header controls for `@Types`, `@Videos` and `@PID` are
+`spec/notation/headers/custom-types.cha`,
+`spec/notation/headers/more-headers.cha` and
+`spec/notation/headers/pid.cha`.

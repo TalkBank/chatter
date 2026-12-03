@@ -7,9 +7,11 @@ members = [
     "crates/talkbank-build",
     "crates/talkbank-repo",
     "crates/chatter",
+    "crates/chatter-languages",
     "crates/talkbank-derive",
     "crates/talkbank-llm",
     "crates/talkbank-lsp",
+    "crates/talkbank-language-audit",
     "crates/talkbank-lexer-re2c",
     "crates/talkbank-model",
     "crates/talkbank-parser",
@@ -153,6 +155,9 @@ icu_normalizer = "2.4"
 # Unicode general category of a character: a word's spoken text must hold a
 # letter, number or mark (E245).
 unicode-general-category = "1.1.0"
+# Script of a character (Han, kana, Hangul count as syllabic letters in the
+# language audit's minimum-text rule).
+unicode-script = "0.5.9"
 unicode-segmentation = "1.13.3"
 
 # Serialization, schema, error reporting
@@ -200,6 +205,24 @@ notify = "9.0"
 # Doc / formatting helpers
 
 # String matching / NLP utilities
+# Language detection for `chatter inspect languages`. Each language is a
+# Cargo feature whose model is compiled into the binary, so only the
+# languages that appear in TalkBank `@Languages` declarations are enabled
+# (plus Bokmal, which `nor` reads as), less Serbian: lingua's Serbian model
+# reads only Cyrillic, every TalkBank Serbian transcript is in Latin script,
+# and `srp` is read by the Croatian model; `talkbank_transform::language_audit`
+# matches this list exhaustively, so a change here is a compile error there.
+# Only `talkbank-language-audit` (and the `chatter-languages` binary) link it.
+lingua = { version = "=1.8.0", default-features = false, features = [
+    "afrikaans", "arabic", "basque", "bokmal", "bosnian", "bulgarian",
+    "catalan", "chinese", "croatian", "czech", "danish", "dutch", "english",
+    "estonian", "finnish", "french", "georgian", "german", "greek", "hebrew",
+    "hindi", "hungarian", "icelandic", "indonesian", "irish", "italian",
+    "japanese", "kazakh", "korean", "latin", "marathi", "persian", "polish",
+    "portuguese", "punjabi", "romanian", "russian", "slovene",
+    "sotho", "spanish", "swahili", "swedish", "tagalog", "tamil", "telugu",
+    "thai", "tswana", "turkish", "ukrainian", "vietnamese", "welsh",
+] }
 regex = "1.13"
 shellexpand = "3.1"
 walkdir = "^2.5"
@@ -229,6 +252,7 @@ talkbank-parser = { path = "crates/talkbank-parser", version = "0.35.0" }
 talkbank-spec-vocabulary = { path = "spec/vocabulary" }
 talkbank-parser-re2c = { path = "crates/talkbank-parser-re2c", version = "0.35.0" }
 talkbank-transform = { path = "crates/talkbank-transform", version = "0.35.0" }
+talkbank-language-audit = { path = "crates/talkbank-language-audit", version = "0.35.0" }
 
 # Testing
 assert_cmd = "2.2"

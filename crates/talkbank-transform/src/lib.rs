@@ -76,6 +76,7 @@ pub mod extract;
 pub mod file_replacement;
 pub mod fix_s;
 pub mod join_retrace;
+pub mod json_lines;
 pub mod media_timing;
 pub mod num_words;
 pub mod overlap_indices;

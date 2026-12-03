@@ -1092,8 +1092,13 @@ have their own callers and input lifecycles.
 ### The one worker pool and the one walk
 
 The shared pool helper is `talkbank_transform::worker_pool::fan_out`;
-`chatter convert to-json` uses it for directory conversions too. Each invocation owns
-its worker pool, not a process-wide singleton.
+`chatter convert to-json` uses it for directory conversions too, and
+`chatter-languages` for its files. Each invocation owns its worker pool, not a
+process-wide singleton. After the join, `PoolOutcome::shortfalls(expected,
+produced)` is the one reading of a run's coverage: the worker faults, then a
+measured shortfall in either direction (files with no outcome, or more
+outcomes than files, which is a defect in the caller). `to-json` and
+`chatter-languages` both report it rather than counting by hand.
 
 ```mermaid
 flowchart LR

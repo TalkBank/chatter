@@ -1,0 +1,121 @@
+//! `chatter-languages`: audit CHAT transcripts' language labels against a
+//! language detector.
+//!
+//! Its own binary, beside `chatter` (Franklin, 2026-12-03): the detector
+//! (the `lingua` crate) compiles its language models in, about 210 MB, and
+//! `chatter` stays small for everyone who does not audit languages. The
+//! audit is the `talkbank_language_audit` library; this binary parses the
+//! arguments, runs it over the files ([`audit`]) and maps the result to an
+//! exit status with the same meanings `chatter` uses.
+
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, ValueEnum};
+
+mod audit;
+
+/// Write one formatted line to standard output, returning a failed write as
+/// [`Stop::Output`] from the enclosing function.
+macro_rules! outln {
+    () => {
+        $crate::write_stdout(format_args!("\n"))?
+    };
+    ($($arg:tt)*) => {
+        $crate::write_stdout(format_args!("{}\n", format_args!($($arg)*)))?
+    };
+}
+pub(crate) use outln;
+
+/// Compare transcripts' language labels with what a language detector says
+/// (experimental).
+///
+/// Groups each utterance's words into runs that share one resolved language
+/// (the primary @Languages language by default, or a precode, @s mark or
+/// span) and asks a language detector which declared language each run is
+/// in. Reports a file whose unmarked lines are clearly in another declared
+/// language (default-language-mismatch: a reversed @Languages order), whose
+/// unmarked lines no declared language clearly holds
+/// (mixed-default-language), whose unmarked lines are clearly in a language
+/// it does not declare (undeclared-language), and marked runs confidently in
+/// another declared language (tag-mismatch). Runs too short to judge,
+/// languages the detector cannot separate (zho and yue), languages it does
+/// not model and possibly romanized text are reported as abstentions. Reads
+/// only.
+#[derive(Debug, Parser)]
+#[command(
+    name = "chatter-languages",
+    version,
+    after_help = "Exit codes:\n  0    Every file was audited, whatever it found\n  1    A file could not be audited, or output could not be written\n  2    Invalid arguments\n  3    Internal failure (parser, worker)"
+)]
+struct Args {
+    /// CHAT file(s) or directories
+    #[arg(required = true)]
+    path: Vec<PathBuf>,
+
+    /// Output format: a per-file report, or one JSON object per file and a
+    /// summary object per line
+    #[arg(long, value_enum, default_value_t = Format::Text)]
+    format: Format,
+
+    /// Number of parallel jobs (default: number of CPUs). At least 1:
+    /// `--jobs 0` is a usage error. The report is in input order whatever
+    /// the count.
+    #[arg(short, long)]
+    jobs: Option<NonZeroUsize>,
+}
+
+/// How the report is written.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum Format {
+    /// A per-file report for a person
+    Text,
+    /// One JSON object per file and a summary, one per line
+    Json,
+}
+
+/// Why a run did not end cleanly, already reported on standard error.
+#[derive(Debug)]
+pub(crate) enum Stop {
+    /// The input was refused, or a file could not be audited: exit 1.
+    Refused,
+    /// The tool failed (the parser, a worker): exit 3.
+    Internal,
+    /// Standard output could not be written: exit 1, silently for a closed
+    /// pipe (`chatter-languages ... | head`).
+    Output(std::io::Error),
+}
+
+/// What a step of the run returns.
+pub(crate) type Outcome<T = ()> = Result<T, Stop>;
+
+/// Write `args` to standard output.
+pub(crate) fn write_stdout(args: std::fmt::Arguments<'_>) -> Outcome {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_fmt(args)
+        .and_then(|()| stdout.flush())
+        .map_err(Stop::Output)
+}
+
+/// The one message for a parser that cannot be made.
+pub(crate) fn parser_init_failed(error: &impl std::fmt::Debug) -> String {
+    format!("parser initialization failed: {error:?}")
+}
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+    match audit::run_language_audit(&args.path, args.format, args.jobs) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Stop::Refused) => ExitCode::from(1),
+        Err(Stop::Internal) => ExitCode::from(3),
+        Err(Stop::Output(error)) => {
+            if error.kind() != std::io::ErrorKind::BrokenPipe {
+                eprintln!("chatter-languages: cannot write to standard output: {error}");
+            }
+            ExitCode::from(1)
+        }
+    }
+}

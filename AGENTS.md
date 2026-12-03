@@ -272,6 +272,7 @@ references above own those. Read the one for the tree you are editing.
 | `crates/talkbank-parser-tests/` | [AGENTS.md](crates/talkbank-parser-tests/AGENTS.md) | Where tests live, the gates and ratchets, how a ceiling is lowered |
 | `crates/talkbank-transform/` | [AGENTS.md](crates/talkbank-transform/AGENTS.md) | Pipelines, checked rewrites, splice, pseudonymizer, shared rendering |
 | `crates/chatter/` | [AGENTS.md](crates/chatter/AGENTS.md) | CLI surface, exit codes, stdout, the program thread, the TUI as reference |
+| `crates/talkbank-language-audit/`, `crates/chatter-languages/` | [Language Audit](book/src/architecture/language-audit.md) | The language audit library and its own binary; only these two link the detector's models |
 | `crates/talkbank-lsp/` | [AGENTS.md](crates/talkbank-lsp/AGENTS.md) | Protocol adapter over model-owned relationships; index spaces |
 | `apps/chatter-desktop/` | [AGENTS.md](apps/chatter-desktop/AGENTS.md) | Desktop app; TUI parity mandate; no desktop-local domain logic |
 

@@ -226,6 +226,10 @@ openings are settled, proposed by preference only, or unresolved, and with
 `--database`, one record per opening and per stray end. See
 [Overlap Pairing](../../architecture/overlap-pairing.md).
 
+The language audit is a separate program, `chatter-languages`, released
+beside `chatter`: it compares each transcript's language labels with what a
+language detector says its words are. See [Language Audit](language-audit.md).
+
 ## Cache
 
 ```bash

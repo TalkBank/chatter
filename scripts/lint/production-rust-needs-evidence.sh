@@ -93,10 +93,11 @@ is_evidence_path() {
 # breed trailers nobody reads.
 has_substantive_change() {
     local path=$1
-    git diff --cached --unified=0 -- "$path" \
-        | grep -E '^[+-]' \
-        | grep -Ev '^(\+\+\+|---)' \
-        | grep -Evq '^[+-][[:space:]]*(//.*)?$'
+    grep -Evq '^[+-][[:space:]]*(//.*)?$' < <(
+        git diff --cached --unified=0 -- "$path" \
+            | grep -E '^[+-]' \
+            | grep -Ev '^(\+\+\+|---)'
+    )
 }
 
 mapfile -t staged < <(git diff --cached --name-only --diff-filter=ACMR)
@@ -118,10 +119,11 @@ done
 # Most of this repo's unit tests are a `mod tests` inside the file they test,
 # so a per-path rule alone would refuse the commonest correct shape.
 if [ "$evidence" = no ]; then
-    if git diff --cached --unified=0 -- '*.rs' \
-        | grep -E '^\+' \
-        | grep -Ev '^\+\+\+' \
-        | grep -Eq '#\[test\]|#\[cfg\(test\)\]|#\[tokio::test\]|#\[should_panic|\bmod tests\b|proptest!'
+    if grep -Eq '#\[test\]|#\[cfg\(test\)\]|#\[tokio::test\]|#\[should_panic|\bmod tests\b|proptest!' < <(
+        git diff --cached --unified=0 -- '*.rs' \
+            | grep -E '^\+' \
+            | grep -Ev '^\+\+\+'
+    )
     then
         evidence=yes
     fi
@@ -159,7 +161,7 @@ body_of_msgfile() {
     grep -v '^#' "$1" | grep -v '^[[:space:]]*$' | tail -n +2
 }
 
-if body_of_msgfile "$MSG_FILE" | grep -Eq '^Red:[[:space:]]*[^[:space:]]'; then
+if grep -Eq '^Red:[[:space:]]*[^[:space:]]' < <(body_of_msgfile "$MSG_FILE"); then
     exit 0
 fi
 

@@ -442,12 +442,13 @@ pub fn chat_to_json_directory(
     // one. An entry that cannot be read, or an input with no transcript (an
     // empty tree, an unmounted mount point), refuses the run before anything
     // is converted or pruned.
-    let transcripts = super::inputs::readable_transcripts_under(input_dir).map_err(|refusal| {
-        eprintln!("ERROR: {refusal}");
-        crate::exit_codes::CommandStop::Reported(crate::exit_codes::ReportedFailure::Input)
-    })?;
+    let transcripts = talkbank_transform::paths::inputs::readable_transcripts_under(input_dir)
+        .map_err(|refusal| {
+            eprintln!("ERROR: {refusal}");
+            crate::exit_codes::CommandStop::Reported(crate::exit_codes::ReportedFailure::Input)
+        })?;
 
-    let total = transcripts.count().get();
+    let total = transcripts.len();
     eprintln!("Found {total} .cha files in {}", input_dir.display());
 
     // What a prune keeps, from the population just found; `None` when there
@@ -498,30 +499,12 @@ pub fn chat_to_json_directory(
         invalid,
         failed: fail,
     } = counts;
-    let mut pool_failed = false;
-    for fault in run.outcome.faults() {
-        pool_failed = true;
-        eprintln!("ERROR: conversion workers failed: {fault}");
+    // Worker faults and files with no outcome, measured, not assumed (the
+    // pool's one reading of its coverage).
+    let shortfalls = run.outcome.shortfalls(total, counts.total());
+    for shortfall in &shortfalls {
+        eprintln!("ERROR: conversion: {shortfall}");
     }
-    // Files fed to a worker that unwound, or never fed because the pool could
-    // not start, produced no outcome. Measured, not assumed, and a shortfall
-    // fails the run whether or not a fault explains it: one no fault explains
-    // is a defect in this command, never a clean run.
-    let covered = match counts.total().cmp(&total) {
-        std::cmp::Ordering::Equal => true,
-        std::cmp::Ordering::Less => {
-            let unaccounted = total - counts.total();
-            eprintln!("ERROR: {unaccounted} file(s) were not converted");
-            false
-        }
-        std::cmp::Ordering::Greater => {
-            eprintln!(
-                "ERROR: {} outcomes for {total} file(s); this is a defect in the converter",
-                counts.total()
-            );
-            false
-        }
-    };
 
     let prune_report = match &owned_json {
         None => PruneReport::default(),
@@ -536,7 +519,7 @@ pub fn chat_to_json_directory(
     if prune_report.failures > 0 {
         eprintln!("ERROR: {} pruning step(s) failed", prune_report.failures);
     }
-    if invalid > 0 || fail > 0 || pool_failed || !covered || prune_report.failures > 0 {
+    if invalid > 0 || fail > 0 || !shortfalls.is_empty() || prune_report.failures > 0 {
         return Err(crate::exit_codes::ReportedFailure::Input.into());
     }
     Ok(())
@@ -743,14 +726,14 @@ impl PruneReport {
 /// The relative JSON paths a non-empty transcript population owns: what a
 /// prune keeps without a second look at the input tree.
 ///
-/// Built only from a [`NonEmpty`](super::inputs::NonEmpty) population, so a
+/// Built only from a [`NonEmptyVec`](talkbank_model::model::NonEmptyVec) population, so a
 /// prune never runs over an empty input, where every JSON file under the
 /// output directory would read as an orphan.
 struct OwnedJson(std::collections::HashSet<PathBuf>);
 
 impl OwnedJson {
     /// The JSON paths `transcripts` own.
-    fn of(transcripts: &super::inputs::NonEmpty<FoundTranscript>) -> Self {
+    fn of(transcripts: &talkbank_model::model::NonEmptyVec<FoundTranscript>) -> Self {
         Self(
             transcripts
                 .iter()

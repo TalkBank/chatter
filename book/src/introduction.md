@@ -21,6 +21,7 @@ crates.io). As a 0.x release, APIs and flags may change before 1.0.
 |---|---|
 | **CHAT validation, normalization, or conversion** | `chatter` CLI |
 | **LSP integration in editors** | `talkbank-lsp` standalone |
+| **Checking transcripts' language labels** (experimental) | `chatter-languages` standalone |
 | **Build CHAT tooling in Rust** | Rust crates (`talkbank-model`, `talkbank-parser`, etc.) |
 | **Reuse grammar in other tools** | `tree-sitter-talkbank` |
 | **Standalone desktop GUI for CHAT validation** | Chatter Desktop (`apps/chatter-desktop/`) |

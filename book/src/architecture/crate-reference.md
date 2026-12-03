@@ -21,6 +21,7 @@ availability or stable pre-1.0 APIs.
 | `talkbank-transform` | `crates/talkbank-transform/` | Conversion, transformation, repair and validation-runner workflows |
 | `talkbank-cache` | `crates/talkbank-cache/` | SQLite validation and roundtrip result storage |
 | `talkbank-llm` | `crates/talkbank-llm/` | HTTP implementation of the transform judgment-provider interface |
+| `talkbank-language-audit` | `crates/talkbank-language-audit/` | Language audit: transcripts' language labels against a detector (`lingua`, models compiled in; not published) |
 | `send2clan` | `crates/send2clan/` | Platform bridge to the CLAN application |
 
 The re2c parser is not an oracle for tree-sitter. It is selectable for supported
@@ -39,6 +40,7 @@ before supplying content to a configured endpoint.
 | Package | Location | Executable or surface |
 | --- | --- | --- |
 | `talkbank-chatter` | `crates/chatter/` | `chatter` CLI |
+| `talkbank-chatter-languages` | `crates/chatter-languages/` | `chatter-languages` language audit (experimental; its own release binary, about 216 MB, so `chatter` links no detector models) |
 | `talkbank-lsp` | `crates/talkbank-lsp/` | `talkbank-lsp` server for LSP clients |
 | `chatter-desktop` | `apps/chatter-desktop/src-tauri/` | Tauri application with the adjacent frontend |
 

@@ -169,6 +169,61 @@ pub struct PoolRun<R> {
     pub outcome: PoolOutcome,
 }
 
+/// One way a pool's run falls short of one outcome per item fed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PoolShortfall {
+    /// Workers failed (see [`PoolFault`]).
+    Fault(PoolFault),
+    /// This many items produced no outcome: fed to a worker that unwound, or
+    /// never fed because the pool could not start, or lost by the caller.
+    Missing(NonZeroUsize),
+    /// More outcomes than items: a defect in the caller's counting.
+    Surplus {
+        /// Items fed.
+        expected: usize,
+        /// Outcomes counted.
+        produced: usize,
+    },
+}
+
+impl std::fmt::Display for PoolShortfall {
+    /// The shortfall as a clause safe to show a user verbatim.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Fault(fault) => write!(f, "workers failed: {fault}"),
+            Self::Missing(missing) => write!(f, "{missing} file(s) produced no outcome"),
+            Self::Surplus { expected, produced } => write!(
+                f,
+                "{produced} outcomes for {expected} file(s); this is a defect in the command"
+            ),
+        }
+    }
+}
+
+impl PoolOutcome {
+    /// Every way this run falls short of one outcome for each of `expected`
+    /// items, given the `produced` outcomes the caller counted: worker
+    /// faults first, then a measured shortfall in either direction. Empty
+    /// exactly when every worker returned and every item has one outcome.
+    ///
+    /// The measurement is kept even when a fault explains it: a shortfall no
+    /// fault explains is a defect in the caller, never a clean run. The one
+    /// reading of a pool's coverage every caller shares.
+    pub fn shortfalls(&self, expected: usize, produced: usize) -> Vec<PoolShortfall> {
+        let measured = match produced.cmp(&expected) {
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Less => {
+                NonZeroUsize::new(expected - produced).map(PoolShortfall::Missing)
+            }
+            std::cmp::Ordering::Greater => Some(PoolShortfall::Surplus { expected, produced }),
+        };
+        self.faults()
+            .map(PoolShortfall::Fault)
+            .chain(measured)
+            .collect()
+    }
+}
+
 /// Feed `items` to a pool of workers and collect what each returns.
 ///
 /// `requested` is the job count (`--jobs`): the pool runs that many workers,
@@ -251,6 +306,44 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Guards: a pool's coverage is measured in both directions: one outcome per item reads as
+    ///   no shortfall, fewer reads as the missing count, more reads as a surplus (a caller defect,
+    ///   never an underflow), and a worker fault is reported beside the measurement, not instead
+    ///   of it.
+    /// Kind: policy
+    /// Not a type: the outcome count is the caller's tally, an ordinary number compared against
+    ///   the items fed only after the pool has joined; the three-way reading of that comparison
+    ///   is the policy two commands share.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn shortfalls_measure_coverage_both_ways_beside_faults() {
+        let clean = PoolOutcome::AllReturned;
+        assert_eq!(clean.shortfalls(5, 5), Vec::new());
+        assert_eq!(
+            clean.shortfalls(5, 3),
+            vec![PoolShortfall::Missing(NonZeroUsize::new(2).expect("two"))]
+        );
+        assert_eq!(
+            clean.shortfalls(3, 5),
+            vec![PoolShortfall::Surplus {
+                expected: 3,
+                produced: 5
+            }]
+        );
+        let unwound = NonZeroUsize::new(1).expect("one");
+        let faulted = PoolOutcome::SomeUnwound {
+            unwound_workers: unwound,
+        };
+        assert_eq!(
+            faulted.shortfalls(5, 4),
+            vec![
+                PoolShortfall::Fault(PoolFault::Unwound { workers: unwound }),
+                PoolShortfall::Missing(NonZeroUsize::new(1).expect("one")),
+            ]
+        );
+    }
 
     /// The worker count is never zero: a platform that cannot report its
     /// parallelism runs one worker, and otherwise the requested count or the

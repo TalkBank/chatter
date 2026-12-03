@@ -1,0 +1,17 @@
+@UTF8
+@Begin
+@Languages:	eng, spa
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|test|CHI|3;00.00||||Target_Child|||
+@ID:	eng|test|MOT|||||Mother|||
+*MOT:	where did you put the red ball ?
+*CHI:	yo quiero el coche rojo por favor .
+*MOT:	I left it under the kitchen table .
+*CHI:	mi hermano está en el parque .
+*MOT:	can you go and get it for me please ?
+*CHI:	yo no quiero ir al colegio hoy .
+*MOT:	the dog is sleeping in the garden now .
+*CHI:	mira la pelota que está en la mesa .
+*MOT:	that is a very good idea sweetheart .
+*CHI:	el gato duerme con mi abuela .
+@End

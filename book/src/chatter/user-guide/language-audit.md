@@ -1,0 +1,152 @@
+# Language Audit (`chatter-languages`)
+
+**Status:** Experimental
+**Last updated:** {{git-dates:page}}
+
+`chatter-languages` compares the language each word of a transcript is
+labelled with against what a language detector says the words are, and
+reports transcripts where they disagree. It reads only; it never edits a file.
+
+It is a separate program from `chatter`, released beside it. The detector
+carries a model for every language it knows, which makes the program about
+216 MB; keeping it apart keeps `chatter` (about 33 MB) small for everyone who
+does not audit languages. Install it the way `chatter` is installed
+([Installation](installation.md)), using the `talkbank-chatter-languages`
+installer.
+
+Every word in a CHAT transcript has a language. A word marked `@s` or
+`@s:code`, a word inside a `<...> [@s:code]` span, or an utterance with a
+`[- code]` precode is in the language its mark names. Every other word is in
+the primary language: the first code of `@Languages`. So when `@Languages`
+lists its codes in the wrong order, every unmarked line carries the wrong
+label, and every tool that reads the labels (morphological tagging above all)
+analyzes those lines as the wrong language. Validation cannot see this: the
+transcript is well formed, only mislabelled. This audit can.
+
+```bash
+chatter-languages PATH...
+chatter-languages corpus/ --format json > languages.jsonl
+chatter-languages corpus/ --jobs 4
+```
+
+Each path is a `.cha` file or a directory, searched the same way
+`chatter validate` searches it.
+
+## How it works
+
+For each utterance, the audit takes the words `%mor` analysis would see (no
+retraces, no `xxx`), resolves each word's language exactly as validation does,
+and groups consecutive words that share a language and the reason for it
+into a **run**. Each run is then judged by a detector that knows only the
+languages the file declares. Three checks follow.
+
+| Verdict | What it means |
+| --- | --- |
+| `default-language-mismatch` | The unmarked runs (in the primary language by default) are clearly in another declared language. This is the reversed `@Languages` case, whether or not the minority language was tagged. |
+| `mixed-default-language` | No declared language clearly holds the unmarked runs (neither the primary nor another one has three quarters of them). Every unmarked line is labelled with the primary language, so the ones in the other language carry the wrong label; the repair is tagging those lines, not reordering `@Languages`. |
+| `undeclared-language` | Read by a detector over every language it knows, the unmarked lines are clearly in a language `@Languages` does not declare at all. |
+| `tag-mismatch` | A run with a precode, `@s` mark or span is confidently in a different declared language than its mark names. |
+
+A file can carry more than one verdict. A file with none is reported as
+`no verdict`, which means no check found a problem, not that every check could
+judge it: read the abstentions too.
+
+## Abstentions
+
+The audit never guesses. When it cannot judge, it says why:
+
+- **Too short.** A run with fewer than twelve letters is not judged (a Han,
+  kana or Hangul character counts as three). Single words, fillers and short
+  answers fall here.
+- **Not confident.** The detector's best language scored below the threshold.
+- **Undecidable.** The detector has one Chinese model, so a file declaring
+  two Sinitic languages (`zho` and `yue`, say) cannot have its Han runs told
+  apart. One rule helps: a run holding a character written only in Cantonese
+  (嘅 唔 咗 喺 冇 啲 嘢 佢 哋) is Cantonese. Their absence proves nothing, so
+  every other Han run stays undecidable, and the default-language check
+  abstains for such a file.
+- **Unsupported.** The detector has no model for the language (for example
+  `und`, `jav`, `glg`); the code is named in the report. A file declaring
+  one is not given an undeclared-language verdict, since the unmodelled
+  language may be exactly what the text is.
+- **Possibly romanized.** The detector's models for Japanese, Chinese,
+  Hebrew, Greek, Arabic, Persian, Russian, Hindi, Tamil and other languages
+  with their own scripts read only that script. In a file declaring one of
+  them, a run written in Latin letters may be that language romanized
+  (romaji, pinyin, jyutping, transliterated Hebrew), which no model can
+  recognize, so it is not judged, and the undeclared-language check
+  abstains when the unmarked text is in Latin letters. Runs in the
+  language's own script are judged as usual.
+- **Too few judged runs.** The default-language check needs eight judged
+  runs before a share means anything.
+
+`nor` is read as Norwegian Bokmal, `pes` as Persian and `srp` as Croatian
+(the detector's Serbian model reads only Cyrillic, and TalkBank's Serbian
+transcripts are in Latin letters). A file declaring a single Sinitic
+language has its Han runs read as that language.
+
+## Output
+
+The text report gives each file a headline and, for an audited file, one line
+per check, a few example runs with their line numbers, and a count of what
+happened to every run:
+
+```text
+reversed.cha: default-language-mismatch
+  declared: ita, deu
+  default language: MISMATCH: unmarked lines are deu, not the primary ita (deu 10)
+    line 7: was brauchst du denn heute
+    line 8: ich will das rote Auto haben
+    line 9: das ist aber nicht dein Auto
+  open detector: deu (1.00), declared
+  marked runs: no mismatch in 3
+  runs: 13 (10 default, 3 marked), 13 judged; not judged: 0 too short, ...
+```
+
+With `--format json`, each file is one JSON object on its own line
+(`"type": "file"`, with `"status"` one of `audited`, `unreadable`,
+`parse_errors`, `parser_fault` or `no_declaration`), and a final
+`"type": "summary"` object gives the totals. An audited record carries
+`verdicts` and the full `audit`, each check tagged by `status` and each
+abstention by `reason`.
+
+Files are audited in parallel, on as many workers as the machine has cores
+unless `--jobs N` says otherwise. The report is always in input order, and
+the same files give the same bytes whatever the job count: detector
+confidences are kept to nine decimal places, because the detector's own
+last digits vary from run to run.
+
+## Exit status
+
+| Exit | Meaning |
+| ---: | --- |
+| 0 | Every file was audited, whatever was found |
+| 1 | At least one file could not be audited (unreadable, parse errors, no usable `@Languages`); the others were still audited and reported |
+| 2 | Invalid arguments |
+| 3 | A tool fault: the parser failed, or a worker could not start or died |
+
+## Limits
+
+- The detector is the [`lingua`](https://crates.io/crates/lingua) library with
+  the languages that appear in TalkBank declarations compiled in. It reads
+  text, not speech: names, nonce words, babbling written in one orthography
+  and heavily abbreviated transcripts all mislead it.
+- The thresholds are conservative on purpose: a false alarm costs a person a
+  review, while a missed file is caught by a later run after the thresholds
+  are tuned. Short transcripts will often have no verdict.
+- Languages the detector cannot tell apart well (Bosnian, Croatian and
+  Serbian; Danish and Bokmal) count as one family for the undeclared-language
+  check, so a Croatian file read as Bosnian is not flagged.
+- Text in Han characters with little or no kana (under a fifth of its
+  characters) is never taken for Japanese: the detector would otherwise
+  read Mandarin as Japanese.
+- The undeclared-language check reads only utterances long enough to be
+  judged on their own. A file of babble and one-word answers has no
+  language a detector can name, so it abstains as too short.
+- A verdict is a reason to look at a transcript, never a repair. Fixing a
+  reversed `@Languages` or a wrong precode is a separate, reviewed edit.
+- The command is experimental: its thresholds, verdict names and JSON shape
+  may change.
+
+See [Language Audit architecture](../../architecture/language-audit.md) for
+how the checks are built.

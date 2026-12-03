@@ -77,6 +77,20 @@ measurement below is of a development build; these changes are covered by
 the subprocess contracts linked in the ledger, and the packaged 0.35.0
 executables remain unmeasured.
 
+## Unreleased output review
+
+These unreleased changes add observable outputs. Each belongs to the
+obligation named beside it.
+
+| Surface | Change | Obligation |
+| --- | --- | --- |
+| `chatter-languages` | New experimental, read-only program, released beside `chatter` (not a `chatter` subcommand: its detector makes it about 216 MB). Text report, or with `--format json` one `type: file` object per input (`status` `audited`, `unreadable`, `parse_errors`, `parser_fault` or `no_declaration`) and a final `type: summary`. Exits 0 when every file was audited whatever it found, 1 when a file could not be audited, 3 on a parser fault. Discovery declares it read-only and experimental | Discovery; process outcomes; structured results parseable |
+
+`crates/chatter-languages/tests/journey.rs` holds the JSON record shape and
+exit status on an authored reversed-`@Languages` transcript. `chatter`'s own
+command surface is unchanged by it. No CLIARE measurement of
+`chatter-languages` has been taken.
+
 ## Latest measurement
 
 Taken 2026-11-30 on a native development build.

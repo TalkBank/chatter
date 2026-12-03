@@ -74,8 +74,8 @@ reason = "Transform owns the runtime cache; test support and parser-tests are de
 
 [[bans.deny]]
 name = "talkbank-parser"
-wrappers = ["talkbank-transform", "talkbank-lsp", "talkbank-chatter", "talkbank-parser-tests", "talkbank-parser-re2c", "spec-runtime-tools"]
-reason = "Applications may parse directly; the peer backend uses only dev parity helpers; the runtime-aware spec tools (spec-runtime-tools) parse examples."
+wrappers = ["talkbank-transform", "talkbank-lsp", "talkbank-chatter", "talkbank-chatter-languages", "talkbank-language-audit", "talkbank-parser-tests", "talkbank-parser-re2c", "spec-runtime-tools"]
+reason = "Applications (chatter, chatter-languages) may parse directly; the peer backend uses only dev parity helpers; the language audit library parses its test fixtures (dev only); the runtime-aware spec tools (spec-runtime-tools) parse examples."
 
 [[bans.deny]]
 name = "ureq"

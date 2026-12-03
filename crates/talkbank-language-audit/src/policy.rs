@@ -1,0 +1,439 @@
+//! The verdict policy: when a detector's answers flag a transcript.
+//!
+//! # The thresholds, and why they are conservative
+//!
+//! A false alarm costs a person a review; a reversed file the audit misses
+//! is caught by the next run, after the thresholds are tuned against
+//! reviewed results. So every threshold leans toward abstaining. The values
+//! were set against lingua 1.8.0's measured behaviour on short child-speech
+//! phrases (see [`super::text`]), and each is a named constant so a later
+//! review changes one line.
+
+use super::detectable::{Detectable, Kinship};
+use super::detector::{Confidence, DetectorFamily, LanguageDetector};
+use super::findings::{
+    DefaultLanguageFinding, FileAbstention, LanguageAudit, RunAbstention, RunExample, RunTally,
+    TagFinding, TagMismatch, UndeclaredFinding, Votes,
+};
+use super::plan::{Detected, FilePlan, PrimaryReading};
+use super::runs::{DetectionRun, Provenance, TranscriptRuns};
+use super::text::{LetterMinimum, Refusal, RunText};
+use talkbank_model::model::NonEmptyVec;
+
+/// Letters (in alphabetic equivalents) a run needs before it is judged.
+///
+/// Twelve: about three short words, or four Han characters. Below that,
+/// lingua's two-language answers on child speech were often near chance
+/// (`ven aca` 0.63, `hocu jos` read as English); at twelve and above the
+/// measured runs scored 0.8 or more for the right language.
+pub const MIN_RUN_LETTERS: LetterMinimum = LetterMinimum::letters(12);
+
+/// Confidence a default run's best language needs to count as a vote.
+///
+/// 0.75 between the declared languages only: below it the run abstains as
+/// not confident. A vote is one of many, so this can be lower than the
+/// single-run tag threshold.
+pub const VOTE_CONFIDENCE: Confidence = Confidence::threshold(0.75);
+
+/// Default runs that must be judged before check 1 says anything.
+///
+/// Eight: a share of three or four votes is one stray utterance away from
+/// flipping. A short file below this abstains rather than guessing.
+pub const MIN_JUDGED_DEFAULT_RUNS: usize = 8;
+
+/// Share of the votes a declared language needs to hold the unmarked lines
+/// clearly.
+///
+/// Three quarters, for either side. A reversed file's default runs go almost
+/// entirely to the other language (`mismatch`), a correctly labelled one's
+/// almost entirely to the primary (`consistent`); between the two neither
+/// holds them, and the file is `mixed`. Measured 2026-12-02 on the 552
+/// corpus files with redundant precodes: files the order screen classed as
+/// correctly ordered had a primary share of 0.9 or more in 178 of 202 judged
+/// cases, reversed ones under 0.1 in 50 of 163.
+pub const MISMATCH_SHARE: f64 = 0.75;
+
+/// Confidence a marked run needs before it is called a mismatch.
+///
+/// 0.9: one run is the whole claim, and a mark is the transcriber's
+/// explicit statement, so overruling it takes a confident detector.
+pub const TAG_MISMATCH_CONFIDENCE: Confidence = Confidence::threshold(0.9);
+
+/// Letters of default text the open detector needs.
+///
+/// 120: a few utterances' worth. Over every enabled language a single
+/// clause scores low (`where is it` was 0.20 English), while a paragraph of
+/// child speech scored 0.88 to 0.97 for its language.
+pub const MIN_OPEN_LETTERS: LetterMinimum = LetterMinimum::letters(120);
+
+/// Characters of default text the open detector reads at most.
+///
+/// 2,000: well past the length where its answer settles, and it bounds the
+/// cost of check 2 on a long transcript to one short detection.
+pub const OPEN_TEXT_CAP: usize = 2_000;
+
+/// Combined confidence of an undeclared language family before check 2
+/// reports it.
+///
+/// 0.8 over every enabled language, summed over a family the detector
+/// cannot separate (Bosnian and Croatian, which `srp` is read as; Danish
+/// and Bokmal).
+pub const UNDECLARED_CONFIDENCE: Confidence = Confidence::threshold(0.8);
+
+/// Example runs kept for a default-language mismatch.
+pub const MAX_EXAMPLES: usize = 3;
+
+/// One family of languages the open detector scores as one, with its
+/// combined score.
+struct Family {
+    kinship: Kinship,
+    best: Detectable,
+    total: Confidence,
+}
+
+/// One run, read by a detector.
+enum RunReading {
+    /// The detector confidently placed the run.
+    Read {
+        detected: Detected,
+        confidence: Confidence,
+    },
+    /// The run was not judged.
+    Abstained(RunAbstention),
+}
+
+/// Read one run with `detector`, requiring `threshold`.
+fn read_run(
+    plan: &FilePlan,
+    detector: &dyn LanguageDetector,
+    run: &DetectionRun,
+    threshold: Confidence,
+) -> RunReading {
+    if let Err(reason) = plan.admit_label(&run.label().code) {
+        return RunReading::Abstained(reason);
+    }
+    let text = match run.text().judgeable(MIN_RUN_LETTERS, plan.scripts()) {
+        Ok(text) => text,
+        Err(Refusal::TooShort(_)) => return RunReading::Abstained(RunAbstention::TooShort),
+        Err(Refusal::Romanized(_)) => return RunReading::Abstained(RunAbstention::Romanized),
+    };
+    let scores = match detector.scores(&text) {
+        Ok(Some(scores)) => scores,
+        Ok(None) => return RunReading::Abstained(RunAbstention::NoDetection),
+        Err(_) => return RunReading::Abstained(RunAbstention::DetectorFault),
+    };
+    let best = scores.best();
+    let detected = plan.interpret(best.language.as_read_in(text.letters()), text.as_str());
+    match &detected {
+        Detected::OneOf(languages) if languages.contains(&run.label().code) => {
+            return RunReading::Abstained(RunAbstention::Undecidable);
+        }
+        Detected::OneOf(_) | Detected::Language(_) | Detected::Outside(_) => {}
+    }
+    match best.confidence.reaches(threshold) {
+        true => RunReading::Read {
+            detected,
+            confidence: best.confidence,
+        },
+        false => RunReading::Abstained(RunAbstention::NotConfident),
+    }
+}
+
+/// Audit one transcript's runs.
+pub(super) fn audit(runs: TranscriptRuns, detectors: &dyn DetectorFamily) -> LanguageAudit {
+    let TranscriptRuns {
+        declared,
+        runs,
+        unlabelled_words,
+    } = runs;
+    let plan = FilePlan::of(declared);
+    let mut tally = RunTally {
+        runs: runs.len(),
+        unlabelled_words,
+        ..RunTally::default()
+    };
+    let (defaults, tagged): (Vec<&DetectionRun>, Vec<&DetectionRun>) =
+        runs.iter().partition(|run| match run.label().provenance {
+            Provenance::Default => true,
+            Provenance::Precode | Provenance::WordMark | Provenance::Span => false,
+        });
+    tally.default_runs = defaults.len();
+    tally.tagged_runs = tagged.len();
+    let detector = plan
+        .candidates()
+        .map(|candidates| detectors.among(&candidates));
+    let default_language = check_default(&plan, detector.as_deref(), &defaults, &mut tally);
+    let undeclared_language = check_undeclared(&plan, detectors.open(), &defaults);
+    let tags = check_tags(&plan, detector.as_deref(), &tagged, &mut tally);
+    LanguageAudit {
+        declared: plan.declared().clone(),
+        unsupported: plan.unsupported().to_vec(),
+        default_language,
+        undeclared_language,
+        tags,
+        runs: tally,
+    }
+}
+
+/// Check 1: do the default runs go to the primary language?
+fn check_default(
+    plan: &FilePlan,
+    detector: Option<&dyn LanguageDetector>,
+    defaults: &[&DetectionRun],
+    tally: &mut RunTally,
+) -> DefaultLanguageFinding {
+    let primary = plan.declared().primary();
+    match plan.primary() {
+        PrimaryReading::Judged => {}
+        PrimaryReading::Unsupported(code) => {
+            return DefaultLanguageFinding::Abstained(FileAbstention::Unsupported {
+                code: code.clone(),
+            });
+        }
+        // The Cantonese rule can only ever vote `yue`, never `zho`, so votes
+        // in a file whose primary is one of two Sinitic languages would be
+        // one-sided; the whole check abstains instead.
+        PrimaryReading::Inseparable(languages) => {
+            return DefaultLanguageFinding::Abstained(FileAbstention::Undecidable {
+                languages: languages.clone(),
+            });
+        }
+    }
+    // Only another declared language can win, so the detector needs a
+    // second language to choose.
+    let detector = match detector {
+        Some(detector) if plan.detectable_count() >= 2 => detector,
+        Some(_) | None => {
+            return DefaultLanguageFinding::Abstained(FileAbstention::OneDetectableLanguage);
+        }
+    };
+    let mut votes: Vec<Votes> = Vec::new();
+    let mut voters: Vec<(&DetectionRun, Detected)> = Vec::new();
+    for run in defaults {
+        match read_run(plan, detector, run, VOTE_CONFIDENCE) {
+            RunReading::Read { detected, .. } => {
+                tally.judged += 1;
+                match votes.iter_mut().find(|vote| vote.detected == detected) {
+                    Some(vote) => vote.runs += 1,
+                    None => votes.push(Votes {
+                        detected: detected.clone(),
+                        runs: 1,
+                    }),
+                }
+                voters.push((run, detected));
+            }
+            RunReading::Abstained(reason) => tally.abstained(reason),
+        }
+    }
+    // Most votes first; a stable sort keeps first-seen order among ties.
+    votes.sort_by_key(|vote| std::cmp::Reverse(vote.runs));
+    let judged = voters.len();
+    // No vote at all is the smallest case of too few; past the minimum the
+    // votes are non-empty by type, so the leader below always exists.
+    let votes = match NonEmptyVec::try_from(votes) {
+        Ok(votes) if judged >= MIN_JUDGED_DEFAULT_RUNS => votes,
+        Ok(_) | Err(_) => {
+            return DefaultLanguageFinding::Abstained(FileAbstention::TooFewJudgedRuns {
+                judged,
+                required: MIN_JUDGED_DEFAULT_RUNS,
+            });
+        }
+    };
+    let is_primary =
+        |detected: &Detected| matches!(detected, Detected::Language(code) if code == primary);
+    let leader = votes.first().detected.clone();
+    match (Hold::of(votes.first().runs, judged), is_primary(&leader)) {
+        (Hold::Clear, true) => DefaultLanguageFinding::Consistent { votes },
+        (Hold::Clear, false) => DefaultLanguageFinding::Mismatch {
+            primary: primary.clone(),
+            examples: examples(&voters, |detected| *detected == leader),
+            winner: leader,
+            votes,
+        },
+        (Hold::Unclear, _) => DefaultLanguageFinding::Mixed {
+            primary: primary.clone(),
+            examples: examples(&voters, |detected| !is_primary(detected)),
+            votes,
+        },
+    }
+}
+
+/// Whether the leading language holds the judged default runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    /// It has at least [`MISMATCH_SHARE`] of them.
+    Clear,
+    /// It does not.
+    Unclear,
+}
+
+impl Hold {
+    /// The hold of a language with `runs` of `judged` votes.
+    fn of(runs: usize, judged: usize) -> Self {
+        // A share of a nonzero count; the casts lose nothing at these sizes.
+        #[allow(clippy::cast_precision_loss)]
+        let share = runs as f64 / judged as f64;
+        match share >= MISMATCH_SHARE {
+            true => Self::Clear,
+            false => Self::Unclear,
+        }
+    }
+}
+
+/// Up to [`MAX_EXAMPLES`] voting runs whose reading satisfies `keep`.
+fn examples(
+    voters: &[(&DetectionRun, Detected)],
+    keep: impl Fn(&Detected) -> bool,
+) -> Vec<RunExample> {
+    voters
+        .iter()
+        .filter(|(_, detected)| keep(detected))
+        .take(MAX_EXAMPLES)
+        .map(|(run, _)| RunExample::of(run))
+        .collect()
+}
+
+/// Check 2: are the default runs in a declared language at all?
+fn check_undeclared(
+    plan: &FilePlan,
+    open: &dyn LanguageDetector,
+    defaults: &[&DetectionRun],
+) -> UndeclaredFinding {
+    // A language the detector cannot model may be exactly what the text is
+    // in, and the open detector would name its nearest neighbour instead.
+    if let Some(code) = plan.unsupported().first() {
+        return UndeclaredFinding::Abstained(FileAbstention::Unsupported { code: code.clone() });
+    }
+    // Whole default runs, in file order, while they fit the cap; only runs
+    // long enough to be judged on their own. Joining one-word utterances
+    // and babble (`dah`, `ba`, `hi baby`) into a paragraph gave the open
+    // detector text in no language, which it confidently called Sotho,
+    // Swahili or Tagalog (corpus run, 2026-12-02); a file with too little
+    // real speech now abstains as too short.
+    let mut budget = OPEN_TEXT_CAP;
+    let joined = RunText::join(
+        defaults
+            .iter()
+            .map(|run| run.text())
+            // Length only: the joined text is admitted (script included)
+            // below, so a romanized file abstains as romanized, not short.
+            .filter(|text| text.letters().meets(MIN_RUN_LETTERS))
+            .take_while(
+                |text| match budget.checked_sub(text.as_str().chars().count() + 1) {
+                    Some(left) => {
+                        budget = left;
+                        true
+                    }
+                    None => false,
+                },
+            ),
+    );
+    let text = match joined.judgeable(MIN_OPEN_LETTERS, plan.scripts()) {
+        Ok(text) => text,
+        Err(Refusal::TooShort(short)) => {
+            return UndeclaredFinding::Abstained(FileAbstention::TooShort(short));
+        }
+        Err(Refusal::Romanized(code)) => {
+            return UndeclaredFinding::Abstained(FileAbstention::Romanized { code });
+        }
+    };
+    let scores = match open.scores(&text) {
+        Ok(Some(scores)) => scores,
+        Ok(None) => return UndeclaredFinding::Abstained(FileAbstention::NoDetection),
+        Err(fault) => return UndeclaredFinding::Abstained(FileAbstention::DetectorFault(fault)),
+    };
+    // Each scored language as this text can be in it (Japanese without kana
+    // is Chinese).
+    let letters = text.letters();
+    // Sum each family's scores; the family with the largest total decides,
+    // named by its best-scored member (the first seen, since scores come
+    // best first).
+    let mut families: Vec<Family> = Vec::new();
+    for scored in scores.iter() {
+        let language = scored.language.as_read_in(letters);
+        let kinship = language.kinship();
+        match families.iter_mut().find(|family| family.kinship == kinship) {
+            Some(family) => family.total = family.total.plus(scored.confidence),
+            None => families.push(Family {
+                kinship,
+                best: language,
+                total: scored.confidence,
+            }),
+        }
+    }
+    let best = scores.best();
+    let best_language = best.language.as_read_in(letters);
+    let leader = families.into_iter().fold(
+        Family {
+            kinship: best_language.kinship(),
+            best: best_language,
+            total: best.confidence,
+        },
+        |leader, family| match family.total.value() > leader.total.value() {
+            true => family,
+            false => leader,
+        },
+    );
+    let (detected, confidence) = (leader.best, leader.total);
+    match (
+        plan.declares_kin_of(detected),
+        confidence.reaches(UNDECLARED_CONFIDENCE),
+    ) {
+        (true, _) => UndeclaredFinding::WithinDeclaration {
+            detected,
+            confidence,
+        },
+        (false, true) => UndeclaredFinding::Undeclared {
+            detected,
+            confidence,
+        },
+        (false, false) => UndeclaredFinding::Unclear {
+            detected,
+            confidence,
+        },
+    }
+}
+
+/// Check 3: are the marked runs in the language their mark names?
+fn check_tags(
+    plan: &FilePlan,
+    detector: Option<&dyn LanguageDetector>,
+    tagged: &[&DetectionRun],
+    tally: &mut RunTally,
+) -> TagFinding {
+    let detector = match (detector, tagged.is_empty()) {
+        (Some(detector), false) => detector,
+        (_, true) => {
+            return TagFinding::NoneFound { tagged_runs: 0 };
+        }
+        (None, false) => return TagFinding::Abstained(FileAbstention::NoDetectableLanguage),
+    };
+    let mut mismatches = Vec::new();
+    for run in tagged {
+        match read_run(plan, detector, run, TAG_MISMATCH_CONFIDENCE) {
+            RunReading::Read {
+                detected,
+                confidence,
+            } => {
+                tally.judged += 1;
+                let agrees =
+                    matches!(&detected, Detected::Language(code) if *code == run.label().code);
+                if !agrees {
+                    mismatches.push(TagMismatch {
+                        label: run.label().clone(),
+                        detected,
+                        confidence,
+                        example: RunExample::of(run),
+                    });
+                }
+            }
+            RunReading::Abstained(reason) => tally.abstained(reason),
+        }
+    }
+    match talkbank_model::model::NonEmptyVec::try_from(mismatches) {
+        Ok(mismatches) => TagFinding::Mismatches { mismatches },
+        Err(_) => TagFinding::NoneFound {
+            tagged_runs: tagged.len(),
+        },
+    }
+}

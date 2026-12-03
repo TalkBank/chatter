@@ -80,8 +80,8 @@ pub fn run_fix(
     codes: &[ErrorCode],
     alignment: talkbank_model::validation::AlignmentValidation,
 ) -> crate::exit_codes::CommandResult<FixOutcome> {
-    let files =
-        super::inputs::readable_transcripts(paths).map_err(|refusal| die(&refusal.to_string()))?;
+    let files = talkbank_transform::paths::inputs::readable_transcripts(paths)
+        .map_err(|refusal| die(&refusal.to_string()))?;
 
     let requested_codes = requested_codes(codes);
 

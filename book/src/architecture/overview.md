@@ -104,6 +104,9 @@ flowchart TD
     C --> M
     P --> M
     R --> M
+    LA["chatter-languages"] --> LL["talkbank-language-audit"]
+    LA --> X
+    LL --> X
     L["talkbank-lsp"] --> P
     L --> M
     L --> G["tree-sitter-talkbank"]

@@ -69,6 +69,31 @@ In PowerShell, use `Get-Command chatter`. Multiple source, package-manager and
 installer copies can coexist; an old version often means PATH selected a
 different copy. Check that location before reinstalling or deleting anything.
 
+### chatter-languages (language audit, experimental)
+
+The [language audit](language-audit.md) is a separate program,
+`chatter-languages`, in the same release. It is about 216 MB because its
+language detector carries a model for every language it knows; install it only
+if you audit language labels. The installers and archives are named
+`talkbank-chatter-languages-*`:
+
+- **macOS and Linux:**
+
+  ```sh
+  curl --proto '=https' --tlsv1.2 -LsSf https://github.com/TalkBank/chatter/releases/latest/download/talkbank-chatter-languages-installer.sh | sh
+  ```
+
+- **Windows (PowerShell):**
+
+  ```powershell
+  irm https://github.com/TalkBank/chatter/releases/latest/download/talkbank-chatter-languages-installer.ps1 | iex
+  ```
+
+The same advice as for `chatter` applies: inspect the installer first if you
+need to, and verify a manually downloaded archive against its `.sha256` file.
+Check the release page first: the program ships from the first release made
+after it was added. Verify with `chatter-languages --version`.
+
 ### chatter desktop app
 
 The desktop app ("Chatter") is for people who prefer a window to a
@@ -124,6 +149,7 @@ git clone https://github.com/TalkBank/chatter.git
 cd chatter
 cargo install --path crates/chatter --locked
 cargo install --path crates/talkbank-lsp --locked
+cargo install --path crates/chatter-languages --locked   # the language audit, if needed
 ```
 
 This installs the `chatter` binary to `~/.cargo/bin/` (macOS/Linux) or

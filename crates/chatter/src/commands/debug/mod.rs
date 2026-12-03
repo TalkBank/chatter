@@ -47,7 +47,7 @@ pub(super) fn transcripts_and_parser(
     paths: &[std::path::PathBuf],
 ) -> crate::exit_codes::CommandResult<(Vec<std::path::PathBuf>, talkbank_parser::TreeSitterParser)>
 {
-    let files = crate::commands::inputs::readable_transcripts(paths)
+    let files = talkbank_transform::paths::inputs::readable_transcripts(paths)
         .map_err(|refusal| die(&refusal.to_string()))?
         .into_paths();
     Ok((files, parser()?))

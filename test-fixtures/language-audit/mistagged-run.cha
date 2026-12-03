@@ -1,0 +1,18 @@
+@UTF8
+@Begin
+@Languages:	hrv, eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	hrv|test|CHI|4;00.00||||Target_Child|||
+@ID:	hrv|test|MOT|||||Mother|||
+*MOT:	gdje je tvoja crvena lopta danas ?
+*CHI:	ostavila sam je ispod stola u kuhinji .
+*MOT:	možeš li mi je donijeti molim te ?
+*CHI:	želim se igrati s malim psom prvo .
+*MOT:	pas sada spava vani u vrtu .
+*CHI:	onda ga ne smijemo probuditi .
+*MOT:	to je jako dobra ideja dušo .
+*CHI:	mogu li dobiti sok i kekse ?
+*MOT:	[- eng] where did you put your new shoes ?
+*CHI:	[- eng] daj mi tu veliku čokoladu odmah .
+*MOT:	[- eng] idemo sutra kod bake na ručak .
+@End

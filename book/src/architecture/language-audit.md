@@ -1,0 +1,221 @@
+# Language Audit
+
+**Status:** Current
+**Last modified:** {{git-dates:page}}
+
+`chatter-languages` asks whether a transcript's language labels are what its
+words are. The logic is the `talkbank-language-audit` library
+(`crates/talkbank-language-audit`); the binary (package
+`talkbank-chatter-languages`, `crates/chatter-languages`) only expands paths
+(`talkbank_transform::paths::inputs`, as `chatter` does), parses each file
+and renders the typed findings. The user's view is in
+[Language Audit](../chatter/user-guide/language-audit.md).
+
+```mermaid
+flowchart LR
+    B["chatter-languages<br/>(binary, 216 MB)"] --> L["talkbank-language-audit<br/>(library)"]
+    B --> T["talkbank-transform<br/>(inputs, worker pool, JSON lines)"]
+    L --> T
+    L --> G["lingua<br/>(compiled-in models)"]
+    C["chatter<br/>(binary, 33 MB)"] --> T
+```
+
+Why a separate binary (Franklin, 2026-12-03): lingua compiles each enabled
+language's model into whatever links it, about 210 MB for the languages
+TalkBank declares. Only `talkbank-language-audit` depends on lingua, and only
+`chatter-languages` depends on that, so `chatter`, `chatter-desktop` and every
+other crate build and link none of it.
+
+## Parallel files, one ordered report
+
+The command runs files through the shared worker pool
+(`talkbank_transform::worker_pool::fan_out`). The grammar is admitted once
+(`talkbank_parser::ParserSeed`) and each worker makes its Tree-sitter parser
+from it; all share one `LinguaDetectors`, since lingua loads each language
+model once per process and its detectors are thread-safe. Workers send
+`(InputIndex, FileOutcome)` to a single printer thread, which keeps early
+arrivals in a `BTreeMap` until the file before them is written, so the
+report is in input order. It holds the outcomes that overtook a slower file;
+when the stream ends it writes whatever is still held (behind a file whose
+worker died) in order too, so no audited file goes unreported. A printer
+that cannot write returns and drops the receiver, which stops every worker
+at its next send. After the join the run's end is a `RunEnd` (`Clean`,
+`InputRefused`, `ToolFault`, worst wins), and the pool's
+`PoolOutcome::shortfalls(expected, produced)`, the reading it shares with
+`chatter to-json`, reports worker faults and files with no outcome; those
+are counted as not audited and the run exits 3.
+
+Determinism is part of the contract: `Confidence::new` rounds every detector
+value to nine decimal places, because lingua's values differ in the last
+digits between runs on the same text, and `Scores::admit` breaks ties by
+language, so rounded values that tie are ranked the same way every run.
+With that, an audit of 552 corpus files was byte-identical at 1, 3 and 12
+jobs (2026-12-02).
+
+## Pipeline
+
+```mermaid
+flowchart TD
+    S["ErrorFreeSourceChat<br/>(source bound to its parse)"] -->|"TranscriptRuns::of"| R
+    subgraph R["runs.rs"]
+        W["collect_utterance_content(Mor)<br/>one walk per utterance"] --> L["label each word:<br/>ExtractedWord::resolve_language<br/>+ Utterance::baseline_language"]
+        L --> G["group consecutive equal labels<br/>DetectionRun { label, text, place }"]
+    end
+    R --> P["FilePlan::of(Declared)<br/>declared code to Detectable,<br/>Sinitic and alias rules"]
+    P --> C1["check 1: default runs vote<br/>(per-file detector)"]
+    P --> C2["check 2: default text<br/>(open detector, once per file)"]
+    P --> C3["check 3: marked runs<br/>(per-file detector)"]
+    C1 --> A["LanguageAudit"]
+    C2 --> A
+    C3 --> A
+```
+
+## No second resolver
+
+The audit adds no CHAT walking and no language resolution of its own. Words
+come from `extract::collect_utterance_content` with `PositionalDomain::Mor`
+(the words `%mor` sees). Each word's language comes from
+`ExtractedWord::resolve_language`, which carries the word's governing mark
+(its own `@s`, an enclosing span, or the utterance) so the mark cannot be
+paired with another word's position. The utterance's baseline language (a
+precode, or the primary) comes from `Utterance::baseline_language`, the public
+face of the model's one baseline decision (`UtteranceBaseline`), which
+language analysis also uses. A run's label is `RunLabel { provenance, code }`:
+`Provenance` (`Default`, `Precode`, `WordMark`, `Span`) is what lets check 1
+take only unmarked runs and check 3 only marked ones.
+
+Words with no single language (`@s:eng+spa`, `@s:eng&spa`) end a run and are
+counted as `unlabelled_words`; they are never judged.
+
+## The detector seam
+
+The policy sees a detector only through two traits in `detector.rs`:
+`LanguageDetector::scores(&JudgeableText) -> Result<Option<Scores>, NotAProbability>`
+and `DetectorFamily`, which yields a per-file detector restricted to a
+`Candidates` set and the open detector built once per process.
+`LinguaDetectors` is the real family; the policy tests use a double that
+counts function words, and the adapter has its own contract tests on real
+sentences.
+
+Types along that seam carry the checks once:
+
+- `JudgeableText` is made only by `RunText::judgeable(minimum)`, so a detector
+  is never asked about a run below the letter minimum.
+- `Confidence` is made only from a value in `[0, 1]`; a detector returning
+  NaN is a counted fault (`detector_faults`), never a clamped vote.
+- `Scores` is made only by `Scores::admit`, which admits each value as a
+  `Confidence` and ranks them; it is a `NonEmptyVec`, so `best()` needs no
+  check.
+- `Candidates` holds at least one language, so lingua's empty-set panic is
+  unreachable.
+
+## The detector's languages are lingua's own
+
+lingua compiles each language model into the binary as a Cargo feature, and
+its `Language` enum (like its ISO 639-3 code enum) has a variant only for an
+enabled feature. `Detectable` is a newtype over `lingua::Language`, so the set
+of languages and their codes are lingua's, and no table here mirrors them.
+`Detectable::kinship` matches the enum exhaustively, so enabling a feature
+anywhere in the build (Cargo unifies features) adds a variant that match
+misses, and the build fails there rather than silently ignoring a language.
+The enabled set is the languages in TalkBank `@Languages` declarations that
+lingua supports, plus Bokmal for `nor`, less Serbian, whose lingua model reads
+only Cyrillic while every TalkBank Serbian transcript is in Latin script.
+`coverage(code)` maps a declared CHAT code to the detector: the Sinitic codes
+and the `nor`/`pes`/`srp` aliases by rule (`srp` is read by the Croatian
+model), and every other code by parsing it as lingua's ISO 639-3 code.
+
+### Scripts: a model reads only its own
+
+A lingua model is trained on one script: its Japanese, Chinese, Hebrew,
+Greek, Arabic or Hindi model scores Latin letters as nothing, so a romanized
+run goes to whichever Latin-script language fits best. The first corpus run
+(2026-12-02) reported romaji Japanese as Swahili and English, romanized
+Arabic as Dutch and Turkish, jyutping Cantonese as Tswana, and 1,150
+romanized Hindi runs under `[- hin]` as English. So `LetterCount` also
+counts Latin letters (and kana, below), and `FilePlan` decides, once, a
+`ScriptRule`: `NoLatinFor(code)` names the first declared code whose model
+does not read Latin (`Detectable::reads_latin`, lingua's own
+`all_with_latin_script`), and `AnyScript` otherwise. The rule is an argument
+of `RunText::judgeable`, the only way to make the `JudgeableText` a detector
+accepts, so no text reaches a detector without it: a Latin-script text in
+such a file is refused as `Refusal::Romanized`, which a run records as
+`RunAbstention::Romanized` and check 2 as `FileAbstention::Romanized { code }`.
+Text in other scripts is judged as before; English is never written in
+kana, so only the Latin direction is ambiguous.
+
+A second script rule is about what a detection means: Japanese and Chinese
+share Han characters, and the detector read Mandarin written only in Han
+(Beijing, Xinjiang) as Japanese. `Detectable::as_read_in(letters)` makes a
+Japanese reading of a text not written as Japanese (kana under a fifth of
+its syllabic characters, `LetterCount::written_as_japanese`) a Chinese one,
+before the reading is interpreted, in checks 1 and 3 and in check 2's
+family sums. A share, not any kana: those Mandarin transcripts carry stray
+kana among thousands of Han characters. Japanese text in a Chinese file is
+still Japanese.
+
+The models cost binary size: about 210 MB for the enabled languages in a
+release build (measured 2026-12-03 on macOS ARM64: `chatter-languages` 216.3
+MB, `chatter` 33.4 MB), which is why the audit is its own crate and binary.
+
+## The file plan
+
+`FilePlan::of(Declared)` maps each declared code once:
+
+- Codes that meet in one detector language (`zho` and `yue` in Chinese, `nor`
+  and `nob` in Bokmal) become one `Reading::Inseparable`; a detection of that
+  language is `Detected::OneOf` those codes, never a guess at one.
+- The primary's reading is decided while the plan is built
+  (`PrimaryReading::{Judged, Inseparable, Unsupported}`), so check 1 needs no
+  lookup that could miss.
+- `interpret` is the one place the Cantonese rule applies: a Han run in a file
+  declaring `yue` beside another Sinitic code is `yue` when
+  `CantoneseEvidence::find` finds a Cantonese-only character. The rule is
+  one-sided (absence proves nothing), which is why check 1 abstains outright
+  for a file whose primary is inseparable: votes could only ever go to `yue`.
+
+## The checks and their thresholds
+
+The thresholds are named constants in `policy.rs`, each with the measurement
+behind it. They lean toward abstaining: a false alarm costs a review, a miss
+is caught by a later run.
+
+| Constant | Value | Role |
+| --- | --- | --- |
+| `MIN_RUN_LETTERS` | 12 | Letters (Han, kana, Hangul count three) before a run is judged |
+| `VOTE_CONFIDENCE` | 0.75 | A default run's best language counts as a vote |
+| `MIN_JUDGED_DEFAULT_RUNS` | 8 | Votes before check 1 says anything |
+| `MISMATCH_SHARE` | 0.75 | Share of the votes a language needs to hold the default runs: the primary (`Consistent`), another (`Mismatch`), or neither (`Mixed`) |
+| `TAG_MISMATCH_CONFIDENCE` | 0.9 | A marked run is called mismatched |
+| `MIN_OPEN_LETTERS` | 120 | Default text the open detector needs |
+| `OPEN_TEXT_CAP` | 2,000 characters | Default text the open detector reads at most |
+| `UNDECLARED_CONFIDENCE` | 0.8 | Combined family score for an undeclared language |
+
+Check 2 sums the open detector's scores over a `Kinship` family (Bosnian
+and Croatian, which `srp` is read as; Danish and Bokmal), because lingua
+splits a Croatian paragraph almost evenly between Croatian and Bosnian. It
+joins only default runs that meet `MIN_RUN_LETTERS` on their own
+(`RunText::join` adds their letter counts rather than recounting): joined
+one-word utterances and babble are text in no language, which the open
+detector confidently called Sotho, Swahili or Tagalog. The joined text is
+then admitted like any other, script rule included. It abstains when any
+declared language is unsupported: the open detector would name the
+unsupported language's nearest neighbour as "undeclared".
+
+## Findings are typed, abstentions included
+
+`LanguageAudit` holds one finding per check, each an enum whose abstention
+variant carries a `FileAbstention` reason, and a `RunTally` that counts every
+run's outcome. `LanguageAudit::verdicts()` derives the flags by exhaustive
+match, so a new finding variant must say whether it flags a file. The CLI
+serializes the same values to JSON and renders them to text; it adds only the
+per-file outcome (`audited`, `unreadable`, `parse_errors`, `parser_fault`,
+`no_declaration`) and the run totals.
+
+## Known follow-ups
+
+- Files are audited one after another. A corpus-scale run would benefit from
+  the shared worker pool (`worker_pool::fan_out`), with output reordered to
+  file order.
+- The thresholds were set from lingua's behaviour on short phrases, before
+  any reviewed corpus run; tune them against reviewed results.

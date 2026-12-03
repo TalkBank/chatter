@@ -1,0 +1,20 @@
+@UTF8
+@Begin
+@Languages:	eng, spa
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|test|CHI|3;00.00||||Target_Child|||
+@ID:	eng|test|MOT|||||Mother|||
+*MOT:	where did you put the red ball ?
+*CHI:	I left it under the kitchen table .
+*MOT:	can you go and get it for me please ?
+*CHI:	I want to play with the little dog first .
+*MOT:	the dog is sleeping in the garden now .
+*CHI:	then we should not wake him up .
+*MOT:	that is a very good idea sweetheart .
+*CHI:	can I have some juice with my cookies ?
+*MOT:	you can have water and some agua@s .
+*CHI:	I am going to draw a big picture .
+*MOT:	[- spa] dame el coche rojo por favor .
+*CHI:	[- spa] yo quiero ir al parque con mi hermano .
+*MOT:	[- spa] mira la pelota que está en la mesa .
+@End

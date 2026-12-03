@@ -28,7 +28,6 @@ pub mod debug;
 mod dispatch;
 pub(crate) mod error_codes;
 pub mod fix;
-pub(crate) mod inputs;
 pub mod json;
 pub mod list_checks;
 pub mod new_file;

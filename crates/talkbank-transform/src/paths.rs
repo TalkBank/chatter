@@ -27,6 +27,7 @@
 use std::path::Path;
 
 mod file_kind;
+pub mod inputs;
 use file_kind::RegularFileKind;
 
 pub use talkbank_model::{ResolvedDirectory, ResolvedPath};
