@@ -73,8 +73,9 @@ impl DeclaredLanguages {
     }
 }
 
-/// One relabel planned on a file's own declaration: the declaration before
-/// and after it. Made only by [`ChatFile::plan_relabel`], and written by
+/// One relabel planned on a file's own declaration, before and after.
+///
+/// Made only by [`ChatFile::plan_relabel`], and written by
 /// [`ChatFile::write_relabel`], so the `@Languages` a caller decides by is the
 /// one written, and the `@ID` fields move with it by the same rule.
 #[derive(Clone, Debug, PartialEq, Eq)]

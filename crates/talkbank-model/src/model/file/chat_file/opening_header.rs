@@ -19,7 +19,7 @@ use crate::{ChatFile, Line, Location};
 /// A header that may stand at the end of the opening headers any number of
 /// times: `@Comment`, `@Date`, `@Situation` and the other headers placed
 /// throughout a file. Only [`TryFrom<Header>`] makes one.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpeningHeader(Header);
 
 impl OpeningHeader {
