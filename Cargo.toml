@@ -135,7 +135,7 @@ unimplemented = "deny"
 axoupdater = { version = "0.10", features = ["blocking"] }
 blake3 = "1.8"
 # `static` compiles in the America/New_York rules that `RecordedTime` writes.
-jiff = { version = "1.0", features = ["static"] }
+jiff = { version = "1.1", features = ["static"] }
 crossbeam-channel = "0.5"
 dashmap = "6.2"
 dirs = "7.0"
