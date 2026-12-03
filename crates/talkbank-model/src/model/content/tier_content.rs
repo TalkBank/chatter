@@ -127,6 +127,19 @@ pub enum UtteranceLanguageWrite {
     InForce,
 }
 
+/// What [`TierContent::reexpress_utterance_language`] did with a precode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrecodeReexpression {
+    /// The utterance has no precode; nothing to re-express.
+    Absent,
+    /// The precode still switches languages and was written again.
+    Kept,
+    /// The precode now names the language in force and was removed.
+    Removed,
+    /// The precode names a code the declaration does not hold; left as is.
+    Undeclared,
+}
+
 impl LanguagePrecode {
     /// A precode for `code` at `location`.
     pub fn new(location: impl Into<crate::Location>, code: LanguageCode) -> Self {
@@ -212,6 +225,28 @@ impl TierContent {
                 self.language_code = Some(LanguagePrecode::new(location, language.code().clone()));
                 UtteranceLanguageWrite::Precode
             }
+        }
+    }
+
+    /// Re-express this utterance's precode under a changed declaration.
+    ///
+    /// For a transform that reorders or relabels `@Languages`: the precode's
+    /// language is unchanged, but whether it still needs writing is decided
+    /// again through [`Self::set_utterance_language`], so a precode now naming
+    /// the primary language is removed rather than left for E780.
+    pub fn reexpress_utterance_language(
+        &mut self,
+        declaration: crate::model::DeclaredLanguagesRef<'_>,
+    ) -> PrecodeReexpression {
+        let Some(precode) = &self.language_code else {
+            return PrecodeReexpression::Absent;
+        };
+        let Some(language) = declaration.member(&precode.code) else {
+            return PrecodeReexpression::Undeclared;
+        };
+        match self.set_utterance_language(language) {
+            UtteranceLanguageWrite::Precode => PrecodeReexpression::Kept,
+            UtteranceLanguageWrite::InForce => PrecodeReexpression::Removed,
         }
     }
 

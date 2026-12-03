@@ -664,7 +664,10 @@ fn speaker_id_reference_writes_pending_on_low_confidence() -> Result<(), TestErr
     );
     assert_eq!(suggested.adult_roles.len(), 1);
     assert_eq!(suggested.adult_roles["PAR0"].code, "INV");
-    assert_eq!(suggested.adult_roles["PAR0"].tag, "Investigator");
+    assert_eq!(
+        suggested.adult_roles["PAR0"].tag,
+        talkbank_model::StandardRole::Investigator
+    );
     Ok(())
 }
 
@@ -800,7 +803,10 @@ fn speaker_id_reference_writes_override_and_match_report() -> Result<(), TestErr
     );
     assert_eq!(entry.adult_roles.len(), 1);
     assert_eq!(entry.adult_roles["PAR1"].code, "INV");
-    assert_eq!(entry.adult_roles["PAR1"].tag, "Investigator");
+    assert_eq!(
+        entry.adult_roles["PAR1"].tag,
+        talkbank_model::StandardRole::Investigator
+    );
     Ok(())
 }
 

@@ -87,7 +87,9 @@ impl JsonSchema for Sex {
 
 crate::closed_vocabulary! {
     /// `@Recording Quality` ratings.
-    pub enum RecordingQuality {
+    pub enum RecordingQuality;
+    /// A value of [`RecordingQuality`]'s vocabulary, as a builder names it.
+    known KnownRecordingQuality, "@Recording Quality value" {
         /// Level 1.
         Quality1 => "1",
         /// Level 2.
@@ -103,7 +105,9 @@ crate::closed_vocabulary! {
 
 crate::closed_vocabulary! {
     /// `@Transcription` values.
-    pub enum Transcription {
+    pub enum Transcription;
+    /// A value of [`Transcription`]'s vocabulary, as a builder names it.
+    known KnownTranscription, "@Transcription value" {
         /// `eye_dialect`
         EyeDialect => "eye_dialect",
         /// `partial`
@@ -132,7 +136,9 @@ crate::closed_vocabulary! {
     /// # CHAT Manual Reference
     ///
     /// <https://talkbank.org/0info/manuals/CHAT.html#Media_Header>
-    pub enum MediaStatus {
+    pub enum MediaStatus;
+    /// A value of [`MediaStatus`]'s vocabulary, as a builder names it.
+    known KnownMediaStatus, "@Media status" {
         /// `missing`, the media file is known to be absent or lost.
         /// Processing commands that need audio (align, transcribe) should
         /// skip this file with a clear diagnostic.
@@ -151,7 +157,9 @@ crate::closed_vocabulary! {
 
 crate::closed_vocabulary! {
     /// Required second token in `@Media` describing capture modality.
-    pub enum MediaType {
+    pub enum MediaType;
+    /// A value of [`MediaType`]'s vocabulary, as a builder names it.
+    known KnownMediaType, "@Media type" {
         /// `audio`
         Audio => "audio",
         /// `video`
@@ -161,7 +169,9 @@ crate::closed_vocabulary! {
 
 crate::closed_vocabulary! {
     /// `@Number` values describing participant count scope.
-    pub enum Number {
+    pub enum Number;
+    /// A value of [`Number`]'s vocabulary, as a builder names it.
+    known KnownNumber, "@Number value" {
         /// `1`
         Number1 => "1",
         /// `2`

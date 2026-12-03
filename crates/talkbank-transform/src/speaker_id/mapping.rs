@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, hash_map::Entry};
 
-use talkbank_model::{ParticipantRole, SpeakerCode};
+use talkbank_model::{SpeakerCode, StandardRole};
 
 use super::error::SpeakerIdError;
 
@@ -24,7 +24,7 @@ pub enum SpeakerAssignment {
         /// Replacement speaker code (e.g. `INV`, `CHI`).
         code: SpeakerCode,
         /// Replacement role tag (e.g. `Investigator`, `Target_Child`).
-        role: ParticipantRole,
+        role: StandardRole,
         /// Specific-role label to use in `@Participants`' name/specific-role
         /// slot (CHAT manual convention: `First_Investigator`, matching
         /// `First_Sibling`/`Second_Sibling` for two people sharing a
@@ -53,7 +53,7 @@ pub type MappingSpec = HashMap<SpeakerCode, SpeakerAssignment>;
 ///
 /// ```rust
 /// # use talkbank_transform::speaker_id::{parse_mapping_spec, SpeakerAssignment};
-/// # use talkbank_model::{SpeakerCode, ParticipantRole};
+/// # use talkbank_model::SpeakerCode;
 /// let parsed = parse_mapping_spec("PAR0=drop,PAR1=INV:Investigator").unwrap();
 /// assert_eq!(parsed[&SpeakerCode::new("PAR0")], SpeakerAssignment::Drop);
 /// ```
@@ -79,9 +79,12 @@ pub fn parse_mapping_spec(spec: &str) -> Result<MappingSpec, SpeakerIdError> {
                     "expected 'CODE:ROLE' or 'drop' on the right of '=' near {entry:?}"
                 ))
             })?;
+            let role = role.trim().parse::<StandardRole>().map_err(|refusal| {
+                SpeakerIdError::InvalidMappingSpec(format!("{refusal} near {entry:?}"))
+            })?;
             SpeakerAssignment::Rename {
                 code: SpeakerCode::new(code.trim()),
-                role: ParticipantRole::new(role.trim()),
+                role,
                 specific_role: None,
             }
         };

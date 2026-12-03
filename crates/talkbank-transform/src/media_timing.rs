@@ -28,7 +28,8 @@
 //! the writer only through [`MediaTimingState::validate`].
 
 use talkbank_model::model::{
-    ChatFile, MediaHeader, MediaStatus, MediaType, TranscriptName, WorTimingEvidence,
+    ChatFile, KnownMediaStatus, KnownMediaType, MediaHeader, MediaStatus, MediaType,
+    TranscriptName, WorTimingEvidence,
 };
 use talkbank_model::validation::{ValidChatFile, ValidationFailure};
 use talkbank_model::{
@@ -254,7 +255,9 @@ fn sole_declaration<Media: std::ops::Deref<Target = MediaHeader>>(
         });
     }
     match &media.media_type {
-        MediaType::Audio | MediaType::Video => Ok(media),
+        MediaType::Known(KnownMediaType::Audio) | MediaType::Known(KnownMediaType::Video) => {
+            Ok(media)
+        }
         MediaType::Unsupported(_) => Err(MediaLinkError::UnusableMediaType {
             media_type: media.media_type.clone(),
         }),
@@ -266,9 +269,11 @@ fn sole_declaration<Media: std::ops::Deref<Target = MediaHeader>>(
 fn stated_linkage(media: &MediaHeader) -> Result<MediaLinkage, MediaLinkError> {
     match media.status.as_ref() {
         None => Ok(MediaLinkage::Linked),
-        Some(MediaStatus::Unlinked) => Ok(MediaLinkage::Unlinked),
+        Some(MediaStatus::Known(KnownMediaStatus::Unlinked)) => Ok(MediaLinkage::Unlinked),
         Some(
-            status @ (MediaStatus::Missing | MediaStatus::Notrans | MediaStatus::Unsupported(_)),
+            status @ (MediaStatus::Known(KnownMediaStatus::Missing)
+            | MediaStatus::Known(KnownMediaStatus::Notrans)
+            | MediaStatus::Unsupported(_)),
         ) => Err(MediaLinkError::IncompatibleMediaStatus {
             status: status.clone(),
         }),

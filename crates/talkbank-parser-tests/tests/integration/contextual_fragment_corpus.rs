@@ -3,7 +3,9 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use talkbank_model::{ChatOptionFlag, ChatParser, ErrorCollector, FragmentSemanticContext};
+use talkbank_model::{
+    ChatOptionFlag, ChatParser, ErrorCollector, FragmentSemanticContext, KnownChatOptionFlag,
+};
 use talkbank_parser::TreeSitterParser;
 
 /// Expose only the public contract, not similarly named concrete conveniences.
@@ -39,9 +41,12 @@ fn contextual_admission_uses_the_normalization_shape_owner() {
     for offset in [0, "@Comment:\tPréface café\n".len()] {
         for option_flags in [
             vec![],
-            vec![ChatOptionFlag::NoAlign],
-            vec![ChatOptionFlag::Ca],
-            vec![ChatOptionFlag::Ca, ChatOptionFlag::NoAlign],
+            vec![ChatOptionFlag::Known(KnownChatOptionFlag::NoAlign)],
+            vec![ChatOptionFlag::Known(KnownChatOptionFlag::Ca)],
+            vec![
+                ChatOptionFlag::Known(KnownChatOptionFlag::Ca),
+                ChatOptionFlag::Known(KnownChatOptionFlag::NoAlign),
+            ],
         ] {
             let context = FragmentSemanticContext::from_flags(&option_flags);
             for input in [
@@ -192,8 +197,11 @@ fn empty_fragment_diagnostics_use_the_admitted_document_boundary() {
 fn contextual_word_normalization_is_a_source_preserving_fixed_point() {
     let p = parser();
     for flags in [
-        vec![ChatOptionFlag::Ca],
-        vec![ChatOptionFlag::Ca, ChatOptionFlag::NoAlign],
+        vec![ChatOptionFlag::Known(KnownChatOptionFlag::Ca)],
+        vec![
+            ChatOptionFlag::Known(KnownChatOptionFlag::Ca),
+            ChatOptionFlag::Known(KnownChatOptionFlag::NoAlign),
+        ],
     ] {
         let context = FragmentSemanticContext::from_flags(&flags);
         for offset in [0, 25] {

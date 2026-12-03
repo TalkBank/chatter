@@ -28,12 +28,10 @@ use super::*;
 /// [`InPlace::open`] for what that covers.
 pub fn run_retag_language(
     paths: &[PathBuf],
-    from: &str,
-    to: &str,
+    from: &LanguageCode,
+    to: &LanguageCode,
     commit: Commit,
 ) -> crate::exit_codes::CommandResult {
-    let from = parse_code(from)?;
-    let to = parse_code(to)?;
     if from == to {
         return Err(die("--from and --to are the same code; nothing to retag"));
     }
@@ -50,7 +48,7 @@ pub fn run_retag_language(
             continue;
         };
 
-        let stats = match retag_language(open.model_mut(), &from, &to) {
+        let stats = match retag_language(open.model_mut(), from, to) {
             Ok(stats) => stats,
             Err(RetagRefusal::Declaration(reason)) => {
                 declaration_refusals += 1;
@@ -74,7 +72,7 @@ pub fn run_retag_language(
             continue;
         }
         let path = open.path().to_owned();
-        match open.commit(commit) {
+        match open.commit(commit)? {
             Ok(Committed::Wrote | Committed::WouldWrite) => {
                 files_changed += 1;
                 declarations += stats.declarations;
@@ -83,11 +81,7 @@ pub fn run_retag_language(
                 markers += stats.word_markers;
             }
             Ok(Committed::Unchanged) => {}
-            Err(TransformCommitError::Admission(error)) => {
-                eprintln!("ERROR: internal transform admission failed: {error}");
-                return Err(crate::exit_codes::ReportedFailure::Internal.into());
-            }
-            Err(TransformCommitError::Publication(error)) => {
+            Err(error) => {
                 eprintln!("ERROR: cannot publish {}: {error}", path.display());
                 refused.push(path);
             }
@@ -124,9 +118,4 @@ pub fn run_retag_language(
         return Err(crate::exit_codes::ReportedFailure::Input.into());
     }
     Ok(())
-}
-
-/// Parse a CLI-supplied language code, refusing anything the model rejects.
-fn parse_code(code: &str) -> crate::exit_codes::CommandResult<LanguageCode> {
-    LanguageCode::new(code).map_err(|e| die(&format!("not a valid language code `{code}`: {e:?}")))
 }

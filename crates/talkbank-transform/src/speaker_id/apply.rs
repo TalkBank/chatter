@@ -124,7 +124,7 @@ fn rewrite_header(header: &Header, mapping: &AdmittedMapping<'_>) -> HeaderRewri
                         new_entries.push(ParticipantEntry::new(
                             code.clone(),
                             specific_role.clone().or_else(|| entry.name().cloned()),
-                            role.clone(),
+                            (*role).into(),
                         ));
                     }
                     None => new_entries.push(entry.clone()),
@@ -142,9 +142,7 @@ fn rewrite_header(header: &Header, mapping: &AdmittedMapping<'_>) -> HeaderRewri
         {
             Some(SpeakerAssignment::Drop) => HeaderRewrite::Drop,
             Some(SpeakerAssignment::Rename { code, role, .. }) => HeaderRewrite::Keep(Header::ID(
-                id.clone()
-                    .with_speaker(code.clone())
-                    .with_role(role.clone()),
+                id.clone().with_speaker(code.clone()).with_role(*role),
             )),
             None => HeaderRewrite::Keep(Header::ID(id.clone())),
         },
@@ -262,7 +260,7 @@ fn rewrite_reference(
 
 #[cfg(test)]
 mod tests {
-    use talkbank_model::{ParticipantName, ParticipantRole, SpeakerCode};
+    use talkbank_model::{ParticipantName, SpeakerCode, StandardRole};
 
     use super::*;
 
@@ -297,7 +295,7 @@ mod tests {
             SpeakerCode::new("PAR0"),
             SpeakerAssignment::Rename {
                 code: SpeakerCode::new("INV1"),
-                role: ParticipantRole::new("Investigator"),
+                role: StandardRole::Investigator,
                 specific_role: Some(ParticipantName::new("First_Investigator").expect("one word")),
             },
         );
@@ -305,7 +303,7 @@ mod tests {
             SpeakerCode::new("PAR1"),
             SpeakerAssignment::Rename {
                 code: SpeakerCode::new("INV2"),
-                role: ParticipantRole::new("Investigator"),
+                role: StandardRole::Investigator,
                 specific_role: Some(ParticipantName::new("Second_Investigator").expect("one word")),
             },
         );
@@ -344,7 +342,7 @@ mod tests {
             SpeakerCode::new("PAR0"),
             SpeakerAssignment::Rename {
                 code: SpeakerCode::new("INV"),
-                role: ParticipantRole::new("Investigator"),
+                role: StandardRole::Investigator,
                 specific_role: None,
             },
         );

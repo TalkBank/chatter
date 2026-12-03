@@ -4,23 +4,18 @@
 
 use talkbank_model::{
     ChatParser, CompletedDiagnostics, ErrorCollector, ErrorFreeChatFile, ParseProduct,
-    ParticipantName, ParticipantRole, SpeakerCode, TranscriptName,
+    ParticipantName, SpeakerCode, StandardRole, TranscriptName,
 };
 use talkbank_transform::speaker_id::{
     MappingAssignmentError, MappingSpec, SpeakerAssignment, SpeakerIdError, apply_mapping_chat,
 };
 
-enum RejectedField {
-    Speaker(&'static str),
-    Role(&'static str),
-}
-
-fn mapping(code: &str, role: &str, name: Option<&str>) -> MappingSpec {
+fn mapping(code: &str, role: StandardRole, name: Option<&str>) -> MappingSpec {
     MappingSpec::from([(
         SpeakerCode::new("CHI"),
         SpeakerAssignment::Rename {
             code: SpeakerCode::new(code),
-            role: ParticipantRole::new(role),
+            role,
             specific_role: name.map(|name| ParticipantName::new(name).expect("one word")),
         },
     )])
@@ -38,11 +33,11 @@ fn mapping(code: &str, role: &str, name: Option<&str>) -> MappingSpec {
 /// Kind: boundary
 /// Not a type: ErrorFreeDocument is the sealed source capability for mapping admission.
 ///   AdmittedMapping binds replacement identities and unique final targets to the input
-///   declaration. Closed rejected-field payloads derive the candidate and expected category
-///   together. CompletedDiagnostics admits actual native observations before filtering errors.
-///   Immutable source borrows remove 152 whole-document serialization replays. Fourteen exact
-///   hostile speaker, role and name strings must select the corresponding typed refusal through
-///   both backends and decoded JSON. Four legal names including multiword and Unicode controls must
+///   declaration. A replacement role is a `StandardRole`, read where the mapping is read, so no
+///   role refusal is left to test here. CompletedDiagnostics admits actual native observations
+///   before filtering errors. Immutable source borrows remove 152 whole-document serialization
+///   replays. Five exact hostile speaker strings must select the speaker refusal through both
+///   backends and decoded JSON. Four legal names including multiword and Unicode controls must
 ///   produce valid real parser output with the exact participant name.
 /// State: [talkbank-parser-tests-speaker-mapping-corpus-state]
 /// Concurrency: [talkbank-parser-tests-speaker-mapping-corpus-isolation]
@@ -78,41 +73,19 @@ fn speaker_mapping_admits_replacements_before_rendering() {
             ),
             talkbank_model::ErrorFreeDocument::error_free_ref(&decoded),
         ] {
-            for field in [
-                RejectedField::Speaker(""),
-                RejectedField::Speaker("A B"),
-                RejectedField::Speaker("A:B"),
-                RejectedField::Speaker("A|B"),
-                RejectedField::Speaker("\n@End"),
-                RejectedField::Role(""),
-                RejectedField::Role("UnknownRole"),
-                RejectedField::Role("Child|extra"),
-                RejectedField::Role("Child\n@End"),
-            ] {
-                let candidate = match field {
-                    RejectedField::Speaker(code) => mapping(code, "Child", None),
-                    RejectedField::Role(role) => mapping("INV", role, None),
-                };
+            for code in ["", "A B", "A:B", "A|B", "\n@End"] {
+                let candidate = mapping(code, StandardRole::Child, None);
                 let error = apply_mapping_chat(&document, &candidate).unwrap_err();
-                match (field, error) {
-                    (
-                        RejectedField::Speaker(_),
+                assert!(
+                    matches!(
+                        &error,
                         SpeakerIdError::InvalidAssignment(MappingAssignmentError::Speaker {
                             speaker,
                             ..
-                        }),
-                    )
-                    | (
-                        RejectedField::Role(_),
-                        SpeakerIdError::InvalidAssignment(MappingAssignmentError::Role {
-                            speaker,
-                            ..
-                        }),
-                    ) => {
-                        assert_eq!(speaker.as_str(), "CHI");
-                    }
-                    (_, error) => panic!("wrong refusal: {error:?}"),
-                }
+                        }) if speaker.as_str() == "CHI"
+                    ),
+                    "wrong refusal: {error:?}"
+                );
             }
 
             // Joined multiword and Unicode names are legal; replacement
@@ -123,8 +96,11 @@ fn speaker_mapping_admits_replacements_before_rendering() {
                 Some("Alex_Marie"),
                 Some("Éloïse"),
             ] {
-                let output =
-                    apply_mapping_chat(&document, &mapping("INV", "Investigator", name)).unwrap();
+                let output = apply_mapping_chat(
+                    &document,
+                    &mapping("INV", StandardRole::Investigator, name),
+                )
+                .unwrap();
                 let errors = ErrorCollector::new();
                 let mut rewritten = parser
                     .parse_chat_file(&output, 0, &errors)
@@ -168,8 +144,8 @@ fn speaker_mapping_admits_replacements_before_rendering() {
 /// Kind: policy
 /// Not a type: ErrorFreeDocument is the sealed source capability for mapping admission.
 ///   AdmittedMapping binds replacement identities and unique final targets to the input
-///   declaration. Closed rejected-field payloads derive the candidate and expected category
-///   together. CompletedDiagnostics admits actual native observations before filtering errors.
+///   declaration. A replacement role is a `StandardRole`, read where
+///   the mapping is read, so no role refusal is left to test here. CompletedDiagnostics admits actual native observations before filtering errors.
 ///   Immutable source borrows remove 152 whole-document serialization replays. Actual
 ///   occupied-target and converging-target source mappings must report the precise CHI MOT
 ///   collision, while swaps, drops, identity rewrites and irrelevant sources remain accepted

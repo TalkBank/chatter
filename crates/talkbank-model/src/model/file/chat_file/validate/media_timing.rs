@@ -1,8 +1,8 @@
 //! Observe the timing surface once and settle the file's media requirements.
 
 use crate::model::{
-    Bullet, BulletState, MediaHeader, MediaStatus, MediaType, RecordedWorTiming, Utterance,
-    WorTimingEvidence,
+    Bullet, BulletState, KnownMediaStatus, KnownMediaType, MediaHeader, MediaStatus, MediaType,
+    RecordedWorTiming, Utterance, WorTimingEvidence,
 };
 use crate::{
     DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, Header, Location, ParseError, Span,
@@ -165,16 +165,19 @@ impl<'file> MediaHeaders<'file> {
 impl DeclaredMedia<'_> {
     fn observe_linkage(&mut self, media: &MediaHeader, location: Location) {
         match (&media.media_type, &media.status) {
-            (MediaType::Audio | MediaType::Video, None) => {
+            (MediaType::Known(KnownMediaType::Audio | KnownMediaType::Video), None) => {
                 self.expected.get_or_insert(location);
             }
-            (_, Some(MediaStatus::Unlinked)) => {
+            (_, Some(MediaStatus::Known(KnownMediaStatus::Unlinked))) => {
                 self.unlinked.get_or_insert(location);
             }
             (MediaType::Unsupported(_), None)
             | (
                 _,
-                Some(MediaStatus::Missing | MediaStatus::Notrans | MediaStatus::Unsupported(_)),
+                Some(
+                    MediaStatus::Known(KnownMediaStatus::Missing | KnownMediaStatus::Notrans)
+                    | MediaStatus::Unsupported(_),
+                ),
             ) => {}
         }
     }

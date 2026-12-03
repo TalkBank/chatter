@@ -8,8 +8,9 @@ use talkbank_parser::{ParseProduct, TreeSitterParser};
 use talkbank_parser_re2c::Re2cParser;
 use talkbank_parser_tests::{chat_corpus::ChatCorpus, test_error::strict_parse};
 use talkbank_transform::build_chat::{
-    BodyItem, BuildChatError, MainTierInput, ParticipantDesc, StatedCorpus, TranscriptDescription,
-    TypedMainTier, UtteranceBuildError, UtteranceDesc, UtteranceFact, build_chat,
+    BodyItem, BuildChatError, MainTierInput, MediaDescription, ParticipantDesc, StatedCorpus,
+    TranscriptDescription, TypedMainTier, UtteranceBuildError, UtteranceDesc, UtteranceFact,
+    build_chat,
 };
 
 /// A participant code as a fixture declares it, admitted by the character
@@ -34,7 +35,7 @@ fn utterance_refusal(
 ) -> Option<UtteranceBuildError> {
     match result {
         Err(BuildChatError::Utterance { error, .. }) => Some(error),
-        Ok(_) | Err(BuildChatError::Build(_) | BuildChatError::MediaFilename(_)) => None,
+        Ok(_) | Err(BuildChatError::Build(_)) => None,
     }
 }
 
@@ -293,18 +294,6 @@ fn reference_participant_views_preserve_known_and_absent_demographics() {
 fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
     let parser = TreeSitterParser::new().expect("parser");
     let corpus = ChatCorpus::reference().expect("reference corpus");
-    let unsupported_input =
-        talkbank_parser_tests::repo_paths::spec_example("rules/E535/unsupported-media-type.cha");
-    let unsupported =
-        strict_parse(parser.parse_chat_file(&unsupported_input)).expect("E535 parses");
-    let unsupported_type = unsupported
-        .media_header()
-        .map(|media| media.media_type.clone())
-        .expect("E535 media declaration");
-    assert!(matches!(
-        unsupported_type,
-        talkbank_model::model::MediaType::Unsupported(_)
-    ));
     let mut built_count = 0;
     let mut construction_failures = Vec::new();
     let mut timing_witnesses = 0;
@@ -327,7 +316,10 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
             } else if let Header::ID(id) = header {
                 let mut participant = ParticipantDesc::new(
                     declared(id.speaker.as_written()),
-                    id.role.as_written(),
+                    id.role
+                        .written()
+                        .and_then(|role| role.known())
+                        .expect("reference @ID writes a standard role"),
                     StatedCorpus::new(id.corpus.as_written())
                         .expect("reference @ID names a corpus"),
                 );
@@ -383,10 +375,8 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
         let mut desc = TranscriptDescription {
             langs: NonEmptyVec::try_from(langs).expect("reference declares @Languages"),
             participants: NonEmptyVec::try_from(participants).expect("reference declares @ID"),
-            media_name: None,
-            media_type: None,
+            media: None,
             pid: None,
-            media_status: None,
             date: None,
             situation: None,
             options: None,
@@ -405,9 +395,22 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
             } else if let Header::Transcriber { transcriber } = header {
                 desc.transcriber = Some(transcriber.clone());
             } else if let Header::Media(media) = header {
-                desc.media_name = Some(media.filename.as_str().to_owned());
-                desc.media_type = Some(media.media_type.as_str().to_owned());
-                desc.media_status = media.status.clone();
+                let described = MediaDescription::new(
+                    media.filename.as_str(),
+                    media
+                        .media_type
+                        .known()
+                        .expect("reference @Media writes a CHAT media type"),
+                )
+                .expect("reference @Media name is admissible");
+                desc.media = Some(match &media.status {
+                    Some(status) => described.with_status(
+                        status
+                            .known()
+                            .expect("reference @Media writes a CHAT media status"),
+                    ),
+                    None => described,
+                });
             }
         }
         // Test the builder's documented text boundary with serialized main-tier
@@ -524,30 +527,35 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                 });
             }
         }
-        if desc.media_name.is_some() {
+        if let Some(source_media) = desc.media.clone() {
             fn media_header(
                 file: &talkbank_model::model::ChatFile,
             ) -> &talkbank_model::MediaHeader {
                 file.media_header().expect("built media")
             }
-            assert_eq!(
-                media_header(&built).media_type.as_str(),
-                desc.media_type.as_deref().expect("source media type")
-            );
+            assert_eq!(media_header(&built).media_type, source_media.media_type());
             let original_media = media_header(source);
             if !original_media.filename.is_remote_url() {
+                let renamed = |name: String| {
+                    MediaDescription::new(&name, source_media.media_type()).map(|renamed| {
+                        match source_media.status() {
+                            Some(status) => renamed.with_status(status),
+                            None => renamed,
+                        }
+                    })
+                };
                 let mut local = desc.clone();
-                local.media_name =
-                    Some(format!("recordings/{}.wav", media_header(&built).filename));
+                local.media = Some(
+                    renamed(format!("recordings/{}.wav", media_header(&built).filename))
+                        .expect("valid directory control"),
+                );
                 assert_eq!(
-                    media_header(&build_chat(local.clone()).expect("valid directory control"))
-                        .filename,
+                    media_header(&build_chat(local).expect("valid directory control")).filename,
                     media_header(&built).filename,
                 );
                 for directory in ["bad,dir", "bad\ndir", "bad\rdir", "bad\"dir", " leading"] {
-                    local.media_name = Some(format!("{directory}/{}.wav", original_media.filename));
                     assert!(
-                        build_chat(local.clone()).is_err(),
+                        renamed(format!("{directory}/{}.wav", original_media.filename)).is_err(),
                         "discarded malformed directory: {directory:?}"
                     );
                 }
@@ -562,19 +570,6 @@ fn reference_descriptions_preserve_main_tiers_and_participant_demographics() {
                     media_header(&built).filename,
                 ));
             }
-            let mut implicit = desc.clone();
-            implicit.media_type = None;
-            assert_eq!(
-                media_header(&build_chat(implicit).expect("documented absent-type default"))
-                    .media_type,
-                talkbank_model::model::MediaType::Audio
-            );
-            let mut invalid = desc.clone();
-            invalid.media_type = Some(unsupported_type.as_str().to_owned());
-            assert!(
-                matches!(build_chat(invalid), Err(BuildChatError::Build(_))),
-                "unsupported authored type must not silently become audio"
-            );
             media_witnesses += 1;
         }
         assert_eq!(built.utterances().count(), source.utterances().count());
@@ -796,8 +791,9 @@ fn said(
 fn a_typed_ca_transcript_with_applied_overlap_indices_round_trips_on_both_parsers() {
     use talkbank_model::model::overlaps::{IndexProposals, OpeningId, OverlapQuery};
     use talkbank_model::model::{
-        ChatOptionFlag, ChatOptionFlags, CommentContent, MediaTiming, OverlapIndex, OverlapPoint,
-        OverlapPointKind, UtteranceContent, Word, WordCategory, WordContent, WordContents,
+        ChatOptionFlag, ChatOptionFlags, CommentContent, KnownChatOptionFlag, MediaTiming,
+        OverlapIndex, OverlapPoint, OverlapPointKind, UtteranceContent, Word, WordCategory,
+        WordContent, WordContents,
     };
     use talkbank_model::word_text;
     let unlocated = talkbank_model::Location::Unlocated;
@@ -810,8 +806,9 @@ fn a_typed_ca_transcript_with_applied_overlap_indices_round_trips_on_both_parser
     ];
 
     let corpus = StatedCorpus::new("corpus").expect("nonblank");
-    let participant =
-        |code: &str, role: &str| ParticipantDesc::new(declared(code), role, corpus.clone());
+    let participant = |code: &str, role: talkbank_model::StandardRole| {
+        ParticipantDesc::new(declared(code), role, corpus.clone())
+    };
     let language = |code: &str| LanguageCode::new(code).expect("a language code");
     let comment = |text: &str| {
         BodyItem::Comment(CommentContent::try_from_text(text).expect("a nonblank comment"))
@@ -847,19 +844,22 @@ fn a_typed_ca_transcript_with_applied_overlap_indices_round_trips_on_both_parser
     let desc = TranscriptDescription {
         langs: NonEmptyVec::new(language("eng"), [language("spa")]),
         participants: NonEmptyVec::new(
-            participant("MOT", "Mother"),
+            participant("MOT", talkbank_model::StandardRole::Mother),
             [
-                participant("FAT", "Father"),
-                participant("CHI", "Target_Child"),
+                participant("FAT", talkbank_model::StandardRole::Father),
+                participant("CHI", talkbank_model::StandardRole::TargetChild),
             ],
         ),
-        media_name: Some("session.wav".to_owned()),
-        media_type: Some("audio".to_owned()),
+        media: Some(
+            MediaDescription::new("session.wav", talkbank_model::model::KnownMediaType::Audio)
+                .expect("an admissible media name"),
+        ),
         pid: None,
-        media_status: None,
         date: None,
         situation: None,
-        options: Some(ChatOptionFlags::from_flag(ChatOptionFlag::Ca)),
+        options: Some(ChatOptionFlags::from_flag(ChatOptionFlag::Known(
+            KnownChatOptionFlag::Ca,
+        ))),
         transcriber: None,
         body: vec![
             comment("the recording begins mid conversation"),
@@ -1096,21 +1096,25 @@ fn typed_words_beside_absorbing_marks_round_trip_on_both_parsers() {
     let desc = TranscriptDescription {
         langs: NonEmptyVec::new(LanguageCode::new("eng").expect("a language code"), []),
         participants: NonEmptyVec::new(
-            ParticipantDesc::new(declared("MOT"), "Mother", corpus.clone()),
+            ParticipantDesc::new(
+                declared("MOT"),
+                talkbank_model::StandardRole::Mother,
+                corpus.clone(),
+            ),
             [ParticipantDesc::new(
                 declared("CHI"),
-                "Target_Child",
+                talkbank_model::StandardRole::TargetChild,
                 corpus,
             )],
         ),
-        media_name: None,
-        media_type: None,
+        media: None,
         pid: None,
-        media_status: None,
         date: None,
         situation: None,
         options: Some(talkbank_model::model::ChatOptionFlags::from_flag(
-            talkbank_model::model::ChatOptionFlag::Ca,
+            talkbank_model::model::ChatOptionFlag::Known(
+                talkbank_model::model::KnownChatOptionFlag::Ca,
+            ),
         )),
         transcriber: None,
         body: vec![

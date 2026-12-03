@@ -56,6 +56,7 @@ mod postcode;
 mod retrace;
 mod scoped_label;
 mod separator;
+mod spoken_words;
 mod structure;
 mod terminator;
 mod tier_content;
@@ -82,6 +83,7 @@ pub use postcode::*;
 pub use retrace::*;
 pub use scoped_label::{InvalidScopedLabel, LongFeatureLabel};
 pub use separator::*;
+pub use spoken_words::{SaidWord, SpokenItem, SpokenReading, SpokenWords};
 pub use structure::{
     AngleAnnotations, AngleRef, ContainerMut, ContentStructure, Descend, GroupKind, GroupMut,
     GroupRef, LeafContent, LeafRef, QuotationRef, RetraceRef, WordRef,

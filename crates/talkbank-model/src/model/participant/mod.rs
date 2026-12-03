@@ -42,7 +42,7 @@
 //!     ParticipantEntry,
 //!     IDHeader,
 //!     SpeakerCode,
-//!     ParticipantRole,
+//!     StandardRole,
 //!     ParticipantName,
 //!     ChatDate,
 //!     LanguageCode,
@@ -51,10 +51,10 @@
 //! let entry = ParticipantEntry::new(
 //!     SpeakerCode::new("CHI"),
 //!     ParticipantName::new("Ruth").ok(),
-//!     ParticipantRole::new("Target_Child"),
+//!     StandardRole::TargetChild.into(),
 //! );
 //!
-//! let id = IDHeader::new(LanguageCode::new("eng")?, "CHI", "Target_Child")
+//! let id = IDHeader::new(LanguageCode::new("eng")?, "CHI", StandardRole::TargetChild)
 //!     .with_age("10;03.")
 //!     .with_corpus("chiat");
 //!

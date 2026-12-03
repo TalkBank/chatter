@@ -247,6 +247,7 @@ fn nested_word_annotations_preserve_domain_exclusion_and_language_scope() {
                 Some(TierDomain::Pho),
                 Some(TierDomain::Sin),
                 Some(TierDomain::Wor),
+                Some(TierDomain::Speech),
             ] {
                 let expected = match (control, domain) {
                     (Control::Exclusion, Some(TierDomain::Mor)) => {
@@ -255,7 +256,13 @@ fn nested_word_annotations_preserve_domain_exclusion_and_language_scope() {
                     (Control::GroupExclusion, Some(TierDomain::Mor)) => vec![("after", None)],
                     (
                         Control::Exclusion | Control::GroupExclusion,
-                        None | Some(TierDomain::Pho | TierDomain::Sin | TierDomain::Wor),
+                        None
+                        | Some(
+                            TierDomain::Pho
+                            | TierDomain::Sin
+                            | TierDomain::Wor
+                            | TierDomain::Speech,
+                        ),
                     ) => vec![("hello", None), ("there", None), ("after", None)],
                     (Control::LanguageScope, _) => vec![
                         ("hello", Some("eng")),

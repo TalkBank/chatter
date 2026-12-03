@@ -1157,12 +1157,37 @@ that presentation.
 
 ### Shared age admission
 
-`AgeValue` admits numeric age components and their original spelling
-in one constructor. Read-only `components()` preserves unspecified months/days
-as absence and returns no components for unsupported text. Shape evidence is
-retained at admission, so age validation does not parse the spelling again.
-Numeric representability and the age-format policy remain separate; JSON uses
-the original string and passes through the same admission constructor.
+`AgeValue` admits typed age parts and their original spelling in one
+constructor. An age's parts are `AgeComponents`: `u16` years and an
+`AgePrecision`, which is `Years`, `Months(AgeMonthPart)` or
+`MonthsAndDays(AgeMonthPart, AgeDayPart)`, so days without months cannot be
+represented. `AgeMonthPart` (0 to 11) and `AgeDayPart` (0 to 30) are
+`deranged` ranged integers; the ranges are a maintainer ruling ("Months
+0-11, days 0-30"), stricter than CLAN CHECK, which accepts months up to 12
+and days up to 39. The text reader and the parts builder
+(`AgeValue::from_parts`) make the same representation, so the range rule
+lives in one place: `from_text` sorts text into readable parts, out of
+range (months or days beyond the ruled ranges) or unreadable (no
+semicolon, a letter, days without months, a part too large for `u8`/`u16`),
+keeping the text byte for byte in the last two. Spelling evidence (the
+widths written) is kept at admission, so validation does not parse the
+text again: `AgeValue::problem()` answers `Unreadable`, `OutOfRange` or
+`Spelling` (not one of the depfile patterns `Y;`, `Y;MM.`, `Y;MM.DD`), and
+the validator reports each as E517 from one exhaustive match. JSON uses
+the original string and passes through the same reader.
+
+```mermaid
+flowchart LR
+    text["@ID age text / JSON"] --> read["AgeValue::from_text"]
+    parts["years + AgePrecision"] --> build["AgeValue::from_parts"]
+    read -->|"parts in range"| valid["Valid: AgeComponents + spelling"]
+    build --> valid
+    read -->|"month > 11 or day > 30"| oor["OutOfRange(text)"]
+    read -->|"not digits, too large, days without months"| unr["Unsupported(text)"]
+    valid -->|"spelling not a depfile pattern"| e517["E517"]
+    oor --> e517
+    unr --> e517
+```
 
 ### Full-file language declaration admission
 

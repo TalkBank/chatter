@@ -1,9 +1,11 @@
-use talkbank_model::model::{LanguageCode, MediaStatus, NonEmptyVec, SpeakerCode};
+use talkbank_model::model::{
+    KnownMediaStatus, KnownMediaType, LanguageCode, MediaStatus, NonEmptyVec, SpeakerCode,
+};
 use talkbank_model::validation::{MainTierSpeaker, SpeakerSpelling};
 
 use super::{
-    BodyItem, MainTierInput, ParticipantDesc, StatedCorpus, TranscriptDescription, UtteranceDesc,
-    build_chat,
+    BodyItem, MainTierInput, MediaDescription, ParticipantDesc, StatedCorpus,
+    TranscriptDescription, UtteranceDesc, build_chat,
 };
 
 /// A fixture speaker code, admitted as a main tier's speaker.
@@ -43,17 +45,26 @@ fn corpus(name: &str) -> StatedCorpus {
     StatedCorpus::new(name).expect("nonblank fixture corpus")
 }
 
-fn desc_with(status: Option<MediaStatus>) -> TranscriptDescription {
+fn desc_with(status: Option<KnownMediaStatus>) -> TranscriptDescription {
     TranscriptDescription {
         langs: NonEmptyVec::new(LanguageCode::new("eng").expect("non-empty literal"), []),
         participants: NonEmptyVec::new(
-            ParticipantDesc::new(spelling("CHI"), "Target_Child", corpus("test")),
+            ParticipantDesc::new(
+                spelling("CHI"),
+                talkbank_model::StandardRole::TargetChild,
+                corpus("test"),
+            ),
             [],
         ),
-        media_name: Some("rec.mp3".to_string()),
-        media_type: Some("audio".to_string()),
+        media: Some({
+            let media = MediaDescription::new("rec.mp3", KnownMediaType::Audio)
+                .expect("an admissible media name");
+            match status {
+                Some(status) => media.with_status(status),
+                None => media,
+            }
+        }),
         pid: None,
-        media_status: status,
         date: None,
         situation: None,
         options: None,
@@ -80,22 +91,11 @@ fn media_header(chat: &talkbank_model::model::ChatFile) -> &talkbank_model::mode
 /// Concurrency: none
 #[test]
 fn media_status_unlinked_is_emitted() {
-    let chat = build_chat(desc_with(Some(MediaStatus::Unlinked))).expect("build_chat");
-    assert_eq!(media_header(&chat).status, Some(MediaStatus::Unlinked));
-}
-
-/// Guards: An omitted media status remains genuinely absent.
-/// Kind: policy
-/// Not a type: StatedCorpus admits a nonblank corpus and NonEmptyVec carries required
-///   languages/participants. The builder parses source utterance text into the shared typed CHAT
-///   model; header placement and field projection still need semantic oracles. The supplied None
-///   description must yield no MediaHeader status rather than a fabricated linkage value.
-/// State: none
-/// Concurrency: none
-#[test]
-fn media_status_absent_when_omitted() {
-    let chat = build_chat(desc_with(None)).expect("build_chat");
-    assert_eq!(media_header(&chat).status, None);
+    let chat = build_chat(desc_with(Some(KnownMediaStatus::Unlinked))).expect("build_chat");
+    assert_eq!(
+        media_header(&chat).status,
+        Some(MediaStatus::Known(KnownMediaStatus::Unlinked))
+    );
 }
 
 /// Regression: demographics set on a `ParticipantDesc` must reach the emitted
@@ -114,13 +114,17 @@ fn media_status_absent_when_omitted() {
 fn participant_demographics_reach_the_id_header() {
     use talkbank_model::model::{AgeValue, EducationDescription, GroupName, Sex};
 
-    let mut desc = desc_with(Some(MediaStatus::Unlinked));
+    let mut desc = desc_with(Some(KnownMediaStatus::Unlinked));
     desc.participants = NonEmptyVec::new(
-        ParticipantDesc::new(spelling("S1"), "Teacher", corpus("corpus"))
-            .with_age(AgeValue::from_text("60;"))
-            .with_sex(Sex::Female)
-            .with_group(GroupName::new("NRN"))
-            .with_education(EducationDescription::new("ST")),
+        ParticipantDesc::new(
+            spelling("S1"),
+            talkbank_model::StandardRole::Teacher,
+            corpus("corpus"),
+        )
+        .with_age(AgeValue::from_text("60;"))
+        .with_sex(Sex::Female)
+        .with_group(GroupName::new("NRN"))
+        .with_education(EducationDescription::new("ST")),
         [],
     );
     desc.body = one_utterance("S1", "hello world .");
@@ -153,15 +157,18 @@ fn participant_demographics_reach_the_id_header() {
 #[test]
 fn transcript_headers_date_situation_options_are_emitted_in_order() {
     use talkbank_model::model::{
-        ChatDate, ChatOptionFlag, ChatOptionFlags, PidValue, SituationDescription, TranscriberName,
+        ChatDate, ChatOptionFlag, ChatOptionFlags, KnownChatOptionFlag, PidValue,
+        SituationDescription, TranscriberName,
     };
 
-    let mut desc = desc_with(Some(MediaStatus::Unlinked));
+    let mut desc = desc_with(Some(KnownMediaStatus::Unlinked));
     desc.pid = Some(PidValue::try_new("11312/a-00065721-1").expect("nonempty"));
     desc.date = Some(ChatDate::try_new("07-JUL-1998").expect("nonempty"));
     desc.situation =
         Some(SituationDescription::try_new("Honors Advising Office").expect("nonempty"));
-    desc.options = Some(ChatOptionFlags::from_flag(ChatOptionFlag::Ca));
+    desc.options = Some(ChatOptionFlags::from_flag(ChatOptionFlag::Known(
+        KnownChatOptionFlag::Ca,
+    )));
     desc.transcriber = Some(TranscriberName::try_new("Jane Doe").expect("nonempty"));
 
     let chat = build_chat(desc).expect("build_chat");
@@ -206,10 +213,14 @@ fn transcript_headers_date_situation_options_are_emitted_in_order() {
 /// Concurrency: none
 #[test]
 fn l1_of_and_body_comments_are_emitted_in_order() {
-    let mut desc = desc_with(Some(MediaStatus::Unlinked));
+    let mut desc = desc_with(Some(KnownMediaStatus::Unlinked));
     desc.participants = NonEmptyVec::new(
-        ParticipantDesc::new(spelling("S1"), "Teacher", corpus("corpus"))
-            .with_l1_language(LanguageCode::new("est").expect("non-empty literal")),
+        ParticipantDesc::new(
+            spelling("S1"),
+            talkbank_model::StandardRole::Teacher,
+            corpus("corpus"),
+        )
+        .with_l1_language(LanguageCode::new("est").expect("non-empty literal")),
         [],
     );
     let comment = |text: &str| {

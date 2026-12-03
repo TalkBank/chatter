@@ -47,6 +47,7 @@ mod sanitize_tests;
 mod speaker_id_tests;
 mod splice_catalog_tests;
 mod splice_preservation;
+mod spoken_words;
 mod transcript_merge_tests;
 #[cfg(feature = "validation-runner")]
 mod validation_runner_tests;

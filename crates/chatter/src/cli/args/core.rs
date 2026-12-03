@@ -157,7 +157,7 @@ pub enum Commands {
 
         /// Participant role (default: Target_Child)
         #[arg(short, long, default_value = "Target_Child")]
-        role: String,
+        role: talkbank_model::StandardRole,
 
         /// Corpus identifier (default: corpus)
         #[arg(short, long, default_value = "corpus")]

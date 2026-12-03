@@ -32,7 +32,7 @@ mod languages;
 mod lenient;
 pub use languages::{
     DeclaredLanguage, DeclaredLanguages, DeclaredLanguagesRef, DeclaredRole,
-    LanguageDeclarationError,
+    LanguageDeclarationError, PromotedLanguages, Promotion,
 };
 pub use lenient::{ChatFileRef, LenientChatFile, ReadChatFile, ReadOnlyChatFile, RecoveredParse};
 pub mod transcript_name;

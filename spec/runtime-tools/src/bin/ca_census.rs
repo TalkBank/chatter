@@ -43,7 +43,7 @@ use std::path::{Path, PathBuf};
 
 use talkbank_model::alignment::helpers::{ContentItem, walk_content};
 use talkbank_model::model::{
-    ChatOptionFlag, Header, OverlapPointKind, Separator, Word, WordContent,
+    ChatOptionFlag, Header, KnownChatOptionFlag, OverlapPointKind, Separator, Word, WordContent,
 };
 use talkbank_model::{CompletedDiagnostics, InternalFailure, Location};
 use talkbank_parser::{ParseProduct, TreeSitterParser};
@@ -309,7 +309,7 @@ impl CaDeclaration {
             };
             options
                 .iter()
-                .any(|flag| matches!(flag, ChatOptionFlag::Ca))
+                .any(|flag| matches!(flag, ChatOptionFlag::Known(KnownChatOptionFlag::Ca)))
         });
         if declares_ca {
             Self::Declared

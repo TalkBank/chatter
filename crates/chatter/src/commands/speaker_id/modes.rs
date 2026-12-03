@@ -10,7 +10,7 @@ use std::path::Path;
 use tracing::{info, warn};
 
 use talkbank_model::model::TranscriptName;
-use talkbank_model::{ParseValidateOptions, ParticipantRole, SpeakerCode};
+use talkbank_model::{ParseValidateOptions, SpeakerCode, StandardRole};
 use talkbank_transform::speaker_id::{CURRENT_PROMPT_VERSION, JudgmentProvider, PromptVersion};
 use talkbank_transform::speaker_id::{
     ConfidenceThreshold, EndpointUrl, JudgmentRequest, MappingSpec, MergeOverride, ModelId,
@@ -40,7 +40,7 @@ pub(crate) struct ReferenceModeOutcome {
     >,
     pub(crate) mapping: MappingSpec,
     pub(crate) inserted_code: SpeakerCode,
-    pub(crate) inserted_role_tag: ParticipantRole,
+    pub(crate) inserted_role_tag: StandardRole,
 }
 
 /// Explicit-mapping mode: parse the `--mapping` spec, apply it,
@@ -223,7 +223,7 @@ pub(crate) fn run_reference_mode(
                     &report,
                     donor_chat.document(),
                     &inserted_code,
-                    &inserted_role,
+                    inserted_role,
                 )?;
             }
             return Err(report_speaker_id_error(SpeakerIdError::LowConfidence(
@@ -263,7 +263,7 @@ pub(crate) fn run_reference_mode(
                 spk,
                 SpeakerAssignment::Rename {
                     code: inserted_code.clone(),
-                    role: inserted_role.clone(),
+                    role: inserted_role,
                     specific_role: None,
                 },
             );

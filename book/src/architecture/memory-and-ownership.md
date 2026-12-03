@@ -715,9 +715,22 @@ read from that role. Transforms write an utterance language only through
 `[- code]` for a switch or removes the precode for the language in force, and
 cannot name an undeclared code. fix-s (`language-runs`) uses it when every
 word under `[- spa]` is marked back to the primary language, and
-retag-language uses it for each scope naming the retagged or target code,
-under the declaration as the retag leaves it; neither can write a precode
-E755 or E780 refuses.
+retag-language and primary-language reach it through
+`TierContent::reexpress_utterance_language(DeclaredLanguagesRef)`, which
+decides an existing precode again under a changed declaration (kept, removed
+as naming the language in force, or left alone as undeclared): retag-language
+for each scope naming the retagged or target code, primary-language for every
+scope. None of them can write a precode E755 or E780 refuses. All three
+write the header through one owner, `ChatFile::replace_language_declaration`.
+
+primary-language reorders rather than relabels. `DeclaredLanguage::promote`
+takes the role proof, so an undeclared code never reaches it: the primary
+answers `AlreadyPrimary`, and any other role gives `PromotedLanguages`, the
+new declaration with the former primary second (its secondary is never
+absent, so `former_primary()` is total). A bare `@s` may then resolve
+differently. It counts those words with the model's own resolver,
+`Utterance::resolve_languages`, run under the declaration before and after,
+instead of refusing as retag-language does.
 
 For E257, the borrowed governing marker retains the enclosing span with the
 word. The existing word-validation pass first resolves and checks the word's

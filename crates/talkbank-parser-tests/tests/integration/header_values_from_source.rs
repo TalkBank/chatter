@@ -42,7 +42,8 @@
 
 use talkbank_model::ReadChatFile as _;
 use talkbank_model::model::{
-    Header, Line, MediaStatus, MediaType, Number, RecordingQuality, Sex, Transcription,
+    Header, KnownMediaStatus, KnownMediaType, KnownNumber, KnownRecordingQuality,
+    KnownTranscription, Line, MediaStatus, MediaType, Number, RecordingQuality, Sex, Transcription,
 };
 use talkbank_parser_tests::from_source::{
     Fired, Rules, diagnostics_of, fired_mismatches, parsed_document,
@@ -284,7 +285,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::RecordingQuality {
-                    quality: RecordingQuality::Quality1
+                    quality: RecordingQuality::Known(KnownRecordingQuality::Quality1)
                 }
             )
         },
@@ -295,7 +296,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::RecordingQuality {
-                    quality: RecordingQuality::Quality2
+                    quality: RecordingQuality::Known(KnownRecordingQuality::Quality2)
                 }
             )
         },
@@ -306,7 +307,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::RecordingQuality {
-                    quality: RecordingQuality::Quality3
+                    quality: RecordingQuality::Known(KnownRecordingQuality::Quality3)
                 }
             )
         },
@@ -317,7 +318,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::RecordingQuality {
-                    quality: RecordingQuality::Quality4
+                    quality: RecordingQuality::Known(KnownRecordingQuality::Quality4)
                 }
             )
         },
@@ -328,7 +329,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::RecordingQuality {
-                    quality: RecordingQuality::Quality5
+                    quality: RecordingQuality::Known(KnownRecordingQuality::Quality5)
                 }
             )
         },
@@ -339,7 +340,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Transcription {
-                    transcription: Transcription::EyeDialect
+                    transcription: Transcription::Known(KnownTranscription::EyeDialect)
                 }
             )
         },
@@ -350,7 +351,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Transcription {
-                    transcription: Transcription::Partial
+                    transcription: Transcription::Known(KnownTranscription::Partial)
                 }
             )
         },
@@ -361,7 +362,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Transcription {
-                    transcription: Transcription::Full
+                    transcription: Transcription::Known(KnownTranscription::Full)
                 }
             )
         },
@@ -372,7 +373,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Transcription {
-                    transcription: Transcription::Detailed
+                    transcription: Transcription::Known(KnownTranscription::Detailed)
                 }
             )
         },
@@ -383,7 +384,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Transcription {
-                    transcription: Transcription::Coarse
+                    transcription: Transcription::Known(KnownTranscription::Coarse)
                 }
             )
         },
@@ -394,7 +395,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Transcription {
-                    transcription: Transcription::Checked
+                    transcription: Transcription::Known(KnownTranscription::Checked)
                 }
             )
         },
@@ -405,7 +406,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Transcription {
-                    transcription: Transcription::Anonymized
+                    transcription: Transcription::Known(KnownTranscription::Anonymized)
                 }
             )
         },
@@ -416,7 +417,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Number {
-                    number: Number::Number1
+                    number: Number::Known(KnownNumber::Number1)
                 }
             )
         },
@@ -427,7 +428,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Number {
-                    number: Number::Number2
+                    number: Number::Known(KnownNumber::Number2)
                 }
             )
         },
@@ -438,7 +439,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Number {
-                    number: Number::Number3
+                    number: Number::Known(KnownNumber::Number3)
                 }
             )
         },
@@ -449,7 +450,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Number {
-                    number: Number::Number4
+                    number: Number::Known(KnownNumber::Number4)
                 }
             )
         },
@@ -460,7 +461,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Number {
-                    number: Number::Number5
+                    number: Number::Known(KnownNumber::Number5)
                 }
             )
         },
@@ -471,7 +472,7 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Number {
-                    number: Number::More
+                    number: Number::Known(KnownNumber::More)
                 }
             )
         },
@@ -482,26 +483,26 @@ const VOCABULARY: &[Vocabulary] = &[
             matches!(
                 h,
                 Header::Number {
-                    number: Number::Audience
+                    number: Number::Known(KnownNumber::Audience)
                 }
             )
         },
     },
     Vocabulary {
         header: "@Media:\ttest, audio, unlinked",
-        holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Audio && m.status == Some(MediaStatus::Unlinked)),
+        holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Known(KnownMediaType::Audio) && m.status == Some(MediaStatus::Known(KnownMediaStatus::Unlinked))),
     },
     Vocabulary {
         header: "@Media:\ttest, video, unlinked",
-        holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Video && m.status == Some(MediaStatus::Unlinked)),
+        holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Known(KnownMediaType::Video) && m.status == Some(MediaStatus::Known(KnownMediaStatus::Unlinked))),
     },
     Vocabulary {
         header: "@Media:\ttest, audio, missing",
-        holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Audio && m.status == Some(MediaStatus::Missing)),
+        holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Known(KnownMediaType::Audio) && m.status == Some(MediaStatus::Known(KnownMediaStatus::Missing))),
     },
     Vocabulary {
         header: "@Media:\ttest, audio, notrans",
-        holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Audio && m.status == Some(MediaStatus::Notrans)),
+        holds: |h| matches!(h, Header::Media(m) if m.media_type == MediaType::Known(KnownMediaType::Audio) && m.status == Some(MediaStatus::Known(KnownMediaStatus::Notrans))),
     },
     Vocabulary {
         header: "@ID:\teng|corpus|CHI||male|||Target_Child|||",

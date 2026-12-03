@@ -85,7 +85,6 @@ pub use context::{
     ConversationMode, MainTierParse, SharedValidationData, ValidationContext,
     ValidationContextBuilder, language_allows_numbers,
 };
-pub use header::participant::is_allowed_participant_role;
 pub use inspection::ModelReview;
 pub(crate) use lexical::report_written_control_characters;
 pub use lexical::{ControlAdmittedText, ForbiddenControls, report_control_characters};

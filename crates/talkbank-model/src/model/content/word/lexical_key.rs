@@ -38,7 +38,7 @@ use std::fmt;
 
 use icu_casemap::CaseMapper;
 use icu_normalizer::{ComposingNormalizer, DecomposingNormalizer};
-use smol_str::SmolStr;
+use smol_str::{SmolStr, StrExt};
 
 use super::{MarkerSpelling, UntranscribedStatus, Word};
 use crate::chars::{APOSTROPHE, LEFT_SINGLE_QUOTE, RIGHT_SINGLE_QUOTE};
@@ -110,7 +110,8 @@ impl LexicalKey {
     /// ICU4X's, the same Unicode version as its case folding.
     fn fold(spelling: &str) -> Self {
         if spelling.is_ascii() {
-            return Self(SmolStr::new(spelling.to_ascii_lowercase()));
+            // Lowercased straight into the key's storage: no interim String.
+            return Self(spelling.to_ascii_lowercase_smolstr());
         }
         let decomposed = DecomposingNormalizer::new_nfd().normalize(spelling);
         let folded = CaseMapper::new().fold_string(&decomposed);

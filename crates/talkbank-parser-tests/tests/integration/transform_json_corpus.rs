@@ -372,8 +372,9 @@ fn canonical_header_vocabularies_require_string_shaped_json() {
 /// Not a type: Typed parser provenance is withdrawn by JSON transport. Raw imported drafts retain
 ///   unsupported lexical content until consuming validation grants or refuses admission. Validated
 ///   owners keep original findings and prohibit a decoded model from inventing parser health or
-///   source locations. Empty speaker_code and role strings in actual participant wire payloads must
-///   retain exact validation codes and original rejected payload.
+///   source locations. An empty speaker_code in an actual participant wire payload must retain its
+///   validation code and original rejected payload. An empty role is refused by the JSON reader
+///   itself, since a `ParticipantRole` is nonempty by type.
 /// State: [talkbank-parser-tests-transform-json-corpus-state]
 /// Concurrency: [talkbank-parser-tests-transform-json-corpus-isolation]
 #[test]
@@ -407,32 +408,38 @@ fn reference_participant_imports_reject_empty_required_fields_without_repair() {
     );
 
     let wire = serde_json::to_value(participant).expect("participant wire payload");
-    for (field, code) in [
-        ("/speaker_code", ErrorCode::EmptyParticipantCode),
-        ("/details/role", ErrorCode::EmptyParticipantRole),
-    ] {
-        let mut mutated = wire.clone();
-        *mutated.pointer_mut(field).expect("required wire field") =
-            serde_json::Value::String(String::new());
-        let imported: ParticipantEntry = serde_json::from_value(mutated.clone())
-            .expect("lexical import retains unsupported strings for validation");
-        let errors = ErrorCollector::new();
-        imported.validate(&context, &errors);
-        let findings = errors.into_vec();
-        assert!(
-            findings.iter().any(|error| error.code == code),
-            "{field}: {findings:?}"
-        );
-        assert!(
-            findings
-                .iter()
-                .all(|error| error.code != ErrorCode::InternalError)
-        );
-        assert_eq!(
-            serde_json::to_value(&imported).expect("retained refused payload"),
-            mutated
-        );
-    }
+    let mut empty_role = wire.clone();
+    *empty_role
+        .pointer_mut("/details/role")
+        .expect("required wire field") = serde_json::Value::String(String::new());
+    assert!(
+        serde_json::from_value::<ParticipantEntry>(empty_role).is_err(),
+        "an empty role is refused where the JSON is read"
+    );
+    let mut mutated = wire;
+    *mutated
+        .pointer_mut("/speaker_code")
+        .expect("required wire field") = serde_json::Value::String(String::new());
+    let imported: ParticipantEntry = serde_json::from_value(mutated.clone())
+        .expect("lexical import retains unsupported strings for validation");
+    let errors = ErrorCollector::new();
+    imported.validate(&context, &errors);
+    let findings = errors.into_vec();
+    assert!(
+        findings
+            .iter()
+            .any(|error| error.code == ErrorCode::EmptyParticipantCode),
+        "{findings:?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .all(|error| error.code != ErrorCode::InternalError)
+    );
+    assert_eq!(
+        serde_json::to_value(&imported).expect("retained refused payload"),
+        mutated
+    );
 }
 
 /// Characterize the current lexical import boundary, not a commitment to keep

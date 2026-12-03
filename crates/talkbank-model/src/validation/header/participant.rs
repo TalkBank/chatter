@@ -1,78 +1,19 @@
-//! Participant-role validation helpers for `@Participants` and `@ID`.
+//! Participant-role diagnostics for `@Participants` and `@ID`.
+//!
+//! The vocabulary itself is [`StandardRole`](crate::model::StandardRole):
+//! a role outside it is read as
+//! [`ParticipantRole::Unrecognized`](crate::model::ParticipantRole::Unrecognized),
+//! and this module only words the E532 report for one.
 //!
 //! References:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Role_Field>
 
-/// Canonical participant role labels accepted by CHAT headers.
-///
-/// Roles here are used by `@Participants` and validated in `@ID` role fields.
-const VALID_PARTICIPANT_ROLES: &[&str] = &[
-    "Target_Child",
-    "Target_Adult",
-    "Child",
-    "Mother",
-    "Father",
-    "Brother",
-    "Sister",
-    "Sibling",
-    "Grandfather",
-    "Grandmother",
-    "Relative",
-    "Participant",
-    "Therapist",
-    "Informant",
-    "Subject",
-    "Investigator",
-    "Partner",
-    "Boy",
-    "Girl",
-    "Adult",
-    "Teenager",
-    "Male",
-    "Female",
-    "Visitor",
-    "Friend",
-    "Playmate",
-    "Caretaker",
-    "Environment",
-    "Group",
-    "Unidentified",
-    "Uncertain",
-    "Other",
-    "Text",
-    "Media",
-    "PlayRole",
-    "LENA",
-    "Justice",
-    "Attorney",
-    "Doctor",
-    "Nurse",
-    "Student",
-    "Teacher",
-    "Host",
-    "Guest",
-    "Leader",
-    "Member",
-    "Narrator",
-    "Speaker",
-    "Audience",
-];
-
-/// Returns whether a participant role is canonical per CHAT conventions.
-///
-/// Matching is exact and case-sensitive because canonical role strings are
-/// serialized and validated as stable header tokens.
-#[must_use]
-pub fn is_allowed_participant_role(role: &str) -> bool {
-    VALID_PARTICIPANT_ROLES.contains(&role)
-}
-
 /// Suggest a likely canonical role for a misspelled or colloquial input.
 ///
 /// This is a heuristic fallback intended for user-facing diagnostics, not a
 /// semantic normalization layer.
-pub fn suggest_similar_role(invalid_role: &str) -> &'static str {
+fn suggest_similar_role(invalid_role: &str) -> &'static str {
     let lower = invalid_role.to_lowercase();
 
     if lower.contains("chi") {
@@ -90,4 +31,26 @@ pub fn suggest_similar_role(invalid_role: &str) -> &'static str {
     } else {
         "Child, Mother, Father, Adult"
     }
+}
+
+/// Report one unrecognized role (E532), at `location`, naming the field it
+/// was written in (`role` for `@Participants`, `id_role` for `@ID`).
+pub(crate) fn report_unrecognized_role(
+    role: &crate::model::UnsupportedSpelling<crate::model::ParticipantRole>,
+    location: crate::DiagnosticLocation,
+    field: &'static str,
+    errors: &impl crate::ErrorSink,
+) {
+    errors.report(
+        crate::ParseError::new(
+            crate::ErrorCode::InvalidParticipantRole,
+            location,
+            crate::ErrorContext::new(role.as_str(), crate::Span::new(0, 0), field),
+            format!("Invalid participant role: '{}'", role.as_str()),
+        )
+        .with_suggestion(format!(
+            "Use a valid CHAT role such as: {}",
+            suggest_similar_role(role.as_str())
+        )),
+    );
 }

@@ -109,7 +109,7 @@ impl World {
                 "PAR1".into(),
                 InsertedRoleSpec {
                     code: "INV".into(),
-                    tag: "Investigator".into(),
+                    tag: talkbank_model::StandardRole::Investigator,
                     specific_role: None
                 }
             )])

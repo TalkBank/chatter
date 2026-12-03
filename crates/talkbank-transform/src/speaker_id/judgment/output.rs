@@ -91,16 +91,22 @@ impl AdultRole {
     ///   - MOT -> Mother
     ///   - FAT -> Father
     pub fn inserted_role_spec(self) -> crate::speaker_id::InsertedRoleSpec {
-        let tag = match self {
-            AdultRole::Inv => "Investigator",
-            AdultRole::Slp => "Therapist",
-            AdultRole::Mot => "Mother",
-            AdultRole::Fat => "Father",
-        };
         crate::speaker_id::InsertedRoleSpec {
             code: self.as_code().to_string(),
-            tag: tag.to_string(),
+            tag: self.standard_role(),
             specific_role: None,
+        }
+    }
+
+    /// The standard role this adult role is written with.
+    #[must_use]
+    pub const fn standard_role(self) -> talkbank_model::StandardRole {
+        use talkbank_model::StandardRole;
+        match self {
+            AdultRole::Inv => StandardRole::Investigator,
+            AdultRole::Slp => StandardRole::Therapist,
+            AdultRole::Mot => StandardRole::Mother,
+            AdultRole::Fat => StandardRole::Father,
         }
     }
 
@@ -109,11 +115,11 @@ impl AdultRole {
     /// program is compiled.
     #[must_use]
     pub fn tag_name(self) -> talkbank_model::ParticipantName {
-        use talkbank_model::ParticipantName;
-        const INV: ParticipantName = ParticipantName::literal("Investigator");
-        const SLP: ParticipantName = ParticipantName::literal("Therapist");
-        const MOT: ParticipantName = ParticipantName::literal("Mother");
-        const FAT: ParticipantName = ParticipantName::literal("Father");
+        use talkbank_model::{ParticipantName, StandardRole};
+        const INV: ParticipantName = ParticipantName::literal(StandardRole::Investigator.as_str());
+        const SLP: ParticipantName = ParticipantName::literal(StandardRole::Therapist.as_str());
+        const MOT: ParticipantName = ParticipantName::literal(StandardRole::Mother.as_str());
+        const FAT: ParticipantName = ParticipantName::literal(StandardRole::Father.as_str());
         match self {
             AdultRole::Inv => INV,
             AdultRole::Slp => SLP,

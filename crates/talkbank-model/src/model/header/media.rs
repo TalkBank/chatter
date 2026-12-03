@@ -7,7 +7,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Media_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>
 
-use super::{MediaStatus, MediaType, WriteChat, codes::MediaFilename};
+use super::{KnownMediaStatus, MediaStatus, MediaType, WriteChat, codes::MediaFilename};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
@@ -82,8 +82,11 @@ impl MediaHeader {
         // here, where the meaning is documented, rather than falling into a
         // catch-all in whichever crate happens to read it next.
         match &self.status {
-            Some(MediaStatus::Missing) => DeclaredRecording::Absent,
-            Some(MediaStatus::Unlinked | MediaStatus::Notrans | MediaStatus::Unsupported(_))
+            Some(MediaStatus::Known(KnownMediaStatus::Missing)) => DeclaredRecording::Absent,
+            Some(
+                MediaStatus::Known(KnownMediaStatus::Unlinked | KnownMediaStatus::Notrans)
+                | MediaStatus::Unsupported(_),
+            )
             | None => DeclaredRecording::Expected,
         }
     }
@@ -140,6 +143,7 @@ impl std::fmt::Display for MediaHeader {
 #[cfg(test)]
 mod declared_recording_tests {
     use super::*;
+    use crate::model::KnownMediaType;
     use crate::model::header::codes::MediaFilename;
 
     fn header(
@@ -164,7 +168,7 @@ mod declared_recording_tests {
     #[test]
     fn a_plain_declaration_expects_a_recording() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
-            header(MediaType::Audio, None)?.declared_recording(),
+            header(MediaType::Known(KnownMediaType::Audio), None)?.declared_recording(),
             DeclaredRecording::Expected
         );
         Ok(())
@@ -185,9 +189,16 @@ mod declared_recording_tests {
         // Two downstream consumers independently wrote `status.is_some()` and
         // so reported a transcript awaiting forced alignment as having declared
         // its media absent, on the very command that exists to align it.
-        for status in [MediaStatus::Unlinked, MediaStatus::Notrans] {
+        for status in [
+            MediaStatus::Known(KnownMediaStatus::Unlinked),
+            MediaStatus::Known(KnownMediaStatus::Notrans),
+        ] {
             assert_eq!(
-                header(MediaType::Audio, Some(status.clone()))?.declared_recording(),
+                header(
+                    MediaType::Known(KnownMediaType::Audio),
+                    Some(status.clone())
+                )?
+                .declared_recording(),
                 DeclaredRecording::Expected,
                 "{status:?} asserts the recording exists"
             );
@@ -205,7 +216,11 @@ mod declared_recording_tests {
     #[test]
     fn only_missing_declares_a_recording_absent() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
-            header(MediaType::Audio, Some(MediaStatus::Missing))?.declared_recording(),
+            header(
+                MediaType::Known(KnownMediaType::Audio),
+                Some(MediaStatus::Known(KnownMediaStatus::Missing))
+            )?
+            .declared_recording(),
             DeclaredRecording::Absent
         );
         Ok(())
@@ -226,7 +241,7 @@ mod declared_recording_tests {
         // make a typo suppress alignment.
         assert_eq!(
             header(
-                MediaType::Audio,
+                MediaType::Known(KnownMediaType::Audio),
                 Some(MediaStatus::try_new("wat").map_err(|error| format!("nonblank: {error:?}"))?)
             )?
             .declared_recording(),

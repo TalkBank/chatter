@@ -27,8 +27,8 @@ use talkbank_model::model::{ChatFile, Header, LanguageCode, Line};
 use talkbank_model::validation::MainTierSpeaker;
 
 pub use schema::{
-    BodyItem, MainTierInput, ParticipantDesc, StatedCorpus, TranscriptDescription, TypedMainTier,
-    UtteranceDesc,
+    BodyItem, MainTierInput, MediaDescription, ParticipantDesc, StatedCorpus,
+    TranscriptDescription, TypedMainTier, UtteranceDesc,
 };
 
 use headers::build_header_lines;
@@ -38,14 +38,9 @@ use utterances::build_body_lines;
 /// Failure assembling a CHAT file from a [`TranscriptDescription`].
 #[derive(Debug, thiserror::Error)]
 pub enum BuildChatError {
-    /// A file-level step (parser creation, the `@Media` type, the
-    /// participant join) failed.
+    /// A file-level step (parser creation, the participant join) failed.
     #[error("failed to build CHAT: {0}")]
     Build(String),
-    /// The supplied media name cannot be written to an `@Media` header and
-    /// read back unchanged.
-    #[error("invalid @Media filename: {0}")]
-    MediaFilename(#[from] talkbank_model::model::MediaFilenameError),
     /// One utterance of the body could not be built.
     #[error("utterance at body position {position} (speaker {}): {error}", speaker.as_code())]
     Utterance {

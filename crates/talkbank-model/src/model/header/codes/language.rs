@@ -11,23 +11,20 @@ use crate::validation::{Validate, ValidationContext};
 use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use smol_str::SmolStr;
 use talkbank_derive::{SemanticEq, SpanShift};
 
-/// Interned ISO 639-3 language token used across header/main-tier language fields.
+/// ISO 639-3 language token used across header/main-tier language fields.
 ///
 /// Three-letter language code following the ISO 639-3 standard. Used throughout
 /// CHAT files to specify the language of utterances, participants, and transcripts.
 ///
-/// ## Memory Optimization
+/// ## Representation
 ///
-/// This type uses `Arc<str>` with interning for memory efficiency:
-/// - All codes are interned through a global interner
-/// - Common codes (eng, spa, deu, etc.) are pre-populated on first use
-/// - Cloning is O(1) (atomic reference count increment)
-/// - Multiple occurrences of the same code share a single Arc
-///
-/// This reduces memory usage by 5-20MB for large corpora.
+/// A `SmolStr`: a three-letter code is stored inline, with no allocation,
+/// no reference count and no global interner, and cloning copies it. A
+/// registered code can be a compile-time constant
+/// ([`language_code!`](crate::language_code)).
 ///
 /// # CHAT Usage
 ///
@@ -80,7 +77,7 @@ use talkbank_derive::{SemanticEq, SpanShift};
     Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift,
 )]
 #[serde(transparent)]
-pub struct LanguageCode(Arc<str>);
+pub struct LanguageCode(SmolStr);
 
 /// Why constructing a [`LanguageCode`] failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -90,6 +87,40 @@ pub enum LanguageCodeError {
     /// Missing source data must remain explicit in its owning recovery state.
     #[error("language code cannot be empty")]
     Empty,
+}
+
+/// A registered language code checked at compile time:
+/// `language_code!("eng")`.
+///
+/// Expands to a `const` evaluation of
+/// [`RegisteredLanguageCode::from_static`], so a code the shared rules refuse
+/// (`"en"`, `"xxx"`, `"qzz"`) fails the build and nothing is checked at run
+/// time.
+///
+/// ```
+/// let english = talkbank_model::language_code!("eng");
+/// assert_eq!(english.as_code().as_str(), "eng");
+/// ```
+///
+/// ```compile_fail
+/// let unregistered = talkbank_model::language_code!("qzz");
+/// ```
+#[macro_export]
+macro_rules! language_code {
+    ($code:literal) => {{
+        // `expect` is evaluated only while compiling this constant: it is how
+        // a refused literal becomes a compile error. A `match` with a panic
+        // arm cannot be used here: it would need the `Option`'s destructor
+        // at compile time (E0493).
+        #[allow(
+            clippy::expect_used,
+            reason = "const evaluation: a refused literal fails to compile"
+        )]
+        const CODE: $crate::RegisteredLanguageCode =
+            $crate::RegisteredLanguageCode::from_static($code)
+                .expect(concat!("not a registered ISO 639-3 code: ", $code));
+        CODE
+    }};
 }
 
 /// A language token admitted by the shared CHAT language-code rules.
@@ -106,6 +137,18 @@ pub enum LanguageCodeError {
 pub struct RegisteredLanguageCode(LanguageCode);
 
 impl RegisteredLanguageCode {
+    /// A registered code written in the program, or `None` when the shared
+    /// rules refuse it. Call it through [`language_code!`](crate::language_code),
+    /// which evaluates it while compiling, so a refused literal is a compile
+    /// error and nothing can fail at run time.
+    #[must_use]
+    pub const fn from_static(code: &'static str) -> Option<Self> {
+        match admit_spelling(code) {
+            Ok(()) => Some(Self(LanguageCode(SmolStr::new_static(code)))),
+            Err(_) => None,
+        }
+    }
+
     /// Borrow the admitted token.
     #[must_use]
     pub const fn as_code(&self) -> &LanguageCode {
@@ -133,7 +176,7 @@ impl TryFrom<LanguageCode> for RegisteredLanguageCode {
 }
 
 impl LanguageCode {
-    /// Construct and intern a language token.
+    /// Construct a language token.
     ///
     /// # Errors
     ///
@@ -145,24 +188,24 @@ impl LanguageCode {
             .map_err(|crate::model::EmptyText| LanguageCodeError::Empty)
     }
 
-    /// Construct and intern a language token from text already proven
+    /// Construct a language token from text already proven
     /// nonempty, so the empty case has nowhere to go. Shape and registry
     /// rules remain validation's (`report_code_issues`).
     #[must_use]
     pub fn from_non_empty(value: crate::model::NonEmptyStr<'_>) -> Self {
-        Self(crate::model::language_interner().intern(value.as_str()))
+        Self(SmolStr::new(value.as_str()))
     }
 
     /// Whether the explicitly supplied code is ISO 639-3 `und` (undetermined).
     /// This says nothing about parser recovery or source-field presence.
     #[must_use]
     pub fn is_undetermined(&self) -> bool {
-        self.0.as_ref() == "und"
+        self.0 == "und"
     }
 
     /// Borrow as `&str`.
     ///
-    /// Prefer this accessor instead of depending on the internal `Arc<str>`
+    /// Prefer this accessor instead of depending on the internal
     /// representation in callers.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -178,7 +221,7 @@ impl crate::model::WriteChat for LanguageCode {
 }
 
 impl std::fmt::Display for LanguageCode {
-    /// Displays the interned language code text.
+    /// Displays the language code text.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
     }
@@ -203,7 +246,7 @@ impl AsRef<str> for LanguageCode {
 impl TryFrom<String> for LanguageCode {
     type Error = LanguageCodeError;
 
-    /// Interns an owned string as a `LanguageCode`.
+    /// Admits an owned string as a `LanguageCode`.
     ///
     /// A plain `From` is deliberately not implemented: construction can fail
     /// on empty input, and a silent `From` that panicked or silently
@@ -216,7 +259,7 @@ impl TryFrom<String> for LanguageCode {
 impl TryFrom<&str> for LanguageCode {
     type Error = LanguageCodeError;
 
-    /// Interns a borrowed string as a `LanguageCode`.
+    /// Admits a borrowed string as a `LanguageCode`.
     ///
     /// See [`TryFrom<String>`](#impl-TryFrom<String>-for-LanguageCode) for why
     /// this is fallible rather than a plain `From`.
@@ -274,22 +317,38 @@ enum LanguageCodeIssue {
     Unknown,
 }
 
+/// The one statement of the shared rules: three lowercase ASCII letters, not
+/// a placeholder, in the registry. A `const fn` so a code literal is judged
+/// by the same rules at compile time as source text is at run time.
+const fn admit_spelling(text: &str) -> Result<(), LanguageCodeIssue> {
+    use LanguageCodeIssue as Issue;
+    let bytes = text.as_bytes();
+    let mut lowercase = true;
+    let mut index = 0;
+    while index < bytes.len() {
+        lowercase &= bytes[index].is_ascii_lowercase();
+        index += 1;
+    }
+    match (bytes, lowercase) {
+        (&[first, second, third], true) => {
+            let code = [first, second, third];
+            if is_disallowed_placeholder_language_code(&code) {
+                Err(Issue::Placeholder)
+            } else if super::iso639::is_registered(code) {
+                Ok(())
+            } else {
+                Err(Issue::Unknown)
+            }
+        }
+        (&[_, _, _], false) => Err(Issue::Alphabet),
+        (_, true) => Err(Issue::Length),
+        (_, false) => Err(Issue::LengthAndAlphabet),
+    }
+}
+
 impl<'code> RejectedLanguageCode<'code> {
     fn admit(code: &'code LanguageCode) -> Result<(), Self> {
-        use LanguageCodeIssue as Issue;
-        let text = code.as_str();
-        let issue = match (
-            text.len() == 3,
-            text.bytes().all(|byte| byte.is_ascii_lowercase()),
-        ) {
-            (false, true) => Issue::Length,
-            (true, false) => Issue::Alphabet,
-            (false, false) => Issue::LengthAndAlphabet,
-            (true, true) if is_disallowed_placeholder_language_code(text) => Issue::Placeholder,
-            (true, true) if super::iso639::is_valid_iso639_3(text) => return Ok(()),
-            (true, true) => Issue::Unknown,
-        };
-        Err(Self { code, issue })
+        admit_spelling(code.as_str()).map_err(|issue| Self { code, issue })
     }
 
     fn report(self, location: DiagnosticLocation, errors: &impl crate::ErrorSink) {
@@ -382,19 +441,19 @@ impl<'code> RejectedLanguageCode<'code> {
 ///
 /// This helper is intentionally conservative and only blocks values that are
 /// almost certainly placeholders rather than real language codes.
-fn is_disallowed_placeholder_language_code(code: &str) -> bool {
-    matches!(code, "xyz" | "xxx" | "yyy" | "zzz")
+const fn is_disallowed_placeholder_language_code(code: &[u8; 3]) -> bool {
+    matches!(code, b"xyz" | b"xxx" | b"yyy" | b"zzz")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Test concurrency codes-language-isolation: the interner synchronizes access. No test resets
-    // it or depends on global population counts.
+    // Test concurrency codes-language-isolation: no shared mutable state; the registry table is
+    // an immutable constant.
 
-    // Test state codes-language-state: the synchronized language interner and embedded ISO
-    // registry are real in-memory adapters. Diagnostics are collected in a local value.
+    // Test state codes-language-state: the embedded ISO registry is a real compile-time table.
+    // Diagnostics are collected in a local value.
 
     /// Guards: Invalid imported codes retain their bytes and fail promotion, while eng, spa, nle
     ///   and und are admitted. A two-letter uppercase token reports both spelling violations.
@@ -449,7 +508,7 @@ mod tests {
     /// Kind: boundary
     /// Not a type: The raw string arrives before `NonEmptyStr` admission and the constructor
     ///   must refuse empty data. The wire contract independently covers JSON's raw-token path.
-    /// State: none. The rejected input never enters the interner.
+    /// State: none.
     /// Concurrency: none.
     #[test]
     fn new_rejects_empty_string() {

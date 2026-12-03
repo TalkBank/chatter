@@ -44,19 +44,35 @@ impl<const WIDTH: usize> DateDigits<WIDTH> {
 
 impl DateDigits<2> {
     /// Two admitted decimal digits fit in u8 without parsing or narrowing.
-    const fn day(self) -> u8 {
+    const fn value(self) -> u8 {
         self.0[0] * 10 + self.0[1]
     }
 }
 
 impl DateDigits<4> {
-    /// Four admitted decimal digits, as a year in 0-9999.
-    fn year(self) -> u16 {
-        self.0
-            .into_iter()
-            .fold(0, |value, digit| value * 10 + u16::from(digit))
+    /// Four admitted decimal digits are a year in 0-9999 by their width, so
+    /// saturation never applies: it only makes the width proof total.
+    fn year(self) -> ChatYear {
+        ChatYear::new_saturating(
+            self.0
+                .into_iter()
+                .fold(0, |value, digit| value * 10 + u16::from(digit)),
+        )
     }
 }
+
+/// A day of the month a CHAT date can hold: 1 to 31.
+///
+/// The one statement of the range, for the parser and for a date built
+/// from parts. Like the parser, it does not check the day against the month
+/// (`31-FEB` is admitted); CHAT dates are checked for form only. Admit one
+/// with `DayOfMonth::new(day)` (an `Option`) or `TryFrom<u8>`, or name a
+/// constant with `DayOfMonth::new_static::<15>()`.
+pub type DayOfMonth = deranged::RangedU8<1, 31>;
+
+/// A year a CHAT date can hold: the four digits of `DD-MMM-YYYY`, 0 to
+/// 9999. Admitted like [`DayOfMonth`].
+pub type ChatYear = deranged::RangedU16<0, 9999>;
 
 /// Three-letter month abbreviations used in CHAT dates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SemanticEq, SpanShift)]
@@ -162,33 +178,34 @@ pub enum ChatDate {
 
 /// Date components admitted together with their original spelling.
 ///
-/// Obtain this payload through [`ChatDate::from_content`] or
-/// [`ChatDate::try_new`]. Admission checks format and the day range 01-31,
-/// not calendar or leap-year validity. Components cannot be changed
-/// independently of the stored text.
+/// Obtain this payload through [`ChatDate::from_content`],
+/// [`ChatDate::try_new`] or, from typed parts, [`ChatDate::from_parts`].
+/// Admission checks format and the day range 01-31, not calendar or
+/// leap-year validity. Components cannot be changed independently of the
+/// stored text.
 ///
 /// ```compile_fail,E0616
 /// # use talkbank_model::model::ChatDate;
 /// # if let Ok(ChatDate::Valid(mut date)) = ChatDate::try_new("01-JAN-2024") {
-/// date.day = 0;
+/// date.day = todo!();
 /// # }
 /// ```
 ///
 /// ```compile_fail,E0451
 /// # use talkbank_model::model::{CheckedChatDate, Month};
-/// let date = CheckedChatDate { day: 0, month: Month::Jan, year: 2024, raw: "01-JAN-2024".into() };
+/// let date = CheckedChatDate { day: todo!(), month: Month::Jan, year: todo!(), raw: "01-JAN-2024".into() };
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift)]
 pub struct CheckedChatDate {
     /// Day of month (1-31).
     #[span_shift(skip)]
-    day: u8,
+    day: DayOfMonth,
     /// Month abbreviation.
     #[span_shift(skip)]
     month: Month,
     /// Four-digit year.
     #[span_shift(skip)]
-    year: u16,
+    year: ChatYear,
     /// Original text preserved for roundtrip.
     #[semantic_eq(skip)]
     #[span_shift(skip)]
@@ -196,9 +213,22 @@ pub struct CheckedChatDate {
 }
 
 impl CheckedChatDate {
+    /// The date of these parts, spelled `DD-MMM-YYYY` (day and year padded
+    /// with zeros), which is how CHAT writes it and how the parser reads it
+    /// back. Every part is admitted by its type, so nothing can fail.
+    #[must_use]
+    pub fn from_parts(year: ChatYear, month: Month, day: DayOfMonth) -> Self {
+        Self {
+            day,
+            month,
+            year,
+            raw: smol_str::format_smolstr!("{:02}-{}-{:04}", day.get(), month.as_str(), year.get()),
+        }
+    }
+
     /// Admitted day of month, in 1-31.
     #[must_use]
-    pub const fn day(&self) -> u8 {
+    pub const fn day(&self) -> DayOfMonth {
         self.day
     }
 
@@ -210,7 +240,7 @@ impl CheckedChatDate {
 
     /// Admitted four-digit year, in 0-9999.
     #[must_use]
-    pub const fn year(&self) -> u16 {
+    pub const fn year(&self) -> ChatYear {
         self.year
     }
 
@@ -384,6 +414,12 @@ impl ChatDate {
         }
     }
 
+    /// The valid date of these parts: [`CheckedChatDate::from_parts`].
+    #[must_use]
+    pub fn from_parts(year: ChatYear, month: Month, day: DayOfMonth) -> Self {
+        Self::Valid(CheckedChatDate::from_parts(year, month, day))
+    }
+
     /// Returns the date as a string.
     ///
     /// Returns the original text for both valid and unsupported dates.
@@ -407,19 +443,20 @@ impl ChatDate {
 
 crate::header_content_admission!(ChatDate, render, schema);
 
-/// Parse a two-digit day (01-31).
-fn parse_day(s: &str) -> Result<u8, DayProblem> {
-    let day = DateDigits::<2>::parse(s).map_err(DayProblem::Digits)?.day();
-    if (1..=31).contains(&day) {
-        Ok(day)
-    } else {
-        Err(DayProblem::OutOfRange)
-    }
+/// Parse a two-digit day (01-31): two digits, then [`DayOfMonth`]'s range.
+fn parse_day(s: &str) -> Result<DayOfMonth, DayProblem> {
+    let day = DateDigits::<2>::parse(s)
+        .map_err(DayProblem::Digits)?
+        .value();
+    DayOfMonth::new(day).ok_or(DayProblem::OutOfRange)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ChatDate, DateDigitProblem, DateRefusal, DayProblem, Month, MonthProblem};
+    use super::{
+        ChatDate, ChatYear, DateDigitProblem, DateRefusal, DayOfMonth, DayProblem, Month,
+        MonthProblem,
+    };
     use crate::model::BlankContent;
 
     /// Guards: Date admission checks format while retaining impossible calendar dates and year
@@ -443,9 +480,9 @@ mod tests {
             assert_eq!(
                 format!(
                     "{:02}-{}-{:04}",
-                    checked.day(),
+                    checked.day().get(),
                     checked.month().as_str(),
-                    checked.year()
+                    checked.year().get()
                 ),
                 text
             );
@@ -458,11 +495,38 @@ mod tests {
         let Ok(ChatDate::Valid(date)) = ChatDate::try_new("31-FEB-0000") else {
             return Err("format admitted".into());
         };
-        assert_eq!((date.day(), date.month(), date.year()), (31, Month::Feb, 0));
+        assert_eq!(
+            (date.day().get(), date.month(), date.year().get()),
+            (31, Month::Feb, 0)
+        );
         assert_eq!(ChatDate::try_new(""), Err(BlankContent));
         assert_eq!(ChatDate::try_new("  "), Err(BlankContent));
         assert!(serde_json::from_str::<ChatDate>("\"\"").is_err());
         assert!(serde_json::from_str::<ChatDate>("\" \"").is_err());
+        Ok(())
+    }
+
+    /// Guards: A date built from typed parts is spelled exactly as the parser reads it back, so a
+    ///   writer never needs to format and re-parse a date, and the part ranges are the parser's.
+    /// Kind: wire
+    /// Not a type: the parts are typed, but `DD-MMM-YYYY` spelling (zero padding, the uppercase
+    ///   month) is text the parser must accept; every day, every month and the year bounds are
+    ///   checked through the real parser.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn date_from_parts_reads_back_through_the_parser() -> Result<(), Box<dyn std::error::Error>> {
+        for year in [0, 7, 999, 2024, 9999] {
+            let year = ChatYear::try_from(year)?;
+            for month in Month::ALL {
+                for day in 1..=31 {
+                    let built = ChatDate::from_parts(year, month, DayOfMonth::try_from(day)?);
+                    let read = ChatDate::try_new(built.as_str())
+                        .map_err(|error| format!("nonblank: {error:?}"))?;
+                    assert_eq!(read, built);
+                }
+            }
+        }
         Ok(())
     }
 

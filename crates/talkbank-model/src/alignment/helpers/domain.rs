@@ -36,23 +36,24 @@ pub enum PositionalDomain {
     Sin,
 }
 
-/// The failed conversion below: the domain was `%wor`, the one tier that is
-/// not positional. A unit, because a payload could only ever hold that one
-/// value.
+/// The failed conversion below: the domain was `%wor` or speech, the two
+/// domains that are not positional (`%wor` has its own projection; speech
+/// matching aligns with no dependent tier at all). A unit, because no caller
+/// acts differently on which of the two it was.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct NotPositional;
 
 impl TryFrom<TierDomain> for PositionalDomain {
     type Error = NotPositional;
 
-    /// `%wor` is the one tier a count cannot be asked about; see the type
-    /// doc for who owns it.
+    /// `%wor` and speech are the domains a count cannot be asked about; see
+    /// the type doc for who owns `%wor`.
     fn try_from(domain: TierDomain) -> Result<Self, NotPositional> {
         match domain {
             TierDomain::Mor => Ok(Self::Mor),
             TierDomain::Pho => Ok(Self::Pho),
             TierDomain::Sin => Ok(Self::Sin),
-            TierDomain::Wor => Err(NotPositional),
+            TierDomain::Wor | TierDomain::Speech => Err(NotPositional),
         }
     }
 }
@@ -100,4 +101,14 @@ pub enum TierDomain {
     /// and `helpers::overlap` still measures marker positions on this scale
     /// with a traversal of its own (recorded as the next closure).
     Wor,
+    /// What was said, for matching a transcript's words against words from
+    /// outside CHAT (a recognizer's transcript of the same recording).
+    ///
+    /// Not a dependent tier: no tier aligns with it, so it is not
+    /// positional. It enters every container and excludes nothing by
+    /// annotation, because retraced, reformulated and `[e]` material was
+    /// produced; an omitted word was not said, so it is not taken. The
+    /// selection that reads it is
+    /// [`SpokenWords`](crate::model::SpokenWords).
+    Speech,
 }

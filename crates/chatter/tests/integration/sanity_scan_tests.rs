@@ -128,7 +128,7 @@ fn sanity_scan_flags_inverted_mlu() -> Result<(), TestError> {
             "CHI".to_owned(),
             InsertedRoleSpec {
                 code: "MOT".to_owned(),
-                tag: "Mother".to_owned(),
+                tag: talkbank_model::StandardRole::Mother,
                 specific_role: None
             }
         )])

@@ -2,7 +2,9 @@
 
 use super::ValidationContext;
 use crate::RuleSelection;
-use crate::model::{CaOptionEffect, ChatOptionFlag, ParticipantRoster, SpeakerCode};
+use crate::model::{
+    CaOptionEffect, ChatOptionFlag, KnownChatOptionFlag, ParticipantRoster, SpeakerCode,
+};
 use crate::model::{DeclaredLanguages, DeclaredLanguagesRef, LanguageDeclarationError};
 use std::collections::HashSet;
 
@@ -30,7 +32,7 @@ impl ConversationMode {
     pub fn from_flags<'a>(flags: impl IntoIterator<Item = &'a ChatOptionFlag>) -> Self {
         if flags
             .into_iter()
-            .any(|flag| matches!(flag, ChatOptionFlag::Ca))
+            .any(|flag| *flag == KnownChatOptionFlag::Ca)
         {
             Self::Ca
         } else {
@@ -58,7 +60,7 @@ impl ConversationMode {
     pub const fn has_effect(self, effect: CaOptionEffect) -> bool {
         match self {
             Self::Standard => false,
-            Self::Ca => ChatOptionFlag::Ca.has_effect(effect),
+            Self::Ca => ChatOptionFlag::Known(KnownChatOptionFlag::Ca).has_effect(effect),
         }
     }
 }

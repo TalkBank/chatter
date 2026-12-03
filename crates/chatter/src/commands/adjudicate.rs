@@ -313,11 +313,19 @@ fn parse_role_groups(
         let parts: Vec<&str> = tokens[i].splitn(3, ':').collect();
         match parts.as_slice() {
             [spk, code, tag] if !spk.is_empty() && !code.is_empty() && !tag.is_empty() => {
+                // A group of this shape names a role, so a name outside
+                // CHAT's vocabulary is refused here, not taken for a note.
+                let tag = tag
+                    .parse::<talkbank_model::StandardRole>()
+                    .map_err(|refusal| AdjudicationError::PrompterFailed {
+                        session_id: entry.session_id.clone(),
+                        detail: format!("{refusal} (in {:?})", tokens[i]),
+                    })?;
                 adult_roles.insert(
                     (*spk).to_string(),
                     InsertedRoleSpec {
                         code: (*code).to_string(),
-                        tag: (*tag).to_string(),
+                        tag,
                         specific_role: None,
                     },
                 );

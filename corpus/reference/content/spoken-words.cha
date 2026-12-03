@@ -1,0 +1,28 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@ID:	eng|corpus|MOT|||||Mother|||
+@Media:	spoken-words, audio
+@Comment:	The spoken-word selection: which items of a main tier were said,
+	one utterance per group of content kinds
+*CHI:	the dog [!] ran [e] .
+*CHI:	<a dog> [/] a cat [//] the mouse .
+*CHI:	&-um &+fr &~gaga bababa@u went .
+*CHI:	xxx and yyy .
+*CHI:	www .
+%exp:	talks to the dog
+*CHI:	he 0is going .
+*CHI:	he goed [: went] home .
+*CHI:	one [^ c] two .
+*MOT:	&=laughs look &*CHI:yeah (.) here , yes „ okay ?
+*CHI:	0 .
+*CHI:	⌈ big ⌉ dog .
+*MOT:	⌊ yes ⌋ .
+*MOT:	look 100_200 here .
+*MOT:	&{l=X deal with &}l=X it &{n=BANG} &{n=THUMP &=nonvocal &}n=THUMP .
+*MOT:	a  big  boat .
+*MOT:	he said “hello there” .
+*CHI:	‹a b› 〔c d〕 .
+@End

@@ -37,9 +37,7 @@ Ok(
                 ),
             ),
             ses: None,
-            role: ParticipantRole(
-                "Child",
-            ),
+            role: Child,
             education: None,
             custom_field: None,
         },

@@ -1,6 +1,6 @@
 //! Mutable header lines remain the sole authority for file metadata policies.
 
-use talkbank_model::model::{ChatOptionFlag, ChatOptionFlags};
+use talkbank_model::model::{ChatOptionFlag, ChatOptionFlags, KnownChatOptionFlag};
 use talkbank_model::{
     ChatFile, ChatParser, CompletedDiagnostics, ErrorCode, ErrorCollector, Header, Line,
     TranscriptName,
@@ -67,7 +67,8 @@ fn edited_option_policy(parser: &impl ChatParser) {
         if let Line::Header(header) = line
             && let Header::Options { options } = header.header_mut()
         {
-            *options = ChatOptionFlags::from_flag(ChatOptionFlag::NoAlign);
+            *options =
+                ChatOptionFlags::from_flag(ChatOptionFlag::Known(KnownChatOptionFlag::NoAlign));
         }
     }
     assert!(!is_ca(&file));

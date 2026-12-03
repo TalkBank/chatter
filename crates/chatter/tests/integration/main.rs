@@ -57,6 +57,7 @@ mod overlap_audit_tests;
 mod parse_error_surfacing_tests;
 mod phon_tier_validation_tests;
 mod prefix_marker_position_tests;
+mod primary_language_tests;
 mod rediarize_tests;
 mod replacement_publication_tests;
 mod retrace_marker_order_tests;

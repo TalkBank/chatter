@@ -194,7 +194,7 @@ fn reference_speaker_advice_requires_pending_review_and_consistent_roles() {
                     .adult_roles
                     .get(codes[*index])
                     .expect("each declared adult has its role");
-                assert_eq!(spec.tag, tag);
+                assert_eq!(spec.tag.as_str(), tag);
                 match layout {
                     AdultLayout::Shared => {
                         assert_eq!(spec.code, format!("{role}{}", index + 1));
@@ -733,7 +733,6 @@ fn reference_sampling_bounds_windows_without_overflow_or_utf8_truncation() {
 #[test]
 fn reference_speaker_decision_survives_override_persistence_and_replay() {
     use std::collections::BTreeMap;
-    use talkbank_model::ParticipantRole;
     use talkbank_transform::speaker_id::{
         DecisionEngine, InsertedRoleSpec, MergeOverride, OverrideFile, OverrideMode, SpeakerAction,
     };
@@ -750,7 +749,7 @@ fn reference_speaker_decision_survives_override_persistence_and_replay() {
     let mapping = parse_mapping_spec("CHI=drop,MOT=INV:Investigator").expect("mapping control");
     let role = InsertedRoleSpec::new(
         &SpeakerCode::new("INV"),
-        &ParticipantRole::new("Investigator"),
+        talkbank_model::StandardRole::Investigator,
     );
     let timestamp = "2000-01-01T00:00:00Z".parse().expect("authored timestamp");
     let entry = MergeOverride::auto_decision(

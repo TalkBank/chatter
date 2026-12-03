@@ -20,15 +20,16 @@ mod language;
 mod multiple_languages;
 mod page_number;
 mod participant;
+mod participant_role;
 mod ses;
 mod speaker;
 pub(crate) mod time_values;
 
 // Re-export all public types
-pub use age::{AgeComponents, AgeValue};
+pub use age::{AgeComponents, AgeDayPart, AgeMonthPart, AgePrecision, AgeProblem, AgeValue};
 pub use date::{
-    ChatDate, CheckedChatDate, DateDigitProblem, DateRefusal, DayProblem, InvalidChatDate, Month,
-    MonthProblem,
+    ChatDate, ChatYear, CheckedChatDate, DateDigitProblem, DateRefusal, DayOfMonth, DayProblem,
+    InvalidChatDate, Month, MonthProblem,
 };
 pub use header_strings::*;
 pub use id_language_list::{EmptyItemList, IdLanguageItem, IdLanguageItems, IdLanguages};
@@ -37,8 +38,9 @@ pub use multiple_languages::{MultipleLanguageCodes, TooFewLanguageCodes};
 pub use page_number::{InvalidPageNumber, PageNumber};
 pub use participant::{
     NotOneParticipantWord, ParticipantDetails, ParticipantEntry, ParticipantName,
-    ParticipantOverflow, ParticipantRole, ParticipantWord, ParticipantWords, TooFewForOverflow,
+    ParticipantOverflow, ParticipantWord, ParticipantWords, TooFewForOverflow,
 };
+pub use participant_role::{ParticipantRole, StandardRole};
 pub use ses::{Ethnicity, SesCode, SesValue};
 pub use speaker::SpeakerCode;
 pub(crate) use time_values::{InvalidTimeDuration, InvalidTimeStart};

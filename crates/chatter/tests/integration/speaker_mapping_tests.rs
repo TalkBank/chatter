@@ -67,11 +67,13 @@ fn speaker_id_invalid_replacements_preserve_output() -> Result<(), TestError> {
     )?;
     fs::write(&input, &source)?;
     fs::write(&output, "existing output")?;
-    for mapping in [
-        "CHI=:Child",
-        "CHI=A B:Child",
-        "CHI=INV:UnknownRole",
-        "CHI=INV:Child\n@End",
+    // A bad replacement code is refused by mapping admission; a role outside
+    // CHAT's vocabulary is refused where the mapping text is read.
+    for (mapping, refusal) in [
+        ("CHI=:Child", "mapping for CHI"),
+        ("CHI=A B:Child", "mapping for CHI"),
+        ("CHI=INV:UnknownRole", "is not a CHAT participant role"),
+        ("CHI=INV:Child\n@End", "is not a CHAT participant role"),
     ] {
         harness
             .chatter_cmd()
@@ -84,7 +86,7 @@ fn speaker_id_invalid_replacements_preserve_output() -> Result<(), TestError> {
             .assert()
             .code(2)
             .stdout("")
-            .stderr(predicate::str::contains("mapping for CHI"));
+            .stderr(predicate::str::contains(refusal));
         assert_eq!(fs::read_to_string(&output)?, "existing output");
         assert_eq!(fs::read_to_string(&input)?, source);
     }

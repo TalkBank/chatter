@@ -25,7 +25,12 @@ pub(super) fn check(files: [&ChatFile; 3]) {
                 code,
                 age.map(|age| {
                     let parts = age.components().expect("structured authored age");
-                    (age.as_str(), parts.years(), parts.months(), parts.days())
+                    (
+                        age.as_str(),
+                        parts.years(),
+                        parts.months().map(|months| months.get()),
+                        parts.days().map(|days| days.get()),
+                    )
                 }),
             )
         });

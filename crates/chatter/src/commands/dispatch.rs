@@ -125,7 +125,7 @@ pub fn dispatch_command(command: Commands) -> crate::exit_codes::CommandResult {
             output.as_deref(),
             &speaker,
             &language,
-            &role,
+            role,
             &corpus,
             utterance.as_deref(),
         )?,
@@ -349,6 +349,13 @@ fn run_debug(command: crate::cli::DebugCommands) -> crate::exit_codes::CommandRe
             commit: Flag(commit),
         } => {
             super::debug::run_retag_language(&path, &from, &to, commit)?;
+        }
+        DebugCommands::PrimaryLanguage {
+            to,
+            path,
+            commit: Flag(commit),
+        } => {
+            super::debug::run_primary_language(&path, &to, commit)?;
         }
         DebugCommands::LanguageRuns {
             path,

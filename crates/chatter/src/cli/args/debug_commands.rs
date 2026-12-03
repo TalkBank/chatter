@@ -4,6 +4,13 @@
 use crate::cli::catalog::{Contract, Shape, command_tree};
 use clap::ValueEnum;
 use std::path::PathBuf;
+use talkbank_model::model::{LanguageCode, LanguageCodeError};
+
+/// Admit a `--from` / `--to` language code at the argument boundary, so the
+/// commands receive a `LanguageCode` and never handle a raw string.
+fn language_code(raw: &str) -> Result<LanguageCode, LanguageCodeError> {
+    LanguageCode::new(raw)
+}
 
 /// Scope selector for `chatter experimental transform join-retrace --scope`.
 ///
@@ -57,12 +64,12 @@ pub enum DebugCommands {
     /// entry is removed rather than duplicated.
     RetagLanguage {
         /// The code to replace, for example `sun`.
-        #[arg(long)]
-        from: String,
+        #[arg(long, value_parser = language_code)]
+        from: LanguageCode,
 
         /// The code to replace it with, for example `fin`.
-        #[arg(long)]
-        to: String,
+        #[arg(long, value_parser = language_code)]
+        to: LanguageCode,
 
         /// Path to CHAT file(s) or directory trees to rewrite in place.
         #[arg(required = true)]
@@ -71,6 +78,29 @@ pub enum DebugCommands {
         #[command(flatten)]
         commit: super::Flag<crate::commands::debug::Commit>,
     } => Shape::Leaf(Contract::RetagLanguage),
+
+    /// Preview making one declared language the primary; --apply publishes.
+    ///
+    /// For a file whose `@Languages` lists its languages in the wrong order
+    /// (`ita, deu` where the lines without a precode are German): `--to`
+    /// moves to first place and the former primary to second, the other codes
+    /// keep their order, and `[- code]` precodes naming the new primary are
+    /// removed. A bare `@s` then switches to the new secondary language, which
+    /// changes its meaning on purpose; the report counts such shortcuts.
+    /// Explicit `@s:code` markers and `@ID` lines are not changed. A file
+    /// that does not declare `--to` is refused.
+    PrimaryLanguage {
+        /// The declared code to make primary, for example `deu`.
+        #[arg(long, value_parser = language_code)]
+        to: LanguageCode,
+
+        /// Path to CHAT file(s) or directory trees to rewrite in place.
+        #[arg(required = true)]
+        path: Vec<PathBuf>,
+        /// Publish the proposed edits; without this flag only preview.
+        #[command(flatten)]
+        commit: super::Flag<crate::commands::debug::Commit>,
+    } => Shape::Leaf(Contract::PrimaryLanguage),
 
     /// Join dangling-retrace utterances (E370) with their successor.
     ///

@@ -86,6 +86,33 @@ impl ChatFile {
         &mut self.lines
     }
 
+    /// Write `declaration` as the file's `@Languages`, the one owner of that
+    /// header rewrite for transforms that reorder, relabel or extend it.
+    ///
+    /// # Errors
+    ///
+    /// [`LanguageDeclarationError::Absent`](crate::model::LanguageDeclarationError::Absent)
+    /// when the file has no structured `@Languages` header to write.
+    pub fn replace_language_declaration(
+        &mut self,
+        declaration: crate::model::DeclaredLanguagesRef<'_>,
+    ) -> Result<(), crate::model::LanguageDeclarationError> {
+        let mut written = false;
+        for line in self.lines.0.iter_mut() {
+            if let Line::Header(header) = line
+                && let crate::model::Header::Languages { codes } = header.header_mut()
+            {
+                *codes = crate::model::LanguageCodes::new(declaration.to_vec());
+                written = true;
+            }
+        }
+        if written {
+            Ok(())
+        } else {
+            Err(crate::model::LanguageDeclarationError::Absent)
+        }
+    }
+
     /// Rebuild the file's owned lines in place with `f`. Like every edit, it
     /// needs an editable file, which a recovered parse never yields.
     pub fn edit_lines(&mut self, f: impl FnOnce(Vec<Line>) -> Vec<Line>) {

@@ -1,35 +1,77 @@
 //! ISO 639-3 language code lookup.
 //!
-//! A compile-time perfect hash set built by `build.rs` from
+//! A sorted compile-time table built by `build.rs` from
 //! `data/iso639-3.tsv`, which is derived from the code tables published by
 //! iso639-3.sil.org, the ISO registration authority for the standard. It holds
 //! every currently assigned code, every retired one, and the `qaa`..`qtz` block
 //! the standard reserves for local use; `scripts/update_iso639_3.py` explains
 //! why each category is in there.
 //!
-//! Used by `LanguageCode::validate()` to check membership.
+//! Used by `LanguageCode::validate()` to check membership, and by
+//! `language_code!` to check a code written in the program
+//! when it is compiled; the search is a `const fn` for that second use.
 
-// Include the generated phf::Set from build.rs.
+// Include the generated sorted table from build.rs.
 include!(concat!(env!("OUT_DIR"), "/iso639_3_set.rs"));
 
-/// Check whether a 3-letter code is a valid ISO 639-3 language code.
+/// Whether `code` is in the registry: a binary search of the sorted table,
+/// written as a `const fn` so a code literal is checked at compile time.
 ///
-/// There is no empty-set case to handle. This used to begin with a check that
-/// returned `true` for every input when the set was empty, described as
-/// graceful degradation, and it was worse than it sounds: a missing data file
-/// turned language validation OFF entirely while the build reported success
-/// with a `cargo:warning` nobody reads, so `@Languages: xyzzy` would have
-/// passed. `build.rs` now fails the build when the file is absent, which makes
-/// the empty set unreachable, so the branch that silently accepted everything
-/// is gone rather than left as a comment warning about itself.
+/// There is no empty-table case: `build.rs` fails the build when the data
+/// file is absent. (An earlier lookup returned `true` for every input when
+/// its set was empty, so a missing file silently turned language validation
+/// off.)
 #[must_use]
-pub fn is_valid_iso639_3(code: &str) -> bool {
-    ISO_639_3_CODES.contains(code)
+pub(crate) const fn is_registered(code: [u8; 3]) -> bool {
+    let (mut low, mut high) = (0, ISO_639_3_CODES.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let entry = ISO_639_3_CODES[middle];
+        // Arrays have no `const` ordering, so compare the three bytes in
+        // order: the first that differs decides.
+        let order = if entry[0] != code[0] {
+            entry[0] < code[0]
+        } else if entry[1] != code[1] {
+            entry[1] < code[1]
+        } else if entry[2] != code[2] {
+            entry[2] < code[2]
+        } else {
+            return true;
+        };
+        if order {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Guards: The const binary search answers exactly the generated table's membership for every
+    ///   three-letter lowercase code, so the compile-time and run-time checks share a correct
+    ///   search.
+    /// Kind: policy
+    /// Not a type: the search is an algorithm over a generated table; no type states that a
+    ///   hand-written binary search finds every entry and nothing else, so all 17,576 codes are
+    ///   compared with a set built from the table.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn search_agrees_with_the_table_for_every_code() {
+        let table: std::collections::HashSet<[u8; 3]> = ISO_639_3_CODES.iter().copied().collect();
+        for first in b'a'..=b'z' {
+            for second in b'a'..=b'z' {
+                for third in b'a'..=b'z' {
+                    let code = [first, second, third];
+                    assert_eq!(is_registered(code), table.contains(&code), "{code:?}");
+                }
+            }
+        }
+    }
 
     /// Guards: The embedded registry recognizes the selected common language codes.
     /// Kind: policy
@@ -40,14 +82,14 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn common_codes_are_valid() {
-        assert!(is_valid_iso639_3("eng"));
-        assert!(is_valid_iso639_3("spa"));
-        assert!(is_valid_iso639_3("zho"));
-        assert!(is_valid_iso639_3("fra"));
-        assert!(is_valid_iso639_3("deu"));
-        assert!(is_valid_iso639_3("jpn"));
-        assert!(is_valid_iso639_3("yue")); // Cantonese
-        assert!(is_valid_iso639_3("cym")); // Welsh
+        assert!(is_registered(*b"eng"));
+        assert!(is_registered(*b"spa"));
+        assert!(is_registered(*b"zho"));
+        assert!(is_registered(*b"fra"));
+        assert!(is_registered(*b"deu"));
+        assert!(is_registered(*b"jpn"));
+        assert!(is_registered(*b"yue")); // Cantonese
+        assert!(is_registered(*b"cym")); // Welsh
     }
 
     /// Guards: cye, jjj, zzz and xyz are absent from the embedded registry.
@@ -59,10 +101,10 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn invalid_codes_are_rejected() {
-        assert!(!is_valid_iso639_3("cye")); // not in ISO 639-3
-        assert!(!is_valid_iso639_3("jjj")); // not in ISO 639-3
-        assert!(!is_valid_iso639_3("zzz")); // not a real code
-        assert!(!is_valid_iso639_3("xyz")); // placeholder
+        assert!(!is_registered(*b"cye")); // not in ISO 639-3
+        assert!(!is_registered(*b"jjj")); // not in ISO 639-3
+        assert!(!is_registered(*b"zzz")); // not a real code
+        assert!(!is_registered(*b"xyz")); // placeholder
     }
 
     /// POLICY, not an invariant a type could carry: a retired code stays valid.
@@ -85,8 +127,8 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn retired_codes_remain_valid() {
-        assert!(is_valid_iso639_3("tze")); // retired 2009-01-16, change_to tzo
-        assert!(is_valid_iso639_3("fri")); // retired 2005-11-16, change_to fry
+        assert!(is_registered(*b"tze")); // retired 2009-01-16, change_to tzo
+        assert!(is_registered(*b"fri")); // retired 2005-11-16, change_to fry
     }
 
     /// POLICY: the private-use range the standard reserves is accepted.
@@ -103,12 +145,12 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn private_use_range_is_valid() {
-        assert!(is_valid_iso639_3("qaa"));
-        assert!(is_valid_iso639_3("qtz"));
+        assert!(is_registered(*b"qaa"));
+        assert!(is_registered(*b"qtz"));
         // Past the reserved block AND unassigned. `qua` would be the obvious
         // choice and is wrong: it is Quapaw, a real assigned code, which is
         // why this assertion is pinned to one verified against the tables.
-        assert!(!is_valid_iso639_3("quo"));
+        assert!(!is_registered(*b"quo"));
     }
 
     /// Guards: Registered nle, enh and ena remain valid despite suspicious spellings.
@@ -122,9 +164,9 @@ mod tests {
     fn technically_valid_but_suspicious_codes() {
         // These ARE in ISO 639-3 but are unlikely in TalkBank context.
         // They may be typos for common codes but are not our job to reject.
-        assert!(is_valid_iso639_3("nle")); // East Nyala (probably meant nld)
-        assert!(is_valid_iso639_3("enh")); // Tundra Enets (probably meant eng)
-        assert!(is_valid_iso639_3("ena")); // Apali (probably meant eng)
+        assert!(is_registered(*b"nle")); // East Nyala (probably meant nld)
+        assert!(is_registered(*b"enh")); // Tundra Enets (probably meant eng)
+        assert!(is_registered(*b"ena")); // Apali (probably meant eng)
     }
 
     /// MEASUREMENT: the set is the size the derived file says it is.

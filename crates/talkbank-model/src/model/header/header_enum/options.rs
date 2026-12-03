@@ -16,7 +16,9 @@ crate::closed_vocabulary! {
     /// Unrecognized values are preserved for validation but do not affect
     /// parsing. A flag is never blank: `ChatOptionFlags::parse` refuses an
     /// empty position.
-    pub enum ChatOptionFlag {
+    pub enum ChatOptionFlag;
+    /// A value of [`ChatOptionFlag`]'s vocabulary, as a builder names it.
+    known KnownChatOptionFlag, "@Options flag" {
         /// `CA`: enable Conversation Analysis mode.
         Ca => "CA",
         /// `NoAlign`: skip forced alignment for this file.
@@ -65,13 +67,15 @@ impl ChatOptionFlag {
     pub const fn has_effect(&self, effect: CaOptionEffect) -> bool {
         match effect {
             CaOptionEffect::TerminatorRequirementWaived
-            | CaOptionEffect::ParentheticalIsCaOmission => matches!(self, Self::Ca),
+            | CaOptionEffect::ParentheticalIsCaOmission => {
+                matches!(self, Self::Known(KnownChatOptionFlag::Ca))
+            }
         }
     }
 
     /// Returns `true` when this flag indicates forced alignment should be skipped.
     #[must_use]
     pub const fn skips_alignment(&self) -> bool {
-        matches!(self, Self::NoAlign)
+        matches!(self, Self::Known(KnownChatOptionFlag::NoAlign))
     }
 }

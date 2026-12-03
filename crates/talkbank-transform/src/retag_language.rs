@@ -41,8 +41,8 @@ use talkbank_model::alignment::helpers::{
     WordItem, WordItemMut, walk_code_switch_spans, walk_words, walk_words_mut,
 };
 use talkbank_model::model::{
-    ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, Header, LanguageCode, LanguageCodes, Line,
-    TierContent, UtteranceLanguageWrite, Word, WordLanguageMarker,
+    ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, LanguageCode, Line, PrecodeReexpression,
+    TierContent, Word, WordLanguageMarker,
 };
 
 /// What a retag changed, per notation, so a caller can report the work done
@@ -156,51 +156,35 @@ pub fn retag_language(
         return Err(RetagRefusal::ShortcutMeaningChanges);
     }
 
-    let mut stats = RetagStats::default();
-
-    for line in chat_file.lines_mut() {
-        match line {
-            // A refused line's bytes are not read, so nothing in it is retagged.
-            Line::Unreadable(_) | Line::Record(_) => {}
-            Line::Header(header) => {
-                if let Header::Languages { codes } = header.header_mut() {
-                    *codes = LanguageCodes::new(retagged.iter().cloned().collect());
-                    stats.declarations += usize::from(declaration_moved);
-                }
-            }
-            Line::Utterance(utterance) => {
-                let content = &mut utterance.edit_tiers().main.content;
-                retag_precode(content, from, to, after, &mut stats);
-                walk_words_mut(content.content.as_mut_slice(), None, &mut |item| {
-                    stats.word_markers += retag_word_item(item, from, to);
-                });
-            }
-        }
+    chat_file
+        .replace_language_declaration(after)
+        .map_err(RetagRefusal::Declaration)?;
+    let mut stats = RetagStats {
+        declarations: usize::from(declaration_moved),
+        ..RetagStats::default()
+    };
+    // A refused line's bytes are not read, so only utterances are retagged.
+    for utterance in chat_file.utterances_mut() {
+        let content = &mut utterance.edit_tiers().main.content;
+        retag_precode(content, from, to, after, &mut stats);
+        walk_words_mut(content.content.as_mut_slice(), None, &mut |item| {
+            stats.word_markers += retag_word_item(item, from, to);
+        });
     }
 
-    // The file-level view mirrors the header, so it moves with it. Both go
-    // through the same named operation on the owner.
-
     Ok(stats)
-}
-
-/// Why a precode is touched by a retag.
-enum ScopeRetag {
-    /// It names `from`, so it is relabelled to `to`.
-    Relabelled,
-    /// It already names `to`, which becomes the primary when `from` was.
-    NamesTarget,
 }
 
 /// Move one utterance precode under the retagged declaration.
 ///
 /// Only a precode naming `from` or `to` can change: `from` is relabelled, and
-/// `to` becomes the primary language when `from` was. Either is written
-/// through [`TierContent::set_utterance_language`] with `to`'s membership in
-/// the retagged declaration, which removes a precode naming the language
-/// already in force rather than writing one E780 refuses. The removal keeps
-/// the utterance's language: the retag relabels, so the utterance is in the
-/// relabelled primary language with or without the precode.
+/// `to` becomes the primary language when `from` was. Either is then
+/// re-expressed under the retagged declaration
+/// ([`TierContent::reexpress_utterance_language`]), which removes a precode
+/// naming the language already in force rather than writing one E780 refuses.
+/// The removal keeps the utterance's language: the retag relabels, so the
+/// utterance is in the relabelled primary language with or without the
+/// precode. A scope naming an undeclared `from` was refused before mutation.
 fn retag_precode(
     content: &mut TierContent,
     from: &LanguageCode,
@@ -208,26 +192,22 @@ fn retag_precode(
     after: DeclaredLanguagesRef<'_>,
     stats: &mut RetagStats,
 ) {
-    let Some(precode) = &content.language_code else {
+    let Some(precode) = &mut content.language_code else {
         return;
     };
-    let why = if &precode.code == from {
-        ScopeRetag::Relabelled
+    let relabelled = if &precode.code == from {
+        precode.code = to.clone();
+        true
     } else if &precode.code == to {
-        ScopeRetag::NamesTarget
+        false
     } else {
         return;
     };
-    // `to` is declared after the retag whenever `from` was, and a scope naming
-    // an undeclared `from` was refused before mutation. A scope naming an
-    // undeclared `to` is not the retag's to change.
-    let Some(target) = after.member(to) else {
-        return;
-    };
-    match (content.set_utterance_language(target), why) {
-        (UtteranceLanguageWrite::Precode, ScopeRetag::Relabelled) => stats.utterance_scopes += 1,
-        (UtteranceLanguageWrite::Precode, ScopeRetag::NamesTarget) => {}
-        (UtteranceLanguageWrite::InForce, _) => stats.utterance_scopes_removed += 1,
+    match (content.reexpress_utterance_language(after), relabelled) {
+        (PrecodeReexpression::Removed, _) => stats.utterance_scopes_removed += 1,
+        (PrecodeReexpression::Kept, true) => stats.utterance_scopes += 1,
+        (PrecodeReexpression::Kept, false)
+        | (PrecodeReexpression::Absent | PrecodeReexpression::Undeclared, _) => {}
     }
 }
 
@@ -370,23 +350,7 @@ fn retag_marker(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The retagged model's lines, observed: a repair claims no validity,
-    /// and the command writes it through a source-bound edit.
-    fn render(file: &talkbank_model::ChatFileEdit) -> String {
-        file.document().unvalidated_text().into_unvalidated_string()
-    }
-
-    fn parse(source: &str) -> talkbank_model::ChatFileEdit {
-        let parser = talkbank_parser::TreeSitterParser::new().expect("grammar loads");
-        crate::parse::parse_strict(&parser, source)
-            .expect("error-free fixture")
-            .into_editable()
-    }
-
-    fn code(s: &str) -> LanguageCode {
-        LanguageCode::new(s).expect("valid code")
-    }
+    use crate::test_support::{code, parse, render};
 
     /// All three notations move together, and the header DEDUPLICATES.
     ///

@@ -2132,3 +2132,11 @@ reason = "maintainer ruling 2026-12-02 (\"Definitely flag precode.\"): an uttera
 [[stricter]]
 example = "rules/E780/speaker-language-does-not-change-the-language-in-force.cha"
 reason = "maintainer ruling 2026-12-02 (\"Definitely flag precode.\"): an utterance precode naming the language already in force, the utterance-level case of the word-marker ruling that E257 enforces"
+
+[[stricter]]
+example = "rules/E517/month-twelve.cha"
+reason = "maintainer ruling 2026-12-03 (\"Months 0-11, days 0-30\"): an @ID age's months are 0 to 11, so 2;12. is rejected; CHECK accepts months up to 12"
+
+[[stricter]]
+example = "rules/E517/day-thirty-one.cha"
+reason = "maintainer ruling 2026-12-03 (\"Months 0-11, days 0-30\"): an @ID age's days are 0 to 30, so 2;06.31 is rejected; CHECK accepts days up to 39"

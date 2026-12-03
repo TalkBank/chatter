@@ -4,6 +4,7 @@ mod fix_s;
 mod join_retrace;
 mod linker;
 mod overlap;
+mod primary_language;
 mod report;
 mod retag_language;
 mod sanitize;
@@ -12,6 +13,7 @@ pub(super) use fix_s::run_fix_s;
 pub(super) use join_retrace::run_join_retrace;
 pub(super) use linker::run_linker_audit;
 pub(super) use overlap::run_overlap_audit;
+pub(super) use primary_language::run_primary_language;
 pub use report::AuditError;
 pub(super) use retag_language::run_retag_language;
 pub(super) use sanitize::run_sanitize;
@@ -108,15 +110,6 @@ pub(super) enum Committed {
     Unchanged,
 }
 
-/// Edit admission and filesystem publication have distinct failure policies.
-#[derive(Debug, thiserror::Error)]
-pub(super) enum TransformCommitError {
-    #[error(transparent)]
-    Admission(#[from] talkbank_model::RefusedChatEdit),
-    #[error(transparent)]
-    Publication(#[from] PublicationError),
-}
-
 impl InPlace {
     /// Read and parse `path` for editing, or report why it cannot be edited.
     ///
@@ -161,19 +154,32 @@ impl InPlace {
     /// made a reason to refuse the repair. An unchanged file never reaches
     /// staging. Changed files retain their source identity through the
     /// shared staged publication boundary.
-    pub(super) fn commit(self, mode: Commit) -> Result<Committed, TransformCommitError> {
-        let (source, text, model) = SourceSnapshot::finish_repair(self.file.finish()?);
+    ///
+    /// Edit admission and publication have distinct failure policies, and
+    /// this owns the first: a completed edit that fails its own admission is
+    /// an internal defect, reported here and returned as the command's stop.
+    /// The inner result leaves the caller only publication, a per-file
+    /// failure it reports and moves past.
+    pub(super) fn commit(
+        self,
+        mode: Commit,
+    ) -> crate::exit_codes::CommandResult<Result<Committed, PublicationError>> {
+        let finished = self.file.finish().map_err(|error| {
+            eprintln!("ERROR: internal transform admission failed: {error}");
+            crate::exit_codes::CommandStop::from(crate::exit_codes::ReportedFailure::Internal)
+        })?;
+        let (source, text, model) = SourceSnapshot::finish_repair(finished);
         report_remaining(source.path(), model);
         if text == source.text() {
-            return Ok(Committed::Unchanged);
+            return Ok(Ok(Committed::Unchanged));
         }
-        match mode {
+        Ok(match mode {
             Commit::DryRun => Ok(Committed::WouldWrite),
             Commit::Write => {
-                super::publication::publish_transform(PreparedTransform { source, text })?;
-                Ok(Committed::Wrote)
+                super::publication::publish_transform(PreparedTransform { source, text })
+                    .map(|_published| Committed::Wrote)
             }
-        }
+        })
     }
 
     /// The path being edited, for a caller's own reporting.

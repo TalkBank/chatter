@@ -46,18 +46,14 @@ pub fn run_fix_s(paths: &[PathBuf], commit: Commit) -> crate::exit_codes::Comman
         // edit whose result equals the source writes nothing, and reporting it
         // as a rewritten file would be a count of intentions.
         let display = open.path().display().to_string();
-        match open.commit(commit) {
+        match open.commit(commit)? {
             Ok(Committed::Wrote | Committed::WouldWrite) => {
                 rewritten_files += 1;
                 rewritten_utterances += stats.rewritten_utterances;
                 appended_language_codes += stats.appended_language_codes;
             }
             Ok(Committed::Unchanged) => {}
-            Err(TransformCommitError::Admission(error)) => {
-                eprintln!("ERROR: internal transform admission failed: {error}");
-                return Err(crate::exit_codes::ReportedFailure::Internal.into());
-            }
-            Err(TransformCommitError::Publication(error)) => {
+            Err(error) => {
                 refused_files += 1;
                 eprintln!("ERROR: cannot publish {display}: {error}");
             }

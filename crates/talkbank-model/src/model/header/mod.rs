@@ -39,11 +39,11 @@ pub use gem::{GemBegin, GemEndFailure, GemEvent, GemPair, GemState, UnclosedGem}
 pub use header_enum::{
     BlankContent, CaOptionEffect, ChatOptionFlag, ChatOptionFlags, CommentContent,
     CommentTextError, EmptyHeader, FixedKind, GemKind, Header, HeaderContent, HeaderKind,
-    HeaderPrefix, HeaderText, LanguageCodes, MALFORMED_HEADER_CONTENT, MalformedOptionList,
-    ParticipantEntries, ParticipantGap, ParticipantListGap, ParticipantSpacing, PlainKind,
-    QualifiedKind, StructuredKind, TextKind, WrittenSeparator,
+    HeaderPrefix, HeaderText, KnownChatOptionFlag, LanguageCodes, MALFORMED_HEADER_CONTENT,
+    MalformedOptionList, ParticipantEntries, ParticipantGap, ParticipantListGap,
+    ParticipantSpacing, PlainKind, QualifiedKind, StructuredKind, TextKind, WrittenSeparator,
 };
-pub use id::{IDHeader, IdFieldsRead, RequiredIdField, WrittenIdField};
+pub use id::{IDHeader, IdFieldValue, IdFieldsRead, RequiredIdField, WrittenIdField};
 pub use media::{DeclaredRecording, MediaHeader};
 pub use types_header::*;
 

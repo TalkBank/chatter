@@ -255,7 +255,8 @@ mod tests {
             .expect("PAR1 (the sole adult) must have a role entry");
         assert_eq!(role.code, "INV", "role code must be INV for AdultRole::Inv");
         assert_eq!(
-            role.tag, "Investigator",
+            role.tag,
+            talkbank_model::StandardRole::Investigator,
             "role tag must be Investigator for AdultRole::Inv"
         );
         assert!(
@@ -363,8 +364,8 @@ mod tests {
             .expect("PAR1 must have a role");
         assert_eq!(par0.code, "INV1");
         assert_eq!(par1.code, "INV2");
-        assert_eq!(par0.tag, "Investigator");
-        assert_eq!(par1.tag, "Investigator");
+        assert_eq!(par0.tag, talkbank_model::StandardRole::Investigator);
+        assert_eq!(par1.tag, talkbank_model::StandardRole::Investigator);
         assert_eq!(par0.specific_role.as_deref(), Some("First_Investigator"));
         assert_eq!(par1.specific_role.as_deref(), Some("Second_Investigator"));
     }
@@ -440,7 +441,8 @@ mod tests {
         let spec = AdultRole::Slp.inserted_role_spec();
         assert_eq!(spec.code, "SLP", "SLP inserted_role code must be 'SLP'");
         assert_eq!(
-            spec.tag, "Therapist",
+            spec.tag,
+            talkbank_model::StandardRole::Therapist,
             "SLP inserted_role tag must be 'Therapist' (the valid chatter role for a clinician)"
         );
     }

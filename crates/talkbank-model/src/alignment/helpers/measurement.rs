@@ -71,6 +71,7 @@ pub(super) struct Pho;
 #[derive(Clone, Copy)]
 pub(super) struct Sin;
 pub(super) struct Wor;
+pub(super) struct Speech;
 pub(super) struct Unscoped;
 
 impl TraversalDomain for Mor {
@@ -91,6 +92,13 @@ impl TraversalDomain for Sin {
 impl TraversalDomain for Wor {
     type Measurement = Unmeasured;
     const DOMAIN: Option<TierDomain> = Some(TierDomain::Wor);
+}
+
+/// Speech enters phonological and sign groups: the words inside one were
+/// said, and no tier measures the group as a unit of its own.
+impl TraversalDomain for Speech {
+    type Measurement = Unmeasured;
+    const DOMAIN: Option<TierDomain> = Some(TierDomain::Speech);
 }
 
 impl TraversalDomain for Unscoped {

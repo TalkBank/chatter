@@ -4,21 +4,10 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Speaker_ID>
 
-use crate::interned_newtype;
+use super::ParticipantRole;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talkbank_derive::{SemanticEq, SpanShift};
-
-interned_newtype! {
-    /// Participant role in conversation
-    ///
-    /// Roles describe the participant's function in the conversation.
-    /// Common examples: "`Target_Child`", "Mother", "Father", "Investigator"
-    ///
-    /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Participants_Header>
-    pub struct ParticipantRole,
-    interner: crate::model::participant_interner()
-}
 
 /// The text is not one `@Participants` word.
 ///
@@ -339,7 +328,7 @@ impl ParticipantWords<ParticipantWord> {
             Self::MissingRole => ParticipantDetails::MissingRole {},
             Self::Complete { name, role } => ParticipantDetails::Complete {
                 name: name.map(ParticipantName::from),
-                role: ParticipantRole::new(role.as_str()),
+                role: ParticipantRole::from_word(&role),
             },
             Self::ExtraWords(words) => ParticipantDetails::ExtraWords { words },
         }
@@ -540,26 +529,9 @@ impl ParticipantEntry {
                 return;
             }
         };
-        if role.as_str().is_empty() {
-            errors.report(crate::ParseError::new(
-                crate::ErrorCode::EmptyParticipantRole,
-                location,
-                crate::ErrorContext::new(role.as_str(), crate::Span::new(0, 0), "role"),
-                "Participant role cannot be empty",
-            ));
-        } else if !crate::validation::header::participant::is_allowed_participant_role(
-            role.as_str(),
-        ) {
-            let suggested =
-                crate::validation::header::participant::suggest_similar_role(role.as_str());
-            errors.report(
-                crate::ParseError::new(
-                    crate::ErrorCode::InvalidParticipantRole,
-                    location,
-                    crate::ErrorContext::new(role.as_str(), crate::Span::new(0, 0), "role"),
-                    format!("Invalid participant role: '{}'", role.as_str()),
-                )
-                .with_suggestion(format!("Use a valid CHAT role such as: {suggested}")),
+        if let ParticipantRole::Unsupported(role) = role {
+            crate::validation::header::participant::report_unrecognized_role(
+                role, location, "role", errors,
             );
         }
     }
@@ -568,13 +540,12 @@ impl ParticipantEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
-    // Test concurrency codes-participant-isolation: interners synchronize access. Tests neither
-    // reset shared tables nor assert global counts or insertion order.
+    // Test concurrency codes-participant-isolation: the speaker interner synchronizes access.
+    // Tests neither reset shared tables nor assert global counts or insertion order.
 
-    // Test state codes-participant-state: the synchronized participant and speaker interners are
-    // used by their public constructors. JSON values and diagnostic collectors are local.
+    // Test state codes-participant-state: the synchronized speaker interner is used by its public
+    // constructor. JSON values and diagnostic collectors are local.
 
     /// Guards: Explicit missing-role JSON rejects contradictory fields, preserves omission and
     ///   reports `EmptyParticipantRole`.
@@ -621,64 +592,5 @@ mod tests {
             "missing wire data must not default"
         );
         Ok(())
-    }
-
-    /// Repeated participant-role labels reuse the same interned allocation.
-    ///
-    /// This test guards the memory-sharing contract for frequent role strings.
-    /// Guards: Repeated Mother roles share backing storage.
-    /// Kind: measurement
-    /// Not a type: `ParticipantDetails` has disjoint complete and missing-role states, and
-    ///   participant tokens retain their own typed identities. An interned-role type cannot
-    ///   establish actual deduplication across constructor calls.
-    /// State: [codes-participant-state]
-    /// Concurrency: [codes-participant-isolation]
-    #[test]
-    fn test_participant_role_interning() {
-        let mother1 = ParticipantRole::new("Mother");
-        let mother2 = ParticipantRole::new("Mother");
-
-        // Same Arc (pointer equality) - strings should be interned
-        assert!(Arc::ptr_eq(&mother1.0, &mother2.0));
-        assert_eq!(mother1.as_str(), "Mother");
-        assert_eq!(mother2.as_str(), "Mother");
-    }
-
-    /// Distinct participant roles must not alias to the same interned pointer.
-    ///
-    /// Avoiding aliasing keeps equality and diagnostics semantically correct.
-    /// Guards: Mother and Father roles retain distinct strings and allocations.
-    /// Kind: measurement
-    /// Not a type: `ParticipantDetails` has disjoint complete and missing-role states, and
-    ///   participant tokens retain their own typed identities. The real lookup adapter must
-    ///   preserve the meaning and storage identity of different keys.
-    /// State: [codes-participant-state]
-    /// Concurrency: [codes-participant-isolation]
-    #[test]
-    fn test_participant_role_different_values() {
-        let mother = ParticipantRole::new("Mother");
-        let father = ParticipantRole::new("Father");
-
-        // Different values - different Arcs
-        assert!(!Arc::ptr_eq(&mother.0, &father.0));
-        assert_eq!(mother.as_str(), "Mother");
-        assert_eq!(father.as_str(), "Father");
-    }
-
-    /// Display output preserves the exact role label text.
-    ///
-    /// This ensures header serialization remains lossless for participant roles.
-    /// Guards: The `Target_Child` role displays with its exact underscore spelling.
-    /// Kind: transcript
-    /// Not a type: `ParticipantDetails` has disjoint complete and missing-role states, and
-    ///   participant tokens retain their own typed identities. The Display implementation must emit
-    ///   the chosen external role label.
-    /// State: [codes-participant-state]
-    /// Concurrency: [codes-participant-isolation]
-    #[test]
-    fn test_participant_role_display() {
-        let role = ParticipantRole::new("Target_Child");
-        assert_eq!(role.to_string(), "Target_Child");
-        assert_eq!(format!("{role}"), "Target_Child");
     }
 }

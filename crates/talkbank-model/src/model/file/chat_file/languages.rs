@@ -235,6 +235,35 @@ impl<'a> DeclaredLanguage<'a> {
         }
     }
 
+    /// Make this language the primary, reporting the declaration that gives.
+    ///
+    /// The repair for a declaration listed in the wrong order: `ita, deu`
+    /// where the utterances without a precode are German. This code takes
+    /// first place, the former primary takes second (so a bare `@s` from the
+    /// new primary switches to it), and every other code keeps its relative
+    /// order after them: `ita, eng, deu` promoting `deu` gives `deu, ita, eng`.
+    /// The role decides the outcome, so an undeclared code cannot get here.
+    #[must_use]
+    pub fn promote(self) -> Promotion {
+        match self.role {
+            DeclaredRole::Primary => Promotion::AlreadyPrimary,
+            DeclaredRole::Secondary | DeclaredRole::Further => {
+                let declaration = self.declaration;
+                // `self.code` borrows the very entry `member` found, so identity,
+                // not equality, removes exactly that one even if a code repeats.
+                let rest = declaration
+                    .additional()
+                    .iter()
+                    .filter(|code| !std::ptr::eq(*code, self.code))
+                    .cloned();
+                Promotion::Promoted(PromotedLanguages {
+                    primary: self.code.clone(),
+                    additional: crate::model::NonEmptyVec::new(declaration.primary().clone(), rest),
+                })
+            }
+        }
+    }
+
     /// What a bare `@s` switches to from this language: the secondary from
     /// the primary, the primary from the secondary, nothing from a further
     /// language (which needs an explicit code) or from a primary declared
@@ -245,6 +274,40 @@ impl<'a> DeclaredLanguage<'a> {
             DeclaredRole::Primary => self.declaration.additional().first(),
             DeclaredRole::Secondary => Some(self.declaration.primary()),
             DeclaredRole::Further => None,
+        }
+    }
+}
+
+/// What [`DeclaredLanguage::promote`] gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Promotion {
+    /// The language was already primary; the declaration is unchanged.
+    AlreadyPrimary,
+    /// The declaration with the language promoted.
+    Promoted(PromotedLanguages),
+}
+
+/// A declaration whose primary was just promoted, so it always has a
+/// secondary: the former primary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromotedLanguages {
+    primary: LanguageCode,
+    additional: crate::model::NonEmptyVec<LanguageCode>,
+}
+
+impl PromotedLanguages {
+    /// The language that was primary before, now declared second.
+    #[must_use]
+    pub fn former_primary(&self) -> &LanguageCode {
+        self.additional.first()
+    }
+
+    /// Borrow the promoted declaration.
+    #[must_use]
+    pub fn as_ref(&self) -> DeclaredLanguagesRef<'_> {
+        DeclaredLanguagesRef {
+            primary: &self.primary,
+            additional: self.additional.as_slice(),
         }
     }
 }
@@ -469,6 +532,49 @@ mod admission_tests {
         let mut untouched = codes(&["swe", "fin"])?;
         assert!(!untouched.retag(&sun, &fin));
         assert!(!untouched.retag(&fin, &fin));
+        Ok(())
+    }
+
+    /// Guards: Promotion puts the chosen code first, the former primary second
+    ///   and keeps every other code's relative order, the repair for a declaration
+    ///   listed in the wrong order; the primary itself promotes to `AlreadyPrimary`.
+    /// Kind: policy
+    /// Not a type: The resulting order is a computed permutation of concrete codes
+    ///   (two and three entries here); the role proof decides whether there is a
+    ///   promotion, but which code lands where is data.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn promote_reorders_former_primary_second() -> Result<(), Box<dyn std::error::Error>> {
+        let parse = |list: &[&str]| -> Result<Vec<LanguageCode>, Box<dyn std::error::Error>> {
+            Ok(list
+                .iter()
+                .map(|code| LanguageCode::new(*code))
+                .collect::<Result<Vec<_>, _>>()?)
+        };
+        let (ita, deu) = (LanguageCode::new("ita")?, LanguageCode::new("deu")?);
+        for (before, after) in [
+            (&["ita", "deu"][..], &["deu", "ita"][..]),
+            (&["ita", "eng", "deu"][..], &["deu", "ita", "eng"][..]),
+            (&["ita", "deu", "eng"][..], &["deu", "ita", "eng"][..]),
+        ] {
+            let codes = parse(before)?;
+            let declared = DeclaredLanguagesRef::new(&codes)?;
+            let Some(member) = declared.member(&deu) else {
+                return Err(format!("deu declared in {before:?}").into());
+            };
+            let Promotion::Promoted(promoted) = member.promote() else {
+                return Err(format!("deu not primary in {before:?}").into());
+            };
+            assert_eq!(promoted.former_primary(), &ita, "{before:?}");
+            assert_eq!(promoted.as_ref().to_vec(), parse(after)?, "{before:?}");
+        }
+        let codes = parse(&["deu", "ita"])?;
+        let declared = DeclaredLanguagesRef::new(&codes)?;
+        assert_eq!(
+            declared.member(&deu).map(DeclaredLanguage::promote),
+            Some(Promotion::AlreadyPrimary)
+        );
         Ok(())
     }
 

@@ -2,8 +2,8 @@
 
 use talkbank_model::alignment::helpers::{WordItem, walk_code_switch_spans, walk_words};
 use talkbank_model::model::{
-    ChatFile, CodeSwitchSpan, Header, LanguageCode, Line, MainTier, RegisteredLanguageCode,
-    ReplacedWord, Word, WordLanguageMarker,
+    ChatFile, CodeSwitchSpan, LanguageCode, Line, MainTier, RegisteredLanguageCode, ReplacedWord,
+    Word, WordLanguageMarker,
 };
 
 /// Rewrite summary for one CHAT file.
@@ -69,28 +69,9 @@ fn append_missing_explicit_language_declarations(
         return Ok(0);
     }
 
-    // Keep the selected header's typed mutable collection, not an index whose
-    // kind must be checked again. Admission proved there is exactly one.
-    let Some(codes) = chat_file
-        .lines_mut()
-        .as_mut_slice()
-        .iter_mut()
-        .find_map(|line| {
-            if let Line::Header(header) = line
-                && let Header::Languages { codes } = header.header_mut()
-            {
-                Some(codes)
-            } else {
-                None
-            }
-        })
-    else {
-        return Err(talkbank_model::model::LanguageDeclarationError::Absent);
-    };
-
     let count = missing.len();
-    declared.extend(missing.iter().map(|code| code.as_code().clone()));
-    codes.extend(missing.into_iter().map(RegisteredLanguageCode::into_code));
+    declared.extend(missing.into_iter().map(RegisteredLanguageCode::into_code));
+    chat_file.replace_language_declaration(declared.as_ref())?;
 
     Ok(count)
 }

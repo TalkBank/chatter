@@ -2593,8 +2593,8 @@ export default grammar({
     ses_code_value: $ => token(prec(1, /WC|UC|MC|LI/)),
     generic_id_ses: $ => /[^ \t|\r\n]([^|\r\n]*[^ \t|\r\n])?/,
     // Role values are common English words (Child, Adult, Group, Text, etc.)
-    // that would conflict as global tree-sitter keywords. Vocabulary is validated
-    // in Rust via is_allowed_participant_role() (E532).
+    // that would conflict as global tree-sitter keywords. Vocabulary is the
+    // model's StandardRole; a role outside it is flagged in Rust (E532).
     id_role: $ => TRIMMED_REQUIRED_PIPE_FIELD,
     id_education: $ => TRIMMED_PIPE_FIELD,
     id_custom_field: $ => TRIMMED_PIPE_FIELD,

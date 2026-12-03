@@ -8,7 +8,7 @@ use std::path::Path;
 use tracing::{info, warn};
 
 use talkbank_model::model::ChatFile;
-use talkbank_model::{ParticipantRole, SpeakerCode};
+use talkbank_model::{SpeakerCode, StandardRole};
 use talkbank_transform::adjudication::{
     PendingAdjudications, PendingEntry, PendingKindData, SuggestedSpeakerIdMapping,
 };
@@ -113,7 +113,7 @@ pub(crate) fn write_override_entry(
         ) {
             adult_roles.insert(
                 spk.as_str().to_string(),
-                InsertedRoleSpec::new(&outcome.inserted_code, &outcome.inserted_role_tag),
+                InsertedRoleSpec::new(&outcome.inserted_code, outcome.inserted_role_tag),
             );
         }
     }
@@ -148,7 +148,7 @@ pub(super) fn write_pending_entry(
     report: &ConfidenceMatch<RefusedConfidence>,
     donor_chat: &ChatFile,
     inserted_code: &SpeakerCode,
-    inserted_role_tag: &ParticipantRole,
+    inserted_role_tag: StandardRole,
 ) -> crate::exit_codes::CommandResult {
     let mut suggested_mapping: std::collections::BTreeMap<String, SpeakerAction> =
         std::collections::BTreeMap::new();

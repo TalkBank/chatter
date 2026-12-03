@@ -24,7 +24,7 @@ pub(crate) use validate::{HeaderCheckSite, check_header};
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{Header, ParticipantEntry, ParticipantRole, SpeakerCode};
+    use crate::model::{Header, ParticipantEntry, SpeakerCode, StandardRole};
     use crate::validation::{Validate, ValidationContext};
     use crate::{ErrorCode, ErrorCollector, Span};
 
@@ -38,11 +38,8 @@ mod tests {
     /// Concurrency: None.
     #[test]
     fn standalone_participant_header_inherits_the_field_location() {
-        let entry = ParticipantEntry::new(
-            SpeakerCode::new("CH:I"),
-            None,
-            ParticipantRole::new("Child"),
-        );
+        let entry =
+            ParticipantEntry::new(SpeakerCode::new("CH:I"), None, StandardRole::Child.into());
         let header = Header::Participants {
             entries: vec![entry].into(),
         };

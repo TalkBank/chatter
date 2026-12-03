@@ -425,6 +425,8 @@ read_accessors! {
     fn all_participants(&self) -> Vec<crate::model::ParticipantView<'_>>;
     /// Every declared speaker.
     fn declared_speakers(&self) -> impl Iterator<Item = crate::model::DeclaredSpeaker<'_>>;
+    /// The speakers declared as `Target_Child`.
+    fn target_children(&self) -> impl Iterator<Item = crate::model::DeclaredSpeaker<'_>>;
     /// The `@Participants` entries.
     fn participant_entries(&self) -> Option<&crate::model::ParticipantEntries>;
     /// The number of declared participants.

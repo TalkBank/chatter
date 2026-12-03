@@ -3,7 +3,7 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use crate::speaker_headers::SpeakerRewriteInput;
-use talkbank_model::{ParticipantRole, SpeakerCode};
+use talkbank_model::SpeakerCode;
 
 use crate::speaker_token::{SpeakerToken, SpeakerTokenError};
 
@@ -30,14 +30,6 @@ pub enum MappingAssignmentError {
         /// Shared speaker-token admission failure.
         source: SpeakerTokenError,
     },
-    /// The replacement role is outside the shared CHAT role vocabulary.
-    #[error("mapping for {speaker}: invalid participant role {role:?}")]
-    Role {
-        /// Source identity whose assignment was refused.
-        speaker: SpeakerCode,
-        /// Rejected role, retained without normalization.
-        role: ParticipantRole,
-    },
 }
 
 /// A mapping bound to the input declaration whose final targets were admitted.
@@ -58,9 +50,11 @@ impl<'a> AdmittedMapping<'a> {
         for (speaker, assignment) in mapping {
             match assignment {
                 SpeakerAssignment::Drop => {}
+                // The role is a `StandardRole`: admitted where the mapping
+                // was read, so only the code is checked here.
                 SpeakerAssignment::Rename {
                     code,
-                    role,
+                    role: _,
                     specific_role: _,
                 } => {
                     SpeakerToken::admit(code.clone()).map_err(|source| {
@@ -69,12 +63,6 @@ impl<'a> AdmittedMapping<'a> {
                             source,
                         }
                     })?;
-                    if !talkbank_model::validation::is_allowed_participant_role(role.as_str()) {
-                        return Err(MappingAssignmentError::Role {
-                            speaker: speaker.clone(),
-                            role: role.clone(),
-                        });
-                    }
                 }
             }
         }

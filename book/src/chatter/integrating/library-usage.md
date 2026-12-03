@@ -738,10 +738,64 @@ the `UntranscribedStatus` for an outside token), and a CA word that spells
 nothing has none (`NoLexicalKey::SpellsNothing`). Do not lowercase or filter either side by hand;
 the two sides then drift apart. The key is lexical identity only: which
 words count as spoken (omissions, the original or the replacement of
-`dog [: doggy]`) is the caller's choice.
+`dog [: doggy]`) is the spoken-word selection's question, below.
 
 ```rust,ignore
 {{#include ../../../../crates/talkbank-transform/tests/integration/lexical_key.rs:book_lexical_key}}
+```
+
+## Selecting the words that were said
+
+To offer a transcript's words for matching against words from outside CHAT,
+take them from `MainTier::spoken_words()` (or `SpokenWords::of(content)` for
+any slice of main-tier content) rather than walking the content yourself.
+`for_each`, `try_for_each` (with an early exit) and `for_each_word` hand
+over the selected items in document order through Chatter's one content
+walker; nothing is collected unless you collect it.
+
+Each item is a `SpokenItem`: `Word(SaidWord)`, a word that was said, or
+`Code(&Freecode)`, a `[^ ...]` code standing between the said words, for a
+caller that places codes by word. A `SaidWord` is made only by the
+selection; it has the word node (`word()`, for its location, cleaned text or
+identity) and lends its `SpokenReading` (`reading()`): `Lexical(LexicalKey)`,
+or `Untranscribed(UntranscribedStatus)` for `xxx`, `yyy` and `www`, which
+keep their place as placeholders (an outside word may correspond to one even
+though no key can equal it).
+
+Speech is a named traversal domain, `TierDomain::Speech`, beside `%mor`,
+`%pho`, `%sin` and `%wor`, so its decisions are rows in the same tables:
+it enters every container and excludes nothing by annotation (retraced and
+reformulated material, `[e]`-excluded words, quotations and phonological and
+sign groups all count), it takes every word role but an omission, and it
+takes a replacement's said form as `%pho` and `%sin` do. Each kind is
+decided once:
+
+| Content | Example | Selection |
+| --- | --- | --- |
+| word | `dog`, `dog [!]`, `dog [e]` | a word |
+| retraced word | `<a dog> [/] a cat` | a word |
+| filler, fragment, nonword | `&-um`, `&+fr`, `&~gaga` | a word |
+| phonetic word | `bababa@u` | a word |
+| untranscribed word | `xxx`, `yyy`, `www` | an untranscribed placeholder, by kind |
+| omitted word | `0is`, CA `(word)` | nothing: it was not said |
+| word that spells nothing | CA `&-↫w-w-w↫` | nothing: no key to compare |
+| replaced word | `goed [: went]` | the said word (`goed`), decided as a word |
+| free code | `[^ c]` | a code: a position between words |
+| event, action | `&=laughs`, `0` | nothing |
+| other speaker's event | `&*MOT:yeah` | nothing |
+| pause, separator, overlap point | `(.)`, `,`, `⌈` | nothing |
+| internal bullet | a mid-tier timing bullet | nothing |
+| long feature, nonvocal, underline marks | `&{l=X`, `&{n=X}` | nothing |
+| unreadable content, orphan annotation | (invalid input only) | nothing |
+
+The content kinds, the domains and the word roles are each matched
+exhaustively with no catch-all arm, so a new kind of content, domain or
+role does not compile until every table decides it. The table is tested over
+two reference files, `corpus/reference/content/spoken-words.cha` and
+`corpus/reference/ca/spoken-words-ca-omission.cha`:
+
+```rust,ignore
+{{#include ../../../../crates/talkbank-transform/tests/integration/spoken_words.rs:book_spoken_words}}
 ```
 
 ## Overlap queries

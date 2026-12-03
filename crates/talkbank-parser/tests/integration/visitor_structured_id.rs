@@ -73,9 +73,9 @@ fn full_valid_id_preserves_all_fields() {
     assert_eq!(
         headers,
         vec![
-            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: Some(Valid { years: 1, months: Some(10), days: Some(7), raw: "1;10.07" }), sex: Some(Female), group: Some(GroupName("TD")), ses: Some(SesOnly(MC)), role: ParticipantRole("Target_Child"), education: None, custom_field: None })"#.to_string(),
-            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("MOT"), age: None, sex: Some(Female), group: None, ses: None, role: ParticipantRole("Mother"), education: None, custom_field: None })"#.to_string(),
-            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("INV"), age: None, sex: None, group: None, ses: None, role: ParticipantRole("Investigator"), education: None, custom_field: None })"#.to_string(),
+            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: Some(Valid { years: 1, months: Some(10), days: Some(7), raw: "1;10.07" }), sex: Some(Female), group: Some(GroupName("TD")), ses: Some(SesOnly(MC)), role: TargetChild, education: None, custom_field: None })"#.to_string(),
+            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("MOT"), age: None, sex: Some(Female), group: None, ses: None, role: Mother, education: None, custom_field: None })"#.to_string(),
+            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("INV"), age: None, sex: None, group: None, ses: None, role: Investigator, education: None, custom_field: None })"#.to_string(),
         ],
         "full @ID must reproduce the pre-migration payloads"
     );
@@ -103,8 +103,8 @@ fn optionals_absent_preserves_unset_fields() {
     assert_eq!(
         headers,
         vec![
-            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: None, sex: None, group: None, ses: None, role: ParticipantRole("Child"), education: None, custom_field: None })"#.to_string(),
-            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("MOT"), age: None, sex: None, group: None, ses: None, role: ParticipantRole("Mother"), education: None, custom_field: None })"#.to_string(),
+            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: None, sex: None, group: None, ses: None, role: Child, education: None, custom_field: None })"#.to_string(),
+            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("MOT"), age: None, sex: None, group: None, ses: None, role: Mother, education: None, custom_field: None })"#.to_string(),
         ],
         "optionals-absent @ID must keep every optional None"
     );
@@ -130,7 +130,7 @@ fn unsupported_sex_preserved_as_unsupported_variant() {
     assert_eq!(
         headers,
         vec![
-            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: Some(Valid { years: 3, months: Some(6), days: None, raw: "3;06." }), sex: Some(Unsupported("badsex")), group: None, ses: None, role: ParticipantRole("Target_Child"), education: None, custom_field: None })"#.to_string(),
+            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: Some(Valid { years: 3, months: Some(6), days: None, raw: "3;06." }), sex: Some(Unsupported("badsex")), group: None, ses: None, role: TargetChild, education: None, custom_field: None })"#.to_string(),
         ],
         "unsupported sex must be preserved as Unsupported(\"badsex\")"
     );
@@ -154,7 +154,7 @@ fn unsupported_ses_preserved_as_unsupported_variant() {
     assert_eq!(
         headers,
         vec![
-            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: Some(Valid { years: 3, months: Some(6), days: None, raw: "3;06." }), sex: Some(Female), group: None, ses: Some(Unsupported("badses")), role: ParticipantRole("Target_Child"), education: None, custom_field: None })"#.to_string(),
+            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: Some(Valid { years: 3, months: Some(6), days: None, raw: "3;06." }), sex: Some(Female), group: None, ses: Some(Unsupported("badses")), role: TargetChild, education: None, custom_field: None })"#.to_string(),
         ],
         "unsupported ses must be preserved as Unsupported(\"badses\")"
     );
@@ -178,7 +178,7 @@ fn out_of_pattern_age_preserved_as_raw() {
     assert_eq!(
         headers,
         vec![
-            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: Some(Valid { years: 3, months: Some(0), days: None, raw: "3;0" }), sex: None, group: None, ses: None, role: ParticipantRole("Target_Child"), education: None, custom_field: None })"#.to_string(),
+            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: Some(Valid { years: 3, months: Some(0), days: None, raw: "3;0" }), sex: None, group: None, ses: None, role: TargetChild, education: None, custom_field: None })"#.to_string(),
         ],
         "out-of-pattern age must be preserved with raw text"
     );
@@ -203,7 +203,7 @@ fn auto_generated_id_preserves_fields() {
     assert_eq!(
         headers,
         vec![
-            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: None, sex: None, group: None, ses: None, role: ParticipantRole("Target_Child"), education: None, custom_field: None })"#.to_string(),
+            r#"ID(IDHeader { language: LanguageCodes([LanguageCode("eng")]), corpus: CorpusName("corpus"), speaker: SpeakerCode("CHI"), age: None, sex: None, group: None, ses: None, role: TargetChild, education: None, custom_field: None })"#.to_string(),
         ],
         "auto-generated @ID must reproduce its payload"
     );

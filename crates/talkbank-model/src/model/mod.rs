@@ -72,7 +72,7 @@ mod provenance;
 pub(crate) mod required_field;
 mod tier_whitespace;
 mod time;
-mod unsupported_spelling;
+pub(crate) mod unsupported_spelling;
 
 pub use ascii_lowercase::{AsciiLowercase, AsciiLowercaseText};
 pub use line_break::canonical_line_breaks;
@@ -81,7 +81,7 @@ pub use non_empty_string::{EmptyText, NonEmptyLiteral, NonEmptyStr, NonEmptyStri
 pub use non_empty_vec::{EmptyCollection, NonEmptyVec};
 pub use tier_whitespace::TierWhitespace;
 pub use time::{MediaTiming, NonPositiveTiming, WrittenTiming};
-pub use unsupported_spelling::UnsupportedSpelling;
+pub use unsupported_spelling::{KnownVocabulary, NotInVocabulary, UnsupportedSpelling};
 
 // Re-export provenance types
 pub use provenance::{
@@ -90,9 +90,7 @@ pub use provenance::{
 };
 
 // Re-export interning functions
-pub use intern::{
-    language_interner, participant_interner, pos_interner, speaker_interner, stem_interner,
-};
+pub use intern::{pos_interner, speaker_interner, stem_interner};
 
 // Re-export file types
 pub use file::{
@@ -100,11 +98,12 @@ pub use file::{
     DeclaredLanguagesRef, DeclaredRole, DependentLowering, DocumentLanguages, FileRecordLine,
     FileRecovery, FileStem, FileStemError, HeaderLine, HeaderRecovery, LanguageDeclarationError,
     LanguageSwitchRewrite, LenientChatFile, Line, LineStart, LoweredTiers, OwnedFileStem,
-    OwnedTranscriptName, ParseHealth, ParseHealthState, ParseHealthTier, ReadChatFile,
-    ReadOnlyChatFile, RecordedTranscriptTiming, RecoveredParse, RecoveryFault, RecoveryRecord,
-    ResolvedUtteranceLanguages, SelectedMedia, SelectedMediaBullet, SelectedMediaTiming,
-    TranscriptName, TranscriptTimingEvidence, UnheldRecovery, UnreadableBytes, UnreadableLine,
-    UnvalidatedChatText, Utterance, UtteranceLanguage, UtteranceTiers, select_media_bullet,
+    OwnedTranscriptName, ParseHealth, ParseHealthState, ParseHealthTier, PromotedLanguages,
+    Promotion, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming, RecoveredParse,
+    RecoveryFault, RecoveryRecord, ResolvedUtteranceLanguages, SelectedMedia, SelectedMediaBullet,
+    SelectedMediaTiming, TranscriptName, TranscriptTimingEvidence, UnheldRecovery, UnreadableBytes,
+    UnreadableLine, UnvalidatedChatText, Utterance, UtteranceLanguage, UtteranceTiers,
+    select_media_bullet,
 };
 pub(crate) use file::{TierRecord, UnheldRegions};
 
@@ -119,6 +118,10 @@ pub use header::{
     ActivitiesDescription,
     ActivityType,
     AgeComponents,
+    AgeDayPart,
+    AgeMonthPart,
+    AgePrecision,
+    AgeProblem,
     AgeValue,
     BackgroundDescription,
     BirthplaceDescription,
@@ -127,12 +130,14 @@ pub use header::{
     ChatDate,
     ChatOptionFlag,
     ChatOptionFlags,
+    ChatYear,
     CheckedChatDate,
     ColorWordList,
     CommentContent,
     CommentTextError,
     CorpusName,
     CustomIdField,
+    DayOfMonth,
     DesignType,
     EducationDescription,
     EmptyHeader,
@@ -155,12 +160,19 @@ pub use header::{
     HeaderPrefix,
     HeaderText,
     IDHeader,
+    IdFieldValue,
     IdFieldsRead,
     IdLanguageItem,
     IdLanguageItems,
     IdLanguages,
     InvalidPageNumber,
     InvalidTypesField,
+    KnownChatOptionFlag,
+    KnownMediaStatus,
+    KnownMediaType,
+    KnownNumber,
+    KnownRecordingQuality,
+    KnownTranscription,
     LanguageCode,
     LanguageCodeError,
     LanguageCodes,
@@ -203,6 +215,7 @@ pub use header::{
     Sex,
     SituationDescription,
     SpeakerCode,
+    StandardRole,
     StructuredKind,
     TDescription,
     TapeLocationDescription,
@@ -299,6 +312,7 @@ pub use content::{
     PauseTimedDuration,
     PhoGroup,
     Postcode,
+    PrecodeReexpression,
     PrefixCategory,
     Quotation,
     RecoveredWordRole,
@@ -307,10 +321,14 @@ pub use content::{
     RetraceContent,
     RetraceCounting,
     RetraceKind,
+    SaidWord,
     Separator,
     ShorteningItem,
     ShorteningMarker,
     SinGroup,
+    SpokenItem,
+    SpokenReading,
+    SpokenWords,
     Terminator,
     TerminatorSpacing,
     TierContent,

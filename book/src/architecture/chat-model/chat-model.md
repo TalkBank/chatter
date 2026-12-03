@@ -121,7 +121,13 @@ claim to seal every model boundary.
 Language-code recovery remains permissive, including JSON readback. Rewrites
 that promote a code into a declaration or utterance precode require
 `RegisteredLanguageCode`, admitted by the same shape, placeholder and registry
-rules used by validation. This evidence cannot be deserialized. An invalid
+rules used by validation. This evidence cannot be deserialized. A code
+written in the program is a constant, `language_code!("eng")`, checked by
+those same rules when the program is compiled:
+the rules are one `const fn`, and the registry is a sorted table that
+`build.rs` generates from `data/iso639-3.tsv` and a `const` binary search
+reads. `LanguageCode` is a `SmolStr` (a three-letter code is inline), so there
+is no global language interner. An invalid
 word or span code remains at its original site for E519; `fix-s` does not add it
 to `@Languages`, and E255 does not recommend a precode for it.
 
@@ -349,6 +355,31 @@ missing declaration role, and stale joined metadata cannot override declarations
 LSP speaker results expose absent roles as JSON null, and completion keeps the
 known speaker with an explicit missing-role description.
 
+The role itself is a `ParticipantRole`: `Known(StandardRole)`, one of
+CHAT's closed set of roles (`Target_Child`, `Mother`, `Investigator` and the
+rest), or `Unsupported(UnsupportedSpelling<ParticipantRole>)`, any other
+nonempty word kept as written so validation can flag it (E532) and the line
+writes back unchanged. Both come from `closed_vocabulary!`, like every
+header vocabulary (below). `StandardRole` is the one list of legal roles:
+E532 is a match on `Unsupported`, the speaker-identification mapping,
+`chatter new-file --role` and `ParticipantDesc` take a `StandardRole`, and
+nothing else spells a role name. The vocabulary's text readers (`from_text`, `try_new`, the crate's
+`from_non_empty`) and `ParticipantRole::from_word` (an `@Participants` word)
+are the only admissions; both parsers, JSON import and the `@ID` role field
+(`RequiredIdField::read_text`, through `IdFieldValue`) use them. A builder's
+`@ID` role is a `StandardRole` (`IDHeader::new`, `from_languages`,
+`with_role`), written without reading text. `ChatFile::target_children()` yields the speakers declared
+`Target_Child` in `@Participants`.
+
+```mermaid
+flowchart LR
+    text["role text (@Participants word, @ID field, JSON)"] --> read["from_text / try_new / from_word"]
+    read -->|"a StandardRole name"| std["Known(StandardRole)"]
+    read -->|"any other nonempty text"| unr["Unsupported(UnsupportedSpelling)"]
+    unr --> e532["validation: E532"]
+    builder["builders, speaker mapping, new-file --role"] -->|"StandardRole"| std
+```
+
 Structurally damaged participant headers use `Header::UnparsedParticipants`,
 which preserves their complete source, including rejected bytes. A recovered CST
 may expose only a speaker prefix or promote the role token into the code position;
@@ -482,11 +513,19 @@ same admission surface, so no header type grows a route around the decision.
 through `try_new`, and optionally `Display`, `WriteChat` and a `minLength: 1`
 schema; `non_empty_string_newtype!` (the header-content string types) and the
 parsed values `ChatDate`, `TimeDurationValue` and `TimeStartValue` use it.
-`closed_vocabulary!` generates a closed vocabulary (`Number`,
+`closed_vocabulary!` generates each closed vocabulary (`Number`,
 `RecordingQuality`, `Transcription`, `MediaType`, `MediaStatus`,
-`ChatOptionFlag`): its known variants, `from_text(HeaderText)`, the
-`Unsupported(UnsupportedSpelling<Self>)` fallback that only that `from_text`
-mints, and the same blank-refusing serde and schema. Neither macro offers an
+`ChatOptionFlag`, `ParticipantRole`) as two types from one table of names.
+The known type (`KnownNumber`, ..., `KnownMediaType`, `StandardRole`) is the
+closed set alone: a `Copy` enum with `ALL`, `as_str`, `from_name`, a
+`FromStr` whose error is a typed `NotInVocabulary`, serde by name and a JSON
+schema listing the names. The written type is `Known(K)` or
+`Unsupported(UnsupportedSpelling<Self>)`, with `from_text(HeaderText)` (and,
+inside the crate, a reader from any proven-nonempty text) as the only
+minting of `Unsupported`, plus `known()`, `From<K>`, `PartialEq<K>` and the
+blank-refusing serde and schema. A builder input names the known type, so a
+builder cannot be handed a value CHAT lacks, while a parsed file keeps
+whatever it wrote for validation to flag. Neither macro offers an
 infallible constructor from a raw string.
 
 The flowchart below is the decision a parser makes for the body of a header
@@ -763,8 +802,16 @@ date is never blank: a date header with nothing after its colon is
 `Header::EmptyContent`. `Valid(CheckedChatDate)` contains private components
 admitted together with the original spelling; read them with `day()`,
 `month()`, `year()` and `as_str()`; match `Valid(date)` and use these
-accessors. There is no independent component constructor or mutable field
-access.
+accessors. There is no mutable field access.
+
+A writer that knows the parts builds a date with
+`ChatDate::from_parts(ChatYear, Month, DayOfMonth)` (or
+`CheckedChatDate::from_parts`), which spells `DD-MMM-YYYY` itself and is
+always `Valid`, instead of formatting text and reading it back. `DayOfMonth`
+(1 to 31) and `ChatYear` (0 to 9999) are `deranged` ranged integers, which
+`CheckedChatDate` also stores and returns, and the parser's own day check is
+`DayOfMonth::new`, so the two routes cannot disagree on the range. Like the parser, `from_parts` does not
+check the day against the month: `31-FEB` is still a date of the right form.
 
 This checks ASCII `DD-MMM-YYYY` syntax, uppercase month abbreviations and days
 01-31, **not calendar validity**: impossible month/day combinations and year

@@ -14,7 +14,8 @@ input files every program reads the same way (`paths.rs`, `paths/inputs.rs`)
 and JSON Lines output (`json_lines.rs`), CHAT to
 JSON and back (`json.rs`, `serialize.rs`, the embedded schema), checked
 rewrites (`splice/`, `build_chat/`, `fix_s.rs`, `retag_language.rs`,
-`join_retrace.rs`, `utterance_split/`, `dependent_tiers.rs`), merge
+`primary_language.rs`, `join_retrace.rs`, `utterance_split/`,
+`dependent_tiers.rs`), merge
 (`transcript_merge/`, `adjudication.rs`), the name pseudonymizer
 (`pseudonymize/`), redaction and sanity scanning, and diagnostic rendering
 (`rendering.rs`, `presentation.rs`). Architecture:

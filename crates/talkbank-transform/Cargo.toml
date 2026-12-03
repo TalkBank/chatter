@@ -48,6 +48,7 @@ talkbank-repo = { path = "../talkbank-repo" }
 talkbank-parser-tests = { path = "../talkbank-parser-tests" }
 proptest = { workspace = true }
 insta = { workspace = true }
+strum = { version = "0.28", features = ["derive"] }
 [package.metadata.docs.rs]
 rustdoc-args = ["--cfg", "docsrs"]
 

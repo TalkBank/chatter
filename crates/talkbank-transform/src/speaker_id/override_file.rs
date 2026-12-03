@@ -19,7 +19,7 @@ use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use talkbank_model::{ParticipantRole, SpeakerCode};
+use talkbank_model::{SpeakerCode, StandardRole};
 
 use crate::recorded_time::RecordedTime;
 
@@ -102,8 +102,9 @@ pub struct InsertedRoleSpec {
     /// CHAT speaker code (e.g. `INV`, or `INV1` when disambiguated from
     /// a same-role collision).
     pub code: String,
-    /// CHAT standard role tag (e.g. `Investigator`).
-    pub tag: String,
+    /// CHAT standard role (e.g. `Investigator`), read from its name: an
+    /// override naming any other role fails to load.
+    pub tag: StandardRole,
     /// Specific-role label for `@Participants`' name/specific-role slot
     /// (e.g. `First_Investigator`), set only when two adults in the same
     /// judgment share `tag` and need the CHAT manual's `CHI1`/`CHI2`-style
@@ -115,10 +116,10 @@ pub struct InsertedRoleSpec {
 
 impl InsertedRoleSpec {
     /// Build from the typed CHAT primitives, with no specific-role label.
-    pub fn new(code: &SpeakerCode, tag: &ParticipantRole) -> Self {
+    pub fn new(code: &SpeakerCode, tag: StandardRole) -> Self {
         Self {
             code: code.as_str().to_string(),
-            tag: tag.as_str().to_string(),
+            tag,
             specific_role: None,
         }
     }
@@ -206,7 +207,7 @@ impl MergeOverride {
                         })?;
                         SpeakerAssignment::Rename {
                             code: SpeakerCode::new(&role_spec.code),
-                            role: ParticipantRole::new(&role_spec.tag),
+                            role: role_spec.tag,
                             specific_role: role_spec.specific_role.clone(),
                         }
                     }
@@ -440,7 +441,7 @@ tag = "Investigator""#,
 
         let with = InsertedRoleSpec {
             code: "INV1".to_string(),
-            tag: "Investigator".to_string(),
+            tag: StandardRole::Investigator,
             specific_role: Some(talkbank_model::ParticipantName::literal(
                 "First_Investigator",
             )),
@@ -472,7 +473,7 @@ tag = "Investigator""#,
             "PAR0".to_string(),
             InsertedRoleSpec {
                 code: "INV".to_string(),
-                tag: "Investigator".to_string(),
+                tag: StandardRole::Investigator,
                 specific_role: None,
             },
         );
@@ -480,7 +481,7 @@ tag = "Investigator""#,
             "PAR1".to_string(),
             InsertedRoleSpec {
                 code: "FAT".to_string(),
-                tag: "Father".to_string(),
+                tag: StandardRole::Father,
                 specific_role: None,
             },
         );

@@ -6,10 +6,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use talkbank_model::model::{
-    AgeValue, CorpusName, CustomIdField, EducationDescription, GroupName, IDHeader, LanguageCode,
-    Line, ParticipantRole, SesValue, Sex, SpeakerCode,
-};
+use talkbank_model::model::{IDHeader, IdFieldsRead, LanguageCode, LanguageCodes, Line};
 
 use super::LspBackendError;
 use super::execute_commands::{DocumentUriRequest, IdLineFieldsRequest, ParticipantCommandRequest};
@@ -109,34 +106,23 @@ fn build_id_header(input: &IdLineFieldsRequest) -> Result<IDHeader, LspBackendEr
             label: "language",
             reason: error.to_string(),
         })?;
-    // An empty speaker, role or corpus field is a blank required field.
-    let mut header = IDHeader::new(
-        language,
-        SpeakerCode::new(&input.speaker),
-        ParticipantRole::new(&input.role),
-    )
-    .with_corpus(CorpusName::new(&input.corpus));
-
-    if !input.age.is_empty() {
-        header = header.with_age(AgeValue::from_text(&input.age));
-    }
-    if !input.sex.is_empty() {
-        header = header.with_sex(Sex::from_text(&input.sex));
-    }
-    if !input.group.is_empty() {
-        header = header.with_group(GroupName::new(&input.group));
-    }
-    if !input.ses.is_empty() {
-        header = header.with_ses(SesValue::from_text(&input.ses));
-    }
-    if !input.education.is_empty() {
-        header = header.with_education(EducationDescription::new(&input.education));
-    }
-    if !input.custom.is_empty() {
-        header = header.with_custom_field(CustomIdField::new(&input.custom));
-    }
-
-    Ok(header)
+    // The fields arrive as the text a person typed, which is what a parser
+    // reads too, so the header is built by the parsers' one builder: an
+    // empty speaker, role or corpus is a blank required field, an empty
+    // optional field is absent, and a role outside CHAT's vocabulary is
+    // kept for validation to flag.
+    Ok(IDHeader::from_read(IdFieldsRead {
+        language: LanguageCodes::new(vec![language]).into(),
+        corpus: Some(&input.corpus),
+        speaker: &input.speaker,
+        age: Some(&input.age),
+        sex: Some(&input.sex),
+        group: Some(&input.group),
+        ses: Some(&input.ses),
+        role: &input.role,
+        education: Some(&input.education),
+        custom: Some(&input.custom),
+    }))
 }
 
 /// Extract participant entries with line numbers from the parsed `ChatFile`.

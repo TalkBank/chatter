@@ -13,9 +13,7 @@ Ok(
                     ),
                     details: Complete {
                         name: None,
-                        role: ParticipantRole(
-                            "Child",
-                        ),
+                        role: Child,
                     },
                 },
                 ParticipantEntry {
@@ -24,9 +22,7 @@ Ok(
                     ),
                     details: Complete {
                         name: None,
-                        role: ParticipantRole(
-                            "Mother",
-                        ),
+                        role: Mother,
                     },
                 },
             ],

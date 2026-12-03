@@ -6,7 +6,7 @@ use std::path::Path;
 use tracing::warn;
 
 use crate::exit_codes::ReportedFailure;
-use talkbank_model::{ParticipantRole, SpeakerCode};
+use talkbank_model::{SpeakerCode, StandardRole};
 use talkbank_transform::adjudication::AdjudicationError;
 use talkbank_transform::speaker_id::{OverrideFileError, SpeakerIdError};
 
@@ -24,7 +24,7 @@ pub(crate) fn derive_session_id(input: &Path) -> String {
 /// Parse a single `CODE:ROLE` inserted-role spec into its typed
 /// components. Accepts exactly one pair; multi-role specs
 /// (`CODE:ROLE,CODE2:ROLE2`) are not yet supported.
-pub(super) fn parse_inserted_role(spec: &str) -> Result<(SpeakerCode, ParticipantRole), String> {
+pub(super) fn parse_inserted_role(spec: &str) -> Result<(SpeakerCode, StandardRole), String> {
     let trimmed = spec.trim();
     let (code, role) = trimmed.split_once(':').ok_or_else(|| {
         format!("--inserted-role must be in the form CODE:ROLE, got: {trimmed:?}")
@@ -36,7 +36,10 @@ pub(super) fn parse_inserted_role(spec: &str) -> Result<(SpeakerCode, Participan
             "--inserted-role components must be non-empty (got CODE={code:?}, ROLE={role:?})"
         ));
     }
-    Ok((SpeakerCode::new(code), ParticipantRole::new(role)))
+    let role = role
+        .parse::<StandardRole>()
+        .map_err(|refusal| format!("--inserted-role: {refusal}"))?;
+    Ok((SpeakerCode::new(code), role))
 }
 
 /// Render a `SpeakerIdError` to stderr and return

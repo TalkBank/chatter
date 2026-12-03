@@ -19,12 +19,12 @@ indexmap = { workspace = true }
 itertools = { workspace = true }
 miette = { workspace = true }
 parking_lot = { workspace = true }
-phf = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 smallvec = { workspace = true }
 smol_str = { workspace = true }
+deranged = { workspace = true }
 talkbank-derive = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
@@ -42,7 +42,6 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [build-dependencies]
 talkbank-build = { workspace = true }
-phf_codegen = { workspace = true }
 
 [features]
 default = []
@@ -55,13 +54,6 @@ channels = ["dep:crossbeam-channel"]
 [package.metadata.docs.rs]
 features = ["async", "channels"]
 rustdoc-args = ["--cfg", "docsrs"]
-
-# phf is used through a build.rs-generated `phf::Set` that is `include!`d
-# into src/model/header/codes/iso639.rs, so cargo-machete cannot see the
-# usage (it only scans src/). Real dependency; do not remove.
-[package.metadata.cargo-machete]
-ignored = ["phf"]
-
 
 [lints]
 workspace = true

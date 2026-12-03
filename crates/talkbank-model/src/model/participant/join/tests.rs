@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 use super::build_participants_from_lines;
 use crate::model::{
     Header, IDHeader, LanguageCode, Line, NotOneParticipantWord, Participant, ParticipantEntry,
-    ParticipantName, ParticipantRole, SpeakerCode,
+    ParticipantName, SpeakerCode, StandardRole,
 };
 use crate::{ErrorCode, ErrorCollector, ParseError};
 
@@ -25,7 +25,7 @@ fn join(headers: Vec<Header>) -> (IndexMap<SpeakerCode, Participant>, Vec<ParseE
 }
 
 /// An `@ID` for the shared fixture language.
-fn id(speaker: &str, role: &str) -> Result<IDHeader, Box<dyn std::error::Error>> {
+fn id(speaker: &str, role: StandardRole) -> Result<IDHeader, Box<dyn std::error::Error>> {
     Ok(IDHeader::new(
         LanguageCode::new("eng")
             .map_err(|error| format!("test literal is non-empty: {error:?}"))?,
@@ -36,12 +36,16 @@ fn id(speaker: &str, role: &str) -> Result<IDHeader, Box<dyn std::error::Error>>
 
 /// A single-speaker `@Participants` declaration. `name` is admitted at run
 /// time, so a name that is not one word fails the test through `?`.
-fn declares(speaker: &str, name: &str, role: &str) -> Result<Header, NotOneParticipantWord> {
+fn declares(
+    speaker: &str,
+    name: &str,
+    role: StandardRole,
+) -> Result<Header, NotOneParticipantWord> {
     Ok(Header::Participants {
         entries: vec![ParticipantEntry::new(
             SpeakerCode::new(speaker),
             Some(ParticipantName::new(name)?),
-            ParticipantRole::new(role),
+            role.into(),
         )]
         .into(),
     })
@@ -67,9 +71,9 @@ fn rejected_id_preserves_uncertainty_without_inventing_metadata()
         serde_json::from_value(serde_json::to_value(rejected)?)?,
     ] {
         let (participants, errors) = join(vec![
-            declares("CHI", "Ruth", "Target_Child")?,
+            declares("CHI", "Ruth", StandardRole::TargetChild)?,
             header,
-            Header::ID(id("INV", "Investigator")?),
+            Header::ID(id("INV", StandardRole::Investigator)?),
         ]);
         assert!(participants.is_empty());
         assert!(

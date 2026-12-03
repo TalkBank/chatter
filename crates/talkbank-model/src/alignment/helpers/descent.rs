@@ -50,7 +50,8 @@ use crate::model::{
 };
 
 use super::measurement::{
-    AtomicFor, Measured, Measurement, MeasuringGroup, Mor, Pho, Sin, TraversalDomain, Unscoped, Wor,
+    AtomicFor, Measured, Measurement, MeasuringGroup, Mor, Pho, Sin, Speech, TraversalDomain,
+    Unscoped, Wor,
 };
 use super::to_chat_display_string;
 use super::walk::LanguageScope;
@@ -59,7 +60,7 @@ use super::walk::LanguageScope;
 ///
 /// Only `%mor` excludes: an exclusion marker says the material has no
 /// morphological analysis, but the speaker still PRODUCED it, so `%pho`,
-/// `%sin` and `%wor` all include it. `None` is a traversal that is not
+/// `%sin`, `%wor` and speech all include it. `None` is a traversal that is not
 /// tier-scoped at all, which excludes nothing.
 ///
 /// Used by the container rules below AND by every `AnnotatedWord` arm in the
@@ -77,7 +78,9 @@ pub(super) fn excluded_by_annotations(
         // Only `%mor` excludes: an exclusion marker says the material has no
         // morphological analysis, but the speaker still PRODUCED it.
         Some(TierDomain::Mor) => annotations_have_alignment_ignore(annotations),
-        Some(TierDomain::Pho | TierDomain::Sin | TierDomain::Wor) | None => false,
+        Some(TierDomain::Pho | TierDomain::Sin | TierDomain::Wor | TierDomain::Speech) | None => {
+            false
+        }
     }
 }
 
@@ -144,6 +147,7 @@ fn measuring_verdict(kind: AtomicKind, domain: Option<TierDomain>) -> EntryDecis
         Some(TierDomain::Wor) => verdict::<<Wor as TraversalDomain>::Measurement>(kind),
         Some(TierDomain::Pho) => verdict::<<Pho as TraversalDomain>::Measurement>(kind),
         Some(TierDomain::Sin) => verdict::<<Sin as TraversalDomain>::Measurement>(kind),
+        Some(TierDomain::Speech) => verdict::<<Speech as TraversalDomain>::Measurement>(kind),
     }
 }
 
@@ -158,12 +162,14 @@ fn measuring_verdict(kind: AtomicKind, domain: Option<TierDomain>) -> EntryDecis
 /// decided that retraced material is included under it.
 ///
 /// `%mor` does not morphologically analyse retraced material. Every other
-/// domain includes it, because the speaker did produce it.
+/// domain, speech included, takes it, because the speaker did produce it.
 #[inline]
 const fn retrace_verdict(domain: Option<TierDomain>) -> EntryDecision {
     match domain {
         Some(TierDomain::Mor) => EntryDecision::Excluded,
-        Some(TierDomain::Pho | TierDomain::Sin | TierDomain::Wor) | None => EntryDecision::Enter,
+        Some(TierDomain::Pho | TierDomain::Sin | TierDomain::Wor | TierDomain::Speech) | None => {
+            EntryDecision::Enter
+        }
     }
 }
 
@@ -288,6 +294,9 @@ pub(super) fn descend(structure: ContentStructure<'_>, domain: Option<TierDomain
         Some(TierDomain::Wor) => descend_for::<Wor>(structure).map_atomic(|never| match never {}),
         Some(TierDomain::Pho) => descend_for::<Pho>(structure).map_atomic(AtomicUnit::Pho),
         Some(TierDomain::Sin) => descend_for::<Sin>(structure).map_atomic(AtomicUnit::Sin),
+        Some(TierDomain::Speech) => {
+            descend_for::<Speech>(structure).map_atomic(|never| match never {})
+        }
     }
 }
 

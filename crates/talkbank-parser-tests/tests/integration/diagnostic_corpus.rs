@@ -190,7 +190,11 @@ fn age_spec_values_preserve_the_string_wire_contract() {
                 if let Some(expected) = expected {
                     let components = age.components().expect("authored numeric control");
                     assert_eq!(
-                        (components.years(), components.months(), components.days()),
+                        (
+                            components.years(),
+                            components.months().map(|months| months.get()),
+                            components.days().map(|days| days.get()),
+                        ),
                         expected
                     );
                     projected_controls.insert(age.as_str().to_owned());
@@ -1230,9 +1234,9 @@ fn date_specs_reject_signed_components_without_rewriting_source() {
             assert_eq!(
                 format!(
                     "{:02}-{}-{:04}",
-                    checked.day(),
+                    checked.day().get(),
                     checked.month().as_str(),
-                    checked.year()
+                    checked.year().get()
                 ),
                 date.as_str(),
                 "admitted components and preserved text agree"
@@ -2345,18 +2349,25 @@ fn attribute_specs_preserve_the_source_bound_lexical_boundary() {
 /// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn option_specs_preserve_typed_flags_through_recovery() {
-    use ChatOptionFlag::{Ca, NoAlign};
-    use talkbank_model::model::{ChatOptionFlag, Header};
+    use talkbank_model::model::{ChatOptionFlag, Header, KnownChatOptionFlag};
+    let ca = ChatOptionFlag::from(KnownChatOptionFlag::Ca);
+    let no_align = ChatOptionFlag::from(KnownChatOptionFlag::NoAlign);
     let parser = TreeSitterParser::new().expect("parser");
     for (fixture, expected) in [
         (
             "rules/E534/unsupported-after-supported.cha",
-            vec![Ca, ChatOptionFlag::try_new("IPA").expect("nonblank")],
+            vec![
+                ca.clone(),
+                ChatOptionFlag::try_new("IPA").expect("nonblank"),
+            ],
         ),
-        ("rules/E534/two-supported-options.cha", vec![Ca, NoAlign]),
+        (
+            "rules/E534/two-supported-options.cha",
+            vec![ca.clone(), no_align.clone()],
+        ),
         (
             "rules/E534/two-supported-options-reversed.cha",
-            vec![NoAlign, Ca],
+            vec![no_align, ca],
         ),
     ] {
         let source = talkbank_parser_tests::repo_paths::spec_example(fixture);

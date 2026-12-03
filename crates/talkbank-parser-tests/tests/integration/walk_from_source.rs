@@ -518,7 +518,7 @@ fn walk_content_and_walk_words_agree_on_words() -> Result<(), TestError> {
 ///   immutable MainTier references. Closed TierDomain, PositionalDomain and Decided variants
 ///   distinguish traversal domains and Into/Atomic/Excluded outcomes. Nine source-derived container
 ///   kinds and their representable nested forms must yield the authored Into, Atomic or Excluded
-///   result under all four domains.
+///   result under all five domains; speech enters every one, because all of it was said.
 /// State: [talkbank-parser-tests-walk-from-source-state]
 /// Concurrency: [talkbank-parser-tests-walk-from-source-isolation]
 #[test]
@@ -553,14 +553,15 @@ fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestEr
         codes: &'static [&'static str],
         is: fn(&UtteranceContent) -> bool,
         nested: Option<Nested>,
-        expected: [Decided; 4],
+        expected: [Decided; 5],
     }
 
-    const DOMAINS: [TierDomain; 4] = [
+    const DOMAINS: [TierDomain; 5] = [
         TierDomain::Mor,
         TierDomain::Pho,
         TierDomain::Sin,
         TierDomain::Wor,
+        TierDomain::Speech,
     ];
 
     let rows = [
@@ -570,7 +571,7 @@ fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestEr
             codes: &["E342"],
             is: |c| matches!(c, UtteranceContent::Group(_)),
             nested: None,
-            expected: [Into, Into, Into, Into],
+            expected: [Into, Into, Into, Into, Into],
         },
         Row {
             name: "AnnotatedGroup{}",
@@ -582,7 +583,7 @@ fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestEr
                 codes: &[],
                 is: |b| matches!(b, BracketedItem::AnnotatedGroup(_)),
             }),
-            expected: [Into, Into, Into, Into],
+            expected: [Into, Into, Into, Into, Into],
         },
         Row {
             name: "AnnotatedGroup[e]",
@@ -594,7 +595,7 @@ fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestEr
                 codes: &[],
                 is: |b| matches!(b, BracketedItem::AnnotatedGroup(_)),
             }),
-            expected: [Excluded, Into, Into, Into],
+            expected: [Excluded, Into, Into, Into, Into],
         },
         Row {
             name: "Quotation",
@@ -606,7 +607,7 @@ fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestEr
                 codes: &[],
                 is: |b| matches!(b, BracketedItem::Quotation(_)),
             }),
-            expected: [Into, Into, Into, Into],
+            expected: [Into, Into, Into, Into, Into],
         },
         Row {
             name: "AnnotatedQuotation[e]",
@@ -618,7 +619,7 @@ fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestEr
                 codes: &[],
                 is: |b| matches!(b, BracketedItem::AnnotatedQuotation(_)),
             }),
-            expected: [Excluded, Into, Into, Into],
+            expected: [Excluded, Into, Into, Into, Into],
         },
         Row {
             name: "PhoGroup",
@@ -630,7 +631,7 @@ fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestEr
                 codes: &[],
                 is: |b| matches!(b, BracketedItem::PhoGroup(_)),
             }),
-            expected: [Into, Atomic, Excluded, Into],
+            expected: [Into, Atomic, Excluded, Into, Into],
         },
         Row {
             name: "SinGroup",
@@ -642,7 +643,7 @@ fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestEr
                 codes: &[],
                 is: |b| matches!(b, BracketedItem::SinGroup(_)),
             }),
-            expected: [Into, Excluded, Atomic, Into],
+            expected: [Into, Excluded, Atomic, Into, Into],
         },
         Row {
             name: "Retrace",
@@ -654,7 +655,7 @@ fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestEr
                 codes: &["E370"],
                 is: |b| matches!(b, BracketedItem::Retrace(_)),
             }),
-            expected: [Excluded, Into, Into, Into],
+            expected: [Excluded, Into, Into, Into, Into],
         },
         Row {
             name: "AnnotatedRetrace",
@@ -666,14 +667,15 @@ fn container_descent_table_is_one_rule_for_both_consumers() -> Result<(), TestEr
                 codes: &["E370"],
                 is: |b| matches!(b, BracketedItem::AnnotatedRetrace(_)),
             }),
-            expected: [Excluded, Into, Into, Into],
+            expected: [Excluded, Into, Into, Into, Into],
         },
     ];
 
-    /// Read the decision off the counter against the walk. `%wor` has no
-    /// count of its own here (its count is the projection's, which is this
-    /// walk), so its column reads the walk alone: a container is never
-    /// atomic under `%wor`, so the walk sees every verdict.
+    /// Read the decision off the counter against the walk. `%wor` and
+    /// speech have no count of their own here (`%wor`'s is the projection's,
+    /// which is this walk; speech aligns with no tier), so their columns read
+    /// the walk alone: a container is never atomic under either, so the walk
+    /// sees every verdict.
     fn decide(content: &[UtteranceContent], domain: TierDomain) -> Result<Decided, String> {
         let words = word_texts(content, Some(domain)).len();
         let counted = match PositionalDomain::try_from(domain) {

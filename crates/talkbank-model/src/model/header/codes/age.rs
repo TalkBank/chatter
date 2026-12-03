@@ -7,12 +7,15 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
-use talkbank_derive::{SemanticEq, SpanShift, ValidationTagged};
+use talkbank_derive::{SemanticEq, SpanShift};
 
 /// Age string recorded in `@ID` (field 4, format `years;months.days`).
 ///
-/// Successfully parsed ages store typed numeric components; malformed ages
-/// retain an unsupported state so validation can report actionable errors.
+/// An age read from text holds typed parts (whole years, then months 0 to
+/// 11 and days 0 to 30) together with the text it was read from. Text whose
+/// parts are not digits, or are too large to hold, is kept as unreadable;
+/// text whose months or days lie outside those ranges is kept as out of
+/// range; both are kept byte for byte so validation can report them (E517).
 ///
 /// Reference: <https://talkbank.org/0info/manuals/CHAT.html#Age_Field>
 ///
@@ -29,17 +32,35 @@ pub struct AgeValue {
     state: AgeState,
 }
 
-/// Numeric components admitted from the same text that an age serializes.
-/// Presence is distinct from zero; representable out-of-range values remain
-/// available for contextual validation.
+/// The months of an age past its whole years: 0 to 11 (Franklin's ruling,
+/// 2026-12-03: "Months 0-11, days 0-30"). Admit one with
+/// `AgeMonthPart::new(months)` (an `Option`) or `TryFrom<u8>`.
+pub type AgeMonthPart = deranged::RangedU8<0, 11>;
+
+/// The days of an age past its whole years and months: 0 to 30.
+pub type AgeDayPart = deranged::RangedU8<0, 30>;
+
+/// How much of an age is written past its years. Days come only with
+/// months, so "days without months" has no variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SemanticEq)]
+pub enum AgePrecision {
+    /// Whole years only (`2;`).
+    Years,
+    /// Years and months (`2;06.`).
+    Months(AgeMonthPart),
+    /// Years, months and days (`2;06.15`).
+    MonthsAndDays(AgeMonthPart, AgeDayPart),
+}
+
+/// The typed parts of an age: whole years and how precise the rest is.
+/// The one representation, built by both the text reader and the parts
+/// builder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SemanticEq, SpanShift)]
 pub struct AgeComponents {
     #[span_shift(skip)]
     years: u16,
     #[span_shift(skip)]
-    months: Option<u8>,
-    #[span_shift(skip)]
-    days: Option<u8>,
+    precision: AgePrecision,
 }
 
 impl AgeComponents {
@@ -48,16 +69,40 @@ impl AgeComponents {
     pub const fn years(&self) -> u16 {
         self.years
     }
-    /// Declared months, or absence when the component was empty.
+    /// How much past the years is declared.
     #[must_use]
-    pub const fn months(&self) -> Option<u8> {
-        self.months
+    pub const fn precision(&self) -> AgePrecision {
+        self.precision
     }
-    /// Declared days, or absence when the component was empty.
+    /// Declared months, or absence when only years are written.
     #[must_use]
-    pub const fn days(&self) -> Option<u8> {
-        self.days
+    pub const fn months(&self) -> Option<AgeMonthPart> {
+        match self.precision {
+            AgePrecision::Years => None,
+            AgePrecision::Months(months) | AgePrecision::MonthsAndDays(months, _) => Some(months),
+        }
     }
+    /// Declared days, or absence when they are not written.
+    #[must_use]
+    pub const fn days(&self) -> Option<AgeDayPart> {
+        match self.precision {
+            AgePrecision::Years | AgePrecision::Months(_) => None,
+            AgePrecision::MonthsAndDays(_, days) => Some(days),
+        }
+    }
+}
+
+/// Why an `@ID` age is invalid; each is reported as E517.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgeProblem {
+    /// Not `years;months.days` in digits that fit: no semicolon, a letter,
+    /// days without months, or a part too large to hold.
+    Unreadable,
+    /// Months above 11 or days above 30.
+    OutOfRange,
+    /// Readable parts, but not spelled `Y;`, `Y;MM.` or `Y;MM.DD` with
+    /// two-digit months and days (CLAN's depfile patterns).
+    Spelling,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -70,7 +115,7 @@ enum AgeSpelling {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift, ValidationTagged)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SemanticEq, SpanShift)]
 enum AgeState {
     Valid {
         components: AgeComponents,
@@ -81,6 +126,8 @@ enum AgeState {
         #[span_shift(skip)]
         raw: SmolStr,
     },
+    /// Readable digits whose months or days are outside the ruled ranges.
+    OutOfRange(String),
     Unsupported(String),
 }
 
@@ -92,40 +139,25 @@ impl std::fmt::Debug for AgeValue {
             } => f
                 .debug_struct("Valid")
                 .field("years", &components.years)
-                .field("months", &components.months)
-                .field("days", &components.days)
+                .field("months", &components.months().map(|months| months.get()))
+                .field("days", &components.days().map(|days| days.get()))
                 .field("raw", raw)
                 .finish(),
+            AgeState::OutOfRange(raw) => f.debug_tuple("OutOfRange").field(raw).finish(),
             AgeState::Unsupported(raw) => f.debug_tuple("Unsupported").field(raw).finish(),
         }
     }
 }
 
-impl crate::model::ValidationTagged for AgeValue {
-    fn validation_tag(&self) -> crate::model::ValidationTag {
-        crate::model::ValidationTagged::validation_tag(&self.state)
-    }
-}
-
-/// An age component whose digits do not fit the field that must hold them.
-///
-/// Its own type rather than `()` so the `Err` arm at each call site reads as
-/// the fact it is, and so a reader of the signature learns that failure here
-/// is about REPRESENTABILITY rather than about syntax.
+/// An age component whose text is not digits, or whose digits do not fit
+/// in `u8`. One variant: neither can be stored, and the unreadable state
+/// keeps the original text byte for byte either way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Unrepresentable;
 
-/// Parse one `;`/`.` separated age component.
-///
-/// Three outcomes, and collapsing them is the defect this exists to prevent:
-/// ABSENT is legal CHAT (`1;` has no months, `2;08.` no days) and yields
-/// `Ok(None)`; a component that is not digits, or whose digits exceed
-/// `u8::MAX`, is `Err(Unrepresentable)` and must sink the whole age.
-///
-/// The two error cases are deliberately one variant. They differ in cause but
-/// not in consequence: neither can be stored, and the unsupported age state
-/// keeps the original text byte for byte either way, so nothing a caller
-/// could act on is lost by joining them.
+/// Parse one `;`/`.` separated age component: absent (`Ok(None)`, legal:
+/// `1;` has no months, `2;08.` no days), digits that fit `u8`, or
+/// [`Unrepresentable`].
 fn age_component(text: &str) -> Result<Option<u8>, Unrepresentable> {
     if text.is_empty() {
         return Ok(None);
@@ -133,21 +165,47 @@ fn age_component(text: &str) -> Result<Option<u8>, Unrepresentable> {
     if !text.bytes().all(|b| b.is_ascii_digit()) {
         return Err(Unrepresentable);
     }
-    // All digits by the check above, so `parse` can now fail for exactly one
-    // reason: the value is above `u8::MAX`. That used to be `unwrap_or(0)`.
+    // All digits, so `parse` fails only above `u8::MAX`.
     text.parse::<u8>().map(Some).map_err(|_| Unrepresentable)
+}
+
+/// What the numbers of an age's text amount to, before the range rule.
+enum ReadParts {
+    /// Parts within the ruled ranges.
+    InRange(AgePrecision),
+    /// A month above 11 or a day above 30.
+    OutOfRange,
+    /// Days written without months.
+    DaysWithoutMonths,
+}
+
+/// Admit read months and days as typed parts: the range rule lives here,
+/// once, for every age read from text.
+fn read_parts(months: Option<u8>, days: Option<u8>) -> ReadParts {
+    let months = months.map(|months| AgeMonthPart::new(months).ok_or(()));
+    let days = days.map(|days| AgeDayPart::new(days).ok_or(()));
+    match (months, days) {
+        (None, None) => ReadParts::InRange(AgePrecision::Years),
+        (None, Some(_)) => ReadParts::DaysWithoutMonths,
+        (Some(Ok(months)), None) => ReadParts::InRange(AgePrecision::Months(months)),
+        (Some(Ok(months)), Some(Ok(days))) => {
+            ReadParts::InRange(AgePrecision::MonthsAndDays(months, days))
+        }
+        (Some(Err(())), _) | (Some(Ok(_)), Some(Err(()))) => ReadParts::OutOfRange,
+    }
 }
 
 impl AgeState {
     fn from_text(value: &str) -> Self {
+        let unsupported = || Self::Unsupported(value.to_string());
         let Some((years_str, rest)) = value.split_once(';') else {
-            return Self::Unsupported(value.to_string());
+            return unsupported();
         };
         if years_str.is_empty() || !years_str.bytes().all(|b| b.is_ascii_digit()) {
-            return Self::Unsupported(value.to_string());
+            return unsupported();
         }
         let Ok(years) = years_str.parse::<u16>() else {
-            return Self::Unsupported(value.to_string());
+            return unsupported();
         };
         let (months, days, spelling) = match rest.split_once('.') {
             Some((months_str, days_str)) => {
@@ -160,7 +218,7 @@ impl AgeState {
                             day_width: days_str.len(),
                         },
                     ),
-                    _ => return Self::Unsupported(value.to_string()),
+                    _ => return unsupported(),
                 }
             }
             None => match age_component(rest) {
@@ -173,24 +231,54 @@ impl AgeState {
                         AgeSpelling::MonthsOnly
                     },
                 ),
-                Err(Unrepresentable) => return Self::Unsupported(value.to_string()),
+                Err(Unrepresentable) => return unsupported(),
             },
         };
-        Self::Valid {
-            components: AgeComponents {
-                years,
-                months,
-                days,
+        match read_parts(months, days) {
+            ReadParts::InRange(precision) => Self::Valid {
+                components: AgeComponents { years, precision },
+                spelling,
+                raw: SmolStr::from(value),
             },
+            ReadParts::OutOfRange => Self::OutOfRange(value.to_string()),
+            ReadParts::DaysWithoutMonths => unsupported(),
+        }
+    }
+
+    /// An admitted age of typed parts, in the spelling CLAN's depfile
+    /// declares legal for that much precision: `Y;`, `Y;MM.` or `Y;MM.DD`.
+    fn from_parts(years: u16, precision: AgePrecision) -> Self {
+        let (spelling, raw) = match precision {
+            AgePrecision::Years => (
+                AgeSpelling::YearsOnly,
+                smol_str::format_smolstr!("{years};"),
+            ),
+            AgePrecision::Months(months) => (
+                AgeSpelling::MonthsAndDays {
+                    month_width: 2,
+                    day_width: 0,
+                },
+                smol_str::format_smolstr!("{years};{:02}.", months.get()),
+            ),
+            AgePrecision::MonthsAndDays(months, days) => (
+                AgeSpelling::MonthsAndDays {
+                    month_width: 2,
+                    day_width: 2,
+                },
+                smol_str::format_smolstr!("{years};{:02}.{:02}", months.get(), days.get()),
+            ),
+        };
+        Self::Valid {
+            components: AgeComponents { years, precision },
             spelling,
-            raw: SmolStr::from(value),
+            raw,
         }
     }
 }
 
 impl AgeValue {
-    /// Admit numeric components and spelling together, retaining unsupported
-    /// input without inventing numeric values. Range validation is separate.
+    /// Read an age from its text: typed parts and spelling together, or
+    /// the text kept as unreadable or out of range for validation to flag.
     #[must_use]
     pub fn from_text(value: &str) -> Self {
         Self {
@@ -198,67 +286,61 @@ impl AgeValue {
         }
     }
 
-    /// Read admitted components; unsupported input has no numeric projection.
-    ///
-    /// Years fit in `u16`, months and days in `u8`. Unrepresentable spellings
-    /// retain their complete text through [`Self::as_str`]. Numeric admission
-    /// alone does not establish contextual validity or legal CHAT spelling.
+    /// An age of typed parts, written `Y;`, `Y;MM.` or `Y;MM.DD` (for
+    /// example `20;`, `2;06.`, `2;06.15`).
+    #[must_use]
+    pub fn from_parts(years: u16, precision: AgePrecision) -> Self {
+        Self {
+            state: AgeState::from_parts(years, precision),
+        }
+    }
+
+    /// The typed parts, or `None` for an unreadable or out-of-range age,
+    /// which has no numeric projection.
     #[must_use]
     pub const fn components(&self) -> Option<&AgeComponents> {
         match &self.state {
             AgeState::Valid { components, .. } => Some(components),
-            AgeState::Unsupported(_) => None,
+            AgeState::OutOfRange(_) | AgeState::Unsupported(_) => None,
         }
     }
 
-    /// Returns the age as a string.
-    ///
-    /// Returns the original text for both valid and unsupported ages.
+    /// Returns the age as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
         match &self.state {
             AgeState::Valid { raw, .. } => raw.as_str(),
-            AgeState::Unsupported(s) => s.as_str(),
+            AgeState::OutOfRange(s) | AgeState::Unsupported(s) => s.as_str(),
         }
     }
 
-    /// Returns true when a structurally-parseable age does not match any
-    /// of the three date patterns that CLAN's authoritative `depfile.cut`
-    /// declares legal for `@ID` field 4:
+    /// Why this age is invalid, or `None` for a valid one: the one question
+    /// validation asks (E517), answered by an exhaustive match.
     ///
-    /// ```text
-    /// @d<yy;>  @d<yy;mm.>  @d<yy;mm.dd>
-    /// ```
-    ///
-    /// Concretely, the raw text must be exactly one of:
-    ///
-    /// - `YY;`, year, semicolon, nothing else
-    /// - `YY;MM.`, year, semicolon, two-digit month, trailing period
-    /// - `YY;MM.DD`, year, semicolon, two-digit month, period, two-digit day
-    ///
-    /// Anything else, one-digit month (`3;0`), two-digit month without
-    /// period (`2;06`), single-digit month with period (`3;0.15`),
-    /// single-digit day (`3;06.5`), is rejected by CLAN CHECK as error 34
-    /// ("Illegal date representation"). This predicate exists to make
-    /// Rust chatter match that behavior.
-    ///
-    /// Note: `Unsupported` is already caught by `has_validation_issue()`
-    /// (the derive-macro-generated predicate on the `Valid` vs
-    /// `Unsupported` tag), so this method returns `false` for
-    /// `Unsupported` to avoid double-reporting. The two checks are
-    /// chained in `check_id_header`.
+    /// A readable age is spelled legally exactly when it matches one of the
+    /// three patterns CLAN's `depfile.cut` declares for `@ID` field 4
+    /// (`@d<yy;>  @d<yy;mm.>  @d<yy;mm.dd>`): `YY;`, `YY;MM.` or `YY;MM.DD`,
+    /// with two-digit months and days. CLAN CHECK rejects other spellings
+    /// as its error 34 ("Illegal date representation").
     #[must_use]
-    pub const fn violates_depfile_pattern(&self) -> bool {
-        let AgeState::Valid { spelling, .. } = &self.state else {
-            return false;
-        };
-        match spelling {
-            AgeSpelling::YearsOnly => false,
-            AgeSpelling::MonthsOnly => true,
-            AgeSpelling::MonthsAndDays {
-                month_width,
-                day_width,
-            } => *month_width != 2 || !matches!(day_width, 0 | 2),
+    pub const fn problem(&self) -> Option<AgeProblem> {
+        match &self.state {
+            AgeState::Unsupported(_) => Some(AgeProblem::Unreadable),
+            AgeState::OutOfRange(_) => Some(AgeProblem::OutOfRange),
+            AgeState::Valid { spelling, .. } => match spelling {
+                AgeSpelling::YearsOnly => None,
+                AgeSpelling::MonthsOnly => Some(AgeProblem::Spelling),
+                AgeSpelling::MonthsAndDays {
+                    month_width,
+                    day_width,
+                } => {
+                    if *month_width == 2 && matches!(day_width, 0 | 2) {
+                        None
+                    } else {
+                        Some(AgeProblem::Spelling)
+                    }
+                }
+            },
         }
     }
 }
@@ -314,32 +396,71 @@ impl From<&str> for AgeValue {
 mod tests {
     use super::*;
 
+    /// The parts of an age read back as plain numbers, for comparison.
+    fn numbers(age: &AgeValue) -> Option<(u16, Option<u8>, Option<u8>)> {
+        age.components().map(|parts| {
+            (
+                parts.years(),
+                parts.months().map(|months| months.get()),
+                parts.days().map(|days| days.get()),
+            )
+        })
+    }
+
+    /// Guards: An age built from typed parts is spelled in one of CLAN's depfile age patterns and
+    ///   reads back through the parser as the same admitted age, so a writer never formats and
+    ///   re-parses an age.
+    /// Kind: wire
+    /// Not a type: the parts are typed, but the `Y;`, `Y;MM.` and `Y;MM.DD` spellings are text
+    ///   the parser and the depfile check must accept; each precision, both ends of each part's
+    ///   range and the largest year go through the real `from_text`.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn age_from_parts_reads_back_through_the_parser() -> Result<(), Box<dyn std::error::Error>> {
+        let mut built = Vec::new();
+        for years in [0, 20, 60, u16::MAX] {
+            built.push(AgeValue::from_parts(years, AgePrecision::Years));
+            for months in [0, 6, 11] {
+                let months = AgeMonthPart::try_from(months)?;
+                built.push(AgeValue::from_parts(years, AgePrecision::Months(months)));
+                for days in [0, 15, 30] {
+                    let days = AgeDayPart::try_from(days)?;
+                    built.push(AgeValue::from_parts(
+                        years,
+                        AgePrecision::MonthsAndDays(months, days),
+                    ));
+                }
+            }
+        }
+        for age in built {
+            let read = AgeValue::from_text(age.as_str());
+            assert_eq!(read, age, "{age}");
+            assert_eq!(read.problem(), None, "{age}");
+        }
+        assert_eq!(
+            AgeValue::from_parts(20, AgePrecision::Years).as_str(),
+            "20;"
+        );
+        assert_eq!(
+            AgeValue::from_parts(
+                2,
+                AgePrecision::MonthsAndDays(AgeMonthPart::try_from(6)?, AgeDayPart::try_from(5)?)
+            )
+            .as_str(),
+            "2;06.05"
+        );
+        Ok(())
+    }
+
     /// An age component too large for its type must not come back as a
-    /// different number.
-    ///
-    /// `from_text` guards each component with an all-ASCII-digits test, so
-    /// `parse::<u8>()` on it can fail for exactly ONE reason: the digits
-    /// denote a value above 255. The three call sites answered that with
-    /// `unwrap_or(0)`, so `2;300.` parsed as `Valid { months: Some(0) }`:
-    /// two years and no months, reported as a successful parse, in the field
-    /// that is the primary variable of most CHILDES research.
-    ///
-    /// The blast radius was bounded and is worth stating exactly, because
-    /// overclaiming a fix is its own defect: a component of three or more
-    /// digits also fails `violates_depfile_pattern`, which requires exactly
-    /// two, so such a file was always REPORTED invalid. What was wrong is
-    /// what the typed model then said about it. A library caller, or anyone
-    /// reading `chatter to-json`, saw a fabricated `0` presented as parsed
-    /// truth, and the variant's own docstring promised the opposite: "the raw
-    /// parsed value is preserved".
-    ///
-    /// `Unsupported` is the answer the enum already had for this. It keeps
-    /// the original text byte for byte, so nothing is lost and the validator
-    /// still reports it.
-    /// Guards: Overflowing age components remain unsupported with their original JSON bytes.
+    /// different number: `2;300.` once parsed as two years and no months.
+    /// Such text is kept byte for byte as unreadable, and the validator
+    /// reports it.
+    /// Guards: Overflowing age components remain unreadable with their original JSON bytes.
     /// Kind: boundary
     /// Not a type: `AgeValue` privately binds admitted components, spelling evidence and exact
-    ///   source, with unsupported overflow retained explicitly. Outside decimal input must be
+    ///   source, with unreadable overflow retained explicitly. Outside decimal input must be
     ///   refused at numeric admission instead of manufacturing zero components.
     /// State: none
     /// Concurrency: none
@@ -359,10 +480,7 @@ mod tests {
             let age = AgeValue::from_text(text);
             assert!(age.components().is_none(), "{text}");
             assert_eq!(age.as_str(), text);
-            assert!(
-                !age.violates_depfile_pattern(),
-                "unsupported values use their own validation tag"
-            );
+            assert_eq!(age.problem(), Some(AgeProblem::Unreadable), "{text}");
             let wire = serde_json::to_string(&age)?;
             assert_eq!(wire, serde_json::to_string(text)?);
             let restored: AgeValue = serde_json::from_str(&wire)?;
@@ -372,83 +490,102 @@ mod tests {
         Ok(())
     }
 
-    /// Guards: The u16/u8 age limits 65535 and 255 remain exactly represented.
-    /// Kind: boundary
-    /// Not a type: `AgeValue` privately binds admitted components, spelling evidence and exact
-    ///   source, with unsupported overflow retained explicitly. The constructor must accept numeric
-    ///   boundary bytes without narrowing or accidental overflow refusal.
+    /// Guards: The ruled ranges (months 0 to 11, days 0 to 30) are applied to every age read
+    ///   from text, at both edges, and an out-of-range age keeps its text and JSON.
+    /// Kind: policy
+    /// Not a type: the parts are ranged types, but text from a file is outside them until read;
+    ///   this checks that the reader sorts each edge to the right side and keeps the bytes.
     /// State: none
     /// Concurrency: none
     #[test]
-    fn the_largest_representable_component_still_parses() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let age = AgeValue::from_text("65535;255.255");
-        let components = age.components().ok_or("`components` was None")?;
-        assert_eq!(
-            (components.years(), components.months(), components.days()),
-            (65535, Some(255), Some(255))
-        );
+    fn months_and_days_obey_the_ruled_ranges() -> Result<(), Box<dyn std::error::Error>> {
+        for (text, expected) in [
+            ("2;11.", (2, Some(11), None)),
+            ("2;06.30", (2, Some(6), Some(30))),
+            ("0;00.", (0, Some(0), None)),
+            ("65535;11.30", (65535, Some(11), Some(30))),
+        ] {
+            let age = AgeValue::from_text(text);
+            assert_eq!(numbers(&age), Some(expected), "{text}");
+            assert_eq!(age.problem(), None, "{text}");
+        }
+        for text in [
+            "2;12.",
+            "2;45.",
+            "2;06.31",
+            "2;06.45",
+            "2;99.99",
+            "1;255.255",
+        ] {
+            let age = AgeValue::from_text(text);
+            assert_eq!(age.problem(), Some(AgeProblem::OutOfRange), "{text}");
+            assert!(age.components().is_none(), "{text}");
+            let restored: AgeValue = serde_json::from_str(&serde_json::to_string(&age)?)?;
+            assert_eq!(restored, age);
+            assert_eq!(restored.as_str(), text);
+        }
         Ok(())
     }
 
     /// Guards: Conventional age spellings retain years and genuine month/day absence.
     /// Kind: boundary
     /// Not a type: `AgeValue` privately binds admitted components, spelling evidence and exact
-    ///   source, with unsupported overflow retained explicitly. The raw semicolon and dot grammar
-    ///   must preserve these specific optional components.
+    ///   source. The raw semicolon and dot grammar must preserve these specific optional
+    ///   components.
     /// State: none
     /// Concurrency: none
     #[test]
-    fn conventional_ages_are_unaffected() -> Result<(), Box<dyn std::error::Error>> {
-        for (text, y, m, d) in [
-            ("3;06.15", 3, Some(6), Some(15)),
-            ("2;08.", 2, Some(8), None),
-            ("1;", 1, None, None),
-            ("0;11.30", 0, Some(11), Some(30)),
+    fn conventional_ages_are_unaffected() {
+        for (text, expected) in [
+            ("3;06.15", (3, Some(6), Some(15))),
+            ("2;08.", (2, Some(8), None)),
+            ("1;", (1, None, None)),
+            ("0;11.30", (0, Some(11), Some(30))),
         ] {
             let age = AgeValue::from_text(text);
-            let components = age.components().ok_or("`components` was None")?;
-            assert_eq!(
-                (components.years(), components.months(), components.days()),
-                (y, m, d)
-            );
+            assert_eq!(numbers(&age), Some(expected), "{text}");
             assert_eq!(age.as_str(), text);
         }
-        Ok(())
     }
+
     /// Guards: Age spelling evidence preserves depfile width policy and exact JSON for accepted and
-    ///   refused shapes.
+    ///   refused shapes; days written without months are unreadable.
     /// Kind: wire
     /// Not a type: `AgeValue` privately binds admitted components, spelling evidence and exact
-    ///   source, with unsupported overflow retained explicitly. Private source association prevents
-    ///   mutation, while external spelling widths and output bytes remain observable choices.
+    ///   source. Private source association prevents mutation, while external spelling widths and
+    ///   output bytes remain observable choices.
     /// State: none
     /// Concurrency: none
     #[test]
     fn admitted_spelling_keeps_the_depfile_policy_and_wire()
     -> Result<(), Box<dyn std::error::Error>> {
-        for text in ["1;", "2;08.", "3;06.15", "0003;00.00"] {
-            let age = AgeValue::from_text(text);
-            assert!(age.components().is_some(), "{text}");
-            assert!(!age.violates_depfile_pattern(), "{text}");
-            let restored: AgeValue = serde_json::from_str(&serde_json::to_string(&age)?)?;
-            assert_eq!(restored, age);
-        }
-        for text in [
-            "1;.", "1;.03", "3;0", "2;06", "3;0.15", "3;06.5", "3;006.", "3;06.005",
+        for (texts, problem) in [
+            (&["1;", "2;08.", "3;06.15", "0003;00.00"][..], None),
+            (
+                &[
+                    "1;.", "3;0", "2;06", "3;0.15", "3;06.5", "3;006.", "3;06.005",
+                ][..],
+                Some(AgeProblem::Spelling),
+            ),
+            (
+                &[
+                    "", ";", "x;", "1;x.", "1;00.x", "1;00.00.", "65536;", "1;.03", "2;.15",
+                ][..],
+                Some(AgeProblem::Unreadable),
+            ),
         ] {
-            let age = AgeValue::from_text(text);
-            assert!(age.components().is_some(), "representable spelling: {text}");
-            assert!(age.violates_depfile_pattern(), "{text}");
-            let restored: AgeValue = serde_json::from_str(&serde_json::to_string(&age)?)?;
-            assert_eq!(restored, age);
-        }
-        for text in ["", ";", "x;", "1;x.", "1;00.x", "1;00.00.", "65536;"] {
-            let age = AgeValue::from_text(text);
-            assert!(age.components().is_none(), "{text}");
-            assert_eq!(age.as_str(), text);
-            let restored: AgeValue = serde_json::from_str(&serde_json::to_string(&age)?)?;
-            assert_eq!(restored, age);
+            for text in texts {
+                let age = AgeValue::from_text(text);
+                assert_eq!(age.problem(), problem, "{text}");
+                assert_eq!(
+                    age.components().is_some(),
+                    problem != Some(AgeProblem::Unreadable),
+                    "{text}"
+                );
+                assert_eq!(age.as_str(), *text);
+                let restored: AgeValue = serde_json::from_str(&serde_json::to_string(&age)?)?;
+                assert_eq!(restored, age);
+            }
         }
         Ok(())
     }

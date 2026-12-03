@@ -333,6 +333,40 @@ fn reference_header_text_adapters_preserve_authored_payloads() {
             }
         }};
     }
+    // A role is a closed vocabulary with a kept unsupported spelling: it
+    // reads back from its own text through the one admission, writes that
+    // text, and JSON refuses an empty or non-string role.
+    macro_rules! check_role {
+        ($value:expr) => {{
+            use talkbank_model::model::ParticipantRole;
+            let value: &ParticipantRole = $value;
+            let text = value.as_str();
+            assert_eq!(value.to_string(), text);
+            assert_eq!(value.to_chat_string(), text);
+            {
+                let rebuilt = ParticipantRole::try_new(text).expect("nonempty role");
+                assert_eq!(&rebuilt, value);
+                let wire = serde_json::to_value(&rebuilt).expect("role JSON");
+                assert_eq!(wire, serde_json::Value::String(text.to_owned()));
+                assert_eq!(
+                    serde_json::from_value::<ParticipantRole>(wire).expect("role JSON"),
+                    rebuilt
+                );
+            }
+            if witnessed.insert("ParticipantRole") {
+                for invalid in [
+                    serde_json::json!(""),
+                    serde_json::json!(null),
+                    serde_json::json!(true),
+                    serde_json::json!(1),
+                    serde_json::json!([]),
+                    serde_json::json!({}),
+                ] {
+                    assert!(serde_json::from_value::<ParticipantRole>(invalid).is_err());
+                }
+            }
+        }};
+    }
     for fixture in corpus.fixtures() {
         let file =
             strict_parse(parser.parse_chat_file(fixture.source())).expect("reference parses");
@@ -347,7 +381,7 @@ fn reference_header_text_adapters_preserve_authored_payloads() {
                             check_word!(ParticipantName, name);
                         }
                         if let Some(role) = entry.role() {
-                            check!(ParticipantRole, role);
+                            check_role!(role);
                         }
                     }
                 }
@@ -358,10 +392,7 @@ fn reference_header_text_adapters_preserve_authored_payloads() {
                             .written()
                             .expect("a reference @ID writes its corpus")
                     );
-                    check!(
-                        ParticipantRole,
-                        id.role.written().expect("a reference @ID writes its role")
-                    );
+                    check_role!(id.role.written().expect("a reference @ID writes its role"));
                     if let Some(group) = &id.group {
                         check!(GroupName, group);
                     }

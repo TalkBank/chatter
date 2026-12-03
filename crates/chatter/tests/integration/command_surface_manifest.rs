@@ -306,6 +306,7 @@ fn machine_discovery_covers_executable_leaves_and_their_help() {
         "experimental review interactive",
         "experimental transform language-runs",
         "experimental transform retag-language",
+        "experimental transform primary-language",
         "experimental transform join-retrace",
         "experimental transform redact",
     ]

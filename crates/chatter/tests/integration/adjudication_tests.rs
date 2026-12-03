@@ -577,7 +577,10 @@ fn adjudicate_interactive_accepts_suggested() -> Result<(), TestError> {
     assert_eq!(accepted.mapping["PAR0"], SpeakerAction::Drop);
     assert_eq!(accepted.mapping["PAR1"], SpeakerAction::Rename);
     assert_eq!(accepted.adult_roles["PAR1"].code, "INV");
-    assert_eq!(accepted.adult_roles["PAR1"].tag, "Investigator");
+    assert_eq!(
+        accepted.adult_roles["PAR1"].tag,
+        talkbank_model::StandardRole::Investigator
+    );
     Ok(())
 }
 
@@ -645,7 +648,7 @@ fn adjudicate_scripted_accepts_suggested_multi_adult() -> Result<(), TestError> 
     for (speaker, code, tag) in [("PAR0", "INV", "Investigator"), ("PAR1", "FAT", "Father")] {
         assert_eq!(accepted.mapping[speaker], SpeakerAction::Rename);
         assert_eq!(accepted.adult_roles[speaker].code, code);
-        assert_eq!(accepted.adult_roles[speaker].tag, tag);
+        assert_eq!(accepted.adult_roles[speaker].tag.as_str(), tag);
     }
     Ok(())
 }
@@ -690,7 +693,10 @@ fn adjudicate_interactive_chooses_role() -> Result<(), TestError> {
     assert_eq!(accepted.operator, "parent-role-fixture");
     assert_eq!(accepted.mapping["PAR"], SpeakerAction::Rename);
     assert_eq!(accepted.adult_roles["PAR"].code, "MOT");
-    assert_eq!(accepted.adult_roles["PAR"].tag, "Mother");
+    assert_eq!(
+        accepted.adult_roles["PAR"].tag,
+        talkbank_model::StandardRole::Mother
+    );
     assert_eq!(accepted.note.as_deref(), Some("contributor data sheet"));
     Ok(())
 }
@@ -721,7 +727,10 @@ fn adjudicate_interactive_override_mapping() -> Result<(), TestError> {
     assert_eq!(accepted.mapping["PAR0"], SpeakerAction::Rename);
     assert_eq!(accepted.mapping["PAR1"], SpeakerAction::Drop);
     assert_eq!(accepted.adult_roles["PAR0"].code, "MOT");
-    assert_eq!(accepted.adult_roles["PAR0"].tag, "Mother");
+    assert_eq!(
+        accepted.adult_roles["PAR0"].tag,
+        talkbank_model::StandardRole::Mother
+    );
     assert_eq!(accepted.note.as_deref(), Some("audio review confirms swap"));
     assert_eq!(accepted.operator, "override-fixture");
     Ok(())

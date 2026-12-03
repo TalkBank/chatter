@@ -88,7 +88,7 @@ fn adjudicate_speaker_id_accepts_suggested() {
                         "PAR1".to_string(),
                         InsertedRoleSpec {
                             code: "INV".to_string(),
-                            tag: "Investigator".to_string(),
+                            tag: talkbank_model::StandardRole::Investigator,
                             specific_role: None,
                         },
                     )]),
@@ -148,7 +148,8 @@ fn adjudicate_speaker_id_accepts_suggested() {
         "adult_roles[PAR1].code should match the suggested INV"
     );
     assert_eq!(
-        par1_role.tag, "Investigator",
+        par1_role.tag,
+        talkbank_model::StandardRole::Investigator,
         "adult_roles[PAR1].tag should match the suggested Investigator"
     );
     assert_eq!(
@@ -209,7 +210,7 @@ fn adjudicate_speaker_id_override_mapping() {
                         "PAR1".to_string(),
                         InsertedRoleSpec {
                             code: "INV".to_string(),
-                            tag: "Investigator".to_string(),
+                            tag: talkbank_model::StandardRole::Investigator,
                             specific_role: None,
                         },
                     )]),
@@ -232,7 +233,7 @@ fn adjudicate_speaker_id_override_mapping() {
                 "PAR0".to_string(),
                 InsertedRoleSpec {
                     code: "MOT".to_string(),
-                    tag: "Mother".to_string(),
+                    tag: talkbank_model::StandardRole::Mother,
                     specific_role: None,
                 },
             )]),
@@ -272,7 +273,8 @@ fn adjudicate_speaker_id_override_mapping() {
         "adult_roles[PAR0].code should be the operator-supplied MOT"
     );
     assert_eq!(
-        par0_role.tag, "Mother",
+        par0_role.tag,
+        talkbank_model::StandardRole::Mother,
         "adult_roles[PAR0].tag should be the operator-supplied Mother"
     );
     // OverrideMapping is recorded as Explicit mode (operator-made).
@@ -344,7 +346,7 @@ fn adjudicate_parent_role_lookup_chooses_role() {
                 "PAR".to_string(),
                 InsertedRoleSpec {
                     code: "MOT".to_string(),
-                    tag: "Mother".to_string(),
+                    tag: talkbank_model::StandardRole::Mother,
                     specific_role: None,
                 },
             )]),
@@ -372,7 +374,7 @@ fn adjudicate_parent_role_lookup_chooses_role() {
         .get("PAR")
         .expect("PAR should have the chosen role entry");
     assert_eq!(par_role.code, "MOT");
-    assert_eq!(par_role.tag, "Mother");
+    assert_eq!(par_role.tag, talkbank_model::StandardRole::Mother);
     // The pre-recorded mapping rides through.
     assert_eq!(entry.mapping, speaker_mapping);
     // Mode is Explicit (operator picked).
@@ -436,7 +438,7 @@ fn adjudicate_sanity_scan_accept_suggested() {
                         "PAR0".to_string(),
                         InsertedRoleSpec {
                             code: "INV".to_string(),
-                            tag: "Investigator".to_string(),
+                            tag: talkbank_model::StandardRole::Investigator,
                             specific_role: None,
                         },
                     )]),
@@ -484,7 +486,7 @@ fn adjudicate_sanity_scan_accept_suggested() {
         .get("PAR0")
         .expect("PAR0 (the scan's renamed speaker) should have a role entry");
     assert_eq!(par0_role.code, "INV");
-    assert_eq!(par0_role.tag, "Investigator");
+    assert_eq!(par0_role.tag, talkbank_model::StandardRole::Investigator);
     assert_eq!(
         entry.mode,
         OverrideMode::Explicit,

@@ -51,7 +51,8 @@ impl<'word> TierWord<'word> {
         let text = match word.authored_role() {
             crate::model::AuthoredWordRole::Untranscribed(marker) => match domain {
                 TierDomain::Mor | TierDomain::Wor => return None,
-                TierDomain::Pho | TierDomain::Sin => marker.canonical_text(),
+                // Something was said there: a placeholder holds its place.
+                TierDomain::Pho | TierDomain::Sin | TierDomain::Speech => marker.canonical_text(),
             },
             crate::model::AuthoredWordRole::Lexical(_)
             | crate::model::AuthoredWordRole::Vocalization(_)
@@ -92,9 +93,11 @@ impl<'word> TierWordCandidate<'word> {
             (_, Omission)
             | (TierDomain::Mor, Filler | Vocalization)
             | (TierDomain::Wor, Vocalization) => None,
-            (TierDomain::Pho | TierDomain::Sin, Unprefixed | Filler | Vocalization) => {
-                Some(Self::Spoken(word))
-            }
+            // Every word but an omission (refused above) was produced.
+            (
+                TierDomain::Pho | TierDomain::Sin | TierDomain::Speech,
+                Unprefixed | Filler | Vocalization,
+            ) => Some(Self::Spoken(word)),
             (TierDomain::Mor, Unprefixed) | (TierDomain::Wor, Filler) => {
                 // The written filler prefix already excludes a timing token.
                 Some(Self::Lexical(word))
@@ -148,7 +151,8 @@ impl ChatWriter for TimingSpelling {
     }
 }
 
-/// The spoken original selected from a replacement for `%pho` or `%sin`.
+/// The spoken original selected from a replacement for `%pho`, `%sin` or
+/// speech ([`TierDomain::Speech`]).
 ///
 /// Its source loan retains the replacement and its original word. This choice
 /// is admitted by authored role and can carry empty cleaned text.
@@ -163,11 +167,16 @@ impl<'word> SpokenOriginal<'word> {
     }
 }
 
-/// Select the spoken original of a replacement by its authored role.
+/// Select the spoken original of a replacement by its authored role, for
+/// every domain that takes the said form rather than the correction
+/// (`%pho`, `%sin` and speech; `%mor` takes the correction).
 ///
 /// Omissions never align. Fragment-like words are excluded when a replacement
-/// exists. `ReplacedWord` proves its replacement has at least one word; no
-/// independent boolean or empty-alternative fallback can contradict that fact.
+/// exists. One answer serves all three domains because the cases where they
+/// might differ are not valid CHAT: a replacement on a filler, fragment or
+/// nonword (`&-um [: um]`) is E389, E387 or E388. `ReplacedWord` proves its
+/// replacement has at least one word; no independent boolean or
+/// empty-alternative fallback can contradict that fact.
 pub fn spoken_replacement(replaced: &ReplacedWord) -> Option<SpokenOriginal<'_>> {
     match replaced.word.authored_role().tier_role() {
         WordRole::Unprefixed => Some(SpokenOriginal(replaced)),

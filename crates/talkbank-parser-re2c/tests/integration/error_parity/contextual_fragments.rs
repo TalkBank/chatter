@@ -15,7 +15,7 @@ use super::model::{
 use deck::Api;
 use talkbank_model::{
     ChatOptionFlag, ChatParser, ErrorCollector, FragmentSemanticContext, FragmentSource,
-    ParseOutcome, SemanticEq, SpanShift, WordCategory,
+    KnownChatOptionFlag, ParseOutcome, SemanticEq, SpanShift, WordCategory,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -30,9 +30,12 @@ impl Options {
     fn context(self) -> FragmentSemanticContext {
         let flags = match self {
             Self::Empty => vec![],
-            Self::NoAlign => vec![ChatOptionFlag::NoAlign],
-            Self::Ca => vec![ChatOptionFlag::Ca],
-            Self::CaNoAlign => vec![ChatOptionFlag::Ca, ChatOptionFlag::NoAlign],
+            Self::NoAlign => vec![ChatOptionFlag::Known(KnownChatOptionFlag::NoAlign)],
+            Self::Ca => vec![ChatOptionFlag::Known(KnownChatOptionFlag::Ca)],
+            Self::CaNoAlign => vec![
+                ChatOptionFlag::Known(KnownChatOptionFlag::Ca),
+                ChatOptionFlag::Known(KnownChatOptionFlag::NoAlign),
+            ],
         };
         FragmentSemanticContext::from_flags(&flags)
     }

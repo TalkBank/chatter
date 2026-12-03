@@ -58,9 +58,14 @@ pub fn is_no_align(chat_file: &ChatFile) -> bool {
 /// `CaOptionEffect`; the flag says nothing about whether the file uses
 /// CA-originated notation.
 pub fn is_ca(chat_file: &ChatFile) -> bool {
-    chat_file
-        .option_flags()
-        .any(|f| matches!(f, talkbank_model::model::ChatOptionFlag::Ca))
+    chat_file.option_flags().any(|f| {
+        matches!(
+            f,
+            talkbank_model::model::ChatOptionFlag::Known(
+                talkbank_model::model::KnownChatOptionFlag::Ca
+            )
+        )
+    })
 }
 
 #[cfg(test)]

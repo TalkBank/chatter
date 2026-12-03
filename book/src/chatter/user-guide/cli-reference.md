@@ -262,6 +262,7 @@ under an explicit namespace, with a separate input shape for each mode.
 | `chatter experimental review interactive` | Uses terminal input and a required `--operator` to resolve pending decisions |
 | `chatter experimental transform language-runs` | Previews whole-utterance language-marker rewrites |
 | `chatter experimental transform retag-language` | Previews explicit `--from` / `--to` substitutions |
+| `chatter experimental transform primary-language` | Previews making a declared `--to` code the primary language |
 | `chatter experimental transform join-retrace` | Previews joins under `--scope repetition|corrections|all` |
 | `chatter experimental transform redact` | Emits structurally preserved redacted CHAT; no anonymity guarantee |
 | `chatter experimental update` | Contacts GitHub Releases and replaces a supported installer-managed executable |
@@ -271,7 +272,7 @@ refuses a file whose parse reports an error (`it has parse errors and must
 be fixed first`, or for `redact` `the source has parse errors and must be
 fixed first`), leaving it untouched; the in-place transforms go on to the
 next file and exit 1. The in-place repairs (`language-runs`,
-`retag-language`, `join-retrace`) write the original bytes plus their edit:
+`retag-language`, `primary-language`, `join-retrace`) write the original bytes plus their edit:
 every untouched line is copied verbatim, and a repaired file is written even
 when it still has other errors, which are reported as a warning. The
 commands that produce a new transcript (`speakers map|match|replay`,
@@ -279,7 +280,22 @@ commands that produce a new transcript (`speakers map|match|replay`,
 written (`-o`, or the input's on stdout) and write only a valid one,
 printing the diagnostics otherwise. `chatter fix` is the command that repairs
 files with errors. Join previews also report
-loss of dependent tiers that need regeneration. Broad joining scopes are
+loss of dependent tiers that need regeneration.
+
+`primary-language --to X` repairs a `@Languages` declaration listed in the
+wrong order (`ita, deu` where the lines without a precode are German): X
+moves to first place, the former primary becomes second, the other codes keep
+their order, and `[- X]` precodes, which would now name the language already
+in force (E780), are removed. `[- former-primary]` precodes stay. Because the
+first two declared languages are what a bare `@s` (or `<...> [@s]`) switches
+between, a bare shortcut can now resolve to a different language; that is the
+intended repair, unlike `retag-language`, which refuses meaning changes, and
+the report counts how many words marked that way resolve differently. Explicit `@s:code`
+markers and `@ID` lines are not changed. A file where X is already primary is
+left unchanged and reported as such; a file not declaring X, or with no
+usable `@Languages`, is refused by name and the command exits 1. Dependent
+tiers generated from the old labels, such as %mor, are not changed and should
+be regenerated. Broad joining scopes are
 semantic decisions, not automatic general repair. Review commands require an
 explicit decision source and override destination; interactive review refuses
 pipes instead of guessing whether to prompt. Provider options exist only on

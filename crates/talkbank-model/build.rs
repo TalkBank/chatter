@@ -6,7 +6,7 @@
 
 //! Build script for talkbank-model.
 //!
-//! Generates a compile-time perfect hash set of ISO 639-3 language codes from
+//! Generates a sorted compile-time table of ISO 639-3 language codes from
 //! the derived file at `data/iso639-3.tsv` (committed inside this crate).
 //!
 //! ## Where the data comes from
@@ -80,7 +80,9 @@ fn generate_model_behavior_fingerprint() -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-/// Parse the ISO 639-3 registry and generate a `phf::Set<&str>`.
+/// Parse the ISO 639-3 registry and generate a sorted `&[[u8; 3]]` table,
+/// which `iso639.rs` searches in a `const fn` so a code literal can be
+/// checked against the registry when the program is compiled.
 fn generate_iso639_3_set() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = env::var("CARGO_MANIFEST_DIR")?;
     let crate_root = Path::new(&manifest_dir);
@@ -161,7 +163,7 @@ fn generate_iso639_3_set() -> Result<(), Box<dyn std::error::Error>> {
         )
     })?;
 
-    // Generate the phf set.
+    // Generate the sorted table.
     let out_dir = env::var("OUT_DIR")?;
     let dest_path = Path::new(&out_dir).join("iso639_3_set.rs");
     let file = fs::File::create(&dest_path)?;
@@ -178,15 +180,22 @@ fn generate_iso639_3_set() -> Result<(), Box<dyn std::error::Error>> {
          /// ISO 639-3 release {release}; source: iso639-3.sil.org."
     )?;
 
-    let mut set = phf_codegen::Set::new();
-    for code in &codes {
-        set.entry(*code);
-    }
+    // Sorted and unique, so a binary search decides membership. A duplicate
+    // row would be harmless to the search but is a sign the file was edited
+    // by hand, so it fails the build like any other unexpected row.
+    codes.sort_unstable();
+    let count = codes.len();
+    codes.dedup();
+    assert!(
+        codes.len() == count,
+        "duplicate language code in {}; regenerate it with scripts/update_iso639_3.py",
+        iso_path.display()
+    );
 
-    writeln!(
-        writer,
-        "static ISO_639_3_CODES: phf::Set<&'static str> = {};",
-        set.build()
-    )?;
+    writeln!(writer, "const ISO_639_3_CODES: &[[u8; 3]] = &[")?;
+    for code in &codes {
+        writeln!(writer, "    *b{code:?},")?;
+    }
+    writeln!(writer, "];")?;
     Ok(())
 }

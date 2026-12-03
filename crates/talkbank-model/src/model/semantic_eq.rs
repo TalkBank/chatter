@@ -102,6 +102,18 @@ impl SemanticEq for u16 {
     }
 }
 
+impl<const MIN: u8, const MAX: u8> SemanticEq for deranged::RangedU8<MIN, MAX> {
+    fn semantic_eq(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+impl<const MIN: u16, const MAX: u16> SemanticEq for deranged::RangedU16<MIN, MAX> {
+    fn semantic_eq(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
 impl SemanticEq for u32 {
     fn semantic_eq(&self, other: &Self) -> bool {
         self == other

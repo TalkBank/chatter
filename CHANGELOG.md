@@ -11,6 +11,67 @@ version and are listed under "Changed" / "Removed".
 
 ### Changed
 
+- **API (breaking): a transcript's media is one typed description.**
+  `TranscriptDescription::media_name`, `media_type` and `media_status` are
+  replaced by `media: Option<MediaDescription>` (`name`, `media_type:
+  KnownMediaType`, `status: Option<KnownMediaStatus>`). The media type has no
+  default (absence used to mean audio) and cannot be given without a name,
+  and the builder can no longer be handed a type or status CHAT lacks, so
+  its run-time refusal of an unsupported type is removed.
+  `MediaDescription::new(name, kind)` admits the name and returns
+  `Result<_, MediaFilenameError>` (the fields are private, read with
+  `name()`, `media_type()` and `status()`), so `BuildChatError::MediaFilename`
+  is removed: a name `@Media` cannot carry is refused where the description
+  is made, not when the transcript is built.
+- **API (breaking): every closed header vocabulary is two types.**
+  `Number`, `RecordingQuality`, `Transcription`, `MediaType`, `MediaStatus`,
+  `ChatOptionFlag` and `ParticipantRole` are each `Known(K)` or
+  `Unsupported(UnsupportedSpelling<_>)`, where `K` (`KnownNumber`,
+  `KnownRecordingQuality`, `KnownTranscription`, `KnownMediaType`,
+  `KnownMediaStatus`, `KnownChatOptionFlag`, `StandardRole`) is the closed
+  set alone: `Copy`, with `ALL`, `as_str`, `from_name`, `FromStr` (a typed
+  `NotInVocabulary` error), serde and a JSON schema listing its names. A
+  written value converts from its known value (`.into()`), compares with it
+  (`flag == KnownChatOptionFlag::Ca`), and gives it back with `known()`. Write
+  `MediaType::Known(KnownMediaType::Audio)` where `MediaType::Audio` was
+  written. Text is still read only by `from_text`, `try_new` and JSON, and
+  which values are flagged is unchanged.
+- **API (breaking): `language_interner` is removed.** `LanguageCode` holds a
+  `SmolStr` (a three-letter code is stored inline) instead of an interned
+  `Arc<str>`; its constructors and accessors are unchanged. The ISO 639-3
+  registry is a sorted table searched by a `const fn` instead of a `phf`
+  set, and the `phf` and `phf_codegen` dependencies are gone. Which codes
+  are accepted is unchanged.
+- **API (breaking): a participant role is a closed vocabulary.**
+  `ParticipantRole` is an enum, `Known(StandardRole)` or
+  `Unsupported(UnsupportedSpelling<ParticipantRole>)`, instead of an interned
+  string, and `StandardRole` (the 49 CHAT roles, `Target_Child` to
+  `Audience`) is the one list of legal roles. Build a role with a
+  `StandardRole` (`.into()`); text is read only through the vocabulary's
+  admission (`ParticipantRole::from_text`, `try_new`, JSON), which the
+  parsers use. `ParticipantRole::new`,
+  the string conversions into it, `validation::is_allowed_participant_role` and
+  `participant_interner` (whose pre-seeded list had drifted from the
+  vocabulary) are removed. `ParticipantDesc::role`,
+  `SpeakerAssignment::Rename::role`, `InsertedRoleSpec::tag` and the second
+  argument of `ParticipantDesc::new` and `InsertedRoleSpec::new` are
+  `StandardRole`; `MappingAssignmentError::Role` is removed, since a mapping
+  cannot hold a role outside the vocabulary. `IDHeader::new`,
+  `from_languages` and `with_role` take a `StandardRole`, no longer a
+  `&str`; their speaker and `with_corpus`'s corpus are any `AsRef<str>`,
+  read like a parsed field (empty text is blank). `RequiredIdField::read`
+  is removed: `read_text` is the one reading of a field's text, through the
+  new `IdFieldValue` trait. No CHAT file's verdict changes: a
+  role outside the vocabulary is still flagged E532, in `@Participants` and
+  `@ID` alike. JSON whose `@Participants` role is empty is refused when it is
+  read, where it used to be read and then flagged E513.
+- **CLI: a role outside CHAT's vocabulary is refused where it is given.**
+  `chatter new-file --role` refuses it as an invalid value for the flag
+  when the arguments are read (exit 2, a usage error, where it was 1); `chatter experimental speakers map --mapping` and
+  `--inserted-role` refuse it before any work (exit 2, as before);
+  `chatter adjudicate` refuses an `override` role group naming one. An
+  override file naming one fails to load (exit 1, a malformed input file)
+  instead of being refused when applied (exit 2).
 - **API: a timed pause's projection has no route from arbitrary text.**
   `PauseTimedDuration::new` is private and `PauseTimedDuration` has no JSON
   reader of its own (`TimedPause`'s reader admits the spelling); it was a
@@ -503,6 +564,57 @@ version and are listed under "Changed" / "Removed".
 
 ### Added
 
+- **`chatter experimental transform primary-language --to <code>`** repairs a
+  `@Languages` declaration listed in the wrong order, the shape the
+  `default-language-mismatch` audit finding reports (`ita, deu` where the
+  lines without a precode are German). The named code moves to first place,
+  the former primary becomes second and every other code keeps its order;
+  `[- code]` precodes naming the new primary are removed (they would be
+  E780), and `[- former-primary]` precodes stay. A bare `@s` or
+  `<...> [@s]` then switches to the new secondary language: that meaning
+  change is the repair, not refused, and the report counts the words marked
+  this way that now resolve to a different language. Explicit
+  `@s:code` markers and `@ID` lines are unchanged. A file already having the
+  code first is an unchanged success; a file not declaring it, or with no
+  usable declaration, is refused by name and left unchanged. Preview by
+  default; `--apply` publishes. Dependent tiers generated from the old
+  labels, such as %mor, are not changed and should be regenerated. Library:
+  `DeclaredLanguage::promote` (returning `Promotion`, whose promoted case is
+  `PromotedLanguages`), `TierContent::reexpress_utterance_language`
+  (returning `PrecodeReexpression`), `ChatFile::replace_language_declaration`
+  (now also the header writer of `retag-language` and `language-runs`), and
+  `talkbank_transform::primary_language::promote_primary_language`.
+- **API: language codes as compile-time constants.**
+  `language_code!("eng")` is a `RegisteredLanguageCode` whose shape,
+  placeholder rule and ISO 639-3 registration are checked when the program
+  is compiled, so a known code needs no run-time admission and cannot fail
+  at run time; an unregistered literal fails the build.
+  `RegisteredLanguageCode::from_static` is its `const` constructor.
+- **API: dates and ages from typed parts.** `ChatDate::from_parts(ChatYear,
+  Month, DayOfMonth)` and `CheckedChatDate::from_parts` build a valid date
+  spelled `DD-MMM-YYYY`; `DayOfMonth` (1 to 31) and `ChatYear` (0 to 9999)
+  are `deranged` ranged integers (`new`, `TryFrom`, `new_static`), and
+  `CheckedChatDate::day()` and `year()` return them instead of `u8` and
+  `u16`. `AgeValue::from_parts(years, AgePrecision)` builds an age spelled
+  `Y;`, `Y;MM.` or `Y;MM.DD` from `u16` years and an `AgePrecision`
+  (`Years`, `Months(AgeMonthPart)` or `MonthsAndDays(AgeMonthPart,
+  AgeDayPart)`, months 0 to 11 and days 0 to 30). A writer no longer
+  formats a date or age as text to read it back.
+- **Validation: an `@ID` age's months are 0 to 11 and its days 0 to 30**
+  (maintainer ruling: "Months 0-11, days 0-30"). `2;12.` and `2;06.31`,
+  which CLAN CHECK accepts, are now E517, as are `2;45.` and `2;06.45`
+  (which CHECK also rejects). Parsing continues past such an age.
+  `AgeComponents` holds the typed parts read from text: `months()` and
+  `days()` return `AgeMonthPart` and `AgeDayPart`, `precision()` the
+  `AgePrecision`, and days without months (`2;.15`) cannot be represented,
+  so such text is kept as unreadable (still E517).
+  `AgeValue::problem()` (an `AgeProblem`: `Unreadable`, `OutOfRange` or
+  `Spelling`) replaces `violates_depfile_pattern` and the age's
+  `ValidationTagged` impl.
+- **API: `ChatFile::target_children()`**, the speakers `@Participants`
+  declares `Target_Child`, in declaration order (also on every file reader
+  through `ReadChatFile`).
+
 - **`chatter-languages` (experimental): a language audit, released as its
   own program beside `chatter`.** It
   compares each transcript's resolved language labels (the primary
@@ -554,6 +666,28 @@ version and are listed under "Changed" / "Removed".
   omission `0is`, the original or the replacement of `dog [: doggy]`) is
   still the caller's choice. Case folding and normalization use ICU4X
   (`icu_casemap`, `icu_normalizer`), one Unicode version for both.
+- **API: one selection of the words that were said.**
+  `MainTier::spoken_words()` and `SpokenWords::of(&[UtteranceContent])`
+  stream an utterance's said words through the shared content walker
+  (`for_each`, `try_for_each`, `for_each_word`), so a program matching
+  transcript words against words from outside CHAT offers the same words
+  as every other. Each item is `SpokenItem::Word(SaidWord)` or
+  `SpokenItem::Code(&Freecode)` (a `[^ ...]` code between the words); a
+  `SaidWord`, made only by the selection, carries its word node and lends
+  a `SpokenReading`, either `Lexical(LexicalKey)` or
+  `Untranscribed(UntranscribedStatus)` for `xxx`, `yyy` and `www`, which
+  stay as placeholders. Retraced, `[e]`-excluded and grouped words,
+  fillers, fragments, nonwords and phonetic words are said; a replaced word
+  is its said form, not the replacement; an omitted word (`0is`, CA
+  `(word)`) and a word that spells nothing are not offered; events,
+  actions, pauses, separators, overlap points, bullets and scope marks
+  yield nothing. Speech is a traversal domain of its own,
+  `TierDomain::Speech` (a new variant: a `match` on `TierDomain` must
+  decide it), whose rows sit in the same descent, measurement and
+  word-role tables as `%mor`, `%pho`, `%sin` and `%wor`; it is not
+  positional (`PositionalDomain::try_from` refuses it with
+  `NotPositional`). The policy table is in the library guide.
+  `LexicalKey` folds an ASCII spelling straight into its storage.
 - **API: the content after one overlap opening, up to the next point.**
   `OverlapQuery::segment_after(opening) -> Option<PointSegment>` (`None`
   only for an id not in the file) gives what follows an opening mark up to

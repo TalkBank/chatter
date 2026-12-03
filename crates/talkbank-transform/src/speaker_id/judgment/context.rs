@@ -69,9 +69,9 @@ fn id_header_age_months(chat: &ChatFile) -> Option<AgeMonths> {
         let Some(months) = components.months() else {
             continue;
         };
-        // u16 years and u8 months cannot overflow their widened u32 total.
+        // u16 years and months 0 to 11 cannot overflow their widened u32 total.
         return Some(AgeMonths(
-            u32::from(components.years()) * 12 + u32::from(months),
+            u32::from(components.years()) * 12 + u32::from(months.get()),
         ));
     }
     None

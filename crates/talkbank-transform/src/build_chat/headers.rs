@@ -1,12 +1,9 @@
-use std::path::Path;
-
 use talkbank_model::model::{
-    Header, IDHeader, LanguageCodes, Line, MediaFilename, MediaHeader, MediaType,
-    ParticipantEntries, ParticipantEntry, ParticipantRole,
+    Header, IDHeader, LanguageCodes, Line, ParticipantEntries, ParticipantEntry,
 };
 
+use super::TranscriptDescription;
 use super::parser::BuildChatContext;
-use super::{BuildChatError, TranscriptDescription};
 
 pub(super) fn build_header_lines(context: &BuildChatContext<'_>) -> Vec<Line> {
     let desc = context.description();
@@ -123,7 +120,7 @@ fn build_participant_entries(desc: &TranscriptDescription) -> Vec<ParticipantEnt
             ParticipantEntry::new(
                 participant.id.as_code().clone(),
                 participant.name.clone(),
-                ParticipantRole::new(participant.role.as_str()),
+                participant.role.into(),
             )
         })
         .collect()
@@ -142,7 +139,7 @@ fn build_id_headers(context: &BuildChatContext<'_>) -> Vec<IDHeader> {
             let mut header = IDHeader::new(
                 lang_code.clone(),
                 participant.id.as_code().clone(),
-                participant.role.as_str(),
+                participant.role,
             )
             .with_corpus(corpus);
             // Wire every demographic the caller supplied. A `None` field stays
@@ -169,58 +166,4 @@ fn build_id_headers(context: &BuildChatContext<'_>) -> Vec<IDHeader> {
             header
         })
         .collect()
-}
-
-/// Builds the `@Media` header, if the description names any media.
-///
-/// Fallible because the media name is EXTERNAL input (a caller hands over a
-/// path or a stem it got from somewhere else), and `@Media` cannot represent
-/// every string: the comma is its delimiter. Rejecting here is the whole
-/// point, since the alternative is a transcript whose own header reads back
-/// as a different filename than the one supplied.
-pub(super) fn admit_media_header(
-    desc: &TranscriptDescription,
-) -> Result<Option<MediaHeader>, BuildChatError> {
-    let Some(media_name) = desc.media_name.as_ref() else {
-        return Ok(None);
-    };
-    let media_type = match desc.media_type.as_deref().map(MediaType::try_new) {
-        None => MediaType::Audio,
-        Some(Err(blank)) => {
-            return Err(BuildChatError::Build(format!("@Media type: {blank}")));
-        }
-        Some(Ok(MediaType::Unsupported(value))) => {
-            return Err(BuildChatError::Build(format!(
-                "unsupported @Media type {value:?}"
-            )));
-        }
-        Some(Ok(kind @ (MediaType::Audio | MediaType::Video))) => kind,
-    };
-
-    let filename = admit_media_name(media_name)?;
-    let mut header = MediaHeader::new(filename, media_type);
-    if let Some(status) = &desc.media_status {
-        header = header.with_status(status.clone());
-    }
-    Ok(Some(header))
-}
-
-/// Preserve admitted remote references; only local inputs use filesystem stems.
-/// Admit the complete spelling before path reduction, so discarded components
-/// cannot hide malformed input. The reduced local stem is admitted again.
-fn admit_media_name(raw: &str) -> Result<MediaFilename, BuildChatError> {
-    let filename = MediaFilename::parse(raw)?;
-    if filename.is_remote_url() {
-        return Ok(filename);
-    }
-
-    let candidate = Path::new(filename.as_str());
-    let normalized = candidate
-        .file_stem()
-        .filter(|stem| !stem.is_empty())
-        .or_else(|| candidate.file_name())
-        .filter(|name| !name.is_empty())
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| raw.to_string());
-    Ok(MediaFilename::parse(&normalized)?)
 }

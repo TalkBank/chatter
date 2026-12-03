@@ -6,12 +6,12 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Role_Field>
 
 use crate::model::{
-    EmptyHeader, IDHeader, PlainKind, QualifiedKind, RequiredIdField, TextKind, ValidationTagged,
+    AgeProblem, EmptyHeader, IDHeader, PlainKind, QualifiedKind, RequiredIdField, TextKind,
 };
 use crate::validation::{SpeakerSpelling, report_invalid_speaker};
 use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 
-use super::participant::{is_allowed_participant_role, suggest_similar_role};
+use super::participant::report_unrecognized_role;
 
 /// Validates required `@ID` slots and role/age formatting rules.
 pub(super) fn check_id_header(
@@ -71,50 +71,47 @@ pub(super) fn check_id_header(
             );
             errors.report(err);
         }
-        RequiredIdField::Written(role) if !is_allowed_participant_role(role.as_str()) => {
-            // E532: Invalid participant role
-            let suggested = suggest_similar_role(role.as_str());
-            let err = ParseError::new(
-                ErrorCode::InvalidParticipantRole,
-                DiagnosticLocation::from(location),
-                ErrorContext::new(role.as_str(), crate::Span::new(0, 0), "id_role"),
-                format!("Invalid participant role: '{}'", role.as_str()),
-            )
-            .with_suggestion(format!("Use a valid CHAT role such as: {suggested}"));
-            errors.report(err);
-        }
-        RequiredIdField::Written(_) => {}
+        RequiredIdField::Written(role) => match &**role {
+            crate::model::ParticipantRole::Unsupported(role) => {
+                report_unrecognized_role(
+                    role,
+                    DiagnosticLocation::from(location),
+                    "id_role",
+                    errors,
+                );
+            }
+            crate::model::ParticipantRole::Known(_) => {}
+        },
     }
 
-    if let Some(ref age) = id_header.age {
-        if age.has_validation_issue() {
-            let raw = age.as_str();
-            let err = ParseError::new(
-                ErrorCode::InvalidAgeFormat,
-                DiagnosticLocation::from(location),
-                ErrorContext::new(raw, crate::Span::new(0, raw.len()), "id_age"),
-                format!("Age should be in format years;months.days, got: {raw}"),
-            );
-            errors.report(err);
-        } else if age.violates_depfile_pattern() {
-            // Mirrors CLAN CHECK error 34 ("Illegal date representation"):
-            // depfile.cut admits exactly yy; / yy;mm. / yy;mm.dd, so every
-            // other shape, one-digit month, missing trailing period,
-            // single-digit day, etc., is a hard error.
-            let raw = age.as_str();
-            let err = ParseError::new(
-                ErrorCode::InvalidAgeFormat,
-                DiagnosticLocation::from(location),
-                ErrorContext::new(raw, crate::Span::new(0, raw.len()), "id_age"),
-                format!(
+    if let Some(age) = &id_header.age
+        && let Some(problem) = age.problem()
+    {
+        let raw = age.as_str();
+        let err = ParseError::new(
+            ErrorCode::InvalidAgeFormat,
+            DiagnosticLocation::from(location),
+            ErrorContext::new(raw, crate::Span::new(0, raw.len()), "id_age"),
+            match problem {
+                AgeProblem::Unreadable => {
+                    format!("Age should be in format years;months.days, got: {raw}")
+                }
+                AgeProblem::OutOfRange => {
+                    format!("Age out of range: '{raw}'. Months are 0 to 11 and days 0 to 30")
+                }
+                // Mirrors CLAN CHECK error 34 ("Illegal date representation"):
+                // depfile.cut admits exactly yy; / yy;mm. / yy;mm.dd.
+                AgeProblem::Spelling => format!(
                     "Illegal date representation: '{raw}'. Legal forms per CLAN depfile.cut: YY; or YY;MM. or YY;MM.DD (two-digit MM and DD)"
                 ),
-            )
-            .with_suggestion(
+            },
+        );
+        errors.report(match problem {
+            AgeProblem::Spelling => err.with_suggestion(
                 "Run \"chstring +q +1\" to zero-pad, or edit manually: 3;0 → 3;00., 2;6 → 2;06.",
-            );
-            errors.report(err);
-        }
+            ),
+            AgeProblem::Unreadable | AgeProblem::OutOfRange => err,
+        });
     }
 }
 

@@ -13,7 +13,7 @@ pub(super) struct BuildChatContext<'a> {
 }
 
 impl<'a> BuildChatContext<'a> {
-    /// Create the parser, admit the media header and capture options once.
+    /// Create the parser, write the media header and capture options once.
     ///
     /// The description's languages, participants and corpora need no check
     /// here: their types already hold at least one language, at least one
@@ -23,7 +23,7 @@ impl<'a> BuildChatContext<'a> {
             .map_err(|e| BuildChatError::Build(format!("Failed to create parser: {e}")))?;
 
         Ok(Self {
-            media_header: super::headers::admit_media_header(desc)?,
+            media_header: desc.media.as_ref().map(super::MediaDescription::header),
             description: desc,
             parser,
             semantics: FragmentSemanticContext::from_flags(

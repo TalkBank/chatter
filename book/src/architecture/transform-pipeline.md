@@ -23,12 +23,18 @@ that builds one description twice clones it first. The facts a builder cannot
 invent are typed in the description itself: `langs` is a nonempty list of
 `LanguageCode`, `participants` is nonempty, and each participant's corpus is
 a `StatedCorpus`, which refuses blank text when it is made. The builder
-therefore never checks for a missing language, participant or corpus. Media names accepted by
-`MediaFilename` as HTTP/HTTPS references are preserved verbatim, including
-quotes, extensions and Unicode spelling. They are not filesystem paths and
-are never fetched. Complete input spelling must pass media representability
-admission before local basename/extension reduction; malformed directory text
-cannot be hidden by normalization. The resulting local stem is admitted again.
+therefore never checks for a missing language, participant or corpus. The
+recording is one optional `MediaDescription` (name, `KnownMediaType`,
+optional `KnownMediaStatus`): a type or status cannot be given without a
+name, the type has no default, and neither can be one CHAT lacks.
+`MediaDescription::new` admits the name, so a description always holds a
+`MediaFilename` and the builder has no media refusal left. Media names
+accepted by `MediaFilename` as HTTP/HTTPS references are preserved verbatim,
+including quotes, extensions and Unicode spelling. They are not filesystem
+paths and are never fetched. Complete input spelling must pass media
+representability admission before local basename/extension reduction;
+malformed directory text cannot be hidden by normalization. The resulting
+local stem is admitted again.
 
 #### The body: utterances as text or as model nodes, and comments
 

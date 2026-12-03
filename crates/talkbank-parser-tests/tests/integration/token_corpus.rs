@@ -9,9 +9,9 @@ use talkbank_parser_tests::test_error::strict_parse;
 /// Kind: boundary
 /// Not a type: The lexical expectation is a closed type and validity is the E517 page's claim,
 ///   so the two statuses come from different owners and cannot be interchanged. Existing age-value admission preserves actual raw spelling
-///   and the E517 validator independently classifies CHAT formatting.  Fourteen actual E517
-///   fixtures exercise accepted tokens rejected tokens valid unknown forms and malformed
-///   formatting. The real lexical parser must preserve admitted spelling while the model validator
+///   and the E517 validator independently classifies CHAT formatting.  Every E517 fixture
+///   (accepted and rejected tokens, valid forms, malformed formatting and out-of-range parts)
+///   is exercised. The real lexical parser must preserve admitted spelling while the model validator
 ///   emits or omits E517 independently. A lexically accepted token does not choose the format
 ///   policy.
 /// State: [spec-registry-inputs]
@@ -47,6 +47,14 @@ fn age_token_lexical_acceptance_is_not_chat_age_validity() {
         ("letter-month.cha", NoToken),
         ("letter-day.cha", NoToken),
         ("letter-month-no-period.cha", NoToken),
+        ("month-twelve.cha", Token),
+        ("month-forty-five.cha", Token),
+        ("day-thirty-one.cha", Token),
+        ("day-forty-five.cha", Token),
+        ("month-eleven.cha", Token),
+        ("day-thirty.cha", Token),
+        ("zero-years-zero-months.cha", Token),
+        ("zero-months-and-days.cha", Token),
     ];
     assert_eq!(
         lexical_of.len(),

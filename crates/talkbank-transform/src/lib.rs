@@ -81,6 +81,7 @@ pub mod media_timing;
 pub mod num_words;
 pub mod overlap_indices;
 pub mod parse;
+pub mod primary_language;
 pub mod pseudonymize;
 pub mod redact;
 pub mod rediarize;
@@ -89,6 +90,8 @@ pub mod retag_language;
 pub mod source_edit;
 mod speaker_headers;
 mod speaker_token;
+#[cfg(test)]
+mod test_support;
 pub use speaker_headers::SpeakerRewriteError;
 pub mod splice;
 pub mod utterance_split;

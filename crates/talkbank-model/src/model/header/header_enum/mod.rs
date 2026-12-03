@@ -29,5 +29,5 @@ pub use kind::{
     FixedKind, GemKind, HeaderKind, HeaderPrefix, ParticipantGap, ParticipantSpacing, PlainKind,
     QualifiedKind, StructuredKind, TextKind,
 };
-pub use options::{CaOptionEffect, ChatOptionFlag};
+pub use options::{CaOptionEffect, ChatOptionFlag, KnownChatOptionFlag};
 pub use participant_list::ParticipantListGap;

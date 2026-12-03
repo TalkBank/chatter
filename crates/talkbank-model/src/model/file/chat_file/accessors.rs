@@ -310,6 +310,27 @@ impl ChatFile {
         build_participants_from_lines(self.lines()).report_declared_into(&crate::NullErrorSink)
     }
 
+    /// The speakers `@Participants` declares as `Target_Child`, in
+    /// declaration order: [`declared_speakers`](Self::declared_speakers)
+    /// filtered by the declared role. The declaration decides, as it does
+    /// for every role question; an `@ID` role is metadata about a declared
+    /// speaker.
+    ///
+    /// ```rust
+    /// # use talkbank_model::model::ChatFile;
+    /// # let chat_file = ChatFile::new(vec![]);
+    /// for child in chat_file.target_children() {
+    ///     println!("{} is a target child", child.code());
+    /// }
+    /// ```
+    pub fn target_children(&self) -> impl Iterator<Item = DeclaredSpeaker<'_>> {
+        self.declared_speakers().filter(|speaker| {
+            speaker
+                .role()
+                .is_some_and(|role| *role == crate::model::StandardRole::TargetChild)
+        })
+    }
+
     /// The sole parsed `@Participants` payload, in declared order.
     /// Rejected or repeated declarations return `None`; use
     /// [`participant_declaration`](Self::participant_declaration) for the reason.

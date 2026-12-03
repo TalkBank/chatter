@@ -727,3 +727,88 @@ leaf is text, then `leading.replace(WordText::new(text)?)`. It replaces the
 route through `WordContents::new` and `replace_content`, whose
 `AdjacentRunLeaves` and `WrittenWordRefusal` cannot occur for this edit;
 the one refusal left is `WordTextRefusal`.
+
+## A participant role is a closed vocabulary
+
+`ParticipantRole` is `Known(StandardRole)` or
+`Unsupported(UnsupportedSpelling<ParticipantRole>)`. `StandardRole` lists
+CHAT's roles and is the one list validation checks against.
+
+| Before | After |
+| --- | --- |
+| `ParticipantRole::new("Target_Child")` | `StandardRole::TargetChild.into()` |
+| a role read from text | `ParticipantRole::try_new(text)?` (refuses blank text) |
+| `role.as_str() == "Target_Child"` | `role == StandardRole::TargetChild`, or `role.known()` |
+| a role given on a command line | `text.parse::<StandardRole>()` |
+| `validation::is_allowed_participant_role(text)` | `StandardRole::from_name(text).is_some()` |
+| `ParticipantDesc::new(id, "Mother", corpus)` | `ParticipantDesc::new(id, StandardRole::Mother, corpus)` |
+| scanning `@Participants` for `Target_Child` | `ChatFile::target_children()` |
+
+`IDHeader::new`, `from_languages` and `with_role` take a `StandardRole`;
+their speaker and `with_corpus`'s corpus are any `AsRef<str>`. `InsertedRoleSpec::new` and
+`SpeakerAssignment::Rename::role` take a `StandardRole`, and
+`MappingAssignmentError::Role` is gone. `participant_interner` is removed.
+
+## Known language codes are constants
+
+`language_interner` is removed: a `LanguageCode` holds its text inline.
+A code fixed in the program needs no run-time admission:
+
+```rust,ignore
+let code = talkbank_model::language_code!("eng").into_code();
+```
+
+An unregistered or misspelled literal fails the build. Replace a
+`LazyLock` around `LanguageCode::new` or `from_non_empty` with the
+macro.
+
+## Dates and ages are built from parts
+
+A converter that formatted a date or age as text and read it back builds it
+from typed parts instead:
+
+| Before | After |
+| --- | --- |
+| `ChatDate::try_new(format!("{day:02}-{month}-{year:04}"))` | `ChatDate::from_parts(ChatYear::try_from(year)?, month, DayOfMonth::try_from(day)?)` |
+| `AgeValue::from_text("20;")` | `AgeValue::from_parts(20, AgePrecision::Years)` |
+| `AgeValue::from_text("2;06.")` | `AgeValue::from_parts(2, AgePrecision::Months(AgeMonthPart::try_from(6)?))` |
+| `AgeValue::from_text("2;06.15")` | `AgeValue::from_parts(2, AgePrecision::MonthsAndDays(AgeMonthPart::try_from(6)?, AgeDayPart::try_from(15)?))` |
+| `components.months()` as `Option<u8>` | `Option<AgeMonthPart>` (`.get()` for the number); `days()` likewise |
+| `age.violates_depfile_pattern()`, `age.has_validation_issue()` | `age.problem()` (`Some(AgeProblem::..)` when invalid) |
+
+An `@ID` age whose months exceed 11 or days exceed 30 is now invalid
+(E517), and has no `components()`.
+
+## A transcript's media is one typed description
+
+`TranscriptDescription`'s `media_name: Option<String>`,
+`media_type: Option<String>` and `media_status: Option<MediaStatus>` are one
+field, `media: Option<MediaDescription>`, whose `media_type` is a
+`KnownMediaType` and whose status is a `KnownMediaStatus`:
+
+| Before | After |
+| --- | --- |
+| `media_name: Some(name), media_type: Some("audio".into()), media_status: None` | `media: Some(MediaDescription::new(name, KnownMediaType::Audio)?)` |
+| `media_status: Some(MediaStatus::Unlinked)` | `MediaDescription::new(name, kind).with_status(KnownMediaStatus::Unlinked)` |
+| `media_type: None` (meant audio) | state `KnownMediaType::Audio`; there is no default |
+
+A type or status given without a name, which the builder used to ignore,
+can no longer be written, and neither can a type or status CHAT lacks.
+`MediaDescription::new` admits the name and returns a `MediaFilenameError`
+for one `@Media` cannot carry; `build_chat` no longer refuses a media name
+(`BuildChatError::MediaFilename` is gone).
+
+## Closed vocabularies are a known set and a written value
+
+Each closed header vocabulary is now two types: the closed set (`KnownNumber`,
+`KnownRecordingQuality`, `KnownTranscription`, `KnownMediaType`,
+`KnownMediaStatus`, `KnownChatOptionFlag`, `StandardRole`) and the value a
+transcript wrote (`Number`, ..., `ParticipantRole`), which is `Known(K)` or
+`Unsupported(UnsupportedSpelling<_>)`.
+
+| Before | After |
+| --- | --- |
+| `MediaType::Audio` | `MediaType::Known(KnownMediaType::Audio)`, or `KnownMediaType::Audio.into()` |
+| `matches!(flag, ChatOptionFlag::Ca)` | `*flag == KnownChatOptionFlag::Ca` |
+| `MediaType::Unsupported(s)` | unchanged; `s.as_str()` is the text |
+| matching on the known variants | `match value.known() { Some(KnownMediaType::Audio) => .., None => .. }` |

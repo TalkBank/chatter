@@ -275,42 +275,158 @@ macro_rules! non_empty_string_newtype {
     };
 }
 
-/// Macro to generate a header's closed vocabulary: the known values, and an
-/// `Unsupported` value for any other nonblank text, preserved for the
-/// validator to name.
+/// Macro to generate a closed vocabulary as two types: the known values,
+/// and what a transcript wrote.
 ///
-/// Generates the enum, `from_text(HeaderText)`, `as_str`, serialization as
-/// the text, deserialization that refuses blank text (the same refusal a
-/// parser makes, by building `Header::EmptyContent` instead), and a string
-/// schema with `minLength: 1`. `Unsupported` holds
-/// [`UnsupportedSpelling<Self>`](crate::model::UnsupportedSpelling), which
-/// only the generated `from_text` mints after its match refused every known
-/// spelling: no route can make an unsupported value that is blank, or one
-/// that is a known value in disguise. The constructor is crate-internal, so
-/// the macro serves this crate's vocabularies only.
+/// The known enum (`known $known, "noun"`) holds only the vocabulary's
+/// values. It is what a builder takes, so a builder cannot write a value the
+/// vocabulary lacks. It is `Copy`, lists every value (`ALL`), spells each
+/// (`as_str`), and reads a name exactly with `from_name` or `FromStr`
+/// (refusing with [`NotInVocabulary`](crate::model::NotInVocabulary)); JSON
+/// writes and reads it by name, and its schema is the enum of the names.
+///
+/// The written enum (`$name`) is `Known($known)` or `Unsupported`, which
+/// holds [`UnsupportedSpelling<Self>`](crate::model::UnsupportedSpelling):
+/// any other text, kept for the validator to name. Only this crate's
+/// admission mints it (`from_text` from header content, or the
+/// crate-private `from_non_empty`), after the lookup refused every known
+/// spelling, so no unsupported value is blank or a known value in disguise.
+/// Its JSON is the text, read through `try_new`, which refuses blank text.
 #[macro_export]
 macro_rules! closed_vocabulary {
     (
         $(#[$meta:meta])*
-        $vis:vis enum $name:ident {
+        $vis:vis enum $name:ident;
+        $(#[$kmeta:meta])*
+        known $known:ident, $noun:literal {
             $($(#[$vmeta:meta])* $variant:ident => $text:literal,)+
         }
     ) => {
-        $(#[$meta])*
-        #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash, ::talkbank_derive::SemanticEq, ::talkbank_derive::SpanShift, ::talkbank_derive::ValidationTagged)]
-        $vis enum $name {
+        $(#[$kmeta])*
+        #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::marker::Copy, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash, ::core::cmp::PartialOrd, ::core::cmp::Ord, ::talkbank_derive::SemanticEq, ::talkbank_derive::SpanShift)]
+        $vis enum $known {
             $($(#[$vmeta])* $variant,)+
-            /// Unrecognized nonblank value preserved for validation.
+        }
+
+        impl $known {
+            /// Every value, in declaration order.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            /// The value's CHAT spelling.
+            #[must_use]
+            pub const fn as_str(self) -> &'static ::core::primitive::str {
+                match self {
+                    $(Self::$variant => $text,)+
+                }
+            }
+
+            /// The value spelled exactly `text`, or `None` for any other
+            /// text (a different case is a different text).
+            #[must_use]
+            pub fn from_name(text: &::core::primitive::str) -> ::core::option::Option<Self> {
+                match text {
+                    $($text => ::core::option::Option::Some(Self::$variant),)+
+                    _ => ::core::option::Option::None,
+                }
+            }
+        }
+
+        impl $crate::model::KnownVocabulary for $known {
+            const NOUN: &'static ::core::primitive::str = $noun;
+        }
+
+        impl ::core::str::FromStr for $known {
+            type Err = $crate::model::NotInVocabulary<Self>;
+
+            /// Reads exactly a value's CHAT spelling.
+            fn from_str(text: &::core::primitive::str) -> ::core::result::Result<Self, Self::Err> {
+                Self::from_name(text).ok_or_else(|| $crate::model::NotInVocabulary::new(text))
+            }
+        }
+
+        impl ::core::fmt::Display for $known {
+            /// Writes the CHAT spelling.
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+
+        impl $crate::model::WriteChat for $known {
+            /// Writes the CHAT spelling.
+            fn write_chat<W: $crate::model::ChatWriter>(
+                &self,
+                w: &mut W,
+            ) -> ::core::result::Result<(), W::Error> {
+                w.write_str(self.as_str())
+            }
+        }
+
+        impl ::serde::Serialize for $known {
+            fn serialize<S: ::serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> ::core::result::Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> ::serde::Deserialize<'de> for $known {
+            /// Admits exactly a value's CHAT spelling.
+            fn deserialize<D: ::serde::Deserializer<'de>>(
+                deserializer: D,
+            ) -> ::core::result::Result<Self, D::Error> {
+                let text = <::std::borrow::Cow<'de, ::core::primitive::str> as ::serde::Deserialize>::deserialize(deserializer)?;
+                text.parse().map_err(::serde::de::Error::custom)
+            }
+        }
+
+        impl ::schemars::JsonSchema for $known {
+            fn schema_name() -> ::std::borrow::Cow<'static, ::core::primitive::str> {
+                ::core::stringify!($known).into()
+            }
+
+            fn json_schema(_generator: &mut ::schemars::SchemaGenerator) -> ::schemars::Schema {
+                ::schemars::json_schema!({ "type": "string", "enum": [$($text),+] })
+            }
+        }
+
+        $(#[$meta])*
+        #[derive(::core::clone::Clone, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::hash::Hash, ::talkbank_derive::SemanticEq, ::talkbank_derive::SpanShift, ::talkbank_derive::ValidationTagged)]
+        $vis enum $name {
+            /// A value in the vocabulary.
+            Known($known),
+            /// Any other nonblank text, preserved for validation.
             Unsupported($crate::model::UnsupportedSpelling<$name>),
+        }
+
+        impl ::core::fmt::Debug for $name {
+            /// A known value as itself (`Video`, `Ca`), so the split adds no
+            /// layer to a model's debug form; other text as `Unsupported`.
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                match self {
+                    Self::Known(known) => ::core::fmt::Debug::fmt(known, f),
+                    Self::Unsupported(spelling) => f.debug_tuple("Unsupported").field(spelling).finish(),
+                }
+            }
         }
 
         impl $name {
             /// Maps content to a known value, or keeps any other text as
             /// `Unsupported` so the validator can flag it.
             pub fn from_text(value: $crate::model::HeaderText<'_>) -> Self {
-                match value.as_str() {
-                    $($text => Self::$variant,)+
-                    _ => Self::Unsupported(
+                Self::from_non_empty(value.as_non_empty())
+            }
+
+            /// The admission both `from_text` and this crate's other readers
+            /// share: the known value of that exact spelling, or the text
+            /// kept as unsupported.
+            #[allow(dead_code, reason = "not every vocabulary has a reader beyond from_text")]
+            pub(crate) fn from_non_empty(
+                value: impl $crate::model::unsupported_spelling::ProvenNonEmpty,
+            ) -> Self {
+                match $known::from_name($crate::model::unsupported_spelling::ProvenNonEmpty::text(&value)) {
+                    ::core::option::Option::Some(known) => Self::Known(known),
+                    ::core::option::Option::None => Self::Unsupported(
                         $crate::model::UnsupportedSpelling::unmatched_by_vocabulary(value),
                     ),
                 }
@@ -320,8 +436,17 @@ macro_rules! closed_vocabulary {
             /// written.
             pub fn as_str(&self) -> &::core::primitive::str {
                 match self {
-                    $(Self::$variant => $text,)+
+                    Self::Known(known) => known.as_str(),
                     Self::Unsupported(text) => text.as_str(),
+                }
+            }
+
+            /// The known value, when the written text is one.
+            #[must_use]
+            pub const fn known(&self) -> ::core::option::Option<$known> {
+                match self {
+                    Self::Known(known) => ::core::option::Option::Some(*known),
+                    Self::Unsupported(_) => ::core::option::Option::None,
                 }
             }
 
@@ -335,6 +460,27 @@ macro_rules! closed_vocabulary {
                 value: impl ::core::convert::AsRef<::core::primitive::str>,
             ) -> ::core::result::Result<Self, $crate::model::BlankContent> {
                 $crate::model::HeaderContent::admit(value.as_ref()).map(Self::from_text)
+            }
+        }
+
+        impl ::core::convert::From<$known> for $name {
+            /// A known value is always a written one: nothing is checked.
+            fn from(known: $known) -> Self {
+                Self::Known(known)
+            }
+        }
+
+        impl ::core::cmp::PartialEq<$known> for $name {
+            /// Whether the written text is this known value.
+            fn eq(&self, other: &$known) -> bool {
+                self.known() == ::core::option::Option::Some(*other)
+            }
+        }
+
+        impl ::core::fmt::Display for $name {
+            /// Writes the text as written.
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.write_str(self.as_str())
             }
         }
 

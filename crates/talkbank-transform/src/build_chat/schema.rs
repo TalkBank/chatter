@@ -13,8 +13,8 @@
 //! and each participant's corpus is a [`StatedCorpus`], which cannot be
 //! blank. A description without them cannot be written down, so the builder
 //! never checks for them. The remaining raw `String` fields are parsed into
-//! typed model values at the build boundary (roles in `headers`),
-//! following the parse-at-the-edge rule; a participant's code arrives
+//! typed model values at the build boundary, following the
+//! parse-at-the-edge rule; a participant's role arrives as a `StandardRole`; a participant's code arrives
 //! admitted (`SpeakerSpelling`), and so does an utterance's speaker
 //! (`MainTierSpeaker`, the same spelling taken on to the length rule). The batchalign ASR path
 //! (word-level tokens with per-word timing, retrace runs, `%wor`) is
@@ -23,9 +23,10 @@
 
 use talkbank_model::model::{
     AgeValue, BlankContent, ChatDate, ChatOptionFlags, ComTier, CommentContent, CorpusName,
-    CustomIdField, EducationDescription, GroupName, HeaderContent, LanguageCode, Linker,
-    MediaStatus, MediaTiming, NonEmptyVec, PidValue, Postcode, SesValue, Sex, SituationDescription,
-    Terminator, TranscriberName, UtteranceContent,
+    CustomIdField, EducationDescription, GroupName, HeaderContent, KnownMediaStatus,
+    KnownMediaType, LanguageCode, Linker, MediaFilename, MediaFilenameError, MediaHeader,
+    MediaTiming, NonEmptyVec, PidValue, Postcode, SesValue, Sex, SituationDescription,
+    StandardRole, Terminator, TranscriberName, UtteranceContent,
 };
 use talkbank_model::validation::{MainTierSpeaker, SpeakerSpelling};
 
@@ -39,24 +40,13 @@ pub struct TranscriptDescription {
     /// Participant entries; CHAT requires at least one, and the type holds
     /// at least one.
     pub participants: NonEmptyVec<ParticipantDesc>,
-    /// Optional media filename (e.g. `"recording.mp3"`). The extension is
-    /// stripped for the `@Media` header.
-    pub media_name: Option<String>,
-    /// Optional media type (`"audio"`, `"video"`, or `"missing"`).
-    /// Absence defaults to `"audio"`; an unsupported declared type is refused.
-    pub media_type: Option<String>,
+    /// The recording the transcript names in `@Media`, if any. Its type and
+    /// status exist only with a name, so neither can be given without one.
+    pub media: Option<MediaDescription>,
     /// Optional `@PID` (persistent TalkBank handle). Emitted between `@UTF8`
     /// and `@Begin`. This is assigned at publish, not derivable from source:
     /// preserve an existing PID here, never mint one. `None` omits the header.
     pub pid: Option<PidValue>,
-    /// Optional media linkage status for the `@Media` header.
-    ///
-    /// `MediaStatus::Unlinked` is the correct value for a transcript that
-    /// names its media but has no timing bullets yet (pre-forced-alignment):
-    /// omitting the status asserts the transcript IS time-linked, which fails
-    /// validation (E544, MediaLinkageWithoutTiming) when no bullets are
-    /// present. Forced alignment removes the status once it adds bullets.
-    pub media_status: Option<MediaStatus>,
     /// Optional `@Date` (recording/transcript date). `None` omits the header.
     pub date: Option<ChatDate>,
     /// Optional `@Situation` (setting description). `None` omits the header.
@@ -71,6 +61,111 @@ pub struct TranscriptDescription {
     /// restrictions or preserved provenance go), so it needs no list of its
     /// own.
     pub body: Vec<BodyItem>,
+}
+
+/// The recording a transcript names, for its `@Media` header.
+///
+/// Made only by [`Self::new`], which admits the name, so a description
+/// always holds a name an `@Media` line can carry and the builder has
+/// nothing left to refuse.
+#[derive(Debug, Clone)]
+pub struct MediaDescription {
+    /// The admitted `@Media` name: a local name's stem, or a remote URL
+    /// whole.
+    name: MediaFilename,
+    /// `audio` or `video`. There is no default: the caller states it, and
+    /// the type admits only CHAT's media types, so the builder cannot be
+    /// handed one CHAT lacks.
+    media_type: KnownMediaType,
+    /// Optional media linkage status.
+    ///
+    /// `KnownMediaStatus::Unlinked` is the correct value for a transcript that
+    /// names its media but has no timing bullets yet (pre-forced-alignment):
+    /// omitting the status asserts the transcript IS time-linked, which fails
+    /// validation (E544, MediaLinkageWithoutTiming) when no bullets are
+    /// present. Forced alignment removes the status once it adds bullets.
+    status: Option<KnownMediaStatus>,
+}
+
+impl MediaDescription {
+    /// A recording of `media_type` named `name`, with no status.
+    ///
+    /// `name` is EXTERNAL input: a media filename, a path or a remote URL
+    /// (e.g. `"recording.mp3"`). Its whole spelling must be one `@Media` can
+    /// carry (the comma is its delimiter), so discarded directories cannot
+    /// hide malformed input. A remote URL is kept whole; a local name is
+    /// reduced to its stem (directories and extension dropped), which must
+    /// itself be a name `@Media` can carry.
+    ///
+    /// # Errors
+    ///
+    /// The [`MediaFilenameError`] for a spelling `@Media` cannot carry and
+    /// read back unchanged.
+    pub fn new(name: &str, media_type: KnownMediaType) -> Result<Self, MediaFilenameError> {
+        Ok(Self {
+            name: admit_media_name(name)?,
+            media_type,
+            status: None,
+        })
+    }
+
+    /// The same recording with `status`.
+    #[must_use]
+    pub fn with_status(self, status: KnownMediaStatus) -> Self {
+        Self {
+            status: Some(status),
+            ..self
+        }
+    }
+
+    /// The admitted `@Media` name.
+    #[must_use]
+    pub const fn name(&self) -> &MediaFilename {
+        &self.name
+    }
+
+    /// The media type.
+    #[must_use]
+    pub const fn media_type(&self) -> KnownMediaType {
+        self.media_type
+    }
+
+    /// The media status, if one was stated.
+    #[must_use]
+    pub const fn status(&self) -> Option<KnownMediaStatus> {
+        self.status
+    }
+
+    /// The `@Media` header this description writes.
+    #[must_use]
+    pub fn header(&self) -> MediaHeader {
+        let header = MediaHeader::new(self.name.clone(), self.media_type.into());
+        match self.status {
+            Some(status) => header.with_status(status.into()),
+            None => header,
+        }
+    }
+}
+
+/// Preserve an admitted remote reference; reduce a local name to its stem.
+/// The complete spelling is admitted before path reduction, so discarded
+/// components cannot hide malformed input, and the reduced stem is
+/// admitted again.
+fn admit_media_name(raw: &str) -> Result<MediaFilename, MediaFilenameError> {
+    let filename = MediaFilename::parse(raw)?;
+    if filename.is_remote_url() {
+        return Ok(filename);
+    }
+
+    let candidate = std::path::Path::new(filename.as_str());
+    let normalized = candidate
+        .file_stem()
+        .filter(|stem| !stem.is_empty())
+        .or_else(|| candidate.file_name())
+        .filter(|name| !name.is_empty())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| raw.to_string());
+    MediaFilename::parse(&normalized)
 }
 
 /// One item of a transcript's body, in document order.
@@ -108,8 +203,9 @@ pub struct ParticipantDesc {
     /// the name field (output `CODE Role`); `Some(..)` adds it (output
     /// `CODE Name Role`).
     pub name: Option<talkbank_model::model::ParticipantName>,
-    /// Participant role (e.g. `"Target_Child"`, `"Investigator"`).
-    pub role: String,
+    /// Participant role, from CHAT's closed vocabulary, so a builder cannot
+    /// write a role validation refuses (E532).
+    pub role: StandardRole,
     /// Corpus name for `@ID`; never blank (see [`StatedCorpus`]).
     pub corpus: StatedCorpus,
     /// `@ID` field 4 (age). `None` leaves the field empty.
@@ -136,11 +232,11 @@ impl ParticipantDesc {
     /// demographics; this constructor keeps call sites from having to name
     /// every field, so adding a future field never silently defaults an
     /// existing caller's data.
-    pub fn new(id: SpeakerSpelling, role: impl Into<String>, corpus: StatedCorpus) -> Self {
+    pub fn new(id: SpeakerSpelling, role: StandardRole, corpus: StatedCorpus) -> Self {
         Self {
             id,
             name: None,
-            role: role.into(),
+            role,
             corpus,
             age: None,
             sex: None,

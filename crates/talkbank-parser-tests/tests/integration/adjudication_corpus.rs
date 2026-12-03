@@ -50,7 +50,7 @@ fn choose_mother_role() -> OperatorDecision {
             "MOT".to_owned(),
             InsertedRoleSpec {
                 code: "MOT".to_owned(),
-                tag: "Mother".to_owned(),
+                tag: talkbank_model::StandardRole::Mother,
                 specific_role: None,
             },
         )]),
@@ -106,7 +106,7 @@ fn reference_scripted_choice_shapes_require_admission_before_replay() {
             "MOT".to_owned(),
             InsertedRoleSpec {
                 code: "MOT".to_owned(),
-                tag: "Mother".to_owned(),
+                tag: talkbank_model::StandardRole::Mother,
                 specific_role: None,
             },
         )]),
@@ -188,7 +188,7 @@ fn reference_scripted_choice_shapes_require_admission_before_replay() {
             .get("reference-control")
             .expect("admitted decision");
         assert_eq!(accepted.adult_roles["MOT"].code, case.expected_code);
-        assert_eq!(accepted.adult_roles["MOT"].tag, case.expected_role);
+        assert_eq!(accepted.adult_roles["MOT"].tag.as_str(), case.expected_role);
         let mapping = accepted.to_mapping_spec().expect("typed replay admission");
         let output =
             apply_mapping_chat(source, &mapping).expect("admitted participant declaration");
@@ -239,7 +239,7 @@ fn reference_sanity_scan_requires_operator_acceptance_before_mapping_replay() {
     let parser = TreeSitterParser::new().expect("parser");
     let role = InsertedRoleSpec {
         code: "MOT".to_owned(),
-        tag: "Mother".to_owned(),
+        tag: talkbank_model::StandardRole::Mother,
         specific_role: None,
     };
     let original = MergeOverride::operator_decision(
@@ -845,7 +845,10 @@ fn reference_adjudication_refusals_preserve_uncommitted_queue_and_resume() {
             let resolved = overrides
                 .get(&witness.request.session_id)
                 .expect("resolved session");
-            assert_eq!(resolved.adult_roles["MOT"].tag, "Mother");
+            assert_eq!(
+                resolved.adult_roles["MOT"].tag,
+                talkbank_model::StandardRole::Mother
+            );
             assert_eq!(resolved.mapping["MOT"], SpeakerAction::Rename);
             assert_eq!(
                 resolved.to_mapping_spec().expect("admit recorded mapping"),

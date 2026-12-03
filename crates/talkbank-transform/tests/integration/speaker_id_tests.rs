@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use talkbank_model::ParseValidateOptions;
 use talkbank_model::model::TranscriptName;
-use talkbank_model::{ParticipantRole, SpeakerCode};
+use talkbank_model::{SpeakerCode, StandardRole};
 use talkbank_transform::parse_and_validate;
 use talkbank_transform::speaker_id::{
     Confidence, ConfidenceField, DEFAULT_CONFIDENCE_THRESHOLD, EndpointUrl, InsertedRoleSpec,
@@ -44,7 +44,7 @@ fn par1_to_inv() -> MappingSpec {
         SpeakerCode::new("PAR1"),
         SpeakerAssignment::Rename {
             code: SpeakerCode::new("INV"),
-            role: ParticipantRole::new("Investigator"),
+            role: StandardRole::Investigator,
             specific_role: None,
         },
     );
@@ -549,7 +549,7 @@ fn llm_entries_filters_by_engine() {
         "PAR1".to_string(),
         InsertedRoleSpec {
             code: "INV".to_string(),
-            tag: "Investigator".to_string(),
+            tag: talkbank_model::StandardRole::Investigator,
             specific_role: None,
         },
     )]);

@@ -29,10 +29,10 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// # Example
 ///
 /// ```rust
-/// # use talkbank_model::model::{Participant, ParticipantEntry, IDHeader, SpeakerCode, ParticipantRole, ParticipantName, LanguageCode};
-/// let entry = ParticipantEntry::new(SpeakerCode::new("CHI"), ParticipantName::new("Ruth").ok(), ParticipantRole::new("Target_Child"));
+/// # use talkbank_model::model::{Participant, ParticipantEntry, IDHeader, SpeakerCode, StandardRole, ParticipantName, LanguageCode};
+/// let entry = ParticipantEntry::new(SpeakerCode::new("CHI"), ParticipantName::new("Ruth").ok(), StandardRole::TargetChild.into());
 ///
-/// let id = IDHeader::new(LanguageCode::new("eng")?, "CHI", "Target_Child");
+/// let id = IDHeader::new(LanguageCode::new("eng")?, "CHI", StandardRole::TargetChild);
 ///
 /// let participant = Participant::new(entry, id);
 /// assert_eq!(participant.code.as_str(), "CHI");
@@ -90,10 +90,10 @@ impl Participant {
     /// # Example
     ///
     /// ```rust
-    /// # use talkbank_model::model::{Participant, ParticipantEntry, IDHeader, SpeakerCode, ParticipantRole, ParticipantName, LanguageCode};
-    /// let entry = ParticipantEntry::new(SpeakerCode::new("CHI"), ParticipantName::new("Ruth").ok(), ParticipantRole::new("Target_Child"));
+    /// # use talkbank_model::model::{Participant, ParticipantEntry, IDHeader, SpeakerCode, StandardRole, ParticipantName, LanguageCode};
+    /// let entry = ParticipantEntry::new(SpeakerCode::new("CHI"), ParticipantName::new("Ruth").ok(), StandardRole::TargetChild.into());
     ///
-    /// let id = IDHeader::new(LanguageCode::new("eng")?, "CHI", "Target_Child");
+    /// let id = IDHeader::new(LanguageCode::new("eng")?, "CHI", StandardRole::TargetChild);
     ///
     /// let participant = Participant::new(entry, id);
     /// assert_eq!(participant.code.as_str(), "CHI");
@@ -124,9 +124,9 @@ impl Participant {
     /// # Example
     ///
     /// ```rust
-    /// # use talkbank_model::model::{Participant, ParticipantEntry, IDHeader, SpeakerCode, ParticipantRole, ChatDate, LanguageCode};
-    /// # let entry = ParticipantEntry::new(SpeakerCode::new("CHI"), None, ParticipantRole::new("Target_Child"));
-    /// # let id = IDHeader::new(LanguageCode::new("eng")?, "CHI", "Target_Child");
+    /// # use talkbank_model::model::{Participant, ParticipantEntry, IDHeader, SpeakerCode, StandardRole, ChatDate, LanguageCode};
+    /// # let entry = ParticipantEntry::new(SpeakerCode::new("CHI"), None, StandardRole::TargetChild.into());
+    /// # let id = IDHeader::new(LanguageCode::new("eng")?, "CHI", StandardRole::TargetChild);
     /// let participant = Participant::new(entry, id)
     ///     .with_birth_date(ChatDate::try_new("28-JUN-2001")?);
     ///

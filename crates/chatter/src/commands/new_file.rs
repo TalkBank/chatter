@@ -22,7 +22,9 @@
 use std::io::Write;
 use std::path::Path;
 use talkbank_model::errors::ErrorCollector;
-use talkbank_model::model::{LanguageCode, NonEmptyVec, SpeakerCode, TranscriptName, WriteChat};
+use talkbank_model::model::{
+    LanguageCode, NonEmptyVec, SpeakerCode, StandardRole, TranscriptName, WriteChat,
+};
 use talkbank_model::validation::{MainTierSpeaker, SpeakerSpelling};
 use talkbank_transform::build_chat::{
     BodyItem, MainTierInput, ParticipantDesc, StatedCorpus, TranscriptDescription, UtteranceDesc,
@@ -45,7 +47,7 @@ use talkbank_transform::build_chat::{
 /// * `output` - Output file path (None = print to stdout)
 /// * `speaker` - Speaker code (e.g., "CHI", "MOT")
 /// * `language` - ISO 639-3 language code (e.g., "eng", "spa")
-/// * `role` - Participant role (e.g., "Target_Child", "Mother")
+/// * `role` - Participant role, already one of CHAT's (clap reads `--role`)
 /// * `corpus` - Corpus identifier (e.g., "corpus", "mydata")
 /// * `utterance` - Optional utterance content
 ///
@@ -56,7 +58,7 @@ pub fn create_new_file(
     output: Option<&Path>,
     speaker: &str,
     language: &str,
-    role: &str,
+    role: StandardRole,
     corpus: &str,
     utterance: Option<&str>,
 ) -> crate::exit_codes::CommandResult {
@@ -113,17 +115,15 @@ pub fn create_new_file(
 fn describe(
     speaker: SpeakerSpelling,
     language: LanguageCode,
-    role: &str,
+    role: StandardRole,
     corpus: StatedCorpus,
     utterance: Option<FirstUtterance<'_>>,
 ) -> TranscriptDescription {
     TranscriptDescription {
         langs: NonEmptyVec::new(language, []),
         participants: NonEmptyVec::new(ParticipantDesc::new(speaker, role, corpus), []),
-        media_name: None,
-        media_type: None,
+        media: None,
         pid: None,
-        media_status: None,
         date: None,
         situation: None,
         options: None,
@@ -180,7 +180,7 @@ fn speaker_refusal(code: &str, refusal: impl std::fmt::Display) -> String {
 fn build_validated(
     speaker: &str,
     language: &str,
-    role: &str,
+    role: StandardRole,
     corpus: &str,
     utterance: Option<&str>,
     output: Option<&Path>,
@@ -231,7 +231,7 @@ fn build_validated(
 
 #[cfg(test)]
 mod tests {
-    use super::build_validated;
+    use super::{StandardRole, build_validated};
 
     /// Guards: An empty language from argv is refused with the relevant flag name.
     /// Kind: boundary
@@ -241,7 +241,7 @@ mod tests {
     /// Concurrency: All inputs and the result are local to the test.
     #[test]
     fn an_empty_language_is_refused_by_name() -> Result<(), String> {
-        let why = build_validated("CHI", "", "Target_Child", "corpus", None, None)
+        let why = build_validated("CHI", "", StandardRole::TargetChild, "corpus", None, None)
             .err()
             .ok_or("an empty language code must be refused")?;
         assert!(why.contains("--language"), "{why}");
@@ -258,16 +258,30 @@ mod tests {
     #[test]
     fn the_speaker_flag_is_admitted_as_a_declared_code() -> Result<(), String> {
         for utterance in [None, Some("hello .")] {
-            let why = build_validated("C:HI", "eng", "Target_Child", "corpus", utterance, None)
-                .err()
-                .ok_or("a colon in a speaker code must be refused")?;
+            let why = build_validated(
+                "C:HI",
+                "eng",
+                StandardRole::TargetChild,
+                "corpus",
+                utterance,
+                None,
+            )
+            .err()
+            .ok_or("a colon in a speaker code must be refused")?;
             assert!(why.contains("--speaker"), "{why}");
         }
         let long = "PARTICIPANT";
-        build_validated(long, "eng", "Target_Child", "corpus", None, None)?;
-        let why = build_validated(long, "eng", "Target_Child", "corpus", Some("hello ."), None)
-            .err()
-            .ok_or("a main tier's speaker is at most eight characters")?;
+        build_validated(long, "eng", StandardRole::TargetChild, "corpus", None, None)?;
+        let why = build_validated(
+            long,
+            "eng",
+            StandardRole::TargetChild,
+            "corpus",
+            Some("hello ."),
+            None,
+        )
+        .err()
+        .ok_or("a main tier's speaker is at most eight characters")?;
         assert!(why.contains("--speaker"), "{why}");
         Ok(())
     }

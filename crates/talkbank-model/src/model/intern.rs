@@ -1,7 +1,7 @@
 //! String interning for frequently duplicated values
 //!
 //! This module provides process-local runtime interning for frequently repeated
-//! CHAT symbols (speaker codes, language codes, POS categories, common stems).
+//! CHAT symbols (speaker codes, POS categories, common stems).
 //!
 //! Interners are lazily initialized via `OnceLock` and pre-populated with common
 //! values, then extended on demand for corpus-specific symbols.
@@ -43,7 +43,7 @@ pub struct StringInterner {
 impl StringInterner {
     /// Create an empty runtime interner.
     ///
-    /// Standard speaker/language/POS symbols are seeded by the global accessors,
+    /// Standard speaker/POS symbols are seeded by the global accessors,
     /// not by this constructor directly.
     fn new() -> Self {
         Self {
@@ -86,34 +86,6 @@ pub fn speaker_interner() -> &'static StringInterner {
             "CHI", "MOT", "FAT", "BRO", "SIS", "GRA", "GRF", "GRM", "GRP", "UNC", "AUN", "INV",
             "EXP", "OBS", "CAM", "RES", "CLI", "TEA", "STU", "TUT", "DOC", "NUR", "PAT", "UNK",
             "ENV", "CHD", "ADU", "PAR", "SIB", "FRI", "VIS",
-        ];
-
-        for &code in STANDARD_CODES {
-            interner.intern(code);
-        }
-
-        interner
-    })
-}
-
-/// Global runtime interner for language codes.
-static CUSTOM_LANGUAGE_INTERNER: OnceLock<StringInterner> = OnceLock::new();
-
-/// Return the global language-code interner singleton.
-///
-/// The instance is lazily initialized once, pre-seeded with common language
-/// codes, and then reused for the process lifetime.
-pub fn language_interner() -> &'static StringInterner {
-    CUSTOM_LANGUAGE_INTERNER.get_or_init(|| {
-        let interner = StringInterner::new();
-
-        // Pre-populate with common language codes for zero-cost interning
-        const STANDARD_CODES: &[&str] = &[
-            "eng", "spa", "deu", "fra", "zho", "jpn", "ita", "por", "rus", "ara", "hin", "kor",
-            "nld", "tur", "pol", "ukr", "vie", "tha", "heb", "swe", "dan", "fin", "nor", "cat",
-            "cze", "hun", "ron", "slk", "bul", "hrv", "srp", "slv", "est", "lav", "lit", "ell",
-            "cym", "gle", "gla", "eus", "glg", "isl", "mlt", "afr", "swa", "zul", "yor", "ibo",
-            "hau", "amh",
         ];
 
         for &code in STANDARD_CODES {
@@ -477,40 +449,6 @@ pub fn stem_interner() -> &'static StringInterner {
 
         for &stem in STANDARD_STEMS {
             interner.intern(stem);
-        }
-
-        interner
-    })
-}
-
-/// Global runtime interner for participant roles (pre-populated with standard roles)
-static CUSTOM_PARTICIPANT_INTERNER: OnceLock<StringInterner> = OnceLock::new();
-
-/// Get the global participant role interner, pre-populated with standard roles
-pub fn participant_interner() -> &'static StringInterner {
-    CUSTOM_PARTICIPANT_INTERNER.get_or_init(|| {
-        let interner = StringInterner::new();
-
-        // Pre-populate with standard participant roles
-        const STANDARD_ROLES: &[&str] = &[
-            "Target_Child",
-            "Mother",
-            "Father",
-            "Investigator",
-            "Sibling",
-            "Teacher",
-            "Therapist",
-            "Examiner",
-            "Observer",
-            "Child",
-            "Adult",
-            "Parent",
-            "Friend",
-            "Visitor",
-        ];
-
-        for &role in STANDARD_ROLES {
-            interner.intern(role);
         }
 
         interner

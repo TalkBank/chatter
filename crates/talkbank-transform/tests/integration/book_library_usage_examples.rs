@@ -212,15 +212,13 @@ fn book_building_from_model_nodes() -> Result<(), Box<dyn std::error::Error>> {
         participants: NonEmptyVec::new(
             ParticipantDesc::new(
                 SpeakerSpelling::admit(SpeakerCode::new("CHI"))?,
-                "Target_Child",
+                talkbank_model::StandardRole::TargetChild,
                 StatedCorpus::new("corpus")?,
             ),
             [],
         ),
-        media_name: None,
-        media_type: None,
+        media: None,
         pid: None,
-        media_status: None,
         date: None,
         situation: None,
         options: None,

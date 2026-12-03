@@ -206,3 +206,27 @@ impl_semantic_diff_scalar!(
     i32,
     i64
 );
+
+/// A ranged integer differs exactly when its value does, like the scalar it
+/// wraps; the range is part of the type, never of the comparison.
+macro_rules! impl_semantic_diff_ranged {
+    ($($ranged:ident<$internal:ty>),+ $(,)?) => {
+        $(
+            impl<const MIN: $internal, const MAX: $internal> SemanticDiff
+                for deranged::$ranged<MIN, MAX>
+            {
+                fn semantic_diff_into(
+                    &self,
+                    other: &Self,
+                    path: &mut SemanticPath,
+                    report: &mut SemanticDiffReport,
+                    ctx: &mut SemanticDiffContext,
+                ) {
+                    self.get().semantic_diff_into(&other.get(), path, report, ctx);
+                }
+            }
+        )+
+    };
+}
+
+impl_semantic_diff_ranged!(RangedU8<u8>, RangedU16<u16>);

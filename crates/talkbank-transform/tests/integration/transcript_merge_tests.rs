@@ -23,6 +23,7 @@ use talkbank_model::SemanticEq;
 use talkbank_model::SpeakerCode;
 use talkbank_model::UtteranceIdx;
 use talkbank_model::model::ChatFile;
+use talkbank_model::model::KnownMediaStatus;
 use talkbank_model::model::{Header, Line};
 use talkbank_parser_tests::test_error::{refused_by_validation, valid_edit, valid_fixture};
 use talkbank_transform::transcript_merge::{
@@ -1127,7 +1128,10 @@ fn an_unlinked_lab_settles_to_linked_when_the_donor_brings_timing() {
     let draft = merge_chat_files_with_donor_selection_draft::<NoCallerReason>(&bound, &retain, &[])
         .unwrap();
     assert!(draft.pending_media_obligations().is_empty());
-    assert_eq!(media_status(draft.file()), Some(MediaStatus::Unlinked));
+    assert_eq!(
+        media_status(draft.file()),
+        Some(MediaStatus::Known(KnownMediaStatus::Unlinked))
+    );
     match draft.validate() {
         Err(MergeError::InvalidOutput(failure)) => assert!(
             codes(failure.diagnostics()).contains(&ErrorCode::MediaUnlinkedWithTiming),
@@ -1246,7 +1250,7 @@ fn an_unlinked_lab_stays_unlinked_when_the_donor_brings_no_timing() {
     assert_eq!(merged.media_settlement(), Some(&settlement));
     assert_eq!(
         media_status(merged.report(|_, _| {}).file()),
-        Some(MediaStatus::Unlinked)
+        Some(MediaStatus::Known(KnownMediaStatus::Unlinked))
     );
 }
 
@@ -2017,7 +2021,9 @@ fn source_order_boundary_entirely_untimed_single_selected_source_is_preserved() 
             Line::Utterance(utterance) => utterance.edit_tiers().main.content.bullet = None,
             Line::Header(header) => {
                 if let Header::Media(media) = header.header_mut() {
-                    media.status = Some(talkbank_model::MediaStatus::Unlinked);
+                    media.status = Some(talkbank_model::MediaStatus::Known(
+                        KnownMediaStatus::Unlinked,
+                    ));
                 }
             }
         }

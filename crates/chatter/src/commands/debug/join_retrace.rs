@@ -44,7 +44,7 @@ pub fn run_join_retrace(
         let display = open.path().display().to_string();
         // The dry run and the real write share ONE change detection, so
         // preview mode cannot report a file the real run would leave alone.
-        let announced = match open.commit(commit) {
+        let announced = match open.commit(commit)? {
             Ok(Committed::Wrote) => format!(
                 "{display}: joined {} utterance(s){}",
                 stats.joined_utterances,
@@ -56,11 +56,7 @@ pub fn run_join_retrace(
                 remorphotag_suffix(&stats)
             ),
             Ok(Committed::Unchanged) => continue,
-            Err(TransformCommitError::Admission(error)) => {
-                eprintln!("ERROR: internal transform admission failed: {error}");
-                return Err(crate::exit_codes::ReportedFailure::Internal.into());
-            }
-            Err(TransformCommitError::Publication(error)) => {
+            Err(error) => {
                 refused_files += 1;
                 eprintln!("ERROR: cannot publish {display}: {error}");
                 continue;

@@ -50,7 +50,8 @@ Role labels use their canonical, case-sensitive spelling in both
 `@Participants` and the role field of `@ID`. For example, `Mother` is a role;
 `Mom` is not an alias, and `Target_child` is not `Target_Child`. E532 can offer
 a likely correction, but validation and serialization preserve the original
-spelling rather than silently rewriting it. Suggestions are heuristic advice,
+spelling rather than silently rewriting it. The accepted vocabulary is the
+model's `StandardRole`. Suggestions are heuristic advice,
 not additional entries in the accepted vocabulary.
 
 Speaker codes are short identifiers; the validator accepts characters

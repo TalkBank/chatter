@@ -792,7 +792,7 @@ PAR0 = "drop"
             "PAR0".to_string(),
             InsertedRoleSpec {
                 code: "INV".to_string(),
-                tag: "Investigator".to_string(),
+                tag: talkbank_model::StandardRole::Investigator,
                 specific_role: None,
             },
         );
@@ -800,7 +800,7 @@ PAR0 = "drop"
             "PAR1".to_string(),
             InsertedRoleSpec {
                 code: "FAT".to_string(),
-                tag: "Father".to_string(),
+                tag: talkbank_model::StandardRole::Father,
                 specific_role: None,
             },
         );

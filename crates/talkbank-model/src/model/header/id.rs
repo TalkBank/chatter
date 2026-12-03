@@ -8,7 +8,8 @@
 
 use super::{
     AgeValue, CorpusName, CustomIdField, EducationDescription, GroupName, IdLanguages,
-    LanguageCode, LanguageCodes, ParticipantRole, SesValue, Sex, SpeakerCode, WriteChat,
+    LanguageCode, LanguageCodes, ParticipantRole, SesValue, Sex, SpeakerCode, StandardRole,
+    WriteChat,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -26,8 +27,8 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// parse admits it with no parse finding, as it did the empty string.
 ///
 /// JSON keeps the field's plain string. `""` is read as `Blank` through
-/// [`Self::read`], so import cannot build an empty written value either, and
-/// the schema is the value type's own. `Debug` shows a written value as the
+/// [`Self::read_text`], so import cannot build an empty written value
+/// either, and the schema is the value type's own. `Debug` shows a written value as the
 /// value itself and a blank field as `Blank`.
 #[derive(Clone, PartialEq, Eq, Hash, SpanShift)]
 pub enum RequiredIdField<T> {
@@ -38,8 +39,9 @@ pub enum RequiredIdField<T> {
 }
 
 /// The nonempty value of a written required `@ID` field. It has no public
-/// constructor: [`RequiredIdField::read`] is the only route, and it builds
-/// one only from nonempty text. It dereferences to the value.
+/// constructor: [`RequiredIdField::read_text`] is the only route from text,
+/// and it builds one only from nonempty text; a builder's [`StandardRole`]
+/// is written by type. It dereferences to the value.
 #[derive(Clone, PartialEq, Eq, Hash, SpanShift)]
 pub struct WrittenIdField<T>(T);
 
@@ -69,18 +71,49 @@ impl<T> std::ops::Deref for WrittenIdField<T> {
     }
 }
 
-impl<T: AsRef<str>> RequiredIdField<T> {
-    /// Classify a field value: empty text is `Blank`, anything else is
-    /// `Written`. The one admission of both states, for parsers, builders
-    /// and JSON import alike.
-    pub fn read(value: T) -> Self {
-        if value.as_ref().is_empty() {
-            Self::Blank
-        } else {
-            Self::Written(WrittenIdField(value))
+/// A required `@ID` field's value type, read from the field's nonempty
+/// text. The one route from a line's (or JSON's) text to a written value,
+/// so a parser, a builder holding text and JSON import read a field alike.
+pub trait IdFieldValue: AsRef<str> + Sized {
+    /// The value written as `text`.
+    fn read_written(text: crate::model::NonEmptyStr<'_>) -> Self;
+}
+
+/// The free-text fields (corpus, speaker) are their text.
+impl<T: AsRef<str> + for<'a> From<&'a str>> IdFieldValue for T {
+    fn read_written(text: crate::model::NonEmptyStr<'_>) -> Self {
+        Self::from(text.as_str())
+    }
+}
+
+/// The role field is the role vocabulary's one reading of text: a standard
+/// role, or the text kept as unsupported for validation to flag (E532).
+impl IdFieldValue for ParticipantRole {
+    fn read_written(text: crate::model::NonEmptyStr<'_>) -> Self {
+        Self::from_non_empty(text)
+    }
+}
+
+impl From<StandardRole> for RequiredIdField<ParticipantRole> {
+    /// A builder's role, written: a standard role is never blank, so no
+    /// text is read.
+    fn from(role: StandardRole) -> Self {
+        Self::Written(WrittenIdField(role.into()))
+    }
+}
+
+impl<T: IdFieldValue> RequiredIdField<T> {
+    /// Read a field from its text: empty text is `Blank`, anything else is
+    /// the value written. The admission parsers and JSON import share.
+    pub fn read_text(text: &str) -> Self {
+        match crate::model::NonEmptyStr::new(text) {
+            Ok(text) => Self::Written(WrittenIdField(T::read_written(text))),
+            Err(crate::model::EmptyText) => Self::Blank,
         }
     }
+}
 
+impl<T: AsRef<str>> RequiredIdField<T> {
     /// The written value, or `None` when the field is blank.
     pub fn written(&self) -> Option<&T> {
         match self {
@@ -160,10 +193,11 @@ impl<T: Serialize> Serialize for RequiredIdField<T> {
     }
 }
 
-impl<'de, T: Deserialize<'de> + AsRef<str>> Deserialize<'de> for RequiredIdField<T> {
-    /// Reads the value's own form, then classifies it with [`Self::read`].
+impl<'de, T: IdFieldValue> Deserialize<'de> for RequiredIdField<T> {
+    /// Reads the field's string, then classifies it with [`Self::read_text`].
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        T::deserialize(deserializer).map(Self::read)
+        let text = std::borrow::Cow::<'de, str>::deserialize(deserializer)?;
+        Ok(Self::read_text(&text))
     }
 }
 
@@ -246,8 +280,8 @@ impl IDHeader {
     /// [`Self::with_corpus`], since validation reports a blank one (E514). For multi-language IDs, use [`Self::from_languages`].
     pub fn new(
         language: impl Into<LanguageCode>,
-        speaker: impl Into<SpeakerCode>,
-        role: impl Into<ParticipantRole>,
+        speaker: impl AsRef<str>,
+        role: StandardRole,
     ) -> Self {
         Self::from_languages(LanguageCodes::new(vec![language.into()]), speaker, role)
     }
@@ -256,18 +290,33 @@ impl IDHeader {
     /// corpus starts blank, as in [`Self::new`].
     pub fn from_languages(
         languages: impl Into<IdLanguages>,
-        speaker: impl Into<SpeakerCode>,
-        role: impl Into<ParticipantRole>,
+        speaker: impl AsRef<str>,
+        role: StandardRole,
+    ) -> Self {
+        Self::required_only(
+            languages.into(),
+            RequiredIdField::read_text(speaker.as_ref()),
+            role.into(),
+        )
+    }
+
+    /// The header with its required fields and every optional one absent:
+    /// the one ten-field literal, shared by the builders and the parsers'
+    /// [`Self::from_read`]. The corpus starts blank.
+    fn required_only(
+        language: IdLanguages,
+        speaker: RequiredIdField<SpeakerCode>,
+        role: RequiredIdField<ParticipantRole>,
     ) -> Self {
         Self {
-            language: languages.into(),
+            language,
             corpus: RequiredIdField::Blank,
-            speaker: RequiredIdField::read(speaker.into()),
+            speaker,
             age: None,
             sex: None,
             group: None,
             ses: None,
-            role: RequiredIdField::read(role.into()),
+            role,
             education: None,
             custom_field: None,
         }
@@ -283,10 +332,10 @@ impl IDHeader {
         fn written(field: Option<&str>) -> Option<&str> {
             field.filter(|text| !text.is_empty())
         }
-        let mut id = Self::from_languages(
+        let mut id = Self::required_only(
             fields.language,
-            SpeakerCode::new(fields.speaker),
-            ParticipantRole::new(fields.role),
+            RequiredIdField::read_text(fields.speaker),
+            RequiredIdField::read_text(fields.role),
         );
         if let Some(corpus) = fields.corpus {
             id = id.with_corpus(corpus);
@@ -314,22 +363,22 @@ impl IDHeader {
 
     /// Sets the required corpus field; an empty name leaves it blank.
     #[must_use]
-    pub fn with_corpus(mut self, corpus: impl Into<CorpusName>) -> Self {
-        self.corpus = RequiredIdField::read(corpus.into());
+    pub fn with_corpus(mut self, corpus: impl AsRef<str>) -> Self {
+        self.corpus = RequiredIdField::read_text(corpus.as_ref());
         self
     }
 
     /// Sets the required speaker field; an empty code leaves it blank.
     #[must_use]
-    pub fn with_speaker(mut self, speaker: impl Into<SpeakerCode>) -> Self {
-        self.speaker = RequiredIdField::read(speaker.into());
+    pub fn with_speaker(mut self, speaker: impl AsRef<str>) -> Self {
+        self.speaker = RequiredIdField::read_text(speaker.as_ref());
         self
     }
 
-    /// Sets the required role field; an empty role leaves it blank.
+    /// Sets the required role field to a standard role.
     #[must_use]
-    pub fn with_role(mut self, role: impl Into<ParticipantRole>) -> Self {
-        self.role = RequiredIdField::read(role.into());
+    pub fn with_role(mut self, role: StandardRole) -> Self {
+        self.role = role.into();
         self
     }
 
