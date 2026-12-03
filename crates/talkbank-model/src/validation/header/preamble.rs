@@ -128,6 +128,28 @@ impl HeaderPlacement {
     }
 }
 
+/// Whether a header of `kind` may stand at the end of the opening headers
+/// any number of times, which is where
+/// [`ChatFile::insert_opening_header`](crate::ChatFile::insert_opening_header)
+/// writes it. That is a header placed throughout the file
+/// ([`HeaderPlacement::Throughout`]) that is not structural (a fixed-shape
+/// marker such as `@End` or `@New Episode`), not positional (a gem, which
+/// opens or closes a stretch of utterances), not counted once
+/// (`@Types`, `@Videos`) and has a label to write. A hidden or opening-only
+/// header has its own place, which this route does not choose.
+pub(crate) const fn stands_at_opening_end(kind: HeaderKind) -> bool {
+    match HeaderPlacement::for_kind(kind) {
+        HeaderPlacement::Hidden | HeaderPlacement::Preamble => false,
+        HeaderPlacement::Throughout => match kind {
+            HeaderKind::Fixed(_) | HeaderKind::Plain(PlainKind::Gem(_)) | HeaderKind::Unknown => {
+                false
+            }
+            HeaderKind::Plain(PlainKind::Text(_) | PlainKind::Structured(_))
+            | HeaderKind::Qualified(_) => !super::structure::counted_once(kind),
+        },
+    }
+}
+
 /// The required visible prefix progresses until it is complete or the first
 /// wrong header is observed. The cardinality pass supplies absence findings.
 pub(super) enum OpeningPrefix {

@@ -30,11 +30,13 @@ mod accessors;
 mod core;
 mod languages;
 mod lenient;
+mod opening_header;
 pub use languages::{
     DeclaredLanguage, DeclaredLanguages, DeclaredLanguagesRef, DeclaredRole,
     LanguageDeclarationError, PromotedLanguages, Promotion,
 };
 pub use lenient::{ChatFileRef, LenientChatFile, ReadChatFile, ReadOnlyChatFile, RecoveredParse};
+pub use opening_header::{OpeningHeader, UnplaceableHeader};
 pub mod transcript_name;
 mod validate;
 pub(crate) use validate::{AlignedUtterances, DocumentEnd, UtteranceCoverage, align_for_admission};

@@ -139,6 +139,19 @@ pub enum TierInvalidationReason {
     UncorroboratedWordTiming,
 }
 
+impl std::fmt::Display for TierInvalidationReason {
+    /// The reason in plain words, for a message or `@Comment` a transcript
+    /// reader sees, so a caller never writes the Rust variant name.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::BoundaryDependent => "its analysis depended on the original utterance boundaries",
+            Self::UncorroboratedWordTiming => {
+                "its word timing could not be matched word for word to the split utterances"
+            }
+        })
+    }
+}
+
 /// A source-bound receipt for one invalidated dependent tier.
 pub struct InvalidatedTier<'source> {
     index: usize,

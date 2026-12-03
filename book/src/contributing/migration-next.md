@@ -627,6 +627,13 @@ and nothing in Chatter writes one.
 - `LanguageCodes::retag` is removed; `DeclaredLanguages::retag` replaces it on
   the owned non-empty declaration and merges at the earlier position, so the
   primary language keeps its place.
+- New: `OpeningHeader` (admitted by `TryFrom<Header>`, refusing a kind with
+  its own place as `UnplaceableHeader`) and
+  `ChatFile::insert_opening_header`, which writes it at the end of the
+  opening headers, before the first utterance, gem, `@New Episode` or
+  `@End`. Use it instead of choosing a line for an added `@Comment`.
+- New: `Display` for `utterance_split::TierInvalidationReason`, a reason in
+  plain words for a message or `@Comment`; write it instead of `{:?}`.
 - `talkbank_transform::retag_language`: `RetagStats` gains
   `utterance_scopes_removed`, and `RetagRefusal` gains
   `NamesCodeInMixedMarker`, `UndeclaredScope` and `ShortcutMeaningChanges`.

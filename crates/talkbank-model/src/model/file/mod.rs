@@ -22,9 +22,10 @@ pub(crate) use chat_file::{
 pub use chat_file::{
     ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguage, DeclaredLanguages,
     DeclaredLanguagesRef, DeclaredRole, FileRecovery, FileStem, FileStemError,
-    LanguageDeclarationError, LenientChatFile, OwnedFileStem, OwnedTranscriptName,
+    LanguageDeclarationError, LenientChatFile, OpeningHeader, OwnedFileStem, OwnedTranscriptName,
     PromotedLanguages, Promotion, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming,
-    RecoveredParse, RecoveryFault, TranscriptName, TranscriptTimingEvidence, UnvalidatedChatText,
+    RecoveredParse, RecoveryFault, TranscriptName, TranscriptTimingEvidence, UnplaceableHeader,
+    UnvalidatedChatText,
 };
 pub use line::{FileRecordLine, HeaderLine, HeaderRecovery, Line};
 pub use unreadable_line::{LineStart, UnreadableBytes, UnreadableLine};

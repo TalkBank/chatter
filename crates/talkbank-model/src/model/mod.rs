@@ -97,13 +97,13 @@ pub use file::{
     BulletSlot, ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguage, DeclaredLanguages,
     DeclaredLanguagesRef, DeclaredRole, DependentLowering, DocumentLanguages, FileRecordLine,
     FileRecovery, FileStem, FileStemError, HeaderLine, HeaderRecovery, LanguageDeclarationError,
-    LanguageSwitchRewrite, LenientChatFile, Line, LineStart, LoweredTiers, OwnedFileStem,
-    OwnedTranscriptName, ParseHealth, ParseHealthState, ParseHealthTier, PromotedLanguages,
-    Promotion, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming, RecoveredParse,
-    RecoveryFault, RecoveryRecord, ResolvedUtteranceLanguages, SelectedMedia, SelectedMediaBullet,
-    SelectedMediaTiming, TranscriptName, TranscriptTimingEvidence, UnheldRecovery, UnreadableBytes,
-    UnreadableLine, UnvalidatedChatText, Utterance, UtteranceLanguage, UtteranceTiers,
-    select_media_bullet,
+    LanguageSwitchRewrite, LenientChatFile, Line, LineStart, LoweredTiers, OpeningHeader,
+    OwnedFileStem, OwnedTranscriptName, ParseHealth, ParseHealthState, ParseHealthTier,
+    PromotedLanguages, Promotion, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming,
+    RecoveredParse, RecoveryFault, RecoveryRecord, ResolvedUtteranceLanguages, SelectedMedia,
+    SelectedMediaBullet, SelectedMediaTiming, TranscriptName, TranscriptTimingEvidence,
+    UnheldRecovery, UnplaceableHeader, UnreadableBytes, UnreadableLine, UnvalidatedChatText,
+    Utterance, UtteranceLanguage, UtteranceTiers, select_media_bullet,
 };
 pub(crate) use file::{TierRecord, UnheldRegions};
 
