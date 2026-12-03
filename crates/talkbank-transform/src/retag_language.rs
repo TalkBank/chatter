@@ -2,10 +2,12 @@
 //!
 //! # Why this is a tool and not a search-and-replace
 //!
-//! A language code is named by FOUR notations, and a repair that moves some of
+//! A language code is named by FIVE notations, and a repair that moves some of
 //! them leaves a file that contradicts itself:
 //!
 //! - `@Languages:` declares it;
+//! - the language field of each `@ID` gives a participant's languages, which
+//!   must be among the declared ones (E519);
 //! - `[- code]` scopes a whole utterance to it;
 //! - `word@s:code` marks one word;
 //! - `<a b> [@s:code]` marks a span of words.
@@ -14,7 +16,7 @@
 //! (the CHAT manual's long-standing slip for Finnish, which is `fin`) in the
 //! ESF SwedFinn corpus has to leave the Finnish word "sun", colloquial for
 //! "your", untouched, along with `messun`, `asunut` and `sung`. Only the typed
-//! model can tell the four notations from the seventy-five occurrences of the
+//! model can tell the five notations from the seventy-five occurrences of the
 //! word.
 //!
 //! # Refuses rather than half-finishing
@@ -22,7 +24,7 @@
 //! The span notation has no mutable walk in the model, so a file naming the
 //! code that way is REFUSED, not partially retagged. So is a file naming it in
 //! a mixed or ambiguous word marker (`@s:sun+swe`, `@s:sun&swe`), which this
-//! does not rewrite either. A tool that silently moves three of four notations
+//! does not rewrite either. A tool that silently moves four of five notations
 //! produces exactly the self-contradicting file this exists to prevent, and it
 //! would do it quietly.
 //!
@@ -51,6 +53,8 @@ use talkbank_model::model::{
 pub struct RetagStats {
     /// `@Languages` entries rewritten (0 or 1 per file).
     pub declarations: usize,
+    /// `@ID` headers whose language field was rewritten.
+    pub id_languages: usize,
     /// `[- code]` utterance scopes rewritten.
     pub utterance_scopes: usize,
     /// `[- code]` utterance scopes removed because, after the retag, they
@@ -161,6 +165,7 @@ pub fn retag_language(
         .map_err(RetagRefusal::Declaration)?;
     let mut stats = RetagStats {
         declarations: usize::from(declaration_moved),
+        id_languages: chat_file.retag_id_languages(from, to),
         ..RetagStats::default()
     };
     // A refused line's bytes are not read, so only utterances are retagged.
@@ -450,6 +455,7 @@ mod tests {
             stats,
             RetagStats {
                 declarations: 1,
+                id_languages: 0,
                 utterance_scopes: 0,
                 utterance_scopes_removed: 1,
                 word_markers: 0,

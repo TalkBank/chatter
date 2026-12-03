@@ -1083,6 +1083,7 @@ fn language_retagging_matches_authored_reference_output() {
             "retag-expected.cha",
             RetagStats {
                 declarations: 1,
+                id_languages: 1,
                 utterance_scopes: 1,
                 utterance_scopes_removed: 0,
                 word_markers: 3,
@@ -1093,6 +1094,7 @@ fn language_retagging_matches_authored_reference_output() {
             "retag-primary-expected.cha",
             RetagStats {
                 declarations: 1,
+                id_languages: 1,
                 utterance_scopes: 0,
                 utterance_scopes_removed: 1,
                 word_markers: 0,

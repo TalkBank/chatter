@@ -10,11 +10,11 @@ use super::*;
 /// Retag every occurrence of one language code as another, in place.
 ///
 /// Implements `chatter experimental transform retag-language --from X --to Y`. A code is named by
-/// `@Languages`, by `[- code]` utterance scopes and by `word@s:code` markers,
-/// and all of them move together; a file naming it with a `<a b> [@s:code]`
-/// span or a mixed `@s:a+b` / `@s:a&b` marker is REFUSED rather than partially
-/// retagged, because moving three notations out of four produces a file that
-/// contradicts itself.
+/// `@Languages`, by the language field of each `@ID`, by `[- code]` utterance
+/// scopes and by `word@s:code` markers, and all of them move together; a file
+/// naming it with a `<a b> [@s:code]` span or a mixed `@s:a+b` / `@s:a&b`
+/// marker is REFUSED rather than partially retagged, because moving four
+/// notations out of five produces a file that contradicts itself.
 ///
 /// `--to` is deduplicated in `@Languages`: retagging a code the file already
 /// declares merges the two entries at the earlier position, so the primary
@@ -37,8 +37,8 @@ pub fn run_retag_language(
     }
 
     let (files, parser) = super::transcripts_and_parser(paths)?;
-    let (mut files_changed, mut declarations, mut scopes, mut removed, mut markers) =
-        (0usize, 0, 0, 0, 0);
+    let (mut files_changed, mut declarations, mut ids, mut scopes, mut removed, mut markers) =
+        (0usize, 0, 0, 0, 0, 0);
     let mut refused: Vec<PathBuf> = Vec::new();
     let mut declaration_refusals = 0usize;
 
@@ -76,6 +76,7 @@ pub fn run_retag_language(
             Ok(Committed::Wrote | Committed::WouldWrite) => {
                 files_changed += 1;
                 declarations += stats.declarations;
+                ids += stats.id_languages;
                 scopes += stats.utterance_scopes;
                 removed += stats.utterance_scopes_removed;
                 markers += stats.word_markers;
@@ -97,7 +98,7 @@ pub fn run_retag_language(
     } else {
         outln!(
             "{action} {from} -> {to} in {files_changed} file(s): \
-             {declarations} declaration(s), {scopes} utterance scope(s), {markers} word marker(s); \
+             {declarations} declaration(s), {ids} @ID language field(s), {scopes} utterance scope(s), {markers} word marker(s); \
              {removed} utterance scope(s) removed as naming the primary language."
         );
     }

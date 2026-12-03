@@ -2,7 +2,7 @@
 @Begin
 @Languages:	swe, fin, sun
 @Participants:	CHI Target_Child
-@ID:	swe|corpus|CHI|||||Target_Child|||
+@ID:	swe, sun|corpus|CHI|||||Target_Child|||
 @Comment:	Constructs: language retagging across declarations, utterance scopes, nested words and replacements; ordinary words are preserved.
 *CHI:	[- sun] sun messun asunut .
 *CHI:	<ankka@s:sun on> [!] .

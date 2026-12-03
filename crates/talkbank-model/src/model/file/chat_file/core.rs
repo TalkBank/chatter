@@ -113,6 +113,29 @@ impl ChatFile {
         }
     }
 
+    /// Name `to` wherever an `@ID` language field names `from`, returning
+    /// how many `@ID` headers changed. Each field is relabelled by
+    /// [`IdLanguages::retag`](crate::model::IdLanguages::retag), so a
+    /// language retag can move the `@ID` fields together with `@Languages`
+    /// and never leave a participant declared in a language the file no
+    /// longer names (E519).
+    pub fn retag_id_languages(
+        &mut self,
+        from: &crate::model::LanguageCode,
+        to: &crate::model::LanguageCode,
+    ) -> usize {
+        let mut changed = 0;
+        for line in self.lines.0.iter_mut() {
+            if let Line::Header(header) = line
+                && let crate::model::Header::ID(id) = header.header_mut()
+                && id.language.retag(from, to)
+            {
+                changed += 1;
+            }
+        }
+        changed
+    }
+
     /// Rebuild the file's owned lines in place with `f`. Like every edit, it
     /// needs an editable file, which a recovered parse never yields.
     pub fn edit_lines(&mut self, f: impl FnOnce(Vec<Line>) -> Vec<Line>) {
