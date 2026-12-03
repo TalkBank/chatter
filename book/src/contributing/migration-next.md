@@ -819,3 +819,69 @@ transcript wrote (`Number`, ..., `ParticipantRole`), which is `Known(K)` or
 | `matches!(flag, ChatOptionFlag::Ca)` | `*flag == KnownChatOptionFlag::Ca` |
 | `MediaType::Unsupported(s)` | unchanged; `s.as_str()` is the text |
 | matching on the known variants | `match value.known() { Some(KnownMediaType::Audio) => .., None => .. }` |
+
+## Smaller changes
+
+- `RequiredIdField::read` is removed: `read_text`, through the new
+  `IdFieldValue` trait, is the one reading of an `@ID` field's text.
+- Error-free admission refuses a main tier holding a media bullet kept as
+  rejected source or a freecode with no code text as recovery content.
+  Model JSON holding one is `JsonImportRefusal::Recovered`, a parser that
+  kept one without reporting it is `ParseRefusal::UnreportedRecovery`, and
+  `SourceIndexRefusal::Recovered` is unreachable on every standing.
+- `CacheError::PublishedNotDurable` is removed (`talkbank-llm`'s response
+  cache uses the shared replacement route).
+- `ParseError` has a new crate-private field, so its `Debug` output gains
+  `speaker_timing: None`. `UtteranceIdx` implements `Serialize` and
+  `JsonSchema`.
+- `is_overlap_index_digit` is new beside `Word::replace_glue_free`.
+- `TrackOwnership::of` takes a `MediaTiming`. The derived
+  `ValidationTagged` impl on a timed pause's projection is removed.
+- `RetagStats` gains `id_languages`, the `@ID` headers whose language field
+  a retag rewrote: `ChatFile::retag_id_languages` applies the new
+  `IdLanguages::retag` (the declaration's merge rule) to every `@ID`.
+  Update struct literals.
+
+## New APIs
+
+- Language audit (`talkbank-language-audit`): `vet_precodes`,
+  `PrecodeVetting`, `PrecodeVerdict`, `LabelReading`, `PrecodeRole`,
+  `READING_CONFIDENCE`, `vet_unmarked`, `UnmarkedVetting`,
+  `UnmarkedVerdict`, `UnmarkedUtterance`; `RunAbstention` is public.
+  `Utterance::baseline_language` exposes the model's baseline decision.
+- Language repairs in `talkbank_transform`: `language_tagging`
+  (`apply_read_decisions`, `ReadDecision`, `Reading`, `Reason`,
+  `DecisionsFile`, `UnmarkedEvidence`, `TagOutcome`, `TagRefusal`),
+  `redundant_precode` (`drop_vetted_precodes`, `VettedPrecode`,
+  `PrecodeEvidence`), `language_vetting` (`Vettings<T: VettedItem>`,
+  `SourceDigest`, `VettingRecord`) and
+  `primary_language::promote_primary_language`; in the model,
+  `DeclaredLanguage::promote` (`Promotion`, `PromotedLanguages`),
+  `TierContent::reexpress_utterance_language` (`PrecodeReexpression`),
+  `ChatFile::replace_language_declaration` and
+  `SourceBoundEdit::source_and_model_mut`.
+- `language_code!("eng")`, a `RegisteredLanguageCode` checked at compile
+  time; `RegisteredLanguageCode::from_static` is its `const` constructor.
+  `AgeValue::problem()` returns an `AgeProblem` (`Unreadable`,
+  `OutOfRange` or `Spelling`).
+- Shared program plumbing: `talkbank_transform::paths::inputs`
+  (`readable_transcripts`, `readable_transcripts_under`, `InputRefusal`,
+  `Transcripts`), `talkbank_transform::json_lines` (`write_json_line`,
+  `wire_path`) and `PoolOutcome::shortfalls`.
+- Word matching: `Word::lexical_key()` and
+  `LexicalKey::from_external_token`; `MainTier::spoken_words()` and
+  `SpokenWords::of` yield `SpokenItem` (`Word(SaidWord)` or `Code`), and
+  `TierDomain::Speech` is a new variant a `match` must decide.
+- Overlaps: `OverlapQuery::segment_after(opening)` (`PointSegment`,
+  `SegmentEnd`, `SegmentItem`, `PartialWord`, `CutPart`),
+  `OverlapQuery::region_content(opening)` (`RegionContent`, `RegionItem`,
+  `RegionExtent`), `talkbank_transform::overlap_indices::splice_overlap_indices`
+  (`OverlapSplice`, `OverlapSpliceError`), `PointFacts::mark_location`,
+  `OverlapPointKind::glyph`, `OpeningId::kind`, `closing_kind`,
+  `IndexProposal::marks()` and `EndFault::own_side_opening()`.
+- Timing and media: `Utterance::selected_media_position()`,
+  `ChatFile::media_headers()` and `media_headers_mut()`, and
+  `WrittenSeparator::lexed`.
+- `ChatFile::utterances_mut()`, `Line::as_utterance_mut()` and
+  `NonEmptyVec::push`. Each known vocabulary's `FromStr` refuses with a
+  typed `NotInVocabulary`.
