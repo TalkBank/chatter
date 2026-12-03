@@ -16,10 +16,12 @@
 //!    [`PrecodeReading::Named`], another declared language at that level is
 //!    [`PrecodeReading::OtherDeclared`], anything weaker is
 //!    [`PrecodeReading::NotConfident`] with the language it leans to.
-//!    A file that declares only one language the detector models gives that
+//!    A file whose declaration gives the detector only one language (one
+//!    code, or several it reads as one, such as `zho` and `yue`) gives that
 //!    detector nothing to choose between (it would confirm any text), so
 //!    there the open detector's leading family decides instead, at the same
-//!    confidence.
+//!    confidence, mapped through the same plan (so Han text in a `zho, yue`
+//!    file is undecidable unless the Cantonese rule decides it).
 //!
 //! An utterance that cannot be read at all (too short, a language the
 //! detector does not model or cannot separate) is
@@ -35,7 +37,7 @@
 use serde::Serialize;
 use talkbank_transform::redundant_precode::{PrecodeEvidence, SourceDigest, VettedPrecode};
 
-use super::detectable::Detectable;
+use super::detectable::{Detectable, coverage};
 use super::detector::{Confidence, DetectorFamily, LanguageDetector};
 use super::findings::RunAbstention;
 use super::plan::{Detected, FilePlan};
@@ -143,6 +145,18 @@ pub struct PrecodeVetting {
     pub unplaced: usize,
 }
 
+/// Which detector decides a file's precoded utterances, chosen once per
+/// file from the languages its declaration gives the detector.
+enum Reader<'d> {
+    /// One detector language (which may stand for several declared codes,
+    /// `zho` and `yue`): a detector with one candidate would confirm any
+    /// text, so the open detector's leading family decides, mapped back
+    /// through the plan like any detection.
+    Open(Detectable),
+    /// Two or more: the file's detector chooses among them.
+    Among(Box<dyn LanguageDetector + 'd>),
+}
+
 /// Read every precode of `runs`, from a file whose bytes have `source`.
 pub(super) fn vet(
     runs: TranscriptRuns,
@@ -156,13 +170,29 @@ pub(super) fn vet(
         ..
     } = runs;
     let plan = FilePlan::of(declared);
-    let among = plan
-        .candidates()
-        .map(|candidates| detectors.among(&candidates));
+    let reader = plan.candidates().map(|candidates| {
+        let mut languages = candidates.iter();
+        match (languages.next(), languages.next()) {
+            (Some(only), None) => Reader::Open(only),
+            _ => Reader::Among(detectors.among(&candidates)),
+        }
+    });
     let precodes = precoded
         .iter()
         .map(|utterance| {
-            let reading = read(&plan, among.as_deref(), detectors.open(), utterance);
+            let reading = match &reader {
+                Some(reader) => read(&plan, reader, detectors.open(), utterance),
+                // The declaration names no language the detector models, so
+                // no label can be judged: a code the detector models is not
+                // among the declared ones it models, any other is
+                // unsupported.
+                None => PrecodeReading::NotJudged {
+                    reason: match coverage(&utterance.code).detectable() {
+                        Some(_) => RunAbstention::NotDeclared,
+                        None => RunAbstention::Unsupported,
+                    },
+                },
+            };
             PrecodeVerdict::of(utterance, reading)
         })
         .collect();
@@ -176,7 +206,7 @@ pub(super) fn vet(
 /// Read one precoded utterance.
 fn read(
     plan: &FilePlan,
-    among: Option<&dyn LanguageDetector>,
+    reader: &Reader<'_>,
     open: &dyn LanguageDetector,
     utterance: &PrecodedUtterance,
 ) -> PrecodeReading {
@@ -184,11 +214,6 @@ fn read(
     if let Err(reason) = plan.admit_label(&utterance.code) {
         return not_judged(reason);
     }
-    // A label the plan admits names a detector language, so the plan has
-    // candidates; `None` here is the empty-declaration case it cannot reach.
-    let Some(among) = among else {
-        return not_judged(RunAbstention::Unsupported);
-    };
     let text = match utterance.text.judgeable(MIN_RUN_LETTERS, plan.scripts()) {
         Ok(text) => text,
         Err(Refusal::TooShort(_)) => return not_judged(RunAbstention::TooShort),
@@ -210,23 +235,28 @@ fn read(
             confidence,
         };
     }
-    // With one detector language declared, the file's detector has nothing
-    // to choose between and would confirm any text at full confidence, so
-    // the open detector's answer is the reading.
-    if plan.detectable_count() < 2 {
-        return match open_leader {
-            Some((detected, confidence)) => read_open(plan, &utterance.code, detected, confidence),
-            None => not_judged(RunAbstention::NoDetection),
-        };
-    }
-    // 2. The file's detector, among the declared languages.
-    let scores = match among.scores(&text) {
-        Ok(Some(scores)) => scores,
-        Ok(None) => return not_judged(RunAbstention::NoDetection),
-        Err(_) => return not_judged(RunAbstention::DetectorFault),
+    // 2. What the deciding detector reads, as this file's declaration means it.
+    let (detected, confidence) = match reader {
+        Reader::Open(only) => match open_leader {
+            // A declared family is the one declared detector language.
+            Some((leader, confidence)) => match plan.declares_kin_of(leader) {
+                true => (plan.interpret(*only, text.as_str()), confidence),
+                false => (Detected::Outside(leader), confidence),
+            },
+            None => return not_judged(RunAbstention::NoDetection),
+        },
+        Reader::Among(among) => match among.scores(&text) {
+            Ok(Some(scores)) => {
+                let best = scores.best();
+                (
+                    plan.interpret(best.language.as_read_in(text.letters()), text.as_str()),
+                    best.confidence,
+                )
+            }
+            Ok(None) => return not_judged(RunAbstention::NoDetection),
+            Err(_) => return not_judged(RunAbstention::DetectorFault),
+        },
     };
-    let best = scores.best();
-    let detected = plan.interpret(best.language.as_read_in(text.letters()), text.as_str());
     let named = match &detected {
         Detected::Language(code) => *code == utterance.code,
         Detected::OneOf(languages) if languages.contains(&utterance.code) => {
@@ -234,44 +264,14 @@ fn read(
         }
         Detected::OneOf(_) | Detected::Outside(_) => false,
     };
-    match (best.confidence.reaches(PRECODE_CONFIDENCE), named) {
-        (true, true) => PrecodeReading::Named {
-            confidence: best.confidence,
-        },
+    match (confidence.reaches(PRECODE_CONFIDENCE), named) {
+        (true, true) => PrecodeReading::Named { confidence },
         (true, false) => PrecodeReading::OtherDeclared {
             detected,
-            confidence: best.confidence,
-        },
-        (false, _) => PrecodeReading::NotConfident {
-            leaning: detected,
-            confidence: best.confidence,
-        },
-    }
-}
-
-/// The reading of a file declaring one detector language, from the open
-/// detector's leading family: the named language when the family is the
-/// declared one, at [`PRECODE_CONFIDENCE`]; otherwise a lean, toward the
-/// named language or toward an undeclared one below
-/// [`UNDECLARED_CONFIDENCE`] (a confident undeclared family was already
-/// reported).
-fn read_open(
-    plan: &FilePlan,
-    named: &talkbank_model::model::LanguageCode,
-    detected: Detectable,
-    confidence: Confidence,
-) -> PrecodeReading {
-    match (
-        plan.declares_kin_of(detected),
-        confidence.reaches(PRECODE_CONFIDENCE),
-    ) {
-        (true, true) => PrecodeReading::Named { confidence },
-        (true, false) => PrecodeReading::NotConfident {
-            leaning: Detected::Language(named.clone()),
             confidence,
         },
         (false, _) => PrecodeReading::NotConfident {
-            leaning: Detected::Outside(detected),
+            leaning: detected,
             confidence,
         },
     }

@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	zho, yue
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	zho|test|CHI|3;00.00||||Target_Child|||
+@ID:	zho|test|MOT|||||Mother|||
+*MOT:	[- zho] 我们 今天 下午 一起 去 公园 看 小朋友 玩 滑梯 好不好 ?
+*CHI:	[- zho] 佢 哋 今日 去 咗 公園 玩 滑梯 同 埋 踩 單車 呀 .
+*MOT:	[- yue] 你 唔 好 再 食 嘢 喇 我哋 而家 要 出去 喇 .
+@End

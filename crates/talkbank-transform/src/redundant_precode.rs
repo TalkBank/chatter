@@ -159,7 +159,7 @@ pub enum VettingRecord {
 
 /// The vettings of a `chatter-languages --format precodes` run, by the
 /// digest of the bytes each judged.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vettings(std::collections::HashMap<SourceDigest, Vec<VettedPrecode>>);
 
 /// Why a vetting file could not be read.
@@ -181,14 +181,19 @@ pub enum VettingReadError {
         /// The digest they share.
         digest: SourceDigest,
     },
+    /// No line is a file's precode vetting: the output of another format
+    /// (`--format json`), or of a run that judged nothing. Read as empty, it
+    /// would refuse every file as unvetted.
+    #[error("no precode vetting records; write it with chatter-languages --format precodes")]
+    NoVettings,
 }
 
 impl Vettings {
     /// Read every line of `text`.
     ///
     /// # Errors
-    /// The first line that is not a record, or a second record for the same
-    /// bytes that disagrees with the first.
+    /// The first line that is not a record, a second record for the same
+    /// bytes that disagrees with the first, or a text with no vetting at all.
     pub fn read(text: &str) -> Result<Self, VettingReadError> {
         let mut vettings = std::collections::HashMap::new();
         for (at, line) in text.lines().enumerate() {
@@ -216,7 +221,10 @@ impl Vettings {
                 }
             }
         }
-        Ok(Self(vettings))
+        match vettings.is_empty() {
+            true => Err(VettingReadError::NoVettings),
+            false => Ok(Self(vettings)),
+        }
     }
 
     /// The vetting of the bytes `source`, if this run judged them.
@@ -292,10 +300,10 @@ pub enum DropRefusal {
 ///
 /// # Errors
 ///
-/// A file with no usable declaration, or with a precode that has no source
-/// position, is refused before any edit. [`DropRefusal::WriterDisagreed`] is
-/// an internal defect found mid-edit; the model is then partly edited and
-/// must not be written.
+/// A file with no usable declaration is refused before any edit. A precode
+/// with no source position ([`DropRefusal::Unplaced`]) and
+/// [`DropRefusal::WriterDisagreed`] (an internal defect) are found mid-walk;
+/// the model may then be partly edited, and the caller must not write it.
 pub fn drop_vetted_precodes(
     file: &mut ChatFileEdit,
     source: &str,
@@ -306,69 +314,21 @@ pub fn drop_vetted_precodes(
     let declaration = file.document().language_declaration()?.to_owned();
     let declaration = declaration.as_ref();
 
-    // Decide every utterance first, so a refusal leaves the file untouched.
-    let mut decisions: Vec<Decision> = Vec::new();
-    for utterance in file.document().utterances() {
-        let Some(precode) = &utterance.main.content.language_code else {
-            decisions.push(Decision::NoRedundantPrecode);
-            continue;
-        };
-        let role = declaration
-            .member(&precode.code)
-            .map(talkbank_model::model::DeclaredLanguage::role);
-        match role {
-            Some(DeclaredRole::Primary) => {}
-            Some(DeclaredRole::Secondary | DeclaredRole::Further) | None => {
-                decisions.push(Decision::NoRedundantPrecode);
-                continue;
-            }
-        }
-        let line = precode
-            .location
-            .span()
-            .map(|span| index.position_of(span.start()).line)
-            .ok_or(DropRefusal::Unplaced)?;
-        let record = vetted
-            .iter()
-            .find(|record| record.line == line && record.code == precode.code);
-        let decision = match record.map(|record| record.evidence) {
-            Some(PrecodeEvidence::Confirmed) => Decision::Remove(RemovedPrecode {
-                line,
-                code: precode.code.clone(),
-            }),
-            Some(PrecodeEvidence::Contradicted) => Decision::Keep(KeptPrecode {
-                line,
-                code: precode.code.clone(),
-                reason: KeptReason::Contradicted,
-            }),
-            Some(PrecodeEvidence::Unjudged) => Decision::Keep(KeptPrecode {
-                line,
-                code: precode.code.clone(),
-                reason: KeptReason::Unjudged,
-            }),
-            None => Decision::Keep(KeptPrecode {
-                line,
-                code: precode.code.clone(),
-                reason: KeptReason::NotVetted,
-            }),
-        };
-        decisions.push(decision);
-    }
-
     let mut outcome = DropOutcome {
         removed: Vec::new(),
         kept: Vec::new(),
     };
-    // `utterances_mut` walks the same utterances in the same order as
-    // `utterances` above, so decisions pair with their utterances.
-    let document = file.document_mut();
-    for (utterance, decision) in document.utterances_mut().zip(decisions) {
-        match decision {
+    // One walk: each utterance is decided and, if confirmed, edited in place,
+    // so no decision can be paired with the wrong utterance.
+    for utterance in file.document_mut().utterances_mut() {
+        match decide(utterance, declaration, &index, vetted)? {
             Decision::NoRedundantPrecode => {}
             Decision::Keep(kept) => outcome.kept.push(kept),
             Decision::Remove(removed) => {
                 // The shared writer removes a precode naming the language in
                 // force; that is exactly the precode this decision found.
+                // `edit_tiers` is reached only here, so an utterance left
+                // alone keeps its edit metadata.
                 match utterance
                     .edit_tiers()
                     .main
@@ -391,6 +351,53 @@ pub fn drop_vetted_precodes(
         }
     }
     Ok(outcome)
+}
+
+/// Decide one utterance's precode from its role in `declaration` and the
+/// vetting's record for its line and code.
+fn decide(
+    utterance: &talkbank_model::model::Utterance,
+    declaration: talkbank_model::model::DeclaredLanguagesRef<'_>,
+    index: &SourceIndex,
+    vetted: &[VettedPrecode],
+) -> Result<Decision, DropRefusal> {
+    let Some(precode) = &utterance.main.content.language_code else {
+        return Ok(Decision::NoRedundantPrecode);
+    };
+    let role = declaration
+        .member(&precode.code)
+        .map(talkbank_model::model::DeclaredLanguage::role);
+    match role {
+        Some(DeclaredRole::Primary) => {}
+        Some(DeclaredRole::Secondary | DeclaredRole::Further) | None => {
+            return Ok(Decision::NoRedundantPrecode);
+        }
+    }
+    let line = precode
+        .location
+        .span()
+        .map(|span| index.position_of(span.start()).line)
+        .ok_or(DropRefusal::Unplaced)?;
+    let record = vetted
+        .iter()
+        .find(|record| record.line == line && record.code == precode.code);
+    let code = precode.code.clone();
+    let kept = |reason| {
+        Decision::Keep(KeptPrecode {
+            line,
+            code: code.clone(),
+            reason,
+        })
+    };
+    Ok(match record.map(|record| record.evidence) {
+        Some(PrecodeEvidence::Confirmed) => Decision::Remove(RemovedPrecode {
+            line,
+            code: code.clone(),
+        }),
+        Some(PrecodeEvidence::Contradicted) => kept(KeptReason::Contradicted),
+        Some(PrecodeEvidence::Unjudged) => kept(KeptReason::Unjudged),
+        None => kept(KeptReason::NotVetted),
+    })
 }
 
 /// What happens to one utterance's precode.
@@ -498,7 +505,8 @@ mod tests {
 
     /// Guards: a vetting file is read by its record type: a precode record is kept by the digest
     ///   of its bytes with the reading's extra fields ignored, the not-audited and summary records
-    ///   are skipped, and an unknown record is an error naming its line.
+    ///   are skipped, an unknown record is an error naming its line, and a text with no precode
+    ///   record at all is refused.
     /// Kind: wire
     /// Not a type: the records cross a process boundary as JSON lines written by
     ///   `chatter-languages`; their shape is admitted here, where they are read back.
@@ -524,6 +532,12 @@ mod tests {
         assert!(matches!(
             Vettings::read("{\"type\":\"surprise\"}\n"),
             Err(VettingReadError::Record { line: 1, .. })
+        ));
+        // Another format's output holds no vetting: refused, not read as an
+        // empty vetting that would refuse every file.
+        assert!(matches!(
+            Vettings::read("{\"type\":\"summary\",\"total_files\":2}\n"),
+            Err(VettingReadError::NoVettings)
         ));
     }
 

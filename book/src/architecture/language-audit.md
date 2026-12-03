@@ -217,19 +217,29 @@ flowchart TD
     A -->|no| NJ["NotJudged(reason)"]
     A -->|yes| O{"open detector: undeclared family at 0.8?"}
     O -->|yes| UD["Undeclared"]
-    O -->|no| N{"two or more declared detector languages?"}
-    N -->|no| OP["open reading: Named at 0.9, else NotConfident"]
+    O -->|no| N{"declaration gives the detector two or more languages?"}
+    N -->|no| OP["open detector's leading family"]
     N -->|yes| F["file detector among declared"]
-    F --> R{"0.9 and the named code?"}
+    OP --> I["FilePlan::interpret: one code, OneOf, Cantonese rule"]
+    F --> I
+    I --> D{"OneOf holding the named code?"}
+    D -->|yes| UN["NotJudged(Undecidable)"]
+    D -->|no| R{"0.9 and the named code?"}
     R -->|named| NM["Named"]
     R -->|another| OD["OtherDeclared"]
     R -->|below 0.9| NC["NotConfident(leaning)"]
 ```
 
 The open detector goes first because the file's detector chooses only among
-declared languages and would confirm Portuguese as Spanish. With one
-declared detector language that detector has nothing to choose between and
-would confirm any text at full confidence, so the open reading decides.
+declared languages and would confirm Portuguese as Spanish. When the declaration gives the
+detector only one language (one code, or several it cannot separate, such
+as `zho, yue`), that detector has nothing to choose between and would
+confirm any text at full confidence, so the open detector's leading family
+decides (`precodes::Reader::Open`). Either way the detection goes through
+`FilePlan::interpret`, the same mapping checks 1 to 3 use, so Han text in a
+`zho, yue` file is `Undecidable` for a `[- zho]` precode unless the
+Cantonese rule reads it as `yue`; it never confirms the precode merely
+because Chinese was detected.
 `PRECODE_CONFIDENCE` is 0.9, the same as `TAG_MISMATCH_CONFIDENCE`: a
 confirmation licenses a deletion, as strong a claim as calling a mark wrong.
 The family sum of check 2 is shared (`policy::leading_family`).

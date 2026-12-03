@@ -615,3 +615,38 @@ fn one_declared_language_is_read_by_the_open_detector() {
         PrecodeEvidence::Contradicted
     );
 }
+
+/// Guards: codes the detector reads as one language (`zho, yue`) never confirm a precode just
+///   because that one language was detected: Mandarin text under `[- zho]` is undecidable, Han
+///   text with Cantonese-only characters under `[- zho]` reads as `yue` and contradicts it, and
+///   under `[- yue]` the same evidence confirms it.
+/// Kind: policy
+/// Not a type: the declaration reaches the detector as one language only after the plan maps
+///   codes to detector languages, per file at run time; the Cantonese rule reads characters.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn codes_read_as_one_language_are_separated_only_by_the_cantonese_rule() {
+    let vetting = vet_fixture(
+        "sinitic-precodes.cha",
+        &Doubles::open_says(&[(Detectable::CHINESE, 1.0)]),
+    );
+    assert_eq!(
+        readings(&vetting),
+        vec![
+            (7, PrecodeRole::Primary, PrecodeEvidence::Unjudged),
+            (8, PrecodeRole::Primary, PrecodeEvidence::Contradicted),
+            (9, PrecodeRole::Secondary, PrecodeEvidence::Confirmed),
+        ]
+    );
+    assert!(matches!(
+        vetting.precodes[0].reading,
+        PrecodeReading::NotJudged {
+            reason: RunAbstention::Undecidable
+        }
+    ));
+    assert!(matches!(
+        &vetting.precodes[1].reading,
+        PrecodeReading::OtherDeclared { detected: Detected::Language(found), .. } if *found == code("yue")
+    ));
+}

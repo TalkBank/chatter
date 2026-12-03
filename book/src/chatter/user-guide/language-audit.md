@@ -144,9 +144,12 @@ with its `line` (the line of the `[- code]` token), `code`, `role` in
 | `not_confident` | Read, below 0.9; `leaning` names the language it leans to | `unjudged` |
 | `not_judged` | Not read; `reason` is `too_short`, `romanized`, `undecidable`, `unsupported`, ... | `unjudged` |
 
-A file that declares only one language the detector models gives the file's
-detector nothing to choose between, so there the open detector's reading
-decides `named` at the same confidence. Files that could not be read keep
+A file whose declaration gives the detector only one language (one code, or
+codes it cannot tell apart, such as `zho, yue`) gives the file's detector
+nothing to choose between, so there the open detector's reading decides, at
+the same confidence. Codes the detector cannot tell apart stay apart: Han
+text under `[- zho]` in a `zho, yue` file is `undecidable` unless it has
+Cantonese-only characters, which read as `yue`. Files that could not be read keep
 their `"type": "file"` record, and the `"type": "summary"` object comes
 last.
 
