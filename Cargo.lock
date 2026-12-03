@@ -7219,6 +7219,7 @@ dependencies = [
 name = "talkbank-transform"
 version = "0.35.0"
 dependencies = [
+ "blake3",
  "crossbeam-channel",
  "dunce",
  "insta",

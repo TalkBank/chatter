@@ -259,16 +259,27 @@ pub enum FileAbstention {
     DetectorFault(NotAProbability),
 }
 
-/// Why one run was not judged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RunAbstention {
+/// Why one run (or one precoded utterance) was not judged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunAbstention {
+    /// Fewer letters than [`super::MIN_RUN_LETTERS`].
     TooShort,
+    /// Labelled with a language the detector has no model for.
     Unsupported,
+    /// Latin script in a file declaring a language whose model reads only
+    /// another script: possibly that language romanized.
     Romanized,
+    /// Labelled with a language the file does not declare.
     NotDeclared,
+    /// Read as one of several declared languages the detector cannot
+    /// separate, the label among them.
     Undecidable,
+    /// The detector scored nothing.
     NoDetection,
+    /// The best language fell below the confidence threshold.
     NotConfident,
+    /// The detector returned a score that is not a probability.
     DetectorFault,
 }
 

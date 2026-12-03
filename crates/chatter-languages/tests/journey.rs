@@ -60,3 +60,62 @@ fn reversed_languages_fixture_reports_a_default_language_mismatch_as_json() {
     assert_eq!(summary["default_language_mismatch"], 1);
     assert_eq!(summary["not_audited"], 0);
 }
+
+/// Guards: `--format precodes` writes one `type: precodes` record per file, carrying the digest
+///   of the exact bytes read and, for each `[- ita]` precode of the reversed fixture, its line,
+///   its role (`primary`: redundant, E780) and the real detector's confirmation that the Italian
+///   utterance is Italian; then the summary. This record is what `chatter experimental transform
+///   drop-redundant-precodes --vetting` reads back.
+/// Kind: journey
+/// Not a type: the record shape on stdout and the detector's real answer on real words are only
+///   observable by running the binary.
+/// State: reads one committed fixture; the child writes nothing; no cache is touched.
+/// Concurrency: one child process per test with its own stdout; nothing shared.
+#[test]
+fn precodes_format_reports_each_precode_with_the_bytes_digest() {
+    let fixture = talkbank_repo::root()
+        .expect("runtime chatter checkout")
+        .join("test-fixtures/language-audit/reversed-languages.cha");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chatter-languages"))
+        .args(["--format", "precodes"])
+        .arg(&fixture)
+        .output()
+        .expect("audit process");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    let records: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
+        .collect();
+    assert_eq!(records.len(), 2, "{stdout}");
+    let file = &records[0];
+    assert_eq!(file["type"], "precodes");
+    let source = std::fs::read_to_string(&fixture).expect("fixture readable");
+    assert_eq!(
+        file["source"],
+        talkbank_transform::redundant_precode::SourceDigest::of(&source).to_string()
+    );
+    let precodes = file["precodes"].as_array().expect("precodes");
+    let seen: Vec<_> = precodes
+        .iter()
+        .map(|precode| {
+            (
+                precode["line"].as_u64(),
+                precode["code"].as_str(),
+                precode["role"].as_str(),
+                precode["evidence"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [17, 18, 19]
+            .map(|line| (Some(line), Some("ita"), Some("primary"), Some("confirmed")))
+            .to_vec()
+    );
+    assert_eq!(records[1]["type"], "summary");
+}

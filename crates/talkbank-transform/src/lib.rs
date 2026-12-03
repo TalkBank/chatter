@@ -85,6 +85,7 @@ pub mod primary_language;
 pub mod pseudonymize;
 pub mod redact;
 pub mod rediarize;
+pub mod redundant_precode;
 pub mod report_destination;
 pub mod retag_language;
 pub mod source_edit;

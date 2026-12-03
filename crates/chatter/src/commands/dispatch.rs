@@ -357,6 +357,13 @@ fn run_debug(command: crate::cli::DebugCommands) -> crate::exit_codes::CommandRe
         } => {
             super::debug::run_primary_language(&path, &to, commit)?;
         }
+        DebugCommands::DropRedundantPrecodes {
+            vetting,
+            path,
+            commit: Flag(commit),
+        } => {
+            super::debug::run_drop_redundant_precodes(&path, &vetting, commit)?;
+        }
         DebugCommands::LanguageRuns {
             path,
             commit: Flag(commit),

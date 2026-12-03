@@ -37,7 +37,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use talkbank_language_audit::{
     DeclarationProblem, DefaultLanguageFinding, Detected, FileAbstention, LanguageAudit,
-    LinguaDetectors, RunExample, TagFinding, UndeclaredFinding, Verdict, audit_transcript,
+    LinguaDetectors, PrecodeVetting, RunExample, TagFinding, UndeclaredFinding, Verdict,
+    audit_transcript, vet_precodes,
 };
 
 use talkbank_transform::worker_pool::PoolShortfall;
@@ -60,6 +61,8 @@ enum FileOutcome {
         /// The full audit.
         audit: Box<LanguageAudit>,
     },
+    /// Its precodes were read (`--format precodes`).
+    Vetted(Box<PrecodeVetting>),
     /// The file could not be read.
     Unreadable {
         /// The read error, for a person.
@@ -91,6 +94,14 @@ enum Record<'a> {
         file: std::borrow::Cow<'a, str>,
         #[serde(flatten)]
         outcome: &'a FileOutcome,
+    },
+    /// One file's precode readings: the record
+    /// `talkbank_transform::redundant_precode::VettingRecord::Precodes`
+    /// reads back.
+    Precodes {
+        file: std::borrow::Cow<'a, str>,
+        #[serde(flatten)]
+        vetting: &'a PrecodeVetting,
     },
     /// The run's totals, last.
     Summary(&'a Totals),
@@ -132,6 +143,11 @@ impl Totals {
         self.total_files += 1;
         let verdicts = match outcome {
             FileOutcome::Audited { verdicts, .. } => verdicts,
+            // Precode readings raise no file verdict.
+            FileOutcome::Vetted(_) => {
+                self.audited += 1;
+                return;
+            }
             FileOutcome::ParserFault { .. } => {
                 self.not_audited += 1;
                 self.parser_faults += 1;
@@ -208,7 +224,7 @@ pub(crate) fn run_language_audit(
             let parser = seed.parser().map_err(|error| parser_init_failed(&error))?;
             for (index, path) in work {
                 if sender
-                    .send((index, audit_file(&parser, &detectors, path)))
+                    .send((index, audit_file(&parser, &detectors, path, format)))
                     .is_err()
                 {
                     // The printer has stopped; nothing more can be reported.
@@ -254,7 +270,7 @@ pub(crate) fn run_language_audit(
     }
 
     match format {
-        Format::Json => write_record(&Record::Summary(&totals))?,
+        Format::Json | Format::Precodes => write_record(&Record::Summary(&totals))?,
         Format::Text => render_totals(&totals)?,
     }
     match end {
@@ -298,20 +314,26 @@ fn write_outcome(
     totals: &mut Totals,
 ) -> crate::Outcome {
     totals.count(outcome);
-    match format {
-        Format::Json => write_record(&Record::File {
+    match (format, outcome) {
+        (Format::Precodes, FileOutcome::Vetted(vetting)) => write_record(&Record::Precodes {
+            file: wire_path(path),
+            vetting,
+        }),
+        (Format::Json | Format::Precodes, _) => write_record(&Record::File {
             file: wire_path(path),
             outcome,
         }),
-        Format::Text => render_file(path, outcome),
+        (Format::Text, _) => render_file(path, outcome),
     }
 }
 
-/// Audit one file, or say why it could not be audited.
+/// Audit one file (or, for `--format precodes`, read its precodes), or say
+/// why it could not be audited.
 fn audit_file(
     parser: &talkbank_parser::TreeSitterParser,
     detectors: &LinguaDetectors,
     path: &Path,
+    format: Format,
 ) -> FileOutcome {
     let source = match std::fs::read_to_string(path) {
         Ok(source) => source,
@@ -337,13 +359,18 @@ fn audit_file(
             };
         }
     };
-    match audit_transcript(&file, detectors) {
-        Ok(audit) => FileOutcome::Audited {
-            verdicts: audit.verdicts(),
-            audit: Box::new(audit),
-        },
-        Err(problem) => FileOutcome::NoDeclaration { problem },
-    }
+    let audited = match format {
+        Format::Text | Format::Json => {
+            audit_transcript(&file, detectors).map(|audit| FileOutcome::Audited {
+                verdicts: audit.verdicts(),
+                audit: Box::new(audit),
+            })
+        }
+        Format::Precodes => {
+            vet_precodes(&file, detectors).map(|vetting| FileOutcome::Vetted(Box::new(vetting)))
+        }
+    };
+    audited.unwrap_or_else(|problem| FileOutcome::NoDeclaration { problem })
 }
 
 /// Write one JSON line to stdout; a failed write ends the run.
@@ -366,6 +393,8 @@ fn render_file(path: &Path, outcome: &FileOutcome) -> crate::Outcome {
             }
             audit
         }
+        // `--format precodes` writes JSON only.
+        FileOutcome::Vetted(_) => return Ok(()),
         FileOutcome::Unreadable { error } => {
             outln!("{}: not audited: cannot read: {error}", path.display());
             return Ok(());

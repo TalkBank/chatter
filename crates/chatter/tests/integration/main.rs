@@ -38,6 +38,7 @@ mod command_matrix_tests;
 mod command_outcome_tests;
 mod command_surface_manifest;
 mod dependent_tier_continuation_tests;
+mod drop_redundant_precodes_tests;
 mod fix_tests;
 mod force_refresh_scale_tests;
 mod gra_relation_vocabulary_tests;

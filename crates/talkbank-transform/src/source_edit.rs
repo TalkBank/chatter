@@ -175,6 +175,13 @@ impl<'source, Origin> SourceBoundEdit<'source, Origin> {
         &mut self.edit
     }
 
+    /// The unedited source text beside the model, for an edit that maps
+    /// model positions back to the bytes it was parsed from (positions in
+    /// the model stay those of `source` until a line is edited).
+    pub fn source_and_model_mut(&mut self) -> (&str, &mut ChatFileEdit) {
+        (&self.source, &mut self.edit)
+    }
+
     /// The origin carried with the exact source bytes.
     pub fn origin(&self) -> &Origin {
         &self.origin

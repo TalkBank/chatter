@@ -13,6 +13,7 @@ use lingua::Language;
 
 use super::*;
 use talkbank_transform::parse_source_with_parser;
+use talkbank_transform::redundant_precode::PrecodeEvidence;
 
 /// Function words the double recognizes, per language. A word may belong to
 /// several languages (`la` is Italian and Spanish); the double counts it for
@@ -138,6 +139,35 @@ fn audit_fixture(name: &str, detectors: &dyn DetectorFamily) -> LanguageAudit {
         .admit_error_free(&talkbank_model::NullErrorSink)
         .expect("fixture parses without error");
     audit_transcript(&file, detectors).expect("fixture declares its languages")
+}
+
+/// Read the precodes of one fixture with `detectors`.
+fn vet_fixture(name: &str, detectors: &dyn DetectorFamily) -> PrecodeVetting {
+    let path = talkbank_repo::root()
+        .expect("chatter checkout")
+        .join("test-fixtures/language-audit")
+        .join(name);
+    let source = std::fs::read_to_string(&path).expect("fixture readable");
+    let parser = talkbank_parser::TreeSitterParser::new().expect("parser");
+    let file = parse_source_with_parser(&parser, &source)
+        .admit_error_free(&talkbank_model::NullErrorSink)
+        .expect("fixture parses without error");
+    vet_precodes(&file, detectors).expect("fixture declares its languages")
+}
+
+/// Each precode's line, role and evidence, for comparing a vetting.
+fn readings(vetting: &PrecodeVetting) -> Vec<(usize, PrecodeRole, PrecodeEvidence)> {
+    vetting
+        .precodes
+        .iter()
+        .map(|verdict| {
+            (
+                verdict.vetted.line.get(),
+                verdict.role,
+                verdict.vetted.evidence,
+            )
+        })
+        .collect()
 }
 
 fn code(text: &str) -> talkbank_model::model::LanguageCode {
@@ -472,4 +502,116 @@ fn letters_are_weighed_by_script() {
     assert_eq!((latin.alphabetic(), latin.syllabic()), (4, 0));
     assert!(LetterCount::of("我要吃果").meets(MIN_RUN_LETTERS));
     assert!(!LetterCount::of("look at it").meets(MIN_RUN_LETTERS));
+}
+
+/// Guards: in the reversed `ita, deu` fixture every `[- ita]` precode is redundant (role
+///   `primary`, E780) and its Italian utterance is confirmed as the named language, by the line of
+///   the precode token; the vetting carries the digest of the exact bytes read.
+/// Kind: policy
+/// Not a type: whether an utterance is in the language its precode names is the detector's
+///   answer on its words; the role and evidence enums are typed, the decision is the policy.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn redundant_precodes_on_their_own_language_are_confirmed() {
+    let vetting = vet_fixture(
+        "reversed-languages.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::German), 0.9)]),
+    );
+    assert_eq!(
+        readings(&vetting),
+        vec![
+            (17, PrecodeRole::Primary, PrecodeEvidence::Confirmed),
+            (18, PrecodeRole::Primary, PrecodeEvidence::Confirmed),
+            (19, PrecodeRole::Primary, PrecodeEvidence::Confirmed),
+        ]
+    );
+    let source = std::fs::read_to_string(
+        talkbank_repo::root()
+            .expect("chatter checkout")
+            .join("test-fixtures/language-audit/reversed-languages.cha"),
+    )
+    .expect("fixture readable");
+    assert_eq!(
+        vetting.source,
+        talkbank_transform::redundant_precode::SourceDigest::of(&source)
+    );
+}
+
+/// Guards: a switching precode (`[- eng]`, role `secondary`) over Croatian words reads as the
+///   other declared language and is contradicted, while one over English words is confirmed.
+/// Kind: policy
+/// Not a type: agreement between a precode and its words is an observation about text.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn a_precode_over_another_declared_language_is_contradicted() {
+    let vetting = vet_fixture(
+        "mistagged-run.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::Croatian), 0.9)]),
+    );
+    assert_eq!(
+        readings(&vetting),
+        vec![
+            (15, PrecodeRole::Secondary, PrecodeEvidence::Confirmed),
+            (16, PrecodeRole::Secondary, PrecodeEvidence::Contradicted),
+            (17, PrecodeRole::Secondary, PrecodeEvidence::Contradicted),
+        ]
+    );
+    assert!(matches!(
+        &vetting.precodes[1].reading,
+        PrecodeReading::OtherDeclared { detected: Detected::Language(found), .. } if *found == code("hrv")
+    ));
+}
+
+/// Guards: with a single declared language the file's own detector cannot choose, so the open
+///   detector decides: a confident English reading confirms `[- eng]`, a weak one leaves it
+///   unjudged, a confident undeclared language contradicts it, and a one-word utterance is too
+///   short to judge whatever the detectors say.
+/// Kind: policy
+/// Not a type: which detector decides depends on how many declared languages the detector
+///   models, counted per file at run time; the readings are the policy under test.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn one_declared_language_is_read_by_the_open_detector() {
+    let confident = vet_fixture(
+        "one-language-precodes.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::English), 0.95)]),
+    );
+    assert_eq!(
+        readings(&confident),
+        vec![
+            (8, PrecodeRole::Primary, PrecodeEvidence::Confirmed),
+            (9, PrecodeRole::Primary, PrecodeEvidence::Unjudged),
+        ]
+    );
+    assert!(matches!(
+        confident.precodes[1].reading,
+        PrecodeReading::NotJudged {
+            reason: RunAbstention::TooShort
+        }
+    ));
+
+    let weak = vet_fixture(
+        "one-language-precodes.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::English), 0.6)]),
+    );
+    assert!(matches!(
+        &weak.precodes[0].reading,
+        PrecodeReading::NotConfident { leaning: Detected::Language(found), .. } if *found == code("eng")
+    ));
+
+    let undeclared = vet_fixture(
+        "one-language-precodes.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::Swedish), 0.9)]),
+    );
+    assert!(matches!(
+        undeclared.precodes[0].reading,
+        PrecodeReading::Undeclared { detected, .. } if detected == Detectable::from(Language::Swedish)
+    ));
+    assert_eq!(
+        undeclared.precodes[0].vetted.evidence,
+        PrecodeEvidence::Contradicted
+    );
 }

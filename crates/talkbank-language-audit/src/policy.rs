@@ -145,6 +145,7 @@ pub(super) fn audit(runs: TranscriptRuns, detectors: &dyn DetectorFamily) -> Lan
         declared,
         runs,
         unlabelled_words,
+        ..
     } = runs;
     let plan = FilePlan::of(declared);
     let mut tally = RunTally {
@@ -342,12 +343,38 @@ fn check_undeclared(
         Ok(None) => return UndeclaredFinding::Abstained(FileAbstention::NoDetection),
         Err(fault) => return UndeclaredFinding::Abstained(FileAbstention::DetectorFault(fault)),
     };
-    // Each scored language as this text can be in it (Japanese without kana
-    // is Chinese).
-    let letters = text.letters();
-    // Sum each family's scores; the family with the largest total decides,
-    // named by its best-scored member (the first seen, since scores come
-    // best first).
+    let (detected, confidence) = leading_family(&scores, text.letters());
+    match (
+        plan.declares_kin_of(detected),
+        confidence.reaches(UNDECLARED_CONFIDENCE),
+    ) {
+        (true, _) => UndeclaredFinding::WithinDeclaration {
+            detected,
+            confidence,
+        },
+        (false, true) => UndeclaredFinding::Undeclared {
+            detected,
+            confidence,
+        },
+        (false, false) => UndeclaredFinding::Unclear {
+            detected,
+            confidence,
+        },
+    }
+}
+
+/// The language family the open detector's `scores` favour, named by its
+/// best-scored member, with the family's summed confidence.
+///
+/// Each scored language is first read as this text can be in it (Japanese
+/// without kana is Chinese); the scores of languages the detector cannot
+/// separate (Bosnian and Croatian, Danish and Bokmal) are summed, and the
+/// family with the largest total wins, named by its first-seen (best-scored)
+/// member, since scores come best first.
+pub(super) fn leading_family(
+    scores: &super::detector::Scores,
+    letters: super::text::LetterCount,
+) -> (Detectable, Confidence) {
     let mut families: Vec<Family> = Vec::new();
     for scored in scores.iter() {
         let language = scored.language.as_read_in(letters);
@@ -374,24 +401,7 @@ fn check_undeclared(
             false => leader,
         },
     );
-    let (detected, confidence) = (leader.best, leader.total);
-    match (
-        plan.declares_kin_of(detected),
-        confidence.reaches(UNDECLARED_CONFIDENCE),
-    ) {
-        (true, _) => UndeclaredFinding::WithinDeclaration {
-            detected,
-            confidence,
-        },
-        (false, true) => UndeclaredFinding::Undeclared {
-            detected,
-            confidence,
-        },
-        (false, false) => UndeclaredFinding::Unclear {
-            detected,
-            confidence,
-        },
-    }
+    (leader.best, leader.total)
 }
 
 /// Check 3: are the marked runs in the language their mark names?

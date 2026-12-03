@@ -44,6 +44,8 @@
 //! - `plan`: each declared code is mapped once to the detector language it
 //!   is judged by (with the Sinitic and alias rules).
 //! - `policy`: the three checks, with their thresholds as named constants.
+//! - `precodes`: check 4, on request ([`vet_precodes`]): a reading of each
+//!   `[- code]` precoded utterance, for the redundant-precode repair.
 //! - `detector`: the seam. The policy sees only [`LanguageDetector`] and
 //!   [`DetectorFamily`]; [`LinguaDetectors`] is the real implementation.
 //!
@@ -56,6 +58,7 @@ mod findings;
 mod lingua_adapter;
 mod plan;
 mod policy;
+mod precodes;
 mod runs;
 mod sinitic;
 mod text;
@@ -65,8 +68,8 @@ pub use detector::{
     Candidates, Confidence, DetectorFamily, LanguageDetector, NotAProbability, Scored, Scores,
 };
 pub use findings::{
-    DefaultLanguageFinding, FileAbstention, LanguageAudit, RunExample, RunTally, TagFinding,
-    TagMismatch, UndeclaredFinding, Verdict, Votes,
+    DefaultLanguageFinding, FileAbstention, LanguageAudit, RunAbstention, RunExample, RunTally,
+    TagFinding, TagMismatch, UndeclaredFinding, Verdict, Votes,
 };
 pub use lingua_adapter::LinguaDetectors;
 pub use plan::{Detected, InseparableLanguages};
@@ -74,7 +77,11 @@ pub use policy::{
     MAX_EXAMPLES, MIN_JUDGED_DEFAULT_RUNS, MIN_OPEN_LETTERS, MIN_RUN_LETTERS, MISMATCH_SHARE,
     OPEN_TEXT_CAP, TAG_MISMATCH_CONFIDENCE, UNDECLARED_CONFIDENCE, VOTE_CONFIDENCE,
 };
-pub use runs::{DeclarationProblem, Declared, DetectionRun, Provenance, RunLabel, TranscriptRuns};
+pub use precodes::{PRECODE_CONFIDENCE, PrecodeReading, PrecodeVerdict, PrecodeVetting};
+pub use runs::{
+    DeclarationProblem, Declared, DetectionRun, PrecodeRole, PrecodedUtterance, Provenance,
+    RunLabel, TranscriptRuns,
+};
 pub use sinitic::CantoneseEvidence;
 pub use text::{JudgeableText, LetterCount, LetterMinimum, RunText, TooShort};
 
@@ -90,6 +97,24 @@ pub fn audit_transcript(
     detectors: &dyn DetectorFamily,
 ) -> Result<LanguageAudit, DeclarationProblem> {
     Ok(policy::audit(runs::TranscriptRuns::of(file)?, detectors))
+}
+
+/// Read every `[- code]` precoded utterance of one transcript with
+/// `detectors`, bound to the transcript's bytes by their digest.
+///
+/// # Errors
+/// [`DeclarationProblem`] when the transcript has no usable `@Languages`
+/// declaration, so no precode has a role.
+pub fn vet_precodes(
+    file: &ErrorFreeSourceChat<'_>,
+    detectors: &dyn DetectorFamily,
+) -> Result<PrecodeVetting, DeclarationProblem> {
+    let source = talkbank_transform::redundant_precode::SourceDigest::of(file.source());
+    Ok(precodes::vet(
+        runs::TranscriptRuns::of(file)?,
+        source,
+        detectors,
+    ))
 }
 
 #[cfg(test)]

@@ -202,6 +202,49 @@ then admitted like any other, script rule included. It abstains when any
 declared language is unsupported: the open detector would name the
 unsupported language's nearest neighbour as "undeclared".
 
+## Check 4, on request: per-precode readings
+
+`vet_precodes` (the CLI's `--format precodes`) reads every `[- code]`
+precoded utterance. `TranscriptRuns::of` records them in the same walk that
+builds the runs: the precode token's own line, its code, its `PrecodeRole`
+(the model's `DeclaredLanguagesRef::member` decides the role; `Primary` is
+E780), and the governed words, those whose run label has `Precode`
+provenance. `precodes::read` then gives each one a `PrecodeReading`:
+
+```mermaid
+flowchart TD
+    U["precoded utterance"] --> A{"label admitted, 12+ letters?"}
+    A -->|no| NJ["NotJudged(reason)"]
+    A -->|yes| O{"open detector: undeclared family at 0.8?"}
+    O -->|yes| UD["Undeclared"]
+    O -->|no| N{"two or more declared detector languages?"}
+    N -->|no| OP["open reading: Named at 0.9, else NotConfident"]
+    N -->|yes| F["file detector among declared"]
+    F --> R{"0.9 and the named code?"}
+    R -->|named| NM["Named"]
+    R -->|another| OD["OtherDeclared"]
+    R -->|below 0.9| NC["NotConfident(leaning)"]
+```
+
+The open detector goes first because the file's detector chooses only among
+declared languages and would confirm Portuguese as Spanish. With one
+declared detector language that detector has nothing to choose between and
+would confirm any text at full confidence, so the open reading decides.
+`PRECODE_CONFIDENCE` is 0.9, the same as `TAG_MISMATCH_CONFIDENCE`: a
+confirmation licenses a deletion, as strong a claim as calling a mark wrong.
+The family sum of check 2 is shared (`policy::leading_family`).
+
+Each `PrecodeVerdict` flattens in a `talkbank_transform::redundant_precode::VettedPrecode`
+(line, code, `PrecodeEvidence`), and `PrecodeVetting` carries a
+`SourceDigest` of the bytes read. That is the typed contract with
+`chatter experimental transform drop-redundant-precodes`: the transform reads
+the same JSON back into its own types (`Vettings::read`), looks each file up
+by the digest of its current bytes, never by path, and removes a redundant
+precode only when the record at its line and code is `Confirmed`, through
+the shared `TierContent::reexpress_utterance_language` writer. A file edited
+after it was vetted has no vetting and is refused. The detector stays out of
+`chatter` this way, and neither side parses the other's JSON by hand.
+
 ## Findings are typed, abstentions included
 
 `LanguageAudit` holds one finding per check, each an enum whose abstention

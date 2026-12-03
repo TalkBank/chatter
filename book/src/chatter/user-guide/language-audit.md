@@ -116,6 +116,45 @@ the same files give the same bytes whatever the job count: detector
 confidences are kept to nine decimal places, because the detector's own
 last digits vary from run to run.
 
+## Per precode: `--format precodes`
+
+The file checks say whether a file's labels hold overall. A repair of a
+redundant precode (`[- code]` naming the first `@Languages` code, E780) needs
+an answer per precode: such a precode is lossless to remove only when its
+utterance really is in the named language, and it is often the one correct
+label in a file whose `@Languages` order is reversed. `--format precodes`
+reads every `[- code]` precoded utterance instead of running the file checks:
+
+```text
+chatter-languages --format precodes corpus/ > vetting.jsonl
+```
+
+Each file is one `"type": "precodes"` object: `source`, the BLAKE3 digest
+of the exact bytes read, and `precodes`, one entry per precode in file order
+with its `line` (the line of the `[- code]` token), `code`, `role` in
+`@Languages` (`primary` is the redundant E780 case; `secondary`, `further`,
+`undeclared`), the `text` of the words it governs (not those under their own
+`@s` or a span), the `reading` and the `evidence` it gives:
+
+| `reading` | Means | `evidence` |
+| --- | --- | --- |
+| `named` | Confidently (0.9) the language the precode names | `confirmed` |
+| `other_declared` | Confidently another declared language (`detected`) | `contradicted` |
+| `undeclared` | The open detector confidently (0.8) reads a language the file does not declare | `contradicted` |
+| `not_confident` | Read, below 0.9; `leaning` names the language it leans to | `unjudged` |
+| `not_judged` | Not read; `reason` is `too_short`, `romanized`, `undecidable`, `unsupported`, ... | `unjudged` |
+
+A file that declares only one language the detector models gives the file's
+detector nothing to choose between, so there the open detector's reading
+decides `named` at the same confidence. Files that could not be read keep
+their `"type": "file"` record, and the `"type": "summary"` object comes
+last.
+
+The output is the `--vetting` input of `chatter experimental transform
+drop-redundant-precodes`, which removes only the redundant precodes whose
+evidence is `confirmed`, and refuses any file whose bytes no longer match the
+digest.
+
 ## Exit status
 
 | Exit | Meaning |
@@ -144,7 +183,9 @@ last digits vary from run to run.
   judged on their own. A file of babble and one-word answers has no
   language a detector can name, so it abstains as too short.
 - A verdict is a reason to look at a transcript, never a repair. Fixing a
-  reversed `@Languages` or a wrong precode is a separate, reviewed edit.
+  reversed `@Languages` or a wrong precode is a separate, reviewed edit
+  (`chatter experimental transform primary-language`, or
+  `drop-redundant-precodes` with a precode vetting).
 - The command is experimental: its thresholds, verdict names and JSON shape
   may change.
 

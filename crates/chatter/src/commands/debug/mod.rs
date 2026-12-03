@@ -1,5 +1,6 @@
 //! Experimental transforms and read-only transcript inspection.
 
+mod drop_redundant_precodes;
 mod fix_s;
 mod join_retrace;
 mod linker;
@@ -9,6 +10,7 @@ mod report;
 mod retag_language;
 mod sanitize;
 
+pub(super) use drop_redundant_precodes::run_drop_redundant_precodes;
 pub(super) use fix_s::run_fix_s;
 pub(super) use join_retrace::run_join_retrace;
 pub(super) use linker::run_linker_audit;
@@ -144,6 +146,12 @@ impl InPlace {
     /// recovery admission and rendering before creating publication authority.
     pub(super) fn model_mut(&mut self) -> &mut talkbank_model::ChatFileEdit {
         self.file.model_mut()
+    }
+
+    /// The unedited source text beside the model, for an edit that matches
+    /// the source to evidence about it (a digest, line numbers).
+    pub(super) fn source_and_model_mut(&mut self) -> (&str, &mut talkbank_model::ChatFileEdit) {
+        self.file.source_and_model_mut()
     }
 
     /// Write the source bytes plus the edit over the source file.

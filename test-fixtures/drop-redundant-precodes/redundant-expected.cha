@@ -1,0 +1,11 @@
+@UTF8
+@Begin
+@Languages:	eng, spa
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|test|CHI|3;00.00||||Target_Child|||
+@ID:	eng|test|MOT|||||Mother|||
+*MOT:	where did you put the red ball ?
+*CHI:	I left it under the kitchen table .
+*MOT:	[- eng] dame el coche rojo por favor .
+*CHI:	[- spa] yo quiero ir al parque .
+@End

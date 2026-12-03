@@ -54,8 +54,9 @@ struct Args {
     #[arg(required = true)]
     path: Vec<PathBuf>,
 
-    /// Output format: a per-file report, or one JSON object per file and a
-    /// summary object per line
+    /// Output format: a per-file report; one JSON object per file and a
+    /// summary object per line; or, with `precodes`, a reading of every
+    /// `[- code]` precoded utterance instead of the file checks
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 
@@ -73,6 +74,16 @@ pub(crate) enum Format {
     Text,
     /// One JSON object per file and a summary, one per line
     Json,
+    /// Per precode, one JSON object per file and a summary, one per line:
+    /// for each `[- code]` precoded utterance, the precode's line, code and
+    /// role in `@Languages` (`primary` is a redundant precode, E780), the
+    /// words it governs, what the detectors read them as (`named`,
+    /// `other_declared`, `undeclared`, `not_confident` or `not_judged` with
+    /// the reason) and the evidence that gives (`confirmed`, `contradicted`,
+    /// `unjudged`). The file's record (`type: precodes`) carries the digest
+    /// of the bytes judged; it is the input of `chatter experimental
+    /// transform drop-redundant-precodes --vetting`
+    Precodes,
 }
 
 /// Why a run did not end cleanly, already reported on standard error.

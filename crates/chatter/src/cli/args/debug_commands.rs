@@ -102,6 +102,31 @@ pub enum DebugCommands {
         commit: super::Flag<crate::commands::debug::Commit>,
     } => Shape::Leaf(Contract::PrimaryLanguage),
 
+    /// Preview removing vetted redundant precodes (E780); --apply publishes.
+    ///
+    /// A `[- code]` precode naming the primary `@Languages` code repeats the
+    /// language already in force, but it is often the trace of a header
+    /// listed in the wrong order, so it is removed only where a language
+    /// detector has confirmed its utterance is in the named language. Run
+    /// `chatter-languages --format precodes PATH... > vetting.jsonl` first and
+    /// pass that file as `--vetting`. A vetting is bound to the bytes it
+    /// judged: a file changed since, or not in the vetting, is refused. Every
+    /// redundant precode the detector did not confirm (read as another
+    /// language, too short or not confident) is kept and listed by line.
+    /// No word changes language, so `%mor` stays correct.
+    DropRedundantPrecodes {
+        /// The output of `chatter-languages --format precodes` for these files.
+        #[arg(long)]
+        vetting: PathBuf,
+
+        /// Path to CHAT file(s) or directory trees to rewrite in place.
+        #[arg(required = true)]
+        path: Vec<PathBuf>,
+        /// Publish the proposed edits; without this flag only preview.
+        #[command(flatten)]
+        commit: super::Flag<crate::commands::debug::Commit>,
+    } => Shape::Leaf(Contract::DropRedundantPrecodes),
+
     /// Join dangling-retrace utterances (E370) with their successor.
     ///
     /// Repairs the unambiguous subset of E370 ("dangling retrace"): an

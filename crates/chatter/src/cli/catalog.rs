@@ -64,6 +64,7 @@ pub(crate) enum Contract {
     LanguageRuns,
     RetagLanguage,
     PrimaryLanguage,
+    DropRedundantPrecodes,
     JoinRetrace,
     Redact,
     Update,
@@ -143,7 +144,12 @@ impl Contract {
                 S::ValidationResults,
                 "Readable CHAT inputs; --audit has a separate report destination",
             ),
-            Fix | LanguageRuns | RetagLanguage | PrimaryLanguage | JoinRetrace => (
+            Fix
+            | LanguageRuns
+            | RetagLanguage
+            | PrimaryLanguage
+            | DropRedundantPrecodes
+            | JoinRetrace => (
                 E::PreviewOrApply,
                 S::HumanReport,
                 "Readable CHAT inputs; --apply authorizes publication; fix semantic repairs additionally require explicit --code selection",
@@ -220,9 +226,21 @@ impl Contract {
             ),
         };
         let maturity = match self {
-            Map | Match | Replay | Suggest | Rediarize | Scan | ScriptedReview
-            | InteractiveReview | LanguageRuns | RetagLanguage | PrimaryLanguage | JoinRetrace
-            | Redact | Update => Maturity::Experimental,
+            Map
+            | Match
+            | Replay
+            | Suggest
+            | Rediarize
+            | Scan
+            | ScriptedReview
+            | InteractiveReview
+            | LanguageRuns
+            | RetagLanguage
+            | PrimaryLanguage
+            | DropRedundantPrecodes
+            | JoinRetrace
+            | Redact
+            | Update => Maturity::Experimental,
             Validate | Fix | Format | New | Watch | Schema | ToJson | FromJson | Alignment
             | Words | Overlaps | Linkers | Checks | Discovery | CacheStats | CacheClear => {
                 Maturity::General

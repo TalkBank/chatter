@@ -263,6 +263,7 @@ under an explicit namespace, with a separate input shape for each mode.
 | `chatter experimental transform language-runs` | Previews whole-utterance language-marker rewrites |
 | `chatter experimental transform retag-language` | Previews explicit `--from` / `--to` substitutions |
 | `chatter experimental transform primary-language` | Previews making a declared `--to` code the primary language |
+| `chatter experimental transform drop-redundant-precodes` | Previews removing redundant precodes (E780) a `--vetting` file confirms |
 | `chatter experimental transform join-retrace` | Previews joins under `--scope repetition|corrections|all` |
 | `chatter experimental transform redact` | Emits structurally preserved redacted CHAT; no anonymity guarantee |
 | `chatter experimental update` | Contacts GitHub Releases and replaces a supported installer-managed executable |
@@ -272,7 +273,7 @@ refuses a file whose parse reports an error (`it has parse errors and must
 be fixed first`, or for `redact` `the source has parse errors and must be
 fixed first`), leaving it untouched; the in-place transforms go on to the
 next file and exit 1. The in-place repairs (`language-runs`,
-`retag-language`, `primary-language`, `join-retrace`) write the original bytes plus their edit:
+`retag-language`, `primary-language`, `drop-redundant-precodes`, `join-retrace`) write the original bytes plus their edit:
 every untouched line is copied verbatim, and a repaired file is written even
 when it still has other errors, which are reported as a warning. The
 commands that produce a new transcript (`speakers map|match|replay`,
@@ -295,7 +296,18 @@ markers and `@ID` lines are not changed. A file where X is already primary is
 left unchanged and reported as such; a file not declaring X, or with no
 usable `@Languages`, is refused by name and the command exits 1. Dependent
 tiers generated from the old labels, such as %mor, are not changed and should
-be regenerated. Broad joining scopes are
+be regenerated. `drop-redundant-precodes --vetting FILE` removes `[- code]` precodes naming
+the primary language (E780), but only those a language detector confirmed:
+FILE is the output of `chatter-languages --format precodes` for the same
+files (see [Language Audit](language-audit.md)). A redundant precode is often
+the trace of a reversed `@Languages` order, where it is the one correct
+label, so a precode whose utterance read as another language, or could not
+be read confidently (too short, not confident), is kept and listed by line.
+The vetting is bound to the bytes it judged by a digest: a file changed
+since, or never vetted, is refused by name and the command exits 1. Every
+removal and every kept precode is printed with its line, so the preview is
+the record of the edit. No word changes language, so `%mor` stays correct.
+Broad joining scopes are
 semantic decisions, not automatic general repair. Review commands require an
 explicit decision source and override destination; interactive review refuses
 pipes instead of guessing whether to prompt. Provider options exist only on

@@ -13,7 +13,7 @@ use std::num::NonZeroUsize;
 use serde::Serialize;
 use talkbank_model::alignment::helpers::PositionalDomain;
 use talkbank_model::model::{
-    DeclaredLanguagesRef, LanguageCode, LanguageDeclarationError, NonEmptyVec,
+    DeclaredLanguagesRef, DeclaredRole, LanguageCode, LanguageDeclarationError, NonEmptyVec,
 };
 use talkbank_model::validation::LanguageResolution;
 use talkbank_model::{GoverningMarkKind, SourceIndex, UtteranceLanguage};
@@ -72,6 +72,53 @@ impl DetectionRun {
     pub const fn line(&self) -> Option<NonZeroUsize> {
         self.line
     }
+}
+
+/// What a `[- code]` precode's code is in the file's declaration.
+///
+/// `Primary` is the redundant precode (E780): it names the language every
+/// unmarked utterance is already in. The role is the model's own decision
+/// ([`DeclaredLanguagesRef::member`]); this only adds the undeclared case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrecodeRole {
+    /// The first `@Languages` code: the precode is redundant (E780).
+    Primary,
+    /// The second code: what a bare `@s` switches to from the primary.
+    Secondary,
+    /// A later code.
+    Further,
+    /// A code `@Languages` does not declare (E755).
+    Undeclared,
+}
+
+impl PrecodeRole {
+    /// The role of `code` in `declaration`.
+    fn of(code: &LanguageCode, declaration: DeclaredLanguagesRef<'_>) -> Self {
+        match declaration
+            .member(code)
+            .map(talkbank_model::model::DeclaredLanguage::role)
+        {
+            Some(DeclaredRole::Primary) => Self::Primary,
+            Some(DeclaredRole::Secondary) => Self::Secondary,
+            Some(DeclaredRole::Further) => Self::Further,
+            None => Self::Undeclared,
+        }
+    }
+}
+
+/// One utterance with a `[- code]` precode, and the words it governs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrecodedUtterance {
+    /// The 1-based line of the precode token itself.
+    pub(super) line: NonZeroUsize,
+    /// The code it names.
+    pub(super) code: LanguageCode,
+    /// The code's role in the declaration.
+    pub(super) role: PrecodeRole,
+    /// The words the precode governs (not those under their own `@s` or a
+    /// span), joined in order: what the detector reads.
+    pub(super) text: RunText,
 }
 
 /// Why a transcript's `@Languages` declaration could not be used.
@@ -138,6 +185,11 @@ pub struct TranscriptRuns {
     /// `@s:eng&spa`, or a mark that could not be resolved). They end a run
     /// and are counted, never judged.
     pub(super) unlabelled_words: usize,
+    /// Every utterance with a precode, in file order.
+    pub(super) precoded: Vec<PrecodedUtterance>,
+    /// Precodes the model holds without a source position, so with no line
+    /// to report. A parsed file places every precode; counted, not dropped.
+    pub(super) unplaced_precodes: usize,
 }
 
 impl TranscriptRuns {
@@ -165,6 +217,8 @@ impl TranscriptRuns {
         let index = SourceIndex::new(file.source());
         let mut runs = Vec::new();
         let mut unlabelled_words = 0;
+        let mut precoded = Vec::new();
+        let mut unplaced_precodes = 0;
         let mut words = Vec::new();
         for utterance in document.utterances() {
             let line = utterance
@@ -183,6 +237,29 @@ impl TranscriptRuns {
                 .iter()
                 .map(|word| (label_of(word, &baseline, declaration), word.text.as_str()))
                 .collect();
+            if let Some(precode) = &utterance.main.content.language_code {
+                let placed = precode
+                    .location
+                    .span()
+                    .map(|span| index.position_of(span.start()).line);
+                match placed {
+                    Some(line) => precoded.push(PrecodedUtterance {
+                        line,
+                        code: precode.code.clone(),
+                        role: PrecodeRole::of(&precode.code, declaration),
+                        text: RunText::of_words(labelled.iter().filter_map(|(label, text)| {
+                            match label.as_ref().map(|label| label.provenance) {
+                                Some(Provenance::Precode) => Some(*text),
+                                Some(
+                                    Provenance::Default | Provenance::WordMark | Provenance::Span,
+                                )
+                                | None => None,
+                            }
+                        })),
+                    }),
+                    None => unplaced_precodes += 1,
+                }
+            }
             // A run is a maximal stretch of equal labels; a stretch with no
             // label is counted, never judged.
             for stretch in labelled.chunk_by(|a, b| a.0 == b.0) {
@@ -202,6 +279,8 @@ impl TranscriptRuns {
             declared: Declared::of(declaration),
             runs,
             unlabelled_words,
+            precoded,
+            unplaced_precodes,
         })
     }
 }

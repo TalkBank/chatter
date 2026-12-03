@@ -564,6 +564,27 @@ version and are listed under "Changed" / "Removed".
 
 ### Added
 
+- **`chatter-languages --format precodes` reads every `[- code]` precoded
+  utterance** and says whether it is in the language its precode names:
+  per precode its line, code, role in `@Languages` (`primary` is a redundant
+  precode, E780), the words it governs, the reading (`named`,
+  `other_declared`, `undeclared`, `not_confident`, `not_judged` with the
+  reason) and the evidence that gives (`confirmed`, `contradicted`,
+  `unjudged`), with the BLAKE3 digest of the bytes read. A file declaring a
+  single detector language is read by the open detector, since a detector
+  with one candidate confirms anything. Library: `vet_precodes`,
+  `PrecodeVetting`, `PrecodeVerdict`, `PrecodeReading`, `PrecodeRole`,
+  `PRECODE_CONFIDENCE`; `RunAbstention` is now public.
+- **`chatter experimental transform drop-redundant-precodes --vetting FILE`**
+  removes redundant precodes (E780) only where that vetting confirms the
+  utterance is in the named language; every other redundant precode is kept
+  and listed by line, and a file whose bytes do not match a vetting's digest
+  is refused unchanged. Preview by default, `--apply` publishes, and only
+  the edited lines are rewritten. Library:
+  `talkbank_transform::redundant_precode` (`drop_vetted_precodes`,
+  `Vettings`, `SourceDigest`, `VettedPrecode`, `PrecodeEvidence`), and
+  `SourceBoundEdit::source_and_model_mut`.
+
 - **`chatter experimental transform primary-language --to <code>`** repairs a
   `@Languages` declaration listed in the wrong order, the shape the
   `default-language-mismatch` audit finding reports (`ita, deu` where the
