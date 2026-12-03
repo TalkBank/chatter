@@ -724,6 +724,55 @@ run's length.
 {{#include ../../../../crates/talkbank-transform/tests/integration/book_library_usage_examples.rs:book_mor_runs}}
 ```
 
+## Comparing a transcript word with an outside word
+
+To decide whether a transcript word and a word from outside CHAT (a speech
+recognizer's token, a lexicon entry) are the same word, compare their
+`LexicalKey`s: `Word::lexical_key()` for the transcript side and
+`LexicalKey::from_external_token(NonEmptyStr)` for the other. Both apply
+one rule: the word's cleaned spelling under Unicode's canonical caseless
+match, with an outside token's curly single quotes read as CHAT's
+apostrophe. An untranscribed marker (`xxx`, `yyy`, `www` in any case) has
+no key on either side (`NoLexicalKey::Untranscribed` for a transcript word,
+the `UntranscribedStatus` for an outside token), and a CA word that spells
+nothing has none (`NoLexicalKey::SpellsNothing`). Do not lowercase or filter either side by hand;
+the two sides then drift apart. The key is lexical identity only: which
+words count as spoken (omissions, the original or the replacement of
+`dog [: doggy]`) is the caller's choice.
+
+```rust,ignore
+{{#include ../../../../crates/talkbank-transform/tests/integration/lexical_key.rs:book_lexical_key}}
+```
+
+## Overlap queries
+
+`OverlapQuery::of(document)` answers questions about a transcript's CA
+overlap marks (`⌈ ⌉ ⌊ ⌋`) from Chatter's own pairing of them, so a converter
+never slices CHAT text between glyphs. Openings are named by `OpeningId`
+(`Top` or `Bottom`), taken from `query.overlaps()`; use ids from the same
+query.
+
+- `region_content(opening)` gives the spoken content of the region the
+  opening begins, to its closing mark (across the speaker's own later lines)
+  or, for an onset-only region, to its utterance end.
+- `segment_after(opening)` gives the content after the opening up to the
+  next overlap point of any kind in the same utterance, or to its end: what
+  a source recording the text after each bracket compares with. A word a
+  point cuts contributes only its part on the segment's side
+  (`PartialWord`, `CutPart::{Head, Middle, Tail}`).
+
+```rust,ignore
+{{#include ../../../../crates/talkbank-transform/tests/integration/overlap_queries.rs:book_region_content}}
+```
+
+```rust,ignore
+{{#include ../../../../crates/talkbank-transform/tests/integration/overlap_queries.rs:book_segment_after}}
+```
+
+Pairing proposals, writing proposed indices (`SoundPairing::apply`) and the
+byte-exact index splice are described with their design in
+[Overlap pairing](../../architecture/overlap-pairing.md).
+
 ## Custom Error Handling
 
 Lower-level parser entry points stream diagnostics through the

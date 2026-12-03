@@ -1,27 +1,32 @@
 name: CI
 
 on:
-  # `candidate/**`: a release squash is pushed there first and must be green
-  # here and in Cross-platform on that exact commit before `main` is
-  # fast-forwarded to it (book: CI and release). The tag dispatcher refuses to
-  # build a release whose commit has not passed both.
+  # CI ON A `candidate/**` BRANCH IS THE GATE (book: CI and Release). Work is
+  # pushed there, and `main` and tags are only ever fast-forwarded to a commit
+  # already green there, in this workflow and in Cross-platform; the pre-push
+  # hook, `just release-tag` and the tag dispatcher all refuse otherwise. So a
+  # push to `main` starts nothing: it would rerun the identical green commit.
   push:
-    branches: [main, 'candidate/**']
+    branches: ['candidate/**']
   pull_request:
     branches: [main]
+  # Nightly on `main` (10:00 UTC): catches dependency and toolchain drift, and
+  # is the run that SAVES the caches every other ref restores (see
+  # .github/actions/setup). Scheduled runs use the default branch.
+  schedule:
+    - cron: '0 10 * * *'
+  workflow_dispatch: {}
 
-# Every push runs to completion, in parallel with any other push; only a PR's
-# superseded run is cancelled.
-#
-# A push's group therefore names its commit. Grouping pushes by ref alone, as
-# this file did until 2026-12-01, did not do what its comment promised: GitHub
-# lets one run per group proceed and holds the next as pending, so a second
-# push to `main` waited for the whole first run, and a third push CANCELLED the
-# pending second one. Cancellation is decided by event, never by branch, so a
-# push to `main` or `candidate/**` is never cancelled.
+# A NEW PUSH TO A CANDIDATE BRANCH CANCELS THE RUN IT SUPERSEDES. Only the
+# newest commit on a candidate can be fast-forwarded to `main`, so finishing
+# the older run spends runner minutes on a verdict nobody will use. Pushes and
+# pull requests are grouped per ref (and event) with `cancel-in-progress`; a
+# scheduled or manually dispatched run is grouped by its commit and never
+# cancelled, so the nightly run that saves the caches always completes. Keep
+# this block identical in cross-platform.yml.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && github.event_name || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 # Least-privilege default. Individual jobs can grant more if they need to.
 permissions:
@@ -39,6 +44,14 @@ env:
   LYCHEE_VERSION: '0.24.2'
 
 jobs:
+  # A PULL REQUEST FROM A `candidate/` BRANCH RUNS NOTHING. Every job carries
+  # the condition below (scripts/check_ci_gate_sync.py checks that it does):
+  # the push to that branch already runs this workflow on the same commit, so
+  # the pull request would run everything a second time.
+  # scripts/release/require-green-workflows.sh ignores pull-request runs for
+  # the same reason: an all-skipped run concludes `success` having checked
+  # nothing.
+  #
   # THE RUST JOBS RUN IN PARALLEL. Until 2026-12-01 they were one job of seven
   # sequential cargo steps, 25 minutes on a warm cache, and two of those steps
   # recompiled what an earlier step had just compiled: Clippy re-checks every
@@ -54,7 +67,7 @@ jobs:
   #
   # EVERY JOB SETS UP THROUGH `.github/actions/setup`: uv, just and, for a job
   # that compiles Rust, the stable toolchain and its rust-cache, saved on
-  # `main` only (the action says why). `just` owns every command this workflow
+  # `main` only, which here means the nightly run (the action says why). `just` owns every command this workflow
   # runs, so that the local gate and CI cannot describe different checks; see
   # scripts/check_ci_gate_sync.py.
   #
@@ -68,7 +81,8 @@ jobs:
   # older than the cache would look fresh and be tested against artifacts from
   # different source.
   rust-test:
-    name: Rust build + test (root workspace)
+    name: Rust tests (strict tier, snapshot hygiene) + doctests
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -80,7 +94,7 @@ jobs:
           rust: stable
           components: rustfmt, clippy
           cache-key: rust-test
-      - name: Verify gate receipt protocol
+      - name: Verify the pre-push evidence protocol
         run: just gate-receipts-test
 
       # The chatter-desktop Tauri crate links against GTK / webkit /
@@ -90,19 +104,28 @@ jobs:
       - name: Install Tauri Linux system dependencies
         uses: ./.github/actions/tauri-linux-deps
 
-      # Both workspaces: `--all` covers the members of ONE workspace, and
-      # `spec/` is its own. Checking only the root left spec/ unformatted and
-      # unnoticed for as long as it has existed.
-      - name: cargo fmt --check (both workspaces)
+      # Every workspace member, the spec crates included (one workspace since
+      # 2026-12-02; while `spec/` was a second workspace it went unformatted
+      # and unnoticed for as long as it existed).
+      - name: cargo fmt --check
         run: just fmt-check
 
-      # `cargo test --tests` builds exactly what it runs. A separate
-      # `cargo build --workspace --all-targets` ran before it until
-      # 2026-12-01, which also built the examples and benches no test reaches;
-      # Clippy (`rust-clippy` below) still type-checks and lints those.
+      # cargo-insta, pinned to the `insta` version in Cargo.lock.
+      - name: Install cargo-insta
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-insta@1.49.0
+
+      # THE WORKSPACE TEST RUN AND SNAPSHOT HYGIENE ARE ONE RUN: `just
+      # test-workspace` runs the compiled test targets at the strict tier
+      # through `cargo insta test --check`, and fails on a snapshot no test
+      # loaded (see `_test` in the justfile). Cross-platform runs the same
+      # recipe on macOS and Windows. `cargo test --tests` builds exactly what
+      # it runs; Clippy (`rust-clippy` below) still type-checks and lints the
+      # examples and benches no test reaches.
       # `timeout-minutes` bounds a hung test; the runner is ephemeral, so a
       # hung process cannot outlive the job.
-      - name: cargo test --workspace
+      - name: cargo insta test --workspace --tests (strict tier, unreferenced snapshots rejected)
         timeout-minutes: 30
         run: just test-workspace
 
@@ -110,12 +133,13 @@ jobs:
         timeout-minutes: 15
         run: just test-doc
 
-  # Clippy over all targets with `-D warnings`, per push, as the strict lint
-  # baseline requires (decided 2026-11-20). The same recipes run in `just
-  # gate`. The `feature-off` job below adds talkbank-transform with default
-  # features off.
+  # Clippy over all targets with `-D warnings`, on every candidate, as the
+  # strict lint baseline requires (decided 2026-11-20). The same recipe runs in
+  # `just check`, and on macOS and Windows in Cross-platform. The `feature-off`
+  # job below adds talkbank-transform with default features off.
   rust-clippy:
-    name: Clippy (root workspace) + proc-macro UI suite
+    name: Clippy + proc-macro UI suite
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -130,7 +154,7 @@ jobs:
       - name: Install Tauri Linux system dependencies
         uses: ./.github/actions/tauri-linux-deps
 
-      - name: cargo clippy (root workspace)
+      - name: cargo clippy --workspace --all-targets
         timeout-minutes: 20
         run: just clippy
 
@@ -143,63 +167,15 @@ jobs:
         timeout-minutes: 15
         run: just test-ui
 
-  # The spec workspace was NEVER built or tested by CI until 2026-08-04, in any
-  # job. It is not peripheral: `spec/tools` generates the tree-sitter corpus
-  # tests, the Rust parser tests and the validation fixture corpus, so a break
-  # here silently stops the regeneration that every one of those gates depends
-  # on. `--workspace` covers one workspace, and this is a second one.
-  #
-  # Its cache names the spec workspace, whose target directory is `spec/target`.
-  # rust-cache reads the part after `->` RELATIVE TO THE WORKSPACE: this file
-  # said `spec -> spec/target` until 2026-12-01, which cached the nonexistent
-  # `spec/spec/target`, so every run rebuilt all of the spec workspace's
-  # dependencies, twice (tests, then Clippy). Deliberately NOT sharing one
-  # CARGO_TARGET_DIR with the root workspace, which would also dedupe the crates
-  # they have in common: two workspaces can resolve different features for a
-  # shared dependency, and then they evict each other's artifacts on every
-  # alternation. That is the exact trap measured in `check-feature-off` on
-  # 2026-08-04 (201 crate rebuilds per alternation).
-  spec-test:
-    name: Spec workspace tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-        with:
-          rust: stable
-          components: rustfmt, clippy
-          cache-key: spec-test
-          workspaces: spec -> target
-      - name: cargo test (spec workspace)
-        timeout-minutes: 15
-        run: just test-spec
-
-  spec-clippy:
-    name: Clippy (spec workspace)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-        with:
-          rust: stable
-          components: rustfmt, clippy
-          cache-key: clippy-spec
-          workspaces: spec -> target
-      - name: cargo clippy (spec workspace)
-        timeout-minutes: 15
-        run: just clippy-spec
-
   # talkbank-transform with default features off, the surface downstream
-  # consumers opt into with `default-features = false`; no workspace crate
-  # builds it, so only this job and `just gate` do. Clippy, not tests (see
-  # `check-feature-off` in the justfile). Its own target directory, which is
-  # the one cached. It ran in a separate release-lint workflow until
-  # 2026-12-01, beside a second run of the Clippy jobs above on the same
-  # commit; it is the one check that workflow had and this one lacked.
+  # consumers opt into with `default-features = false`. Feature unification
+  # means no other build in the workspace compiles that configuration, so this
+  # job is where candidate CI checks it (`just gate` runs the same recipe
+  # locally). Clippy, not tests (see `check-feature-off` in the justfile). Its
+  # own target directory, which is the one cached.
   feature-off:
     name: Clippy (talkbank-transform, default features off)
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -217,13 +193,14 @@ jobs:
   # THE REQUIRED CHECK. Branch protection requires a check named "Rust build +
   # test", which until 2026-12-01 was the single job that ran everything above.
   # This job keeps that name and that meaning: it is green only when every Rust
-  # job is, and a needed job that failed, was cancelled or was skipped turns it
-  # red (`always()` makes it run in those cases; a skipped required check would
-  # otherwise count as passing).
+  # job, the static checks and the crates.io readiness check are, and a needed
+  # job that failed, was cancelled or was skipped turns it red (`always()`
+  # makes it run in those cases; a skipped required check would otherwise
+  # count as passing).
   rust:
     name: Rust build + test
-    if: always()
-    needs: [rust-test, rust-clippy, spec-test, spec-clippy, feature-off]
+    if: always() && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/'))
+    needs: [rust-test, rust-clippy, feature-off, static, crates-io-foundation]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -238,6 +215,7 @@ jobs:
   # re2c backend through the shared ChatParser trait on wasm targets.
   wasm:
     name: wasm32 check (model + re2c parser)
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -252,6 +230,7 @@ jobs:
         run: just wasm-check
   book:
     name: mdBook build
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -280,6 +259,7 @@ jobs:
 
   rust-version-sync:
     name: Rust version pins in sync
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -298,6 +278,7 @@ jobs:
         run: just test-rubric
   app-version-sync:
     name: App version in sync
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -316,6 +297,7 @@ jobs:
         run: just app-sync-check
   shellcheck:
     name: Shell scripts (shellcheck, strictest)
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -331,6 +313,7 @@ jobs:
         run: just shellcheck
   grammar:
     name: Grammar (generate staleness, tree-sitter test, queries)
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -392,6 +375,7 @@ jobs:
 
   dependency-audit:
     name: Dependency policy (cargo-deny)
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -429,6 +413,7 @@ jobs:
 
   python-tools:
     name: Python development tools
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -436,12 +421,81 @@ jobs:
         with:
           # The configured book-command control reads real commit dates.
           fetch-depth: 0
-      # The toolchain, without a build cache: `cargo fetch` resolves the spec
-      # workspace's locked graph and nothing is compiled.
+      # The toolchain, without a build cache: `cargo fetch --locked` resolves
+      # and downloads the workspace's locked graph and nothing is compiled.
       - uses: ./.github/actions/setup
         with:
           rust: stable
           cache-key: none
-      - run: just python-tools-check
+      # Depends on `lockfile-check`, which fetches the locked graph and fails
+      # on a stale lockfile first.
+      - name: Ruff, ty and pytest over the development tools
+        run: just python-tools-check
       - name: Strict lint baseline in every manifest
         run: just strict-lints-check
+
+  # THE CHECKS THAT USED TO RUN ONLY IN THE LOCAL GATE, and need no Rust build:
+  # workflow lint, the CI/local sync check, the platform allowlist, the two
+  # commit-message checks' own tests, generated node-type constants and the
+  # vendored re2c lexer. Each is a `just` recipe, so `just check` (the seconds
+  # tier) and this job run the same commands.
+  static:
+    name: Static checks (workflows, sync, allowlist, generated files)
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      # The toolchain without a build cache: nothing here compiles Rust, but
+      # node-types-check's regeneration tests read the locked dependency graph
+      # with `cargo fetch` and `cargo tree --offline`.
+      - uses: ./.github/actions/setup
+        id: setup
+        with:
+          rust: stable
+          cache-key: none
+      # node-types-check runs the node generators against the grammar.
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: grammar/.nvmrc
+      - uses: ./.github/actions/actionlint
+      # The exact re2c `re2c-version.toml` pins, built once per version and
+      # cached (saved when the setup action says this run saves caches);
+      # verify-vendored-lexer refuses any other version.
+      - uses: ./.github/actions/re2c
+        with:
+          save-cache: ${{ steps.setup.outputs.save-caches }}
+      - name: Workflow lint (actionlint)
+        run: just actionlint
+      - name: CI and the local loop run the same checks
+        run: just ci-gate-sync
+      - name: Platform code only where the allowlist says
+        run: just platform-allowlist
+      - name: Breaking-change changelog check, its own cases
+        run: just breaking-changelog-test
+      - name: Red-evidence check, its own cases
+        run: just evidence-gate-test
+      - name: Node-type constants and docs are current
+        run: just node-types-check
+      - name: Vendored re2c lexer is current
+        run: just verify-vendored-lexer
+
+  # First-wave crates.io publication readiness: metadata, package surfaces,
+  # hold-backs and publish order, with `cargo publish --dry-run` where the
+  # order allows it. A separate path-filtered workflow ran this on `main` and
+  # pull requests until 2026-12-02, so a candidate was never checked by it.
+  crates-io-foundation:
+    name: Foundation publication readiness
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      # No Rust cache: a key of its own would take room in the repository's
+      # cache allowance, which the jobs that compile the whole workspace need.
+      - uses: ./.github/actions/setup
+        with:
+          rust: stable
+          cache-key: none
+      - name: Check first-wave publication readiness
+        run: just crates-io-foundation-check

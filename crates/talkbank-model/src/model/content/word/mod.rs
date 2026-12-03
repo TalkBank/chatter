@@ -27,6 +27,7 @@ mod form_label;
 /// Language override markers (`@s`, `@s:code`).
 pub mod language;
 mod lexical;
+mod lexical_key;
 /// Core [`Word`] struct and methods.
 /// A word's lexical parts and the joins between them.
 mod parts;
@@ -66,6 +67,7 @@ pub use form::{FormMarkerPayload, FormType, UndeclaredFormMarker};
 pub use form_label::{FormLabel, InvalidFormLabel};
 pub use language::WordLanguageMarker;
 pub use lexical::{LexicalContribution, WordLeaf, WordLexicalPart, WordLexicalParts};
+pub use lexical_key::{LexicalKey, NoLexicalKey};
 pub use parts::{
     EmptyWordPart, Join, Linkage, PartIndex, PartMaterial, WordComposition, WordPart, WordParts,
     WordPartsRefusal,

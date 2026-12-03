@@ -90,7 +90,7 @@ pub use query::{
     ProposalMark, SoundPairing, Unchecked, UnsoundPairing,
 };
 pub use region::{RegionContent, RegionExtent, RegionItem};
-pub use segment::{PartialWord, PointSegment, SegmentEnd, SegmentItem, WordPart};
+pub use segment::{CutPart, PartialWord, PointSegment, SegmentEnd, SegmentItem};
 
 use itertools::Itertools as _;
 

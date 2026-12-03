@@ -92,8 +92,6 @@ class RegenerationBootstrapTests(unittest.TestCase):
                 "cargo",
                 "tree",
                 "--offline",
-                "--manifest-path",
-                "spec/Cargo.toml",
                 "-p",
                 "generators",
                 "--edges",

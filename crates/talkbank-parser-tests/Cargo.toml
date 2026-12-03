@@ -11,11 +11,14 @@ publish = false
 [dependencies]
 talkbank-repo = { path = "../talkbank-repo" }
 clap = { workspace = true }
-# The spec format's vocabulary, owned in the OTHER cargo workspace. A path
-# dependency across the two, deliberately dependency-light (serde + thiserror)
-# so the main test graph does not inherit the spec loader's comrak/tera/clap.
-# Before it, this crate kept its own copy of the closed sets, and they diverged.
-talkbank-spec-vocabulary = { path = "../../spec/vocabulary", features = ["model-runtime"] }
+# One path spelling on every platform: a fixture is looked up by the path a
+# caller holds, which on Windows may carry the `\\?\` verbatim prefix.
+dunce = { workspace = true }
+# The spec format's vocabulary, deliberately dependency-light (serde +
+# thiserror) so the test graph does not inherit the spec loader's
+# comrak/tera/clap. Before it, this crate kept its own copy of the closed
+# sets, and they diverged.
+talkbank-spec-vocabulary = { workspace = true, features = ["model-runtime"] }
 insta = { workspace = true, features = ["json"] }
 regex = { workspace = true } #unified
 serde = { workspace = true, features = ["derive"] }

@@ -27,8 +27,7 @@
 //! the typed AST, never from scanning text.
 //!
 //! Usage:
-//!   cargo run --release --manifest-path spec/runtime-tools/Cargo.toml \
-//!     --bin ca_census -- \
+//!   cargo run --release -p spec-runtime-tools --bin ca_census -- \
 //!     --file-list /path/to/candidates.txt \
 //!     --data-root /path/to/corpora \
 //!     --out /path/to/ca-census.json

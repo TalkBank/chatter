@@ -22,7 +22,7 @@ pub(super) struct ExclusiveCache {
 
 impl ExclusiveCache {
     pub(super) fn acquire(requested: CachePath) -> Result<Self, CacheError> {
-        let path = match requested.0.canonicalize() {
+        let path = match dunce::canonicalize(&requested.0) {
             Ok(path) => path,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 // A dangling symlink is not a new cache; preserve it and fail.
@@ -39,13 +39,12 @@ impl ExclusiveCache {
                         "cache path needs a filename",
                     ),
                 })?;
-                let parent =
-                    parent_of(&requested.0)
-                        .canonicalize()
-                        .map_err(|source| CacheError::Io {
-                            path: requested.0.clone(),
-                            source,
-                        })?;
+                let parent = dunce::canonicalize(parent_of(&requested.0)).map_err(|source| {
+                    CacheError::Io {
+                        path: requested.0.clone(),
+                        source,
+                    }
+                })?;
                 parent.join(name)
             }
             Err(source) => {

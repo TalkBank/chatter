@@ -67,8 +67,8 @@ qualification.
   does not require a model service.
 
 `just deps-check` enforces direct-parent boundaries in `deny.toml`, treating
-unused wrapper warnings as failures. These allowlists cover the root workspace;
-the separate spec workspace is outside this check. Parser backends remain peers in normal
+unused wrapper warnings as failures. These allowlists cover the whole workspace,
+the spec crates included. Parser backends remain peers in normal
 code; cross-backend parity helpers and cache test support have dev-only
 exceptions checked by `xtask check-dependencies` against Cargo manifest
 metadata. That command also checks the separately selected LSP normal graph,

@@ -321,7 +321,7 @@ def measure_fragments(out: Path, env: dict[str, str], tools: Path) -> Path:
         with messages.open("x", encoding="utf-8") as build:
             subprocess.run(
                 [
-                    "cargo", "test", "--manifest-path", "spec/Cargo.toml", "--locked",
+                    "cargo", "test", "--locked",
                     "--package", "spec-runtime-tools", "--test", "example_fragments",
                     "--no-run", "--message-format=json",
                 ],

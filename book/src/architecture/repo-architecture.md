@@ -11,7 +11,7 @@ published.
 
 | Location | Owner and purpose |
 | --- | --- |
-| `spec/` | Authored construct/error examples, claims and registries; separate Cargo workspace |
+| `spec/` | Authored construct/error examples, claims and registries; its three crates are root-workspace members |
 | `spec/tools/` | `generators` package for core spec tooling |
 | `spec/runtime-tools/` | `spec-runtime-tools`, including real-parser generation and validation |
 | `spec/vocabulary/` | `talkbank-spec-vocabulary`, shared spec vocabulary used by tooling and test support |
@@ -29,37 +29,48 @@ The [Crate Reference](crate-reference.md) supplies package-to-directory mappings
 The [Spec System](spec-system.md) identifies generated artifact owners; edit
 those inputs and regenerate rather than modifying generated outputs.
 
-## Two workspaces, not two isolated dependency graphs
+## One workspace, with spec tooling as members
 
-The root `Cargo.toml` owns application, library, grammar and maintenance packages.
-`spec/Cargo.toml` owns `tools`, `runtime-tools` and `vocabulary`.
-Workspace membership selects lockfiles, profiles and commands; it does not
-forbid path dependencies across the boundary.
+The root `Cargo.toml` is the only workspace. It owns the application, library,
+grammar and maintenance packages, and the three spec crates are members of it
+too: `spec/tools` (package `generators`), `spec/runtime-tools`
+(`spec-runtime-tools`) and `spec/vocabulary` (`talkbank-spec-vocabulary`).
+There is one lockfile, `Cargo.lock`, and one `[workspace.lints]` table, so
+`just test`, `just check`, `just test-all`, `just clippy`, `just fmt` and
+candidate CI cover the spec crates with everything else.
 
-In particular, `spec-runtime-tools` depends on the real model and primary
-parser, and `talkbank-spec-vocabulary` depends on the model. Root test support
-also uses the shared vocabulary. Do not describe spec tooling as universally
-independent of runtime crates or infer a normal application dependency from a
-test dependency.
+Until 2026-12-02 the spec crates were a second workspace with their own
+`spec/Cargo.toml` and `spec/Cargo.lock`. That split cost more than it bought:
+every dependency added to the model had to be recorded in two lockfiles,
+nothing guarded drift between them, the two lint tables were kept equal only
+by a comment, and dependency bumps and audits happened twice.
 
-This diagram shows selected cross-workspace dependencies; arrows mean
-"depends on," not generation order:
+Membership in one workspace does not make the spec crates part of the shipped
+application. `spec-runtime-tools` depends on the real model and primary parser,
+and `talkbank-spec-vocabulary` depends on the model. Root test support also
+uses the shared vocabulary. Do not describe spec tooling as independent of
+runtime crates, and do not infer a normal application dependency from a test
+dependency.
+
+This diagram shows selected dependencies between the spec crates and the rest
+of the workspace; arrows mean "depends on," not generation order:
 
 ```mermaid
 flowchart LR
-    RT["spec/runtime-tools: spec-runtime-tools"] --> P["root: talkbank-parser"]
-    RT --> M["root: talkbank-model"]
+    RT["spec/runtime-tools: spec-runtime-tools"] --> P["crates: talkbank-parser"]
+    RT --> M["crates: talkbank-model"]
     RT --> V["spec/vocabulary: talkbank-spec-vocabulary"]
     T["spec/tools: generators"] --> V
     V --> M
-    TEST["root: talkbank-parser-tests"] --> V
+    TEST["crates: talkbank-parser-tests"] --> V
 ```
 
 For ordinary authoring, use the repository's `just` recipes from the root.
-When invoking Cargo directly for spec tooling, select
-`--manifest-path spec/Cargo.toml` and the intended package, or its package
-manifest. See [Spec Workflow](../contributing/spec-workflow.md) for the
-supported commands and acceptance boundaries.
+When invoking Cargo directly for spec tooling, run it from the repository root
+and select the package with `-p` (for example `cargo test -p generators`);
+`just test-spec` runs the three spec crates' tests alone as a scoped loop. See
+[Spec Workflow](../contributing/spec-workflow.md) for the supported commands
+and acceptance boundaries.
 
 ## Responsibility and admission
 

@@ -3,9 +3,9 @@
 //!
 //! # Why this is a crate and not a module
 //!
-//! The code registry (`spec/codes/error-codes.toml`) is read from two cargo
-//! workspaces. The spec workspace generates the `ErrorCode` enum and the
-//! published documentation from it; the main workspace's test crates need
+//! The code registry (`spec/codes/error-codes.toml`) is read by two kinds of
+//! crate. The spec generators produce the `ErrorCode` enum and the
+//! published documentation from it; the test crates need
 //! the same closed sets (a code's [`Status`], its [`rule_profile::RuleProfile`])
 //! to run each rule's examples, and cannot depend on the generators, which
 //! pull comrak, tera, clap and tree-sitter.
@@ -200,7 +200,7 @@ impl TryFrom<String> for Status {
 ///
 /// It is not a closed set, so it is a validated newtype rather than an enum.
 /// It is here for the same reason [`Status`] is: it is a value type
-/// belonging to the specification, shared by both workspaces' readers.
+/// belonging to the specification, shared by the generators and the test crates.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
 pub struct SpecErrorCode {

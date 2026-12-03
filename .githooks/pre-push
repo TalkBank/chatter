@@ -1,27 +1,35 @@
 #!/usr/bin/env bash
 #
-# Refuse a push unless `just gate` has passed on this tree.
+# Refuse a push that moves `main` or a tag to a commit that has not passed the
+# gate. Every other branch push passes through untouched.
 #
-# THIS HOOK RUNS NO CHECKS. It reads one stamp that only `just gate` writes.
+# THIS HOOK RUNS NO CHECKS. It reads evidence that already exists.
+#
+# # What it requires, and where
+#
+# CI on a `candidate/**` branch is the gate (book: CI and Release). `main` and
+# tags are only ever moved to a commit already green there, so for a push to
+# `refs/heads/main` or `refs/tags/*` the hook runs
+# scripts/release/require-green-workflows.sh on the pushed commit: every gated
+# workflow green on it (on a `candidate/` branch), and the `local-only` commit
+# status that `just local-only-status` posts after the checks hosted CI cannot
+# run. It is the same script `just release-tag` and the tag dispatcher run. It
+# asks GitHub through `gh`, so it needs no local build, and a missing `gh` or
+# login refuses the push.
+#
+# A push to any other branch (a candidate, a topic branch, a contributor's
+# fork) needs nothing: pushing is how a commit reaches the gate, so the hook
+# must not stand in front of it. The local-only result is evidence attached to
+# a commit on GitHub, not a precondition for pushing one.
 #
 # # Why it does no work
 #
-# The obvious hook runs the gate. That fails two ways at once. Git has already
-# opened its connection to the remote before the hook runs, so a slow hook is
-# closed by GitHub's SSH idle timeout and the push fails AFTER passing. And a
-# multi-minute hook manufactures pressure to use `--no-verify`, which this
-# project forbids outright, so it would convert a real gate into a habitually
-# bypassed one.
-#
-# # Why one stamp
-#
-# There were two, `gate-fast` and `gate-slow`, because the slow half exceeded a
-# single command invocation's time ceiling on a cold build. That split existed
-# to work around a gate that compiled the same code four or five times; clippy
-# and the feature-off build moved out to a release-time recipe for a while,
-# the remaining gate ran in one go, and the halves and their two stamps went.
-# Both checks are back in the one gate. One gate, one
-# stamp, one thing for this hook to check.
+# The obvious hook runs the checks. That fails two ways at once. Git has
+# already opened its connection to the remote before the hook runs, so a slow
+# hook is closed by GitHub's SSH idle timeout and the push fails AFTER passing.
+# And a multi-minute hook manufactures pressure to use `--no-verify`, which
+# this project forbids outright, so it would convert a real check into a
+# habitually bypassed one.
 #
 # # Why it exists at all
 #
@@ -31,45 +39,36 @@
 #
 # On 2026-08-12 that is precisely what happened: `git push` was typed, this
 # hook fired, printed "gate passed", and let through a commit with a broken
-# doctest and a 997-line stale `parser.c`. It was not that no hook stopped the
-# push. A hook ran and issued a green, for two checks out of twenty, using the
-# word "gate".
+# doctest and a 997-line stale `parser.c`. A hook ran and issued a green, for
+# two checks out of twenty. So the rule is: a hook that cannot run the checks
+# must not report on them; it reports only on evidence it can verify.
 #
-# So the rule is: a check that cannot run the gate must not report on it.
+# Kept to bash 3.2 (no associative arrays) so it runs on a stock macOS bash.
 set -euo pipefail
 
-# The stamp hashes working-tree CONTENT, not staging or commit state.
-# Committing the same bytes preserves it; changing any included file after
-# the gate requires a fresh gate. See tree-stamp.sh for the ownership of that
-# content calculation.
-#
-# `tree-stamp.sh` exits non-zero rather than printing an empty stamp; under
-# `set -e` that aborts the push here, which is the point. Its first version
-# printed nothing on failure and this hook then compared "" to "" and passed.
 # Keep Git's exact ref stream for verification and the optional local hook.
 refs_dir="$(mktemp -d)"
 trap 'rm -r "$refs_dir"' EXIT
 cat > "$refs_dir/refs"
 
-TREE_STATE="$(bash "$(git rev-parse --show-toplevel)/scripts/tree-stamp.sh")"
+top="$(git rev-parse --show-toplevel)"
 
-# `git rev-parse --git-dir`, never a literal `.git`: in a worktree `.git` is a
-# file, and the gate writes its stamp to the same resolved directory.
-stamp="$(git rev-parse --git-dir)/gate-passed"
-if [ ! -f "$stamp" ]; then
-    echo "[pre-push] REFUSED: no stamp from 'just gate'." >&2
-    exit 1
-fi
-got="$(cat "$stamp")"
-if [ "$got" != "$TREE_STATE" ]; then
-    echo "[pre-push] REFUSED: the gate stamp is for a different tree." >&2
-    echo "           stamped: $got" >&2
-    echo "           pushing: $TREE_STATE" >&2
-    exit 1
-fi
+# Commits already shown green in this push, space-separated, so a push of
+# `main` and a tag on the same commit asks GitHub once.
+green_commits=" "
 
-# Working-tree equality alone cannot authorize a different committed tree.
-# Annotated release tags are peeled by ^{tree}; deletion refs contain no tree.
+require_green_candidate() {
+    local ref="$1" commit="$2"
+    case "$green_commits" in
+        *" $commit "*) return 0 ;;
+    esac
+    if ! bash "$top/scripts/release/require-green-workflows.sh" "$commit"; then
+        echo "[pre-push] REFUSED: $ref may move only to a commit that passed the gate on a candidate/ branch." >&2
+        exit 1
+    fi
+    green_commits="$green_commits$commit "
+}
+
 while read -r local_ref local_oid remote_ref remote_oid extra || [[ -n "$local_ref" ]]; do
     if [[ -z "$local_ref" || -z "$local_oid" || -z "$remote_ref" || -z "$remote_oid" || -n "$extra" ]]; then
         echo "[pre-push] REFUSED: malformed Git ref update." >&2
@@ -79,25 +78,27 @@ while read -r local_ref local_oid remote_ref remote_oid extra || [[ -n "$local_r
         echo "[pre-push] REFUSED: invalid local object ID." >&2
         exit 1
     fi
-    if [[ "$local_oid" == "${TREE_STATE//?/0}" ]]; then
+    # A deletion publishes no content.
+    if [[ "$local_oid" =~ ^0+$ ]]; then
         continue
     fi
-    if ! pushed_tree="$(git rev-parse --verify "$local_oid^{tree}")"; then
-        echo "[pre-push] REFUSED: $local_ref does not resolve to a commit tree." >&2
-        exit 1
-    fi
-    if [[ "$pushed_tree" != "$TREE_STATE" ]]; then
-        echo "[pre-push] REFUSED: $local_ref contains bytes that were not gated." >&2
-        echo "           gated:   $TREE_STATE" >&2
-        echo "           pushing: $pushed_tree" >&2
-        exit 1
-    fi
+    case "$remote_ref" in
+        refs/heads/main | refs/tags/*)
+            # Annotated tags are peeled: the runs are recorded against the commit.
+            if ! commit="$(git rev-parse --verify --quiet "$local_oid^{commit}")"; then
+                echo "[pre-push] REFUSED: $local_ref does not resolve to a commit." >&2
+                exit 1
+            fi
+            require_green_candidate "$remote_ref" "$commit"
+            ;;
+        *) ;;
+    esac
 done < "$refs_dir/refs"
 
-echo "[pre-push] the gate stamp matches the working tree and every pushed tree."
+echo "[pre-push] main and tags move only to commits that passed the gate; nothing else is checked here."
 
-# Chain to an optional local pre-push hook, AFTER the gate stamp, so a stamp
-# failure short-circuits first and a contributor's own check never masks it.
+# Chain to an optional local pre-push hook, AFTER the evidence checks, so a
+# refusal short-circuits first and a contributor's own check never masks it.
 #
 # `core.hooksPath` points git at this directory, which means it ignores
 # `.git/hooks` ENTIRELY: anything a contributor installed there stops running,

@@ -365,7 +365,7 @@ fn an_absent_input_is_a_skip_in_the_inner_loop_and_a_failure_at_the_gate() -> Re
             assert_eq!(
                 precondition.at(Tier::PrePush),
                 Unmet::Fail,
-                "the pre-push gate must never accept an unjudged gate as a pass"
+                "the strict tier CI runs must never accept an unjudged gate as a pass"
             );
             Ok(())
         }

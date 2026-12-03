@@ -71,6 +71,23 @@ substitute for source bytes. See [computed word fields](../chatter/integrating/j
 Use existing symbol registries and typed marker/annotation policies instead of
 parallel character scanners that imitate CHAT parsing.
 
+To ask whether a transcript word and a word from outside CHAT (a
+recognizer's token) are the same word, compare their `LexicalKey`s:
+`Word::lexical_key()` and `LexicalKey::from_external_token(NonEmptyStr)` apply one
+rule to both sides. The key is the cleaned spelling under Unicode's
+canonical caseless match (`NFC(casefold(NFD(x)))`, The Unicode Standard
+section 3.13), so case and precomposed versus decomposed letters never
+separate two spellings of one word; the curly single quotes (U+2018,
+U+2019, which CHAT forbids in words) in an outside token read as CHAT's
+`'`; and an untranscribed marker (`xxx`, `yyy`, `www` in any case, not
+the misspelled `xx`) has no key on either side, read from one exhaustive
+classification in the model (`CleanedSpelling::lexical_reading`). Nothing else is stripped from
+an outside token, so punctuation glued to it keeps it from matching. The
+key says which word, not whether it was spoken: choosing the words to key
+(skipping omissions, keying a replaced word's original) stays with the
+caller. Do not lowercase or filter words by hand for matching; the two
+sides then drift apart.
+
 ## Verify the property that changed
 
 | Defect | Necessary observation |
@@ -87,8 +104,8 @@ merely because both backends reject the same invalid input. A successful roundtr
 does not prove source validity, linguistic correctness or completeness.
 
 Run scoped feedback after a coherent repair batch. Use the
-[development checks](dev-checks.md) for the final publication gate and release
-sequence; do not add new routine gates from this playbook. Performance changes
+[development checks](dev-checks.md) for what to run before pushing (candidate
+CI is the gate) and the release sequence; do not add new routine gates from this playbook. Performance changes
 need relevant measurements, not blanket byte-dispatch or combinator rules.
 
 ## Handoff

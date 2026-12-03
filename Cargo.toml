@@ -17,10 +17,15 @@ members = [
     "crates/talkbank-parser-tests",
     "crates/talkbank-transform",
     "grammar",
+    # Spec tooling: the generators, the runtime-aware spec tools and the
+    # spec format's vocabulary. One workspace, one lockfile, one lint table
+    # (they were a separate `spec/` workspace until 2026-12-02).
+    "spec/tools",
+    "spec/runtime-tools",
+    "spec/vocabulary",
     "xtask",
 ]
 exclude = [
-    "spec/tools",  # Independent workspace
     # The vendored typed-view runtime: each is a workspace of its own, built
     # only as a path dependency. Never run Cargo inside either directory.
     "vendor/tsgu-kernel",
@@ -142,6 +147,9 @@ sha2 = "0.11"
 # spellings of the same accented name (composed "ü" vs. "u" + combining
 # diaeresis) must not report as a real filename mismatch.
 unicode-normalization = "0.1"
+dunce = "1.0"
+icu_casemap = "2.4"
+icu_normalizer = "2.4"
 # Unicode general category of a character: a word's spoken text must hold a
 # letter, number or mark (E245).
 unicode-general-category = "1.1.0"
@@ -218,6 +226,7 @@ talkbank-llm = { path = "crates/talkbank-llm", version = "0.35.0" }
 talkbank-lexer-re2c = { path = "crates/talkbank-lexer-re2c", version = "0.35.0" }
 talkbank-model = { path = "crates/talkbank-model", version = "0.35.0" }
 talkbank-parser = { path = "crates/talkbank-parser", version = "0.35.0" }
+talkbank-spec-vocabulary = { path = "spec/vocabulary" }
 talkbank-parser-re2c = { path = "crates/talkbank-parser-re2c", version = "0.35.0" }
 talkbank-transform = { path = "crates/talkbank-transform", version = "0.35.0" }
 

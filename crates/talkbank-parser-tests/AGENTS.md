@@ -66,6 +66,6 @@ it; the gate prints the replacement row verbatim. There is no `--write`.
 `cargo test -p talkbank-parser-tests --test integration <filter>` is the
 focused loop; the unfiltered target includes the gates and the spec corpora.
 `just test` runs the workspace. The reference-corpus combination coverage
-gate is required at pre-push and declines to judge a checkout without the
-corpus. Coverage captures (`just coverage`, `just coverage-attribution`)
+gate is required at the strict `pre-push` tier (CI's test runs) and declines
+to judge a checkout without the corpus. Coverage captures (`just coverage`, `just coverage-attribution`)
 measure canonical public workflows; generated code is reported separately.

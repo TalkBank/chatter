@@ -11,10 +11,11 @@ tooling and routes authoring and execution details to those owners.
 
 ## Three crates, one workspace
 
-`spec/` is its own Cargo workspace. From the repository root, direct Cargo
-commands select it with `--manifest-path spec/Cargo.toml`; the maintained
-`just` recipes already do that. Commands run inside `spec/` can use its manifest
-without that argument.
+The three spec crates are members of the root Cargo workspace, sharing its
+one lockfile and lint table. Direct Cargo commands run from the repository root
+and select a spec crate by package name (`-p generators`,
+`-p spec-runtime-tools`, `-p talkbank-spec-vocabulary`); the maintained `just`
+recipes already do that.
 
 | Crate | Owns | Dependency boundary |
 |---|---|---|

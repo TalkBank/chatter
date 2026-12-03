@@ -10,8 +10,9 @@ and commands; this file describes implementation boundaries.
 
 ## Workspace and dependencies
 
-The `generators` package belongs to the independent `spec/Cargo.toml` workspace,
-alongside `runtime-tools` and `vocabulary`.
+The `generators` package is a member of the root Cargo workspace, alongside
+`spec-runtime-tools` (`spec/runtime-tools`) and `talkbank-spec-vocabulary`
+(`spec/vocabulary`).
 
 Keep core generators independent of the live `talkbank-parser` and
 `talkbank-model` crates. Tree-sitter and the CHAT grammar are permitted here
@@ -20,8 +21,8 @@ for wrapping examples and deriving CSTs. Work requiring the live model,
 Shared authored schemas and diagnostic vocabulary belong in `spec/vocabulary`;
 do not copy their metadata into either consumer.
 
-This workspace has its own lint policy in `spec/Cargo.toml`. Do not infer that
-the root workspace's lint settings are inherited, or change the policy merely
+The crate inherits the root `[workspace.lints]` table (`[lints] workspace =
+true`), the same policy as every other member. Do not change that policy merely
 to make a check pass. Use typed input admission and explicit errors at authoring
 and filesystem boundaries; build-time failure is not permission to fabricate
 fallback values.
@@ -53,13 +54,14 @@ the generated snapshot and claims are adjudicated separately.
 From the repository root, the package-specific test command is:
 
 ```sh
-cargo test --manifest-path spec/Cargo.toml -p generators
+cargo test -p generators --locked
 ```
 
-Use it only when relevant to the implementation change. The broader
-spec-workspace test command and regeneration sequence live in Spec Workflow;
-`just spec-gen` and `just spec-check` cover both core and runtime artifacts.
-A bare `cargo test` at the repository root tests a different workspace.
+Use it only when relevant to the implementation change. `just test-spec` runs
+all three spec crates' tests as a scoped loop, and the regeneration sequence
+lives in Spec Workflow; `just spec-gen` and `just spec-check` cover both core
+and runtime artifacts. A bare `cargo test --workspace` at the repository root
+includes the spec crates along with everything else.
 
 Keep native boundary tests for ownership refusal, missing inputs, wire formats
 and output behavior that the types alone cannot prove. Mutation candidates

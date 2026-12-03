@@ -387,7 +387,7 @@ A word that holds a point is cut there. The reader walks the same
 `walk_utterance` as the region reader, and a numbered word also yields each
 of its points with the position it holds among the word's content items
 (`NumberedWord::point_items`), so the word splits into parts at those
-positions: the part before its first point (`WordPart::Head`), the parts
+positions: the part before its first point (`CutPart::Head`), the parts
 between two points (`Middle`) and the part after its last point (`Tail`).
 Each part the segment covers is spelled from the word's own lexical walk
 (`Word::lexical_parts`, filtered to the part's positions), so a shortened

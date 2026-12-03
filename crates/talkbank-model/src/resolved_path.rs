@@ -39,7 +39,7 @@ impl ResolvedDirectory {
         let mut existing = std::path::absolute(path)?;
         let mut missing = Vec::new();
         loop {
-            match std::fs::canonicalize(&existing) {
+            match dunce::canonicalize(&existing) {
                 Ok(mut resolved) => {
                     // Admission is about a directory location, not just an
                     // existing path. Never append missing children to a file.

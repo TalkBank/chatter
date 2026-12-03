@@ -330,17 +330,17 @@ flowchart LR
 | Gate | Checks | Needs |
 |---|---|---|
 | `every_generated_artifact_is_current` | outputs enumerated by the combined spec artifact registry against current rendering | |
-| `example_specification` (main workspace) | every rule, notation and gallery example satisfies its claim on both parsers, with roundtrips and line-ending variants | |
-| `error codes have spec files` (main workspace gate) | every registered code has `spec/rules/<CODE>/README.md` | |
-| `error codes are demonstrated` (main workspace gate) | every implemented code is named by a held claim, and no excused status is contradicted by one | |
+| `example_specification` (`talkbank-parser-tests`) | every rule, notation and gallery example satisfies its claim on both parsers, with roundtrips and line-ending variants | |
+| `error codes have spec files` (`talkbank-parser-tests` gate) | every registered code has `spec/rules/<CODE>/README.md` | |
+| `error codes are demonstrated` (`talkbank-parser-tests` gate) | every implemented code is named by a held claim, and no excused status is contradicted by one | |
 | `manifest_agrees_with_clan_reference` | parity manifest against `check.cpp` | |
 | `generated_form_marker_sites_are_current` | form-marker outputs against the registry | |
 | `generated_symbol_sets_are_current` | symbol-set outputs against the registry | `node` |
 | `clan_check_grounding` | fixtures against the REAL CLAN binary | CLAN, `CHATTER_CLAN_RUN` |
 
-The spec-side rows run in CI under
-`cargo test --manifest-path spec/Cargo.toml --workspace`; the main-workspace
-rows run under `just test`. `clan_check_grounding`
+Every row except `clan_check_grounding` runs under `just test`, since the
+spec crates are members of the one workspace; `just test-spec` runs the
+spec-side rows alone. `clan_check_grounding`
 is `#[ignore]`d and catches UPSTREAM drift; `refresh-unix-clan.sh` runs it after
 a successful CLAN sync, which is the moment it matters.
 

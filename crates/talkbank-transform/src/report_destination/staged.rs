@@ -111,7 +111,7 @@ impl StagedReportDestination {
             Some(_) => {
                 // Preserve symlink target selection, but replace a regular-file
                 // directory entry rather than mutating all of its hard links.
-                let destination = path.canonicalize()?;
+                let destination = dunce::canonicalize(path)?;
                 let file = std::fs::OpenOptions::new().write(true).open(&destination)?;
                 let admitted = admit(file)?;
                 match ExistingFile::admit(destination, admitted.0) {
@@ -133,11 +133,11 @@ impl StagedReportDestination {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                     Err(error) => return Err(error.into()),
                 }
-                let parent = path
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(Path::new("."))
-                    .canonicalize()?;
+                let parent = dunce::canonicalize(
+                    path.parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or(Path::new(".")),
+                )?;
                 let name = path.file_name().ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidInput,

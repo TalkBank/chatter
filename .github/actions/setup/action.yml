@@ -5,8 +5,8 @@ description: >-
   one copy of the setup steps every CI job runs after its checkout.
 
 # Why an action. These four or five steps were pasted into every job of ci.yml,
-# cross-platform.yml, book.yml, crates-io-foundation.yml, clippy-rolling.yml
-# and a release-lint workflow, each copy carrying its own action pins and its
+# cross-platform.yml, book.yml, clippy-rolling.yml, a crates.io readiness
+# workflow (now a ci.yml job) and a release-lint workflow, each copy carrying its own action pins and its
 # own cache-save rule; the copies had already drifted (setup-uv in some jobs
 # and not others, three spellings of when to save). The checkout stays in each
 # job: a local action is read from the checked-out tree, so it cannot check
@@ -17,14 +17,19 @@ description: >-
 # tag or a `candidate/**` branch can be read back only by that same ref, while
 # it takes room in the repository's cache allowance and evicts the caches every
 # other ref restores from `main`. Every key a job uses here also runs on `main`
-# (ci.yml and cross-platform.yml run on every push there, book.yml and
-# crates-io-foundation.yml on their paths, clippy-rolling.yml on its schedule),
-# so no key is left without a saver.
+# (ci.yml and cross-platform.yml nightly on their schedules, book.yml on its
+# paths, clippy-rolling.yml weekly), so no key is left without a saver. Pushes
+# to `main` no longer run CI: `main` only fast-forwards to a commit already
+# green on a candidate branch, so the scheduled runs are what keep the caches
+# saved.
 #
-# The save rule lives in this file, not in an environment variable, so there is
-# nothing for rust-cache to hash: it adds every variable whose name starts with
-# CARGO, CC, CFLAGS, CXX, CMAKE or RUST to its key, and a per-ref value there
-# would stop every other ref from finding `main`'s cache.
+# The save rule is decided ONCE, in the step `save` below, and published as
+# this action's `save-caches` output, so another action that keeps a cache (the
+# re2c build, `.github/actions/re2c`) takes the decision as an input instead of
+# spelling the rule again. It is a step output, not an environment variable,
+# so there is nothing for rust-cache to hash: it adds every variable whose name
+# starts with CARGO, CC, CFLAGS, CXX, CMAKE or RUST to its key, and a per-ref
+# value there would stop every other ref from finding `main`'s cache.
 inputs:
   rust:
     description: >-
@@ -51,6 +56,13 @@ inputs:
       target directory relative to the workspace (one per line for several).
     required: false
     default: '. -> target'
+
+outputs:
+  save-caches:
+    description: >-
+      `true` when this run saves caches (it is on `main`), else `false`. Pass it
+      to any other action in the job that keeps a cache.
+    value: ${{ steps.save.outputs.save-caches }}
 
 runs:
   using: composite
@@ -85,6 +97,14 @@ runs:
             ;;
         esac
 
+    # THE ONE SAVE RULE (see the header): caches are saved on `main` only.
+    - name: Decide whether this run saves caches
+      id: save
+      shell: bash
+      env:
+        SAVE: ${{ github.ref == 'refs/heads/main' }}
+      run: echo "save-caches=$SAVE" >> "$GITHUB_OUTPUT"
+
     - uses: astral-sh/setup-uv@v10.4.1
 
     - name: Install just
@@ -109,4 +129,4 @@ runs:
       with:
         shared-key: ${{ inputs.cache-key }}
         workspaces: ${{ inputs.workspaces }}
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ steps.save.outputs.save-caches == 'true' }}

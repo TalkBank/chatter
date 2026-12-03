@@ -12,6 +12,7 @@ description = "Typed TalkBank CHAT model, validation, and alignment APIs"
 readme = "README.md"
 
 [dependencies]
+dunce = { workspace = true }
 crossbeam-channel = { workspace = true, optional = true }
 dashmap = { workspace = true }
 indexmap = { workspace = true }
@@ -30,6 +31,8 @@ tracing = { workspace = true }
 tokio = { workspace = true, optional = true, features = ["rt", "sync"] }
 unicode-general-category = { workspace = true }
 unicode-normalization = { workspace = true }
+icu_casemap = { workspace = true }
+icu_normalizer = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

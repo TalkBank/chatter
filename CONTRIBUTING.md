@@ -12,14 +12,16 @@ Regenerating derived artifacts with `just regen`, which a grammar, spec or
 registry change requires, needs two pinned producers: the upstream
 Tree-sitter executable named by `TREE_SITTER_STOCK_CLI` (at the release in
 `tree-sitter-version`) and the traversal generator checkout named by
-`TSGU_DIR` (at `tsgu-revision`). Neither variable has a default, and
-`just gate` needs both. Setup
+`TSGU_DIR` (at `tsgu-revision`). Neither variable has a default.
+`just check-local-only`, which a maintainer runs before `main` moves (a
+contributor's branch push needs nothing), needs `TSGU_DIR` and the CLAN CHECK
+wrapper named by `CHATTER_CLAN_RUN`. Setup
 and the [Grammar Workflow](book/src/contributing/grammar-workflow.md) describe
 both.
 
 [Developer Verification Checks](book/src/contributing/dev-checks.md) explains
-the focused development loop, generation, documentation checks and final
-publication gate. Use those maintained recipes rather than a second checklist
+the focused development loop, generation, documentation checks and what to
+run before pushing. Use those maintained recipes rather than a second checklist
 here. For a first library change, the
 [tested library examples](book/src/chatter/integrating/library-usage.md) show
 parsing, validation, model access and serialization separately.
@@ -62,25 +64,33 @@ High-friction rules to know up front:
 ## CI
 
 The [CI and Release guide](book/src/contributing/ci-and-release.md) describes
-the workflow roles. `just gate` is the local counterpart of per-push CI,
-including doctests, both Rust workspaces, generated-artifact checks and the
-book, Clippy over both workspaces with `-D warnings`, the feature-off build,
-a Linux and Windows cross-build with Clippy (`just cross-build`, which needs
-`cargo-zigbuild` and `zig`) and the platform allowlist. None is a per-edit
-check. The workflow files and `justfile` own the exact
-command set; a local pass does not certify every supported platform.
+the development loop and the workflow roles. **CI on a `candidate/**` branch
+is the gate.** It runs doctests, the whole Rust workspace with its spec crates,
+generated-artifact checks and the book, Clippy over the workspace with
+`-D warnings` on Linux, macOS and Windows, the feature-off build and the
+platform allowlist. `main` and tags are only fast-forwarded to a commit whose
+CI and Cross-platform runs are green. The workflow files and `justfile` own the
+exact command set.
 
-Before pushing, run `just gate` on the final source, then commit those same
-bytes. Its receipt survives staging and committing, but any content edit
-requires another gate. The gate compares its opening and closing trees and
-records a receipt only after every check succeeds on unchanged content.
+Locally, `just check` (or `just check <crate>...`) is the everyday loop: the
+seconds-tier checks, then Clippy and the tests (on the whole workspace, or on
+the named crates), then a Linux and Windows Clippy preview when the change
+touches platform-specific code or a Cargo manifest. None of these is a
+per-edit check. Push your branch with plain `git push` and open a pull
+request: nothing checks a branch push, and the pull request runs every hosted
+check. `just gate` is an optional full local run of every check on this host,
+not a requirement.
 
-The pre-push hook checks both the working tree and every Git object being
-pushed against that receipt, peeling annotated tags to their commit trees.
-Uncommitted fixes cannot authorize an older commit. A mixed push containing
-another tree is refused. The hook does not launch tests while Git holds an
-open network connection. Install it with `just install-hooks`; the isolated
-protocol regression is `just gate-receipts-test` and also runs in CI.
+A maintainer lands a change with `just push-candidate <name>`: it pushes the
+committed HEAD to `candidate/<name>`, runs `just check-local-only` (the three
+checks hosted CI cannot run; they need the pinned TSGU checkout and the CLAN
+CHECK wrapper) unless they already passed on exactly that tree, and posts the
+result as the `local-only` commit status. The pre-push hook refuses a push to
+`main` or a tag unless the pushed commit (an annotated tag peeled to its
+commit) is green in CI and Cross-platform on a candidate branch and carries
+that status. The hook does not launch tests while Git holds an open network
+connection. Install it with `just install-hooks`; the isolated protocol
+regression is `just gate-receipts-test` and also runs in CI.
 
 ## Reporting issues
 

@@ -64,9 +64,9 @@ pub enum Verdict {
     ///
     /// Both fields are compared. The tier is half the fact: an absent input is
     /// a skip for a contributor with a filtered clone and a hard failure at the
-    /// pre-push gate, and a precondition that named the wrong tier would turn
-    /// the second into the first with nothing to notice. It is the field the
-    /// two-case verdict left compared to nothing.
+    /// strict tier CI runs (`Tier::PrePush`), and a precondition that named the
+    /// wrong tier would turn the second into the first with nothing to notice.
+    /// It is the field the two-case verdict left compared to nothing.
     MustNotJudge {
         /// A distinctive fragment of the precondition the gate owes.
         missing: &'static str,
@@ -490,8 +490,8 @@ fn judge(verdict: &Verdict, outcome: Outcome) -> Result<String, String> {
                 return Err(format!(
                     "the gate declined to judge and named the wrong TIER: the \
                      absence is required from {} upward and the probe expects \
-                     {required_at}. A skip at the pre-push gate and a skip in \
-                     the inner loop are different operator actions.",
+                     {required_at}. A skip at the strict tier CI runs and a \
+                     skip in the inner loop are different operator actions.",
                     precondition.required_at
                 ));
             }

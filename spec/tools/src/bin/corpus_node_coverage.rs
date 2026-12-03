@@ -6,7 +6,7 @@
 //! nothing ever observed, because CI runs `cargo test`, never `cargo run`.
 //!
 //! Usage:
-//!   cargo run --manifest-path spec/Cargo.toml --bin corpus_node_coverage
+//!   cargo run -p generators --bin corpus_node_coverage
 //!   cargo run ... -- --corpus-dir DIR --node-types FILE --json
 
 use clap::Parser as ClapParser;

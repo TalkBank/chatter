@@ -327,6 +327,14 @@ impl Word {
     }
 
     /// Borrow projected text after the untranscribed-marker policy.
+    /// The word's lexical reading (see `CleanedSpelling::lexical_reading`),
+    /// for the comparison key.
+    pub(super) fn lexical_reading(
+        &self,
+    ) -> Result<crate::model::NonEmptyStr<'_>, super::NoLexicalKey> {
+        self.body.cleaned().lexical_reading()
+    }
+
     pub(crate) fn lexical_cleaned_text(&self) -> Option<crate::model::NonEmptyStr<'_>> {
         self.body.cleaned().lexical_text()
     }

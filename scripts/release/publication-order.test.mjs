@@ -20,7 +20,8 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location('gate_sync', sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-print(json.dumps([textwrap.dedent(body) for _, body in module.workflow_run_steps(Path(sys.argv[2]))]))
+workflow = module.read_workflow(sys.argv[2], Path(sys.argv[2]).read_text(encoding='utf-8'))
+print(json.dumps([textwrap.dedent(step.run) for job in workflow.jobs for step in job.steps if step.run]))
 `;
   const bodies = JSON.parse(execFileSync('uv', ['run', '--locked', '--project', join(root, 'scripts'), 'python', '-c', reader,
     join(root, 'scripts/check_ci_gate_sync.py'), join(root, workflow)], { encoding: 'utf8' }));

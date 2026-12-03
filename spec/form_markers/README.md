@@ -43,10 +43,10 @@ above.
 uses the same complete rendering as the generator. It asserts that each
 committed artifact equals the bytes the generator would publish.
 
-It lives in the `spec/` workspace, which `just test` does NOT reach: it runs
-under `just test-spec`, `just test-all` and CI
-(`cargo test --manifest-path spec/Cargo.toml --workspace`). So a hand-edit to a
-generated file survives the inner loop and is caught at the pre-push gate.
+Its crate, `generators`, is a member of the one Cargo workspace, so the test
+runs under `just test`, `just test-all`, the gate and CI, and in the scoped
+`just test-spec` loop. A hand-edit to a generated file is caught by the first
+test run.
 
 Proven to fail in both directions before being believed: hand-editing a
 generated file fails it naming that file, and editing the registry without

@@ -7,7 +7,7 @@
 //! module deliberately does NOT measure that, and an earlier draft that did was
 //! deleted: its list turned out to be exactly the union of that gate's
 //! `INVALID_BY_CONSTRUCTION` and `NOT_YET_IN_CORPUS`, so one new fixture would
-//! have had to be reflected in two lists in two workspaces.
+//! have had to be reflected in two lists in two crates.
 //!
 //! Worse than the duplication, the copy FLATTENED a distinction that gate
 //! spends its module doc defending: three of those kinds are ones a valid

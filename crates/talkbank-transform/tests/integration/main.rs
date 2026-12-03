@@ -36,6 +36,7 @@ mod generate_schema;
 mod indexed_source;
 mod json_roundtrip_edges;
 mod json_tests;
+mod lexical_key;
 mod media_timing;
 mod num_words;
 mod overlap_queries;

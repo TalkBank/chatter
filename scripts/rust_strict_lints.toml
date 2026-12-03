@@ -1,11 +1,11 @@
-# The strict Rust lint baseline every Cargo workspace in this repository
-# enforces (the root workspace and `spec/`).
+# The strict Rust lint baseline this repository's one Cargo workspace
+# enforces (the spec crates are members since 2026-12-02).
 #
-# Each workspace root declares these two tables as [workspace.lints.rust] and
+# The workspace root declares these two tables as [workspace.lints.rust] and
 # [workspace.lints.clippy], at least as strictly as written here, and every
 # member sets `[lints] workspace = true`. Clippy runs over all targets with
-# `-D warnings` in `just gate` and CI, so every "warn" below fails the gate
-# too; "deny" also fails a plain `cargo clippy`.
+# `-D warnings` in candidate CI (and `just check`), so every "warn" below fails
+# the gate too; "deny" also fails a plain `cargo clippy`.
 #
 # scripts/check_rust_strict_lints.py reads this file and refuses a workspace
 # whose levels are weaker, or a member that does not inherit them.

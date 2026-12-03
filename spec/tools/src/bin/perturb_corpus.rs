@@ -6,19 +6,19 @@
 //! candidate into an authored spec claim; parser output is not an oracle.
 //!
 //! Usage:
-//!   cargo run --manifest-path spec/Cargo.toml --bin perturb_corpus -- \
+//!   cargo run -p generators --bin perturb_corpus -- \
 //!     --input corpus/reference/core/multiline-continuation.cha \
 //!     --output-dir /tmp/perturbed \
 //!     --perturbation delete-participants
 //!
 //!   # Or apply all perturbations:
-//!   cargo run --manifest-path spec/Cargo.toml --bin perturb_corpus -- \
+//!   cargo run -p generators --bin perturb_corpus -- \
 //!     --input corpus/reference/core/multiline-continuation.cha \
 //!     --output-dir /tmp/perturbed \
 //!     --all
 //!
 //!   # Or inspect syntax errors in an explicitly selected directory:
-//!   cargo run --manifest-path spec/Cargo.toml --bin perturb_corpus -- \
+//!   cargo run -p generators --bin perturb_corpus -- \
 //!     --mine corpus/reference \
 //!     --output-dir /tmp/mined-errors \
 //!     --max-errors 100

@@ -175,7 +175,7 @@ impl CompletedSurvey {
 
 /// Compare an explicitly selected file or directory and publish the completed report.
 pub(crate) fn run(base: &Path, destination: &Path) -> Result<(), Failure> {
-    let destination_target = match destination.canonicalize() {
+    let destination_target = match dunce::canonicalize(destination) {
         Ok(target) => Some(target),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.into()),
@@ -193,9 +193,7 @@ pub(crate) fn run(base: &Path, destination: &Path) -> Result<(), Failure> {
                     if entry.path_is_symlink()
                         && let Some(target) = &destination_target
                     {
-                        entry
-                            .path()
-                            .canonicalize()
+                        dunce::canonicalize(entry.path())
                             .map_err(Failure::from)
                             .and_then(|source| {
                                 if &source == target {

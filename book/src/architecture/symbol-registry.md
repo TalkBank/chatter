@@ -97,8 +97,8 @@ state. The form-marker generator does the same, for the same reason.
 `generated_symbol_sets_are_current`, in
 `spec/tools/src/form_markers/mod.rs`, runs each generator in `--check` mode
 (render, compare, write nothing, exit non-zero on drift) and fails if any
-committed output disagrees with the registry. It runs in CI under
-`cargo test --manifest-path spec/Cargo.toml --workspace`.
+committed output disagrees with the registry. It runs under `just test`, the
+gate and CI, and in the scoped `just test-spec` loop.
 
 It runs the REAL generators rather than re-describing their output, so there is
 no second description to drift. They are JavaScript, so the gate shells out to
@@ -124,5 +124,6 @@ runs in CI.
 3. Follow [Grammar Workflow](../contributing/grammar-workflow.md) for affected
    parser and traversal consumers.
 4. Run focused currency and behavioral checks for the changed contract;
-   [development checks](../contributing/dev-checks.md) own final publication gates.
+   [development checks](../contributing/dev-checks.md) own the local loop, and
+   candidate CI is the gate.
 5. Commit the registry and every regenerated output together.

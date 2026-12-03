@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # tree-stamp.sh: a hash of the WORKING TREE'S CONTENT, tracked or not.
 #
-# The gate stamps and the pre-push hook both need one question answered:
-# "did the gate run on the bytes I am about to push?" The previous answer,
-# `git status --porcelain | shasum`, hashed the LIST OF MODIFIED PATHS, so a
+# The local-only receipt (scripts/gate-receipt.sh) needs one question
+# answered: "did the checks run on the bytes I am about to push?" The previous
+# answer, `git status --porcelain | shasum`, hashed the LIST OF MODIFIED PATHS, so a
 # gate run on a dirty tree could never match the clean tree that a commit of
 # the same content produces. Every gate run before a commit was wasted, and
 # the only working flow was commit, gate, push, with a re-gate after any

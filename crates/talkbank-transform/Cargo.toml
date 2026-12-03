@@ -21,6 +21,7 @@ default = ["validation-runner"]
 validation-runner = ["dep:talkbank-cache", "dep:crossbeam-channel"]
 
 [dependencies]
+dunce = { workspace = true }
 crossbeam-channel = { workspace = true, optional = true }
 jiff = { workspace = true }
 jsonschema = { workspace = true }

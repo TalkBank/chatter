@@ -69,7 +69,7 @@ fn admit(path: &Path) -> Result<Admitted> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let resolved = fs::canonicalize(parent)?.join(name);
+    let resolved = dunce::canonicalize(parent)?.join(name);
     match fs::symlink_metadata(&resolved) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Admitted::Vacant(
             NewFile::new(resolved, Visibility::Ordinary),

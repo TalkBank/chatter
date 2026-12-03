@@ -117,17 +117,21 @@ pub use tree::{Examined, Plant, PlantFailed, ReadTree, RelPath, Tree, TreeEdit, 
 /// A [`Precondition`] carries the tier at which its absence stops being a skip
 /// and becomes a failure. Both ends are real and both are TRAVELLED: the
 /// justfile's `_test` recipe takes the tier as an ARGUMENT, `test` passes
-/// `inner-loop` and `test-all` passes `pre-push`, and
+/// `inner-loop` and `test-workspace` passes `pre-push`, and
 /// `an_absent_input_is_a_skip_in_the_inner_loop_and_a_failure_at_the_gate`
 /// asserts that the two decide differently over a real precondition. A
 /// contributor with a filtered clone that omits `corpus/` hears "not judged"
-/// rather than a defect report; the pre-push gate never accepts "not judged"
-/// as a pass.
+/// rather than a defect report from `just check`; CI's test runs, which are
+/// the gate, never accept "not judged" as a pass.
+///
+/// The name `PrePush` is historical: it was the tier of the local pre-push
+/// gate. Candidate CI is the gate now, and the strict tier is what CI's test
+/// runs and the optional full local run use.
 ///
 /// The export lived on `test` for a few hours on 2026-09-08, and `test-all`
-/// depends on `test`, so `just gate` inherited `inner-loop` and could have
-/// skipped a gate and stayed green. A tier belongs to the caller, not to the
-/// command.
+/// then depended on `test`, so `just gate` inherited `inner-loop` and could
+/// have skipped a gate and stayed green. A tier belongs to the caller, not to
+/// the command.
 ///
 /// There were three variants until 2026-09-08, the third being `Release`.
 /// Nothing constructed it, nothing set it, and no precondition required it, so
@@ -137,9 +141,13 @@ pub use tree::{Examined, Plant, PlantFailed, ReadTree, RelPath, Tree, TreeEdit, 
 /// exactly what a run can be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tier {
-    /// `just test`, the per-edit loop.
+    /// The everyday loop: `just test`, and the test step of `just check`
+    /// (whole workspace or named crates). An absent input is a skip.
     InnerLoop,
-    /// `just gate`, which is the pre-push gate and what CI runs.
+    /// The strict tier: `just test-workspace`, which CI runs on Linux and
+    /// Cross-platform on macOS and Windows, and which the optional `just gate`
+    /// reaches through `test-all`. An absent input is a failure. It is also
+    /// [`Tier::DEFAULT_RUN`], so a bare `cargo test` is strict.
     PrePush,
 }
 
@@ -220,8 +228,8 @@ impl Precondition {
 /// What an unmet precondition means at the tier a run is at.
 ///
 /// Two names rather than a bool, because they are two operator actions: a
-/// contributor with a filtered clone is told the gate did not judge, and the
-/// pre-push gate refuses to accept "not judged" as a pass.
+/// contributor with a filtered clone is told the gate did not judge, and a
+/// run at the strict tier refuses to accept "not judged" as a pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unmet {
     /// Report it, do not count it as a pass, do not call it a defect.

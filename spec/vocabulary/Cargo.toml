@@ -1,23 +1,17 @@
 [package]
 name = "talkbank-spec-vocabulary"
-# LITERAL, not `workspace = true`, for every field a workspace could supply.
-#
-# This crate is a member of the `spec/` workspace AND a path dependency of
-# `crates/talkbank-parser-tests` in the ROOT workspace, so anything inherited
-# resolves against whichever workspace is building it. The two lockfiles proved
-# it: version 0.1.0 from one side and 0.12.0 from the other, with different
-# serde feature sets. Nothing was broken, but a crate whose whole purpose is
-# "one owner, because two copies drift" should not have two resolutions of its
-# own manifest.
+# Not the workspace version: this crate is never published, and its version
+# is not the release's.
 version = "0.0.0"
-edition = "2024"
-license = "MIT OR Apache-2.0"
+edition.workspace = true
+license.workspace = true
 publish = false
 
-# DEPENDENCY-LIGHT ON PURPOSE. This crate exists so BOTH cargo workspaces can
-# share the spec format's vocabulary, and the main workspace pulls it into its
-# test graph. Anything added here is compiled by the main test suite, so a
-# markdown parser, a template engine or a CLI framework does not belong.
+# DEPENDENCY-LIGHT ON PURPOSE. This crate exists so the spec tooling and the
+# root test support (`talkbank-parser-tests`) share the spec format's
+# vocabulary, and the parser test graph pulls it in. Anything added here is
+# compiled by that test suite, so a markdown parser, a template engine or a
+# CLI framework does not belong.
 #
 # Runtime consumers opt into the typed model adapter. Source generators must
 # compile without that feature so they can repair missing/broken model sources.
@@ -32,11 +26,10 @@ talkbank-model = { path = "../../crates/talkbank-model", optional = true }
 thiserror = "2"
 # The registry's own reader. This is the one exception to the rule above it,
 # and it is deliberate: the registry IS TOML, so a TOML deserializer is not an
-# incidental convenience but the thing that makes one schema serve both
-# workspaces. Both already declare `toml` at workspace level
-# and both resolve to the same 1.x, so no new crate enters either graph.
-# LITERAL for the reason stated at the top of this file.
-toml = "1"
+# incidental convenience but the thing that makes one schema serve the spec
+# tooling and the test support alike. The workspace already declares `toml`,
+# so no new crate enters the graph.
+toml = { workspace = true }
 
 [lints]
 workspace = true

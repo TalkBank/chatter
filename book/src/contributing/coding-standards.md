@@ -7,7 +7,7 @@
 
 - **Edition**: 2024
 - **Formatting**: `cargo fmt` before every commit
-- **Linting**: clippy runs in the pre-push gate and per-push CI, not per edit. Stated in full under Rust Conventions below; do not restate it here, because this file already carried the policy twice and the two copies claimed different things.
+- **Linting**: clippy runs in `just check` and in candidate CI, not per edit. Stated in full under Rust Conventions below; do not restate it here, because this file already carried the policy twice and the two copies claimed different things.
 
 ## Error Handling
 
@@ -95,9 +95,10 @@ Always regenerate from source inputs.
 - Use the scoped commands in [Developer Verification Checks](dev-checks.md).
   `just test` selects workspace test binaries with `--tests`; doctests are
   separate in that recipe, not inherently excluded by bare `cargo test`.
-- **Clippy runs in the pre-push gate and per-push CI** (`just clippy`,
-  `just clippy-spec`), never per edit. The recipes cover all targets of both
-  Cargo workspaces; `just check-feature-off` adds `talkbank-transform` with
+- **Clippy runs in `just check` (on this host) and in candidate CI** (on
+  Linux, macOS and Windows), never per edit, through `just clippy`. The recipe
+  covers all targets of the one Cargo workspace, the spec crates included;
+  `just check-feature-off`, which CI runs, adds `talkbank-transform` with
   default features off. The Clippy
   commands carry `-D warnings`, so
   ANY finding is red, not only a violation of the panic family the

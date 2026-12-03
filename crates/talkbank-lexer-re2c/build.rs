@@ -27,9 +27,9 @@
 //!
 //! `just verify-vendored-lexer` checks the exact pinned generator version and
 //! byte-compares regenerated output with the vendored source. Run it after
-//! changing lexer.re or its generated includes. The local publication gate
-//! also invokes it. An ordinary Cargo build compiles the committed lexer and
-//! does not establish generator currency.
+//! changing lexer.re or its generated includes; candidate CI runs it on every
+//! candidate. An ordinary Cargo build compiles the committed lexer and does
+//! not establish generator currency.
 //!
 //! See lexer.re header comment for why -Wno-nondeterministic-tags is needed.
 

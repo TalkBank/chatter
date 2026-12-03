@@ -1,0 +1,35 @@
+name: Install actionlint
+description: >-
+  Install the pinned actionlint release on a Linux x86-64 runner, checked
+  against the SHA-256 GitHub publishes for the release asset, for
+  `just actionlint`.
+
+# Why an action. `taiki-e/install-action` does not carry actionlint, and its
+# own download script fetches whatever release is newest. The version and the
+# checksum are pinned together here, so a bump is one reviewed edit of both and
+# a mismatched download fails the job instead of linting with an unknown
+# binary. Bump it to the newest actionlint release whenever the action is
+# touched, and run that same release locally.
+runs:
+  using: composite
+  steps:
+    - name: Download, verify and install actionlint
+      shell: bash
+      env:
+        ACTIONLINT_VERSION: '1.7.12'
+        ACTIONLINT_SHA256: '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'
+      run: |
+        set -euo pipefail
+        if [[ "$RUNNER_OS" != Linux || "$RUNNER_ARCH" != X64 ]]; then
+          echo "::error::this action installs the linux_amd64 release only, not $RUNNER_OS/$RUNNER_ARCH"
+          exit 1
+        fi
+        dir="$RUNNER_TEMP/actionlint-$ACTIONLINT_VERSION"
+        mkdir -p "$dir"
+        archive="$dir/actionlint.tar.gz"
+        curl -fsSL --retry 3 -o "$archive" \
+          "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+        echo "$ACTIONLINT_SHA256  $archive" | sha256sum --check --strict -
+        tar -xzf "$archive" -C "$dir" actionlint
+        "$dir/actionlint" --version
+        echo "$dir" >> "$GITHUB_PATH"

@@ -268,7 +268,7 @@ fn collect_events(target: &Path) -> CompletedRun {
 #[test]
 fn unicode_media_warning_uses_stored_identity_through_desktop_runtime() {
     let directory = tempfile::tempdir().expect("owned fixture directory");
-    let root = directory.path().canonicalize().expect("fixture root");
+    let root = dunce::canonicalize(directory.path()).expect("fixture root");
     let stored = root.join("Schlu\u{0308}ssel.cha");
     let composed = root.join("Schlüssel.cha");
     std::fs::copy(
@@ -827,7 +827,7 @@ fn nested_directory_produces_relative_paths_with_subdirs() {
 #[allow(clippy::disallowed_methods)]
 fn canonical_spec_errors_survive_nested_directory_discovery() {
     let directory = tempfile::tempdir().expect("owned fixture directory");
-    let root = directory.path().canonicalize().expect("fixture root");
+    let root = dunce::canonicalize(directory.path()).expect("fixture root");
     let nested = root.join("nested");
     std::fs::create_dir(&nested).expect("nested fixture directory");
     let fixture = workspace_root().join("spec/rules/E605/unknown-tier.cha");

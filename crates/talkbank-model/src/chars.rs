@@ -56,6 +56,12 @@ pub const TAG_MARKER: char = '\u{201E}';
 /// (`Separator::Vocative`).
 pub const VOCATIVE_MARKER: char = '\u{2021}';
 
+/// `'`, ASCII `APOSTROPHE` (U+0027).
+///
+/// CHAT role: the one apostrophe a word may contain (`don't`); the curly
+/// single quotes below are illegal in its place.
+pub const APOSTROPHE: char = '\'';
+
 /// `'`, Unicode `LEFT SINGLE QUOTATION MARK` (U+2018).
 ///
 /// CHAT role: **illegal**. CLAN's `check` flags this as error 139

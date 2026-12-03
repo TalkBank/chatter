@@ -1086,7 +1086,7 @@ fn chat_files_under<S: ExampleTree>(tree: &S, root: &Path) -> Result<BTreeSet<Pa
 }
 
 /// The rows of the first claim table on the page, from its text alone,
-/// read by the one table reader both workspaces share
+/// read by the one table reader the harness and the generators share
 /// ([`talkbank_spec_vocabulary::claim_table`]), with each file's stem
 /// admitted as a transcript name and each claim cell parsed.
 ///

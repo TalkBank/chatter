@@ -43,12 +43,13 @@ tools for their selected target.
 | the re2c lexer (`crates/talkbank-lexer-re2c/src/lexer.re`) | `re2c` at the exact version in `re2c-version.toml`, which provides the `re2rust` binary; `just verify-vendored-lexer` rejects drift |
 | the book | uv for the locked scripts project and `just book-install-tools` (installs pinned mdBook, mdbook-mermaid and lychee into `.tooling/`) |
 | the desktop app, or the whole root workspace that includes it | The desktop's native system dependencies and frontend tools; see [Desktop App](../chatter/user-guide/desktop-app.md#build-from-source). The [Linux CI action's package list](https://github.com/TalkBank/chatter/blob/main/.github/actions/tauri-linux-deps/packages.txt) owns the Linux dependency list. |
-| final publication checks | uv for the locked scripts project, Node.js/npm with the grammar CLI available, the upstream Tree-sitter executable named by `TREE_SITTER_STOCK_CLI` (for `just grammar-generate-check`), the producer checkout named by `TSGU_DIR` (for `just traversal-verify`), the pinned re2c tool, book tools, actionlint, shellcheck, cargo-insta and cargo-deny, plus the native dependencies above; inspect `just gate` and [Developer Verification Checks](dev-checks.md) before running it |
+| pushing a branch (`just check-local-only`, the checks hosted CI cannot run) | the producer checkout named by `TSGU_DIR` (for `just traversal-verify`) and the CLAN CHECK wrapper named by `CHATTER_CLAN_RUN` (for `just check-grounding` and `just examples-check`); a missing one fails the recipe before anything runs |
+| the optional full local run (`just gate`) | everything `check-local-only` needs, plus uv for the locked scripts project, Node.js/npm with the grammar CLI available, the upstream Tree-sitter executable named by `TREE_SITTER_STOCK_CLI` (for `just grammar-generate-check`), the pinned re2c tool, book tools, actionlint, shellcheck, cargo-insta and cargo-deny, plus the native dependencies above; inspect `just gate` and [Developer Verification Checks](dev-checks.md) before running it |
 
 The developer recipes select Python through `scripts/.python-version` and
 `scripts/uv.lock`. Install that environment with
 `uv sync --locked --project scripts --all-groups`; use `just python-tools-check`
-for its own Ruff, strict mypy and Python tests. The grammar binding's independent
+for its own Ruff, ty type checking and Python tests. The grammar binding's independent
 library compatibility floor does not select this developer-tools interpreter.
 
 Ordinary core parsing and validation do not require a restricted TalkBank corpus
@@ -77,34 +78,30 @@ cargo test -p talkbank-transform --test integration book_library_usage_examples
 Expect the six named examples to run, not a zero-test success. Their source is
 included in [Library Usage](../chatter/integrating/library-usage.md). A successful
 selection proves that selection only. After installing the whole workspace's
-prerequisites, `just test` runs its compiled test targets; the final publication
-gate has additional requirements. Durations depend on the machine, selected
-features and available build cache.
+prerequisites, `just test` runs its compiled test targets, and `just check`
+adds the seconds-tier checks and host Clippy before them. Durations depend on
+the machine, selected features and available build cache.
 
-## Two Cargo workspaces
+## One Cargo workspace
 
-The repository has two INDEPENDENT Cargo workspaces. This trips people up
-because `--workspace` from the root does not reach the second one, so a spec
-change can be broken while every root gate is green.
+The repository is one Cargo workspace, rooted at `Cargo.toml`, with one
+lockfile (`Cargo.lock`) and one lint table. Its members are the crates for
+parsing, model, validation, transform, CLI, LSP and desktop, the grammar
+bindings, `xtask`, and the three spec crates: `spec/tools` (package
+`generators`), `spec/runtime-tools` (`spec-runtime-tools`) and
+`spec/vocabulary` (`talkbank-spec-vocabulary`).
 
-### 1. The root workspace (`Cargo.toml`)
-
-Crates for parsing, model, validation, transform, CLI, LSP and desktop.
-Plain `cargo` commands from the repo root operate here. An unqualified
-`--workspace` includes the desktop member and its native dependencies; select
-`-p <package>` when you mean a smaller surface.
-
-### 2. The spec workspace (`spec/Cargo.toml`)
-
-Two member crates, `spec/tools` and `spec/runtime-tools`. Reach it with the
-WORKSPACE manifest, not an individual crate's:
+Plain `cargo` commands from the repository root operate on it. An unqualified
+`--workspace` includes the desktop member and its native dependencies, and the
+spec crates; select `-p <package>` when you mean a smaller surface. For the
+spec crates alone:
 
 ```bash
-cargo test --manifest-path spec/Cargo.toml --workspace   # or: just test-spec
+just test-spec   # cargo test -p generators -p spec-runtime-tools -p talkbank-spec-vocabulary --locked
 ```
 
-`just test-spec` is the same thing, and `just gate` runs it. What
-the two crates are for, and why the split exists, is in
+That is a scoped loop for spec work; `just test`, `just check` and CI already
+run the spec crates' tests with everything else. What the spec crates are for is in
 [Spec Tooling](../architecture/spec-tooling.md).
 
 ## The recipes
@@ -126,25 +123,28 @@ Checks](dev-checks.md).
 
 ## Pushing
 
-Prepare and review the candidate, obtain the required maintainer authorization,
-and run `just gate` on its final content. The pre-push hook checks the
-content-bound receipt. A local gate verifies the local platform and its declared
-checks; CI still supplies other platform and runner evidence.
+CI on a `candidate/**` branch is the gate; `main` and tags are only
+fast-forwarded to a commit whose CI and Cross-platform runs are green and which
+carries the maintainer's `local-only` commit status. Any branch can be pushed
+freely; the pre-push hook checks only a push to `main` or a tag.
 
-`just push` is a convenience that runs the gate and then pushes. It is an
-external action, not a command to run merely to check a checkout. See
-[CI and Release](ci-and-release.md) for the authorized publication sequence.
+A maintainer prepares and reviews the candidate, obtains the required
+authorization, runs `just check`, commits, and runs `just push-candidate
+<name>`. That pushes HEAD to `candidate/<name>`, runs `just check-local-only`
+unless it already passed on that exact tree, and posts the `local-only`
+status. It is an external action, not a command to run merely to check a
+checkout. See [CI and Release](ci-and-release.md#the-development-loop) for the
+loop and the authorized publication sequence.
 
-A green `just test` is not a green gate: the gate also runs doctests, the
-`spec/` workspace, Clippy (both workspaces and the feature-off check), the
-cross-build and static checks. Use the owning recipe
-rather than substituting a manually selected subset and calling it a gate.
+A green `just test` is not a green CI run: CI also runs doctests, Clippy (the
+whole workspace on Linux, macOS and Windows, and the feature-off check) and
+static checks. `just gate` is an optional full local run of that set on this
+host; it is not required before a push.
 
 There is no `make verify`; `just` owns shared verification recipes. Focused
 Cargo commands remain appropriate for selected package/test feedback.
 
 ## Editor setup
 
-rust-analyzer works out of the box on the root workspace. If you are editing
-under `spec/`, point your editor at `spec/Cargo.toml` as a second linked
-project, or it will report the spec crates as not belonging to any workspace.
+rust-analyzer works out of the box on the root workspace, the spec crates
+under `spec/` included; no second linked project is needed.

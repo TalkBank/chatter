@@ -1,0 +1,12 @@
+# The workflows that together are the gate, one file name under
+# .github/workflows per line. Lines starting with `#` and blank lines are
+# ignored.
+#
+# Two readers, one list: scripts/release/require-green-workflows.sh requires
+# each of these green on a commit before `main` or a tag moves to it, and
+# scripts/check_ci_gate_sync.py requires each to run on a push to
+# `candidate/**` (unfiltered) and counts only the recipes they run as run by
+# CI. A workflow not listed here (release automation, the Pages publisher, the
+# weekly Clippy canary) is not part of the gate.
+ci.yml
+cross-platform.yml

@@ -1,3 +1,8 @@
 # Exact generator used for crates/talkbank-lexer-re2c/src/generated/lexer.rs.
+#
+# `sha256` is the SHA-256 of that release's source archive,
+# re2c-<version>.tar.xz on the re2c GitHub releases page, which CI downloads
+# and builds. Bump both together. scripts/re2c_pin.py is the one reader.
 [re2c]
 version = "4.6"
+sha256 = "75bf2696445e831d0d44e0d9f2909eeffc18c09757f222b2fb025f7e59fe130b"

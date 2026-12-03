@@ -13,9 +13,9 @@
 //!
 //! # Why this lives here
 //!
-//! Two workspaces read these tables: the example harness in the main
-//! workspace (which judges each claim) and the documentation generator in
-//! the spec workspace (which publishes each rule's files). Each once had its
+//! Two readers use these tables: the example harness in the test crates
+//! (which judges each claim) and the documentation generator in the spec
+//! tools (which publishes each rule's files). Each once had its
 //! own reader, and the generator's was lenient: a row whose file cell was
 //! not backquoted was silently skipped, so the published page could omit a
 //! file the harness checked. This module is the one reader, strict for

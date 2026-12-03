@@ -70,12 +70,14 @@ impl RepoRoot {
     /// an error when the resolved directory is not a Chatter checkout.
     pub fn at(path: impl AsRef<Path>) -> Result<Self, NotARepoRoot> {
         let path = path.as_ref();
-        let root = path
-            .canonicalize()
-            .map_err(|source| NotARepoRoot::Resolve {
-                path: path.to_owned(),
-                source,
-            })?;
+        // `dunce::canonicalize`, not `Path::canonicalize`: on Windows the std
+        // form is the extended-length `\\?\D:\...`, which tools the
+        // repository runs (Node's fs among them) reject; dunce returns the
+        // ordinary `D:\...` whenever it names the same file.
+        let root = dunce::canonicalize(path).map_err(|source| NotARepoRoot::Resolve {
+            path: path.to_owned(),
+            source,
+        })?;
         Self::verified(root)
     }
 
@@ -88,12 +90,10 @@ impl RepoRoot {
     /// and [`NotARepoRoot::NotFound`] when no ancestor is a Chatter checkout.
     pub fn find_from(start: impl AsRef<Path>) -> Result<Self, NotARepoRoot> {
         let start = start.as_ref();
-        let start = start
-            .canonicalize()
-            .map_err(|source| NotARepoRoot::Resolve {
-                path: start.to_owned(),
-                source,
-            })?;
+        let start = dunce::canonicalize(start).map_err(|source| NotARepoRoot::Resolve {
+            path: start.to_owned(),
+            source,
+        })?;
         for candidate in start.ancestors() {
             if let Ok(root) = Self::verified(candidate.to_owned()) {
                 return Ok(root);
@@ -167,7 +167,8 @@ mod tests {
             std::fs::create_dir_all(directory.path().join(marker))?;
         }
         std::fs::write(directory.path().join("Cargo.toml"), "[workspace]\n")?;
-        // This nested workspace must not stop root discovery.
+        // A nested Cargo workspace (as `spec/` was until 2026-12-02) must not
+        // stop root discovery.
         std::fs::write(directory.path().join("spec/Cargo.toml"), "[workspace]\n")?;
         Ok(directory)
     }
@@ -192,7 +193,7 @@ mod tests {
     fn runtime_discovery_crosses_nested_workspaces() -> Result<(), Box<dyn std::error::Error>> {
         let directory = checkout()?;
         let root = RepoRoot::find_from(directory.path().join("spec/tools/src"))?;
-        assert_eq!(root.as_path(), directory.path().canonicalize()?);
+        assert_eq!(root.as_path(), dunce::canonicalize(directory.path())?);
         Ok(())
     }
 

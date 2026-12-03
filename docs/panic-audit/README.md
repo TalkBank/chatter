@@ -82,9 +82,9 @@ These are selected boundaries, not exhaustive counts or panic-freedom proofs.
 just clippy
 ```
 
-This selects the root workspace's all-target lint pass. The separate spec
-workspace uses `just clippy-spec`. Both run in `just gate` and per-push CI,
-as does `just check-feature-off`, Clippy with default features off. Follow [Developer Verification Checks](../../book/src/contributing/dev-checks.md),
+This selects the all-target lint pass over the whole workspace, the spec
+crates included. It runs in `just check` and candidate CI, and CI also runs
+`just check-feature-off`, Clippy with default features off. Follow [Developer Verification Checks](../../book/src/contributing/dev-checks.md),
 not a per-edit lint ritual. To select a crate when scoped linting is needed:
 
 ```bash

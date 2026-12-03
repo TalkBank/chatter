@@ -13,7 +13,8 @@ repository paths are relative to the repository root unless stated otherwise.
 The development process combines explicit review with focused verification.
 Commit hooks do not substitute for either.
 
-1. **Inner loop: `just test`.** Red first (a type change or a failing test),
+1. **Inner loop: `just test`, or `just check [crates]`** (the seconds-tier
+   checks, host Clippy, then the tests). Red first (a type change or a failing test),
    then green. Nothing else runs per edit. **The red must be VISIBLE before
    the implementing edit**: the failing test's output, or the compiler
    refusing the old call sites. A red nobody watched is a red nobody ran, and
@@ -22,8 +23,8 @@ Commit hooks do not substitute for either.
    a `Red:` trailer can name the retained failure without introducing a gate.
 2. **Touched `grammar/`, `spec/` or a registry: `just regen`, then `just
    test`, once.** Every derived artifact, one command, dependency order.
-   Enforced by each artifact's currency test, which fails the gate when it is
-   stale. `just regen` always runs the grammar and traversal generators, so it
+   Enforced by each artifact's currency test, which fails the tests (and so
+   candidate CI) when it is stale. `just regen` always runs the grammar and traversal generators, so it
    needs `TREE_SITTER_STOCK_CLI`, naming the upstream Tree-sitter executable
    at the release `tree-sitter-version` pins, and `TSGU_DIR`, naming a clean
    checkout at the commit `tsgu-revision` pins; neither has a default (see
@@ -35,25 +36,33 @@ Commit hooks do not substitute for either.
    and a squash. Write slowly and correctly, and be adversarial toward your
    own tests: a test written to pass covers only the states its author
    listed.
-5. **Before push: `just gate` on final candidate content.** It runs the
-   locally owned publication checks, including strict test prerequisites.
-   A local pass does not prove another platform, hosted provisioning or release
-   automation; inspect CI results for the exact candidate. Enforced by
-   `.githooks/pre-push`, which refuses a push without the stamp. The stamp is
-   a hash of tree content (`scripts/tree-stamp.sh`), so gating a dirty tree
-   and then committing the same bytes is valid. The hook also checks each
-   pushed tree against that receipt; working-tree equality alone is insufficient.
-   The gate includes Clippy, the feature-off build, the Linux and Windows
-   cross-build (`just cross-build`) and the platform allowlist
-   (`just platform-allowlist`).
+5. **CI on a `candidate/**` branch is the gate.** Run `just check` while
+   working: the seconds tier, then Clippy and the tests (whole workspace, or
+   the named crates), then `just cross-build-if-needed`, which runs the Linux
+   and Windows Clippy preview only when the change since the merge base with
+   `origin/main` touches a file on `scripts/platform-allowlist.txt` or a Cargo
+   manifest (`scripts/cross_build_needed.py` decides). Commit, then, on the
+   maintainer's word, `just push-candidate <name>`: it pushes HEAD to
+   `candidate/<name>`, runs `just check-local-only` (`traversal-verify`,
+   `check-grounding`, `examples-check`, sequentially; they need `TSGU_DIR` and
+   `CHATTER_CLAN_RUN`) unless its receipt already covers that tree, and posts
+   the `local-only` commit status. The receipt is a hash of tree content
+   (`scripts/tree-stamp.sh`, owned by `scripts/gate-receipt.sh`), so checking a
+   dirty tree and then committing the same bytes is valid. CI and
+   Cross-platform run Clippy and the tests on Linux, macOS and Windows, the
+   feature-off build, the platform allowlist and the rest. `main` and tags are
+   only fast-forwarded to a commit green there with the `local-only` status;
+   the pre-push hook checks that through
+   `scripts/release/require-green-workflows.sh` and checks nothing else.
+   `just gate` is an optional full local run, not a pre-push step.
 6. **No push without the maintainer's word, ever.** No hook can know this; it
    is the standing rule and has no exception.
-7. **Release: `just fmt`, `just gate`, then apply the
+7. **Release: `just fmt`, `just check`, then apply the
    unpublished-history squash rule in the architecture reference, with the
-   CHANGELOG section as the release commit message.**
-   The content-bound gate receipt survives a squash; reuse it when the tree is
-   unchanged. On the maintainer's word push the squash to
-   `candidate/X.Y.Z`, never first to main; when CI and Cross-platform are
+   CHANGELOG section as the release commit message.** The full local run
+   (`just gate`) is optional. On the maintainer's word run `just
+   push-candidate X.Y.Z` (never push first to main); its local-only receipt
+   survives a squash that keeps the bytes. When CI and Cross-platform are
    green on that commit, fast-forward main to it, then
    `just release-tag X.Y.Z`.
 
@@ -66,16 +75,19 @@ alone do not establish clean-machine or public-bootstrap readiness.
 
 ## Danger rules
 
-1. **`just gate` is the pre-push gate**, and it is the only one. `just test`
-   is `--tests` only and cannot see doctests; never substitute it for the
-   gate. **The justfile owns maintained verification recipes**;
-   `scripts/check_ci_gate_sync.py` checks its selected `GATED_WORKFLOWS`, with
-   explicit provisioning, raw-command baseline and exemption handling.
-   It does not prove that every hosted workflow or native platform is covered
-   locally. Keep the recipe/synchronizer owners authoritative rather than
+1. **Candidate CI is the gate**, and it is the only one; no local recipe is
+   a substitute for a green CI and Cross-platform run on the exact commit.
+   `just test` is `--tests` only and cannot see doctests. **The justfile owns
+   maintained verification recipes**; `scripts/check_ci_gate_sync.py` checks
+   that every recipe `check`, `check-local-only` or `gate` reaches runs in a
+   gated workflow (`scripts/gated-workflows.txt`) or is named in `LOCAL_ONLY`
+   or `PREVIEWS`, that every gated workflow command is a recipe or
+   provisioning, and that `gate` reaches every recipe CI runs. It does not
+   prove that every hosted workflow or native platform is covered locally. Keep the recipe/synchronizer owners authoritative rather than
    mirroring their command lists here.
-2. **Never run two cargo-family commands concurrently against one workspace**
-   (the root or `spec/`). The target-dir lock serializes them silently.
+2. **Never run two cargo-family commands concurrently against the workspace**
+   (the one workspace, the `spec/` crates included). The target-dir lock
+   serializes them silently.
 3. **`grammar/src/parser.c`, `grammar/src/grammar.json` and
    `grammar/src/node-types.json` (the typed traversal generator's inputs),
    `node_types.rs`, `generated_views.rs`, the vendored `vendor/tsgu-kernel`
@@ -97,13 +109,13 @@ alone do not establish clean-machine or public-bootstrap readiness.
    Ask about unresolved semantic changes, especially `cleaned_text()`, overlap
    markers, CA notation, lengthening, zero-words and CST structure.
 6. **No panics, in production or in tests**: typed errors, no
-   `unwrap`/`expect`/`panic!`. Both workspace lint tables carry the strict
+   `unwrap`/`expect`/`panic!`. The workspace lint table carries the strict
    baseline (`scripts/rust_strict_lints.toml`): `unsafe_code` denied, Clippy's
    `all`, `pedantic` and `nursery` groups, and the panic family, catch-all
    arms and clone lints denied. Tests are held to it too and return `Result`;
    there is no crate-root or file-wide relaxation. Every crate declares
-   `[lints] workspace = true`, and `just strict-lints-check` (in the gate)
-   refuses a crate that does not, or a level that was weakened. An `allow` is
+   `[lints] workspace = true`, and `just strict-lints-check` (in `just check`
+   and CI) refuses a crate that does not, or a level that was weakened. An `allow` is
    item-scoped with a `// Reason:` comment, and only for `unsafe` FFI items and
    the module that includes re2c's generated lexer.
 7. **Never create ad hoc `.cha` test files.** Use `corpus/reference/` or the
@@ -130,11 +142,14 @@ alone do not establish clean-machine or public-bootstrap readiness.
     (`gates::every_gate_fails_on_a_planted_violation`), and a limit a probe
     cannot reach is declared as an unproven rule, mirrored in
     `tests/integration/gates.rs`. See `book/src/contributing/testing.md`.
-11. **`clippy` is part of the pre-push gate and per-push CI, not inner-loop.**
-    `just clippy` and `just clippy-spec` run it with `-D warnings` over all
-    targets of both workspaces, as the strict lint baseline requires;
-    `just cross-build` runs it for Linux and Windows too. A finding you intend to
-    keep gets a scoped `#[expect]` or `#[allow]` naming the reason. Do not
+11. **`clippy` runs in `just check` and candidate CI, not per edit.**
+    `just clippy` runs it with `-D warnings` over all targets of the one
+    workspace, spec crates included, as the strict lint baseline requires;
+    `just check` runs it on this host, and CI and Cross-platform run it on
+    Linux, macOS and Windows. `just cross-build` is a Linux and Windows
+    preview from any host, run by `just check` when the change touches
+    platform-specific code; it is not part of the gate. A finding you intend
+    to keep gets a scoped `#[expect]` or `#[allow]` naming the reason. Do not
     add other checks to the gate without the maintainer.
 
 ## Building, testing, releasing
@@ -158,8 +173,9 @@ alone do not establish clean-machine or public-bootstrap readiness.
   bump or raw `git tag`: `just release-bump X.Y.Z`; the squash goes to
   `candidate/X.Y.Z` and main is fast-forwarded to it only when CI and
   Cross-platform are green there; then `just release-tag X.Y.Z` (fail-closed
-  on drift, a missing CHANGELOG section, either workflow not green on the
-  exact commit, or no green CI run on a candidate branch).
+  on drift, a missing CHANGELOG section, a gated workflow not green on the
+  exact commit or with no green run on a candidate branch, or no `local-only`
+  status).
   `book/src/contributing/ci-and-release.md`. The desktop version inherits the
   workspace version; `tauri.conf.json` carries no `version` key.
 

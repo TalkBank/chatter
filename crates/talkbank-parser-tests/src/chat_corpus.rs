@@ -154,12 +154,20 @@ pub struct ChatCorpus {
 }
 
 impl ChatCorpus {
-    /// Borrow one exact path from the already admitted immutable population.
+    /// Borrow one file from the already admitted immutable population.
+    ///
+    /// The population holds the paths it discovered under a `dunce`
+    /// canonical root. A caller's path can name the same file in another
+    /// spelling (a test generator canonicalizes with the standard library,
+    /// which on Windows adds the `\\?\` verbatim prefix), so the query is
+    /// brought to the same canonical form before the lookup.
     pub fn fixture(&self, path: &Path) -> Result<&ChatFixture, TestError> {
+        let missing = || TestError::Failure(format!("Missing admitted fixture {}", path.display()));
+        let canonical = dunce::canonicalize(path).map_err(|_| missing())?;
         self.fixtures
-            .binary_search_by(|fixture| fixture.path().cmp(path))
+            .binary_search_by(|fixture| fixture.path().cmp(&canonical))
             .map(|index| &self.fixtures[index])
-            .map_err(|_| TestError::Failure(format!("Missing admitted fixture {}", path.display())))
+            .map_err(|_| missing())
     }
 
     /// Read all CHAT fixtures under `root`, or fail without admitting a subset.

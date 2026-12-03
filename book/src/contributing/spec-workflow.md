@@ -31,14 +31,14 @@ error-code demonstration gate until its status is corrected.
 
 ## Markdown tooling ownership
 
-The independent spec workspace owns Comrak and Markdown admission. The canonical
+The spec crates own Comrak and Markdown admission. The canonical
 `just spec-gen` and `just spec-check` routes consume standalone CHAT files and
 their Markdown claim tables under `spec/rules/`, `spec/notation/` and
 `spec/gallery/`. Error documentation is rendered from each rule page, its
 files and the code's registry facts.
 
 Dependency updates qualify the generator library contracts, generated-artifact
-currency and the main workspace's resulting dependency graph. The CST replacement
+currency and the workspace's resulting dependency graph. The CST replacement
 journey exercises a real isolated Markdown file. Its retained exclusive block
 loan carries the selected AST node through consuming replacement and releases
 before serialization.
@@ -216,7 +216,7 @@ generator cannot be aimed at the wrong tree.
 
 `just spec-check` writes nothing and is exactly what the
 `every_generated_artifact_is_current` check runs. Success establishes artifact
-currency, not that behavioral tests or the complete publication gate pass.
+currency, not that behavioral tests or candidate CI pass.
 
 The published error-reference pages under `docs/errors/` are part of
 `spec-gen` like every other artifact, and `spec-check` gates them.
@@ -232,8 +232,8 @@ examples outside generated destinations.
 ```bash
 just spec-status                                  # the derived summary
 just examples                                     # every example's claim, both parsers
-cargo test --manifest-path spec/Cargo.toml --workspace   # every spec-side gate
-just test                                         # the main workspace
+just test-spec                                    # the spec crates alone (scoped loop)
+just test                                         # the whole workspace, spec crates included
 ```
 
 If your change touched the grammar, follow the full

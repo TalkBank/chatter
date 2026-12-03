@@ -48,7 +48,7 @@ pub enum SegmentEnd {
 
 /// Which part of a word a point cuts the segment holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WordPart {
+pub enum CutPart {
     /// From the word's start to its first point: the segment's next point is
     /// inside the word (`probab` in `probab⌈ly` when the segment reaches it).
     Head,
@@ -67,7 +67,7 @@ pub enum WordPart {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartialWord<'file> {
     word: &'file Word,
-    part: WordPart,
+    part: CutPart,
     text: NonEmptyString,
 }
 
@@ -80,7 +80,7 @@ impl<'file> PartialWord<'file> {
 
     /// Which part of the word the segment holds.
     #[must_use]
-    pub const fn part(&self) -> WordPart {
+    pub const fn part(&self) -> CutPart {
         self.part
     }
 
@@ -185,19 +185,19 @@ impl<'file> Reader<'file> {
         // The part before the current cut starts at `from` and is of kind
         // `part`: the word's head first, a middle after each point.
         let mut from = 0;
-        let mut part = WordPart::Head;
+        let mut part = CutPart::Head;
         for (item, within) in points {
             self.word_part(word, from..item, part);
             self.phase = self.phase.step(within, self.start);
             from = item + 1;
-            part = WordPart::Middle;
+            part = CutPart::Middle;
         }
-        self.word_part(word, from..word.content().len(), WordPart::Tail);
+        self.word_part(word, from..word.content().len(), CutPart::Tail);
     }
 
     /// Keep the part of `word` spanning `items` (positions among its content
     /// items) when the walk is inside and the part spells anything.
-    fn word_part(&mut self, word: &'file Word, items: std::ops::Range<usize>, part: WordPart) {
+    fn word_part(&mut self, word: &'file Word, items: std::ops::Range<usize>, part: CutPart) {
         if self.phase != Phase::Inside {
             return;
         }

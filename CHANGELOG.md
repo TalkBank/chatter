@@ -503,6 +503,23 @@ version and are listed under "Changed" / "Removed".
 
 ### Added
 
+- **API: one word comparison key for transcript and recognizer words.**
+  `Word::lexical_key() -> Result<LexicalKey, NoLexicalKey>` and
+  `LexicalKey::from_external_token(NonEmptyStr) -> Result<LexicalKey,
+  UntranscribedStatus>` apply one rule to a transcript word and to a token
+  from outside CHAT: the cleaned spelling under Unicode's canonical
+  caseless match (full case folding between canonical decompositions,
+  stored composed, so `Straße` and `STRASSE` key alike), with an outside
+  token's curly single quotes read as CHAT's `'`. An untranscribed marker
+  (`xxx`, `yyy`, `www` in any case) has no key on either side, read from
+  one exhaustive classification (`NoLexicalKey::Untranscribed`;
+  `NoLexicalKey::SpellsNothing` for a CA word whose material is all
+  repeated, `&-↫w-w-w↫`). Two words are the same word exactly when their keys are
+  equal, so a merge matching lab words to ASR words needs no fold of its
+  own. The key is lexical identity only: which words were spoken (an
+  omission `0is`, the original or the replacement of `dog [: doggy]`) is
+  still the caller's choice. Case folding and normalization use ICU4X
+  (`icu_casemap`, `icu_normalizer`), one Unicode version for both.
 - **API: the content after one overlap opening, up to the next point.**
   `OverlapQuery::segment_after(opening) -> Option<PointSegment>` (`None`
   only for an id not in the file) gives what follows an opening mark up to
@@ -512,7 +529,7 @@ version and are listed under "Changed" / "Removed".
   (`SegmentItem`) are whole words, sound events, interjected words and
   long-feature and nonvocal markers with their labels; a word a point cuts
   contributes only its part on the segment's side (`PartialWord`, with
-  `WordPart::{Head, Middle, Tail}` and the part's cleaned spelling, a
+  `CutPart::{Head, Middle, Tail}` and the part's cleaned spelling, a
   shortened sound restored), and a part that spells nothing is skipped. It
   is what a converter matching an opening to a source that records the text
   after each bracket compares, without slicing CHAT text.
@@ -708,8 +725,39 @@ version and are listed under "Changed" / "Removed".
   from a host path's components or a validating parse. `Path::to_string_lossy`
   is a disallowed method; the remaining uses that render a host path for a
   person or a wire format are allowed one by one with a reason.
+- Every path the workspace canonicalizes goes through `dunce`, so on Windows
+  it is the ordinary `D:\...` form rather than the extended-length
+  `\\?\D:\...` (which Node and other tools reject, and which made paths
+  canonicalized in different places differ). `std::fs::canonicalize` and
+  `Path::canonicalize` are disallowed methods (`clippy.toml`).
 - Symbolic-link tests run on every platform through
   `talkbank_repo::links`, the one place that creates a link.
+- CI on a `candidate/` branch is the gate. `just check [crates]` is the fast
+  local loop (seconds-tier checks, Clippy and tests of the named crates,
+  and a Linux and Windows cross-build only when platform-specific code or a
+  Cargo manifest changed). `just check-local-only` runs the three checks CI
+  cannot (traversal-verify, check-grounding, examples-check), and
+  `just push-candidate NAME` pushes HEAD to `candidate/NAME` and posts their
+  result as the `local-only` commit status. The pre-push hook lets branch
+  pushes through and refuses a push to `main` or a tag unless the commit's
+  gated workflows (`scripts/gated-workflows.txt`) and its `local-only`
+  status are green. CI gains a static job (actionlint, the gate sync check,
+  the platform allowlist, the lint-script tests, node types, the vendored
+  lexer) and Clippy on macOS and Windows; Cross-platform runs Clippy and
+  tests as parallel jobs; superseded candidate runs are cancelled. The
+  strict test run includes snapshot hygiene. `just gate` remains as an
+  optional full local run; `just push` and `just snapshot-hygiene` are
+  removed. `scripts/check_ci_gate_sync.py` reads the justfile through
+  `just --dump` and the workflows through a YAML parser, checks both
+  directions, and refuses any raw command in a gated workflow. The Python
+  tools use ty instead of mypy.
+- The spec crates (`generators`, `spec-runtime-tools` and
+  `talkbank-spec-vocabulary`) joined the root Cargo workspace: `spec/Cargo.toml`
+  and `spec/Cargo.lock` are gone, so there is one lockfile and one lint table,
+  and a dependency is recorded, bumped and audited once. `just test`,
+  `just test-all`, `just clippy`, `just fmt` and `just gate` now cover the spec
+  crates; `just clippy-spec` is removed, and `just test-spec` remains only as a
+  scoped loop that the gate no longer runs.
 
 ### Fixed
 

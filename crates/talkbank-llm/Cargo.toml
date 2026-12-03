@@ -24,6 +24,7 @@ readme = "README.md"
 doctest = false
 
 [dependencies]
+dunce = { workspace = true }
 talkbank-transform = { workspace = true }
 ureq = "3.5.2"
 serde = { workspace = true }

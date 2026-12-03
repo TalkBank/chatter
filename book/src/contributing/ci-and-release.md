@@ -3,69 +3,234 @@
 **Status:** Current
 **Last updated:** {{git-dates:page}}
 
-## Pre-Merge Verification
+## The development loop
 
-Run the shared local gate from [Developer Verification Checks](dev-checks.md):
-
-```bash
-just gate
-```
-
-This runs the checks used by per-push CI, including doctests, both Rust
-workspaces, generated-artifact currency, and the book. It also runs three
-checks aimed at the platforms the developer host is not:
-
-- `just cross-build` type-checks and lints (one Clippy pass per target, same
-  flags as `just clippy`) every target kind of the root workspace for
-  `x86_64-unknown-linux-gnu` (without the desktop app) and
-  `x86_64-pc-windows-gnu` through `cargo-zigbuild` and `zig`. It fails, never
-  skips, when either tool or a Rust target is missing, and prints how to
-  install it. It neither links nor runs the tests, and `windows-gnu` is not
-  the `msvc` target CI uses.
-- `just platform-allowlist` fails on platform-conditional `cfg`, `unsafe` or
-  `extern "ABI"` in any Rust file not named in `scripts/platform-allowlist.txt`,
-  and on an entry under which nothing offends any more. The list only shrinks.
-- `just check-feature-off` type-checks and lints (Clippy, all targets)
-  `talkbank-transform` with default features off.
-
-Wait for GitHub Actions on the exact pushed commit before announcing it as
-ready.
-
-## How CI spends its time
-
-Every CI job calls `just` recipes, so it runs the same commands as `just gate`
-(`just ci-gate-sync` fails when they differ). The Rust work in `ci.yml` is
-split into parallel jobs, and the run takes as long as its longest job:
-
-| Job | Runs | Cache key |
-|-----|------|-----------|
-| Rust build + test (root workspace) | `just fmt-check`, `just test-workspace`, `just test-doc` | `rust-test` |
-| Clippy (root workspace) + proc-macro UI suite | `just clippy`, `just test-ui` | `clippy-root` |
-| Spec workspace tests | `just test-spec` | `spec-test` |
-| Clippy (spec workspace) | `just clippy-spec` | `clippy-spec` |
-| Clippy (talkbank-transform, default features off) | `just check-feature-off` | `feature-off` |
-| Rust build + test | Passes only when all five jobs above passed | none |
-
-Branch protection requires a check named "Rust build + test", so the last job
-keeps that name and reports the result of the other five. Until 2026-12-01 a
-separate `release-lint.yml` ran the two Clippy jobs, formatting and the app
-version check a second time on each release candidate commit and again on the
-tag; the feature-off check was its only one CI lacked, and it is a CI job
-now, so every check runs once per commit.
+**CI on a `candidate/**` branch is the gate.** `main` and release tags are
+only ever fast-forwarded to a commit that is already green there and carries
+the maintainer's `local-only` commit status. Local checks are the fast signal,
+not a second gate: they take minutes, and every check runs in CI unless it
+genuinely cannot.
 
 ```mermaid
 flowchart LR
-    push["Push"] --> test["Build + test"]
+    edit["Edit"] --> check["just check"]
+    check --> commit["Commit"]
+    commit --> pushc["just push-candidate NAME"]
+    pushc --> ci{"CI and Cross-platform green on this commit?"}
+    pushc --> local["check-local-only (unless already passed on this tree), then the local-only status"]
+    ci -->|No| edit
+    ci -->|Yes| main["Fast-forward main to the same commit"]
+    local --> main
+```
+
+1. **While working:** `just check`, or `just check <crate> <crate>...` to
+   lint and test only some crates. It runs the seconds tier (`just
+   fast-checks`: the lockfile and its fetch, formatting, workflow lint, the
+   CI sync check, the strict-lint manifests, the platform allowlist, app
+   versions, doc dates, the test rubric, shellcheck and the generated node
+   types), then Clippy, then the tests at the inner-loop tier `just test`
+   uses; both on the whole workspace, or both on the named crates only. Last,
+   when the change touches platform-specific code, it previews Linux and
+   Windows Clippy (see [The cross-build preview](#the-cross-build-preview)).
+   After any change under `grammar/`, `spec/` or a registry, run `just regen`
+   first; every derived artifact has a currency test, and they are far cheaper
+   to satisfy together than one at a time.
+2. **Push a candidate:** commit, then `just push-candidate <name>`. It refuses
+   a dirty tree, pushes HEAD to `candidate/<name>` on `origin` (CI and
+   Cross-platform start at once), runs `just check-local-only` unless that
+   already passed on exactly this tree, and then posts the result as the
+   `local-only` commit status (`just local-only-status`). CI on the candidate
+   is the gate. A red run is fixed by a new commit on the same candidate
+   branch; `main` has not moved, so nothing public is red.
+3. **Fast-forward `main`** to the same commit: `git push origin HEAD:main`.
+   No new commit is made, so the candidate's runs and the status apply to it
+   unchanged. A push to `main` starts no CI run: it would only repeat the
+   green one.
+
+A contributor without the private inputs pushes any branch with plain `git
+push`; nothing checks a branch push, and their pull request runs every hosted
+check (see [Pull requests](#pull-requests)).
+
+`just gate` remains as an optional full local run: every recipe CI runs and
+the local-only checks at its end, whose receipt `just push-candidate` then
+reuses. It runs on one host, so it neither lints nor tests the platforms the
+host is not.
+
+### The cross-build preview
+
+`just cross-build` lints the workspace for Linux and Windows (GNU) from any
+host, one Clippy pass per target through `cargo-zigbuild` and `zig`. `just
+check` runs it through `just cross-build-if-needed` only when the change
+touches platform-specific code: some file that differs from the merge base
+with `origin/main` (uncommitted and untracked files included) is covered by
+`scripts/platform-allowlist.txt`, or is a `Cargo.toml` or `Cargo.lock`.
+Otherwise it prints one line saying why it skipped. `scripts/cross_build_needed.py`
+decides, reading the allowlist through the platform-allowlist checker's own
+parser. It is an early warning, not a gate: candidate CI lints Linux, macOS
+and Windows natively, so the preview is named in `PREVIEWS` (not
+`LOCAL_ONLY`) in `scripts/check_ci_gate_sync.py` and has no part in the
+`local-only` status.
+
+Functional tests use the repository's finite specs and reference corpus;
+they do not require private transcript data. Building still requires the
+documented tools and dependencies. Publishing additionally needs GitHub access,
+the signing credentials below and candidate-bound runtime verification.
+
+### The tests: one recipe owns the tier
+
+`_test tier [packages...]` is the only place the compiled-test command and
+`CHATTER_GATE_TIER` are spelled. At `inner-loop` (`just test`, `just check`,
+`just test-spec`) it is `cargo test`, and an absent input is a skip. At the
+strict tier (`just test-workspace`) an absent input is a failure, and the
+run goes through `cargo insta test --check --unreferenced=reject`, so the one
+test run also rejects a snapshot no test loaded. CI runs `test-workspace` on
+Linux and Cross-platform on macOS and Windows; it needs cargo-insta locally.
+`just test-all` is `test-workspace`, `test-doc` and `test-ui`, and `just gate`
+runs it.
+
+### The local-only status
+
+The three checks hosted CI cannot run (see [Local-only checks](#local-only-checks))
+leave evidence on GitHub, attached to the commit they passed on:
+
+- `just check-local-only` runs them one after another (concurrent CLAN CHECK
+  runs race) and, when they pass on an unchanged tree, keeps a receipt of the
+  tree's content stamp in the git directory. The stamp hashes content, so a
+  run on uncommitted changes stays valid once the same bytes are committed.
+- `just local-only-status` posts the `local-only` success status on HEAD
+  through the GitHub statuses API. It refuses unless the working tree is
+  clean, the receipt names HEAD's tree, and GitHub already has HEAD.
+- `scripts/gate-receipt.sh` is the one owner of the receipt's name, path and
+  comparison and of the status context.
+
+### What the pre-push hook checks
+
+`just install-hooks` points git at `.githooks/`. The pre-push hook runs no
+checks; it reads evidence that already exists, so it is fast and nothing
+tempts anyone to bypass it.
+
+- **A push to any branch other than `main`** needs nothing.
+- **A push to `main` or a tag** needs the pushed commit (an annotated tag is
+  peeled to its commit) to have passed the gate, which
+  `scripts/release/require-green-workflows.sh` decides, the same script
+  `just release-tag` and the tag dispatcher run:
+  - every workflow listed in `scripts/gated-workflows.txt` (CI and
+    Cross-platform) has its newest completed run for the commit green, and a
+    successful run on a `candidate/` branch; pull-request runs are ignored,
+    because a pull request from a candidate branch skips every job and would
+    otherwise count as a green run;
+  - the `local-only` commit status is `success`.
+
+  It reads every run for the commit with one paginated query to the Actions
+  runs API and the status with one combined-status query, and decides with
+  `jq`. It needs `gh` and a login with read access to the repository's
+  Actions runs and statuses; without them the push is refused.
+
+An executable `.git/hooks/pre-push.local` runs after these checks, with Git's
+original ref stream.
+
+### Pull requests
+
+CI and Cross-platform also run on pull requests to `main`, so a contributor
+without the private inputs gets every hosted check. A pull request from a
+`candidate/` branch runs no jobs: the push to that branch already runs both
+workflows on the same commit. Landing a pull request follows the same route
+as any other change: its final commit is pushed to a candidate branch and
+`main` is fast-forwarded to it once that is green, so `main` never holds a
+commit that candidate CI has not passed.
+
+### Local-only checks
+
+Three checks need an input a hosted runner does not have. They are the only
+entries in `LOCAL_ONLY` in `scripts/check_ci_gate_sync.py`, each with its
+reason (the checker has no other exceptions table), and `just
+check-local-only` runs them:
+
+| Recipe | Needs | Why not in CI |
+|--------|-------|---------------|
+| `traversal-verify` | `TSGU_DIR`, the TSGU checkout at `tsgu-revision` | The generator checkout is not public |
+| `check-grounding` | `CHATTER_CLAN_RUN`, the CLAN CHECK wrapper | Hosted runners have no CLAN |
+| `examples-check` | `CHATTER_CLAN_RUN` | Hosted runners have no CLAN |
+
+A missing input fails `check-local-only` before anything runs; it never
+prints a skip.
+
+### One list of checks: `just ci-gate-sync`
+
+`scripts/check_ci_gate_sync.py` keeps the local loop and candidate CI from
+describing different checks. It reads the justfile through `just --dump
+--dump-format json` and the workflows as YAML, and reads the gated workflows
+from `scripts/gated-workflows.txt`, the list `require-green-workflows.sh` also
+reads. It fails when:
+
+- a recipe that `check`, `check-local-only` or `gate` reaches is run by no
+  gated workflow and is not local-only (a recipe that only calls other
+  recipes, such as `fast-checks`, is covered by its callees);
+- a recipe a gated workflow runs is not reached by `gate` (no exceptions);
+- a command line in a gated workflow is neither a `just` call nor
+  provisioning (installing a tool): give it a recipe;
+- a gated workflow does not run on a push to `candidate/**`, or that trigger
+  has a `paths` or `paths-ignore` filter;
+- a gated job does not skip a pull request from a `candidate/` branch, or
+  runs `just` without setting up through `.github/actions/setup`;
+- CI calls a private recipe, or any name the justfile does not define (all
+  such names are listed in one finding);
+- the Tauri Linux library list is named anywhere but its owner, or the setup
+  action stops installing `just`.
+
+## How CI spends its time
+
+`ci.yml` runs on Linux, in parallel jobs, and the run takes as long as its
+longest job:
+
+| Job | Runs | Cache key |
+|-----|------|-----------|
+| Rust tests (strict tier, snapshot hygiene) + doctests | `just gate-receipts-test`, `just fmt-check`, `just test-workspace`, `just test-doc` | `rust-test` |
+| Clippy + proc-macro UI suite | `just clippy`, `just test-ui` | `clippy-root` |
+| Clippy (talkbank-transform, default features off) | `just check-feature-off` | `feature-off` |
+| Static checks | `just actionlint`, `just ci-gate-sync`, `just platform-allowlist`, `just breaking-changelog-test`, `just evidence-gate-test`, `just node-types-check`, `just verify-vendored-lexer` | none (the pinned re2c build is cached per version) |
+| Foundation publication readiness | `just crates-io-foundation-check` | none |
+| Rust build + test | Passes only when all five jobs above passed | none |
+| wasm32 check | `just wasm-check` | `wasm-job` |
+| mdBook build | `just book` | `book-job` |
+| Rust version pins in sync | `just doc-dates`, `just test-rubric` | none |
+| App version in sync | `just app-sync-check` | none |
+| Shell scripts | `just shellcheck` | none |
+| Grammar | `just release-verifier-test`, `just grammar-generate-check`, `just grammar-test` | none |
+| Dependency policy | `just deps-check` | none |
+| Python development tools | `just python-tools-check` (after `just lockfile-check`, its dependency), `just strict-lints-check` | none |
+
+Three of those names are required by branch protection ("Rust build + test",
+"mdBook build", "Rust version pins in sync"), so they keep their names even
+where, as with the last, the name no longer describes the job; the jobs that
+compile nothing stay separate for the same reason.
+
+`cross-platform.yml` is a matrix of OS (macOS, Windows) by task: `clippy`
+runs `just clippy`, and `test` runs `just test-workspace` and `just
+test-doc`. The four jobs run in parallel, each with its own cache key. It has
+no Linux leg: CI's `rust-test` and `rust-clippy` jobs run the same recipes on
+Linux at the same tier.
+
+Branch protection requires a check named "Rust build + test", so the
+aggregate job keeps that name and reports the result of the five jobs it
+needs. `test-workspace` is the workspace test run itself: `cargo insta test
+--check --unreferenced=reject` over the compiled test targets at the strict
+tier, so rejecting unreferenced snapshots costs no second test run.
+
+```mermaid
+flowchart LR
+    push["Push to candidate/NAME"] --> test["Tests at the strict tier, snapshot hygiene"]
     push --> clippy["Clippy + UI suite"]
-    push --> spect["Spec tests"]
-    push --> specc["Spec Clippy"]
     push --> off["Feature-off Clippy"]
+    push --> static["Static checks"]
+    push --> crates["crates.io readiness"]
     push --> other["wasm32, book, grammar, policy jobs"]
+    push --> cross["Cross-platform: Clippy and tests, macOS and Windows, four parallel jobs"]
     test --> required["Rust build + test (required check)"]
     clippy --> required
-    spect --> required
-    specc --> required
     off --> required
+    static --> required
+    crates --> required
 ```
 
 What decides the time:
@@ -83,24 +248,29 @@ What decides the time:
   their commit times would not help: a commit made before the cache was saved
   would look up to date, and its tests would run against artifacts built from
   other source.
-- **Only `main` saves caches.** Pull requests, tags and `candidate/**`
-  branches restore `main`'s caches and save nothing. GitHub lets a ref read
-  its own caches and the default branch's, so a cache saved anywhere else can
-  be read only by that same ref, and it takes space in the repository's cache
-  allowance, pushing out the caches every push needs. Every cache key has a
-  saver on `main` (the feature-off key too, since that check is a CI job).
-  The rule lives in `.github/actions/setup`, the composite action every job
-  sets up through (uv, `just`, the stable toolchain and rust-cache), not in an
-  environment variable: rust-cache adds every variable whose name starts with
-  `CARGO` or `RUST` to the cache key, so a per-branch value there would stop
-  other refs from finding `main`'s cache.
+- **Only `main` saves caches, through the scheduled runs.** Pull requests,
+  tags and `candidate/**` branches restore `main`'s caches and save nothing.
+  GitHub lets a ref read its own caches and the default branch's, so a cache
+  saved anywhere else can be read only by that same ref, and it takes space in
+  the repository's cache allowance, pushing out the caches every run needs.
+  Pushes to `main` run no CI, so CI runs nightly on `main` at 10:00 UTC and
+  Cross-platform at 11:00 UTC; those runs save every cache key, and catch
+  dependency and toolchain drift. The rule lives in `.github/actions/setup`,
+  the composite action every job sets up through (uv, `just`, the stable
+  toolchain and rust-cache), decided once and published as its `save-caches`
+  output, which the re2c action takes as an input rather than spelling the
+  rule again. It is not an environment variable: rust-cache adds every
+  variable whose name starts with `CARGO` or `RUST` to the cache key, so a
+  per-branch value there would stop other refs from finding `main`'s cache.
 - **A dependency change starts cold.** The cache key includes every
-  `Cargo.toml` and lockfile, so a release bump or a dependency update rebuilds
-  the dependencies that changed. Expect that first run to take two to three
-  times as long.
-- **Pushes are never queued or cancelled.** Each push's run is grouped by
-  commit. Only a pull request's older run is cancelled when the request is
-  updated.
+  `Cargo.toml` and the lockfile, so a release bump or a dependency update
+  rebuilds the dependencies that changed. Expect that first run to take two to
+  three times as long.
+- **A newer push cancels the run it supersedes.** Pushes and pull requests
+  are grouped per ref with `cancel-in-progress`: only the newest commit on a
+  candidate can move `main`, so finishing an older run spends minutes on a
+  verdict nobody uses. Scheduled and dispatched runs are grouped by commit and
+  never cancelled, so the nightly runs that save the caches always finish.
 
 To get per-step times for a run, use
 `gh run view <run-id> --json jobs` and compare each step's `startedAt` with
@@ -138,7 +308,7 @@ drift CI would have caught). The procedure:
 1. `just release-bump X.Y.Z` rewrites the canonical
    `[workspace.package] version`, every `path = "crates/…"` pin, and
    `package.json` and both root-version fields in `package-lock.json`, then
-   refreshes both Rust lockfiles (root + `spec/`).
+   refreshes `Cargo.lock`.
    The app-version check exercises this command against temporary manifests
    and lockfiles before checking the checkout, including independent drift in
    each lockfile version and preservation of dependency versions. The command
@@ -167,36 +337,39 @@ drift CI would have caught). The procedure:
    not a multi-file transaction or a crash-durability guarantee.
 2. Write the `## [X.Y.Z]` CHANGELOG section and its comparison link. The
    app-version check requires them; it does not write release notes for you.
-3. Format, run `just gate`, then squash the commits
-   since the last push onto `origin/main` into one release commit whose
-   message is the CHANGELOG section. Verify that the squashed tree retains the
-   checked content. Reuse the receipt when its checked inputs are unchanged;
-   a squash alone is not a reason to rerun the gate.
+3. Format, run `just check`, then squash the commits since the last push
+   onto `origin/main` into one release commit whose message is the CHANGELOG
+   section. The full local run (`just gate`) is optional here.
 4. With maintainer authorization for that candidate, push it to a candidate
-   branch, not to `main`: `git push origin HEAD:candidate/X.Y.Z`. CI and
-   Cross-platform run on that push. Wait until both are green on that commit.
-   A red run is fixed by a new squash pushed to the same candidate branch;
-   `main` has not moved, so nothing public is red.
+   branch, not to `main`: `just push-candidate X.Y.Z`. CI and Cross-platform
+   run on that push, and the local-only checks run beside them unless their
+   receipt already covers this tree (the stamp hashes content, so a squash
+   that preserves the bytes keeps it); the `local-only` status is then posted.
+   Wait until both workflows are green on that commit. A red run is fixed by a
+   new squash pushed to the same candidate branch; `main` has not moved, so
+   nothing public is red.
 5. Fast-forward `main` to the same commit: `git push origin HEAD:main`. No new
-   commit is made, so the candidate's runs apply to it unchanged.
+   commit is made, so the candidate's runs and status apply to it unchanged;
+   the pre-push hook refuses the push unless they passed.
 6. With release authorization, `just release-tag X.Y.Z` tags and pushes
    `vX.Y.Z`, refusing on a dirty tree, HEAD not equal to `origin/main`, any
-   version-copy drift, a missing CHANGELOG section, CI or Cross-platform
-   without a successful run on the exact tagged commit, or no successful CI
-   run for it on a `candidate/` branch. Runs are matched by commit, not
-   branch, so the candidate branch's runs count; the newest completed run of
-   each workflow decides, so a run on `main` that has finished red refuses
-   the tag. `scripts/release/require-green-workflows.sh` owns these
-   workflow rules.
+   version-copy drift, a missing CHANGELOG section, or a commit that has not
+   passed the gate: a gated workflow whose newest completed run for the exact
+   tagged commit is not green or has no successful run on a `candidate/`
+   branch, or a `local-only` status that is not `success`. Runs are matched by
+   commit, not branch, so the candidate branch's runs count; the newest
+   completed run of each workflow decides, so a later run on the same commit
+   (the nightly run of `main`, say) that has finished red refuses the tag.
+   `scripts/release/require-green-workflows.sh` owns these rules.
 
 ```mermaid
 flowchart LR
-    squash["Squash onto origin/main"] --> candidate["Push to candidate/X.Y.Z"]
-    candidate --> checks{"CI and Cross-platform green on this commit?"}
+    squash["Squash onto origin/main"] --> candidate["just push-candidate X.Y.Z"]
+    candidate --> checks{"CI and Cross-platform green, local-only status posted?"}
     checks -->|No| fix["Fix, squash again"] --> candidate
-    checks -->|Yes| main["Fast-forward main to the same commit"]
+    checks -->|Yes| main["Fast-forward main to the same commit (hook checks the runs)"]
     main --> tag["just release-tag X.Y.Z"]
-    tag --> verify["release-tag-dispatch: same workflow check on the tagged commit"]
+    tag --> verify["release-tag-dispatch: same check on the tagged commit"]
     verify -->|Passed| release["release.yml builds and publishes"]
 ```
 
@@ -222,10 +395,10 @@ artifacts, the desktop installers and the CHANGELOG notes before announcing.
 
 | Workflow | Purpose | Notes |
 |----------|---------|-------|
-| `.github/workflows/ci.yml` | Main build/test/book CI | Runs on pushes to `main` and `candidate/**` and on PRs, with the Rust work split into parallel jobs (see [How CI spends its time](#how-ci-spends-its-time)); required green for `just release-tag` |
-| `.github/workflows/cross-platform.yml` | Build and test on Linux, macOS and Windows | Runs on pushes to `main` and `candidate/**`, nightly and on demand; required green for `just release-tag` |
-| `.github/workflows/crates-io-foundation.yml` | First-wave crates.io readiness | Checks foundation-crate metadata, package surfaces, hold-backs, and publish order |
-| `.github/workflows/release-tag-dispatch.yml` | Tag trigger | On a version tag push, checks that CI and Cross-platform passed on the tagged commit (and CI on a candidate branch), and only then dispatches `release.yml` for that tag |
+| `.github/workflows/ci.yml` | The Linux half of the gate: build, test, Clippy, book, static checks, crates.io readiness | Runs on pushes to `candidate/**`, on PRs, nightly on `main` and on demand, with the work split into parallel jobs (see [How CI spends its time](#how-ci-spends-its-time)); required green before `main` or a tag moves |
+| `.github/workflows/cross-platform.yml` | The macOS and Windows half of the gate: Clippy and tests, as four parallel jobs | Runs on pushes to `candidate/**`, on PRs, nightly on `main` and on demand; required green before `main` or a tag moves |
+| `.github/workflows/book.yml` | GitHub Pages | Builds the book on pushes to `main` that touch it, and publishes it once Pages is enabled; the book check itself is CI's |
+| `.github/workflows/release-tag-dispatch.yml` | Tag trigger | On a version tag push, checks that the tagged commit passed the gate (`require-green-workflows.sh`: the gated workflows green on a candidate branch and the `local-only` status), and only then dispatches `release.yml` for that tag |
 | `.github/workflows/release.yml` | cargo-dist release automation | Generated by dist (`dist generate`; never hand-edit). Builds CLI artifacts, calls the desktop publish job, then publishes the draft in its announce step |
 | `.github/workflows/release-desktop.yml` | Desktop installer release automation | dist publish job: creates the draft with dist's announcement title and CHANGELOG body, builds and uploads the installers and updater bundles, and verifies the candidate; `workflow_dispatch` runs build-only |
 | `.github/workflows/release-app-banner.yml` | Release page banner | dist post-announce job: prepends the desktop app banner to the published release notes |
@@ -244,8 +417,8 @@ does not replace verifying the packaged Windows artifact.
   crates.io publication.
 - The first-wave crates.io path is documented separately in
   [Crates.io Publication](crates-io-publication.md) and is checked by
-  `just crates-io-foundation-check` plus
-  `.github/workflows/crates-io-foundation.yml`.
+  `just crates-io-foundation-check`, which CI's "Foundation publication
+  readiness" job runs on every candidate.
 
 ### Qualifying packaged targets
 
@@ -324,7 +497,7 @@ desktop build leaves an unpublished draft. Canonical installer staging consumes
 the completed global Actions artifact. Installers are uploaded only once during
 announcement; no legacy filenames or environment-variable bridges are produced.
 Release-bound admission distinguishes pending inputs from uploaded assets.
-The final gate and CI execute the actual preparation,
+Candidate CI (`just release-verifier-test`) executes the actual preparation,
 verification and announcement commands with a stateful transport regression.
 See [Coordinated release publication](https://github.com/TalkBank/chatter/blob/main/docs/strategy/coordinated-release.md)
 for the full phase and partial-draft recovery contract. Complete recovery requires
@@ -395,32 +568,3 @@ installations trust their embedded public key, so a key change needs a reviewed
 update/reinstallation migration. Handover must preserve the updater key and
 verify the successor's access without publishing it. Repository secrets do not
 automatically transfer to a new repository.
-
-## The development loop
-
-The loop exists because a single parser fix can cost a day to the process
-around it rather than to the fix.
-
-1. **Inner loop:** `just test`. Write the failing test or the type change
-   first, then make it green. `clippy` and `fmt` are run before a release,
-   not per edit.
-2. **After any change under `grammar/`, `spec/` or a registry:** `just
-   regen`, then `just test`. Every derived artifact has a currency test, and
-   they are far cheaper to satisfy together than one gate run at a time.
-3. **Before committing:** review the final diff once.
-4. **Before pushing:** `just gate` on the final candidate content. It runs the
-   per-push checks locally; still inspect hosted CI on the exact pushed commit.
-   The pre-push hook refuses a
-   push without the stamp; the stamp hashes tree content, so a gate run on
-   uncommitted changes stays valid once the same bytes are committed. The gate
-   includes Clippy, the feature-off build and the Linux and Windows
-   cross-build.
-5. **Releasing:** use the candidate-bound procedure above. A content-preserving
-   squash reuses its valid receipt; changed checked inputs require another gate.
-   Push and tag only with their respective maintainer authorization, and preserve
-   already-pushed history.
-
-Functional tests use the repository's finite specs and reference corpus;
-they do not require private transcript data. Building still requires the
-documented tools and dependencies. Publishing additionally needs GitHub access,
-the signing credentials above and candidate-bound runtime verification.

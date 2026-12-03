@@ -1848,7 +1848,8 @@ alone does not justify retaining a test.
 Tests and checkout-based development tools use `talkbank-repo` to admit a
 `RepoRoot` at runtime. By default it searches upward from the current directory,
 checking for `spec/rules`, `crates`, and the root `Cargo.toml`. Cargo starts tests
-in their package directory; a nested spec workspace does not stop this search.
+in their package directory (for a spec crate, a directory under `spec/`); the
+upward search still finds the checkout root.
 A directly launched test binary can instead select an exact checkout:
 
 ```sh
@@ -2965,8 +2966,9 @@ those commands and writes each one out; they are not repeated here.
 
 These guard behaviour a successor cannot easily re-derive. Select the contracts
 affected by a coherent change and reuse applicable retained results. They are
-explicit verification tools, not automatic per-commit gates. The final reviewed
-publication candidate receives the separate `just gate` check.
+explicit verification tools, not automatic per-commit gates. The gate for any
+candidate is CI on its `candidate/**` branch, which runs the whole suite on
+Linux, macOS and Windows (see [CI and Release](ci-and-release.md#the-development-loop)).
 
 **A red gate is a bug until proven otherwise**, never a test expectation to
 quietly update. That cuts both ways: a diagnostic that looks BETTER after a
@@ -3856,9 +3858,10 @@ The first command selects the gate integration module, including its registry
 and probe contracts. The second narrates the registered probes and returns
 their aggregate verdict; its mutations use in-memory overlays, not checkout
 edits. Review the selected/passed counts and prerequisite outcomes. Direct
-execution defaults to the strict `pre-push` tier unless
-`CHATTER_GATE_TIER` overrides it; `just test` deliberately selects `inner-loop`,
-where some unavailable prerequisites can be reported without failing the run.
+execution defaults to the strict `pre-push` tier (the tier CI's test runs use)
+unless `CHATTER_GATE_TIER` overrides it; `just test` and `just check`
+deliberately select `inner-loop`, where some unavailable prerequisites can be
+reported without failing the run.
 Neither kind of unavailable result proves that the affected check passed.
 
 ## The layers
@@ -3879,8 +3882,8 @@ flowchart TD
 The `--tests` selection omits doctests; bare `cargo test` also runs doctests.
 Run
 `cargo test --doc --workspace` when you change public API examples.
-`just test-all` combines strict workspace tests, the separate spec workspace,
-doctests and derive UI tests. It is still not the whole publication gate.
+`just test-all` combines strict workspace tests (the spec crates included),
+doctests and derive UI tests. It is still not everything candidate CI runs.
 
 **Grammar corpus.** `cd grammar && tree-sitter test`, the right gate for
 grammar structure changes. It does NOT detect a stale `parser.c`; see
@@ -4289,7 +4292,7 @@ cargo.
 | LSP | `cargo test -p talkbank-lsp` |
 | Spec files | regenerate per [Spec Workflow](spec-workflow.md), then `just test-spec` and the gate registry |
 | Either registry (symbols, form markers) | `just test-spec`, which includes the drift gates |
-| Final reviewed publication candidate | `just gate`; `just push` runs it and then pushes, so use that wrapper only with publication authorization |
+| Before pushing a candidate | `just check`, commit, then `just push-candidate <name>`, which pushes HEAD to `candidate/<name>`, runs `just check-local-only` unless it already passed on that tree, and posts the `local-only` commit status; use it only with publication authorization. Candidate CI is the gate; `just gate` is an optional full local run |
 
 ## Mutation testing
 

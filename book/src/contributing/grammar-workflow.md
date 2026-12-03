@@ -66,11 +66,10 @@ can be trusted until this has run.
 
 The generator CLI and native runtime are separate dependencies.
 `tree-sitter-version` selects the CLI that produces the grammar artifacts; it
-cannot change the library linked into Chatter. The root workspace and the
-separate `spec/` workspace both take the `tree-sitter` runtime, and the
-`tree-sitter-language` binding it requires, from crates.io at the version
-their lockfiles record; neither workspace patches the registry or names a Git
-source. The `tree-sitter-cli` npm package in `grammar/package.json` is the
+cannot change the library linked into Chatter. The workspace, spec crates
+included, takes the `tree-sitter` runtime, and the `tree-sitter-language`
+binding it requires, from crates.io at the version its one lockfile records;
+it does not patch the registry or name a Git source. The `tree-sitter-cli` npm package in `grammar/package.json` is the
 same upstream release and is one way to obtain the executable; the CI
 grammar job installs that release by the number in `tree-sitter-version`.
 
@@ -93,7 +92,7 @@ flowchart TD
 ```
 
 The source selectors are owned by `tree-sitter-version`, `tsgu-revision`, the
-root and `spec/Cargo.toml` manifests, and their lockfiles. The `justfile` owns
+root `Cargo.toml` manifest, and its lockfile. The `justfile` owns
 generation and source-admission recipes. Review all these identities together
 when adopting a producer or runtime change. A native dependency pin does not
 establish Wasm qualification, behavior on every platform, universal parse
@@ -156,7 +155,9 @@ TSGU_DIR=/path/to/tree-sitter-grammar-utils just traversal-gen
 
 The module is not formatted by this workspace: its bytes are the
 generator's, and `lib.rs` exempts it from `rustfmt`. `just traversal-verify`
-runs step 4 alone and is part of `just gate`.
+runs step 4 alone. It is one of the three local-only checks in
+`just check-local-only` (hosted CI has no TSGU checkout), which a branch push
+requires.
 
 The recipe uses `views --stock-files` on the files `just grammar-gen` wrote.
 The producer's `views --stock <grammar>` form runs upstream Tree-sitter

@@ -63,8 +63,8 @@ inventory from a crate summary.
 
 Tests also live beside their owning libraries and applications; the parser-test
 package is not the exclusive owner of every native equivalence, property or
-roundtrip test. The spec packages form a separate Cargo workspace with deliberate
-dependencies on root libraries. See
+roundtrip test. The spec packages are members of the same Cargo workspace, with
+deliberate dependencies on the model and parser libraries. See
 [Repository Architecture and Boundaries](repo-architecture.md) and
 [Spec Workflow](../contributing/spec-workflow.md).
 

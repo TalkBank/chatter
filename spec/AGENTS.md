@@ -58,9 +58,11 @@ rewriting them. Changes to generated inputs follow the complete `just regen`
 workflow and affected behavioral verification described in the root guidance.
 Documentation-only edits need proportional documentation checks, not regeneration.
 
-Keep the spec workspace distinct from the root Cargo workspace. Explicit
-manifest selection avoids running the wrong tests; the contributor workflow
-documents `cargo test --manifest-path spec/Cargo.toml --workspace`.
+The spec crates (`generators`, `spec-runtime-tools` and
+`talkbank-spec-vocabulary`) are members of the root Cargo workspace, so the
+root `just test`, `just check`, `just clippy` and candidate CI cover them. For a scoped loop,
+run `just test-spec`, or select a package with `-p` from the repository root
+(for example `cargo test -p generators --locked`).
 Do not launch concurrent Cargo commands in the same workspace or interpret
 artifact currency as behavioral, feature-completeness or release acceptance.
 

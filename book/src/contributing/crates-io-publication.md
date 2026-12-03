@@ -130,14 +130,10 @@ The existing foundation-named entry points cover the full publication set:
 |---------|---------|
 | `just crates-io-foundation-check` | Local preflight for crates.io readiness |
 | `bash scripts/release/check-foundation-publication-readiness.sh --metadata-only` | Fast manifest, dependency and hold-back review without packaging or registry access |
-| `.github/workflows/crates-io-foundation.yml` | Runs the check on matching push/PR paths or manual dispatch; not every publication-package edit triggers it |
+| CI job "Foundation publication readiness" (`ci.yml`) | Runs `just crates-io-foundation-check` on every candidate branch, pull request and nightly run of `main`, with no path filter |
 
-The workflow's current path filters omit direct edits under `talkbank-build`,
-`send2clan`, `talkbank-llm`, `talkbank-lsp` and the CLI's `crates/chatter`
-directories. A change confined to those paths can therefore skip this workflow.
-Verify a successful run for the exact publication commit; use the existing manual
-dispatch when needed rather than treating a missing run as success. Changing
-workflow coverage is separate from this documented limitation.
+Verify a successful CI run for the exact publication commit rather than
+treating a missing run as success.
 
 The `just` recipe passes `--allow-dirty`; the bare script does not. That option
 permits packaging uncommitted content, so a local success alone does not bind
@@ -208,7 +204,7 @@ not supply that authorization.
    packages, with the intended registry/account. A name lookup does not reserve
    a name or prove permission to publish it.
 2. Run `just crates-io-foundation-check`.
-3. Ensure `.github/workflows/crates-io-foundation.yml` and the main CI workflow are green on the commit you intend to publish.
+3. Ensure CI (which includes the Foundation publication readiness job) is green on the commit you intend to publish.
 4. Publish in the order in **Scope** above, waiting for the crates.io index to observe each crate before moving to the next. That list is the single documented order; do not omit build-only or CLI runtime dependencies.
 5. After each prerequisite becomes visible on crates.io, rerun any newly-unblocked `cargo publish --dry-run -p <crate>` checks before the next publish step.
 

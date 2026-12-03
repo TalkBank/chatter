@@ -60,7 +60,7 @@ spec/
 ├── gallery/              Realistic transcripts combining notations
 ├── codes/                The code registry (error-codes.toml)
 ├── symbols/              Shared symbol registry (JSON + generators)
-├── tools/                Core generator crate in the spec workspace
+├── tools/                Core generator crate (package `generators`)
 │   └── src/bin/          Spec-to-artifact entry points
 ├── runtime-tools/        Candidate selection + live parser/model validation
 │   └── src/bin/          Live parser/model-aware entry points

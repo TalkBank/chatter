@@ -272,7 +272,7 @@ total-memory saving. Preserve distinct uncomputed, unavailable and computed
 states in any redesign. Large word variants are already boxed in content enums;
 further boxing needs allocation and traversal evidence.
 
-Automated coverage is partial. `just clippy`, in the pre-push gate and per-push
+Automated coverage is partial. `just clippy`, in `just check` and candidate
 CI, runs strict Clippy, including default disproportionate-enum warnings. It
 does not enforce an absolute byte ceiling on every struct or enum. Scoped large-enum allowances retain transient carriers
 without per-value allocations. Selected parser controls report carrier sizes

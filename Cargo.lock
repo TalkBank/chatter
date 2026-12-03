@@ -765,6 +765,7 @@ dependencies = [
  "crossbeam-channel",
  "dashmap 6.2.1",
  "dirs 7.0.0",
+ "dunce",
  "send2clan",
  "serde",
  "serde_json",
@@ -2037,6 +2038,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "generators"
+version = "0.35.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "talkbank-repo",
+ "talkbank-spec-vocabulary",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tree-sitter",
+ "tree-sitter-talkbank",
+ "walkdir",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2541,6 +2559,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "icu_casemap"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a6f143e9349267b80ae071a6ec25d4797c45756d8b2671a8b24b7b25b81ab94"
+dependencies = [
+ "icu_casemap_data",
+ "icu_collections",
+ "icu_locale_core",
+ "icu_properties",
+ "icu_provider",
+ "potential_utf",
+ "writeable",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_casemap_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71a5c321208537711696af55bc2ab5dad939e4f6e0aef92dd6a2555deceedf3a"
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2548,6 +2588,7 @@ checksum = "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
 dependencies = [
  "displaydoc",
  "potential_utf",
+ "serde",
  "utf8_iter",
  "yoke",
  "zerofrom",
@@ -2599,6 +2640,9 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "smallvec",
+ "utf16_iter",
+ "utf8_iter",
+ "write16",
  "zerovec",
 ]
 
@@ -4431,9 +4475,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -5778,6 +5822,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "spec-runtime-tools"
+version = "0.35.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "generators",
+ "serde",
+ "serde_json",
+ "talkbank-model",
+ "talkbank-parser",
+ "talkbank-parser-re2c",
+ "talkbank-repo",
+ "talkbank-spec-vocabulary",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tree-sitter",
+ "walkdir",
+]
+
+[[package]]
 name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6215,6 +6279,7 @@ dependencies = [
 name = "talkbank-build"
 version = "0.35.0"
 dependencies = [
+ "dunce",
  "talkbank-repo",
  "tempfile",
  "toml",
@@ -6249,6 +6314,7 @@ dependencies = [
  "crossterm 0.29.0",
  "ctrlc",
  "dirs 7.0.0",
+ "dunce",
  "httpmock",
  "indicatif",
  "jiff 1.0.3",
@@ -6306,6 +6372,7 @@ dependencies = [
 name = "talkbank-llm"
 version = "0.35.0"
 dependencies = [
+ "dunce",
  "httpmock",
  "serde",
  "serde_json",
@@ -6347,6 +6414,9 @@ version = "0.35.0"
 dependencies = [
  "crossbeam-channel",
  "dashmap 6.2.1",
+ "dunce",
+ "icu_casemap",
+ "icu_normalizer",
  "indexmap 2.14.2",
  "itertools 0.15.0",
  "miette",
@@ -6397,6 +6467,7 @@ version = "0.35.0"
 dependencies = [
  "chumsky",
  "divan",
+ "dunce",
  "indexmap 2.14.2",
  "insta",
  "proptest",
@@ -6422,6 +6493,7 @@ version = "0.35.0"
 dependencies = [
  "clap",
  "crossbeam-channel",
+ "dunce",
  "insta",
  "jsonschema",
  "miette",
@@ -6455,6 +6527,7 @@ dependencies = [
 name = "talkbank-repo"
 version = "0.0.0"
 dependencies = [
+ "dunce",
  "symlink",
  "tempfile",
  "thiserror 2.0.21",
@@ -6475,6 +6548,7 @@ name = "talkbank-transform"
 version = "0.35.0"
 dependencies = [
  "crossbeam-channel",
+ "dunce",
  "insta",
  "jiff 1.0.3",
  "jsonschema",
@@ -7659,6 +7733,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "utf16_iter"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c7de35d9d8757dbc1f5125dc8b51438c68b4430546a735c3a9b91aaaaf9a18a"
+dependencies = [
+ "utf_types",
+]
+
+[[package]]
 name = "utf8-zero"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8624,6 +8707,12 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "write16"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1890f4022759daae28ed4fe62859b1236caebfc61ede2f63ed4e695f3f6d936"
 
 [[package]]
 name = "writeable"

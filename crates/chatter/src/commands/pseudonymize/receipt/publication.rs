@@ -53,9 +53,7 @@ impl PendingOutput {
         } else {
             parent
         };
-        let parent = parent
-            .canonicalize()
-            .map_err(|_| PublicationError::Destination)?;
+        let parent = dunce::canonicalize(parent).map_err(|_| PublicationError::Destination)?;
         let destination = parent.join(name);
         // This rejects existing files, directories and dangling symlinks. It is
         // an early refusal only: the no-clobber publication closes the race.

@@ -20,6 +20,7 @@ name = "chatter"
 path = "src/main.rs"
 
 [dependencies]
+dunce = { workspace = true }
 anyhow = { workspace = true }
 blake3 = { workspace = true }
 axoupdater = { workspace = true }
@@ -66,7 +67,7 @@ talkbank-parser-tests = { path = "../talkbank-parser-tests" }
 # TEST-ONLY. `RuleProfile::cli_flag` names the flag a generated error page tells
 # readers to pass; only a test that sees both that table and clap's `long` can
 # hold them equal, and this is the one crate that does.
-talkbank-spec-vocabulary = { path = "../../spec/vocabulary" }
+talkbank-spec-vocabulary = { workspace = true }
 assert_cmd = { workspace = true }
 httpmock = "0.9.0"
 predicates = { workspace = true }

@@ -60,8 +60,8 @@ use crate::{ErrorCode, ErrorSink, ParseError};
 const SLASH: char = '/';
 /// The hyphen, as word text literally holds it.
 const HYPHEN: char = '-';
-/// The apostrophe, which may not follow a hyphen.
-const APOSTROPHE: char = '\'';
+// The apostrophe, which may not follow a hyphen, is `chars::APOSTROPHE`.
+use crate::chars::APOSTROPHE;
 
 /// One step of a word's written spine. Markers that divide nothing are not
 /// steps at all.

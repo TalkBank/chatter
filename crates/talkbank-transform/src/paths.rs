@@ -645,7 +645,7 @@ struct DirectoryIdentity(std::path::PathBuf);
 
 impl DirectoryIdentity {
     fn of(directory: &Path) -> std::io::Result<Self> {
-        std::fs::canonicalize(directory).map(Self)
+        dunce::canonicalize(directory).map(Self)
     }
 }
 

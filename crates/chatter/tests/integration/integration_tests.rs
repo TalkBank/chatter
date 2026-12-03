@@ -1599,8 +1599,8 @@ const CHAT_WITH_SELF_COMPLETION_ORPHAN: &str = "@UTF8\n@Begin\n@Languages:\teng\
 ///
 /// SURVIVES a type change, and says which category: this reaches the OUTSIDE
 /// world, namely a subprocess and its argument parser. `RuleProfile::cli_flag`
-/// lives in the spec workspace and clap's `long` lives here; no signature
-/// relates them, and the spec workspace cannot see clap at all.
+/// lives in the spec vocabulary crate and clap's `long` lives here; no
+/// signature relates them, and the vocabulary crate does not depend on clap.
 ///
 /// What it buys: a generated error page for an opt-in code says "requires
 /// `--strict-linkers`", and a reader copies that into a terminal. Rename the

@@ -1,7 +1,22 @@
 # chatter: top-level recipes.
 #
-# Uniform shape across the workspace. More commands (cli, lsp, gui, docs)
-# arrive in later staging sessions.
+# THE DEVELOPMENT LOOP (book: CI and Release):
+#
+#   just check [crates...]      everyday: seconds-tier checks, then Clippy and
+#                               tests (on the named crates, or everything)
+#   just push-candidate <name>  push HEAD to candidate/<name>, where CI and
+#                               Cross-platform are THE gate; run the checks
+#                               hosted CI cannot (`check-local-only`) unless
+#                               they already passed on this tree; post the
+#                               result as the `local-only` commit status
+#   fast-forward main           only to a commit green on a candidate, with
+#                               the `local-only` status (the pre-push hook
+#                               and the release scripts refuse otherwise)
+#
+# `just gate` is an optional full local run of everything, not a requirement.
+# `just ci-gate-sync` fails when a recipe the local loop runs is neither run
+# by candidate CI nor named as local-only, when CI runs a recipe `gate` does
+# not, and when a gated workflow runs a command no recipe owns.
 
 set shell := ["bash", "-c"]
 
@@ -15,23 +30,22 @@ mdbook_mermaid_version := "0.17.1"
 lychee_version := "0.24.2"
 book_tools_root := justfile_directory() + "/.tooling/book-tools"
 
-# The spec workspace is a SECOND cargo workspace, so every spec binary needs its
-# manifest named. This was spelled out per recipe and had drifted into two
-# spellings of `justfile_directory()`. Two recipes stay expanded on purpose and
-# cannot use this: `spec-ca-census` adds `--release` (it runs over a corpus) and
-# `form-markers-gen` deliberately omits `--quiet`. Do not "tidy" either into
-# `spec_run`; doing so silently drops what makes them different.
+# Run one of the spec binaries, members of the one workspace. Recipes run in
+# the justfile's directory, the workspace root, so no manifest path is needed.
+# Two recipes stay expanded on purpose and cannot use this: `spec-ca-census`
+# adds `--release` (it runs over a corpus) and `form-markers-gen` deliberately
+# omits `--quiet`. Do not "tidy" either into `spec_run`; doing so silently
+# drops what makes them different.
 #
 # Recipe descriptions use the `[doc("...")]` attribute where the comment block
 # is more than one line, because `just --list` shows only the LAST comment line
 # and would otherwise render a sentence fragment.
-spec_run := "cargo run --quiet --manifest-path " + justfile_directory() + "/spec/Cargo.toml --bin"
+spec_run := "cargo run --quiet --bin"
 book_tools_bin := book_tools_root + "/bin"
 
-# The Clippy lint flags, one owner for `clippy`, `clippy-spec`,
-# `check-feature-off` and `cross-build`, so the host and cross-target lints
-# cannot disagree. Staged for 0.35.0; see the comment on `clippy` for when
-# the four staging flags go.
+# The Clippy lint flags, one owner for `clippy`, `check-feature-off` and
+# `cross-build`, so the host and cross-target lints cannot disagree. Staged
+# for 0.35.0; see the comment on `clippy` for when the four staging flags go.
 clippy_lints := "-D warnings -A clippy::pedantic -A clippy::nursery -D clippy::redundant_clone -D clippy::implicit_clone"
 
 # Default: list available recipes.
@@ -46,41 +60,79 @@ build:
 build-release:
     cargo build --workspace --release
 
-# The compiled workspace test targets, at the tier the CALLER names.
+# THE ONE PLACE the compiled-test command and its tier are spelled. Every test
+# recipe (`test`, `test-workspace`, `test-spec`, `check`) calls this with its
+# tier and, optionally, the packages to test (default: the whole workspace).
 #
-# `CHATTER_GATE_TIER` is what a gate's `Precondition` is compared against: an
-# input this checkout does not have is a SKIP in the inner loop and a hard
-# FAILURE at the pre-push gate. Parameterised, and private, because the tier
-# belongs to the caller rather than to the command. It was exported from `test`
-# on 2026-09-08 and `test-all` depends on `test`, so `just gate` inherited
-# `inner-loop` and could have skipped a gate and stayed green, which is
-# precisely the state the mechanism exists to forbid and which the recipe
-# comment then claimed was impossible.
-_test tier:
-    CHATTER_GATE_TIER={{ tier }} cargo test --workspace --tests --locked --no-fail-fast
+# THE TIER. `CHATTER_GATE_TIER` is what a gate's `Precondition` is compared
+# against: an input this checkout does not have is a SKIP at `inner-loop` and
+# a hard FAILURE at `pre-push`, the strict tier CI runs (the name is the Rust
+# `Tier` value's; it predates candidate CI). Parameterised, and private,
+# because the tier belongs to the caller rather than to the command. It was
+# exported from `test` on 2026-09-08 and `test-all` depended on `test`, so
+# `just gate` inherited `inner-loop` and could have skipped a gate and stayed
+# green, which is precisely the state the mechanism exists to forbid.
+#
+# THE COMMAND follows the tier. `inner-loop` is plain `cargo test`. `pre-push`
+# is the same compiled test targets run through `cargo insta test --check
+# --unreferenced=reject` with `cargo test` as the runner, so ONE run both tests
+# and refuses a snapshot no test loaded (and a changed snapshot fails rather
+# than being written for review). cargo-insta never stops at the first failing
+# target, which is what `--no-fail-fast` asks of plain `cargo test`.
+#
+# Why snapshot hygiene at all: on 2026-09-07 there were 399 snapshots no test
+# loaded, 2.15 MB, and nothing had ever asked, because the question needs a
+# real run. 332 were dead by two independent witnesses (unreferenced by the
+# run, and no test function of that name anywhere in the tree) and were
+# deleted without changing what the suite proves; the last 56 were resolved on
+# 2026-09-08. A witness that can be satisfied by a different function (a grep
+# for `fn pho_tier` also matches the accessor `pho_tier(`) is not a witness.
+# Until 2026-12-02 hygiene was a second whole workspace test run beside the
+# strict one; it is now that run.
+#
+# `--tests` restricts the run to compiled test targets, because a bare `cargo
+# test` ALSO runs doctests, which `test-doc` owns: doctests are merged into one
+# binary per crate (edition 2024), so they are cheap to RUN, and the cost the
+# inner loop skips is their rustdoc compile.
+_test tier *packages:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CHATTER_GATE_TIER={{ quote(tier) }}
+    selection=({{ if packages == "" { "--workspace" } else { "-p " + replace(packages, " ", " -p ") } }})
+    case "$CHATTER_GATE_TIER" in
+        inner-loop)
+            cargo test "${selection[@]}" --tests --locked --no-fail-fast
+            ;;
+        pre-push)
+            # No `--locked` here: cargo-insta forwards what follows `--` to the
+            # test binaries, which reject it. The lockfile is held by
+            # `lockfile-check` (`cargo fetch --locked`) in CI's static job.
+            cargo insta test --check --unreferenced=reject --test-runner cargo-test "${selection[@]}" --tests
+            ;;
+        *)
+            echo "_test: the tier is inner-loop or pre-push, not '$CHATTER_GATE_TIER'" >&2
+            exit 2
+            ;;
+    esac
 
 # Run the full workspace test suite via cargo. The inner loop.
 test: (_test "inner-loop")
 
-# Native CI's compiled test targets, with strict prerequisite admission.
+# The whole workspace's compiled tests at the STRICT tier, with snapshot
+# hygiene, in one run (see `_test`). Needs cargo-insta. CI runs this on Linux,
+# and Cross-platform on macOS and Windows.
 test-workspace: (_test "pre-push")
 
-# The full TEST set: compiled tests, doctests, both workspaces, the UI suite.
+# The full TEST set: compiled tests, doctests and the UI suite, every workspace
+# member (the spec crates included), at the strict tier, so an absent input
+# fails rather than printing a skip. `gate` runs it.
 #
-# NOT the pre-push gate, which is `just gate` and includes this. This recipe
-# used to say "what CI runs; use before pushing", which was true of the tests
-# and false of everything else CI does.
-#
-# `--tests` above restricts the first pass to compiled test targets, because a
-# bare `cargo test` ALSO runs doctests: without it, `test` and this recipe both
-# ran the whole doctest suite twice over. Doctests are merged into one binary
-# per crate (edition 2024), so they are cheap to RUN; the cost is the rustdoc
-# compile, which is what the inner loop skips.
-# Depends on `test-workspace` at the STRICT tier, not on `test`: this is what `gate`
-# runs, so an absent input must fail here rather than print a skip.
-test-all: test-workspace test-spec test-doc test-ui
+# NOT the gate. Candidate CI is the gate. This recipe used to say "what CI
+# runs; use before pushing", which was true of the tests and false of
+# everything else CI does.
+test-all: test-workspace test-doc test-ui
 
-# The root workspace's doctests. Their own recipe so CI's jobs and `test-all`
+# The workspace's doctests. Their own recipe so CI's jobs and `test-all`
 # name one command.
 test-doc:
     cargo test --doc --workspace --locked
@@ -90,12 +142,6 @@ test-doc:
 test-ui:
     cargo test -p talkbank-derive --features ui-tests --tests ui_tests --locked
 
-# The spec workspace, which `--workspace` above does not reach.
-#
-# `spec/tools` generates the tree-sitter corpus tests, the Rust parser tests
-# and the validation fixture corpus, so a break here stops the regeneration
-# every other gate depends on. It went untested by CI and by this justfile
-# until 2026-08-04.
 # The example-file specification: every page under spec/rules, spec/notation
 # and spec/gallery, judged with both parsers through the runner `chatter
 # validate` uses. It also runs inside `just test`; this is the fast loop for
@@ -126,9 +172,11 @@ check-grounding:
 examples-check:
     cargo test --quiet -p talkbank-parser-tests --test integration every_example_agrees_with_check_or_records_why -- --ignored --nocapture
 
-[doc("Run the spec workspace's own tests.")]
-test-spec:
-    cargo test --manifest-path spec/Cargo.toml --workspace --locked
+# The spec crates are members of the one workspace, so `test` and `gate`
+# already run their tests; this is the scoped loop for spec work alone, at the
+# inner-loop tier like `just check <crates>`.
+[doc("Run only the spec crates' tests (generators, runtime tools, vocabulary).")]
+test-spec: (_test "inner-loop" "generators" "spec-runtime-tools" "talkbank-spec-vocabulary")
 
 # The `validation-runner`-off configuration of talkbank-transform (the
 # SQL-free surface downstream consumers opt into with
@@ -222,11 +270,11 @@ doc-check:
     RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
     just test-doc
 
-# Lint the root workspace in one pass. Production strictness and test-only
-# allowances live in source. The separate spec workspace uses clippy-spec;
-# `gate` and CI run both. Use the maintained verification workflow, not a
-# per-edit lint ritual.
-clippy:
+# Lint the whole workspace, spec crates included, in one pass, or only the
+# named packages (`just check <crates>` lints the crates it tests). Production
+# strictness and test-only allowances live in source. Use the maintained
+# verification workflow, not a per-edit lint ritual.
+clippy *packages:
     # Single pass: production strictness lives in the workspace [lints]
     # table, which reaches a crate only because that crate declares
     # `[lints] workspace = true`; test relaxation lives in-source (crate-root
@@ -249,22 +297,17 @@ clippy:
     # groups own stay denied. Everything else is an error: rustc warnings,
     # Clippy's default groups, and every lint the tables deny. Remove the
     # four staging flags from `clippy_lints` when the cleanup lands.
-    cargo clippy --workspace --all-targets --locked -- {{ clippy_lints }}
+    cargo clippy {{ if packages == "" { "--workspace" } else { "-p " + replace(packages, " ", " -p ") } }} --all-targets --locked -- {{ clippy_lints }}
 
-# Format BOTH workspaces.
-#
-# `cargo fmt --all` means "every member of THIS workspace", not "every crate in
-# the repository", and `spec/` is a separate workspace. Formatting only the root
-# left spec/ ungated from the day it was split out: by 2026-08-04 nine of its
-# files had drifted, and nothing ever said so.
+# Format every workspace member, the spec crates included (one workspace since
+# 2026-12-02; when `spec/` was separate, formatting only the root left it
+# ungated and nine files drifted unnoticed).
 fmt:
     cargo fmt --all
-    cargo fmt --manifest-path spec/Cargo.toml --all
 
-# Check formatting (CI-style; non-mutating). Both workspaces, same reason.
+# Check formatting (CI-style; non-mutating).
 fmt-check:
     cargo fmt --all -- --check
-    cargo fmt --manifest-path spec/Cargo.toml --all -- --check
 
 # Sync the app version (npm manifest and lockfile) to the canonical [workspace.package]
 # version in Cargo.toml. Run after bumping the version. (tauri.conf.json has no
@@ -278,14 +321,14 @@ app-sync-check:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/sync-app-version.py --check
 
 # Bump the release version EVERYWHERE in one command: the canonical
-# [workspace.package] version, all internal path-dep pins, npm manifests, and
-# both lockfiles. The one remaining manual step (deliberately) is writing the
-# `## [X.Y.Z]` CHANGELOG section; the check gates enforce it. Then: commit,
-# `just push`, wait for CI, `just release-tag X.Y.Z`.
+# [workspace.package] version, all internal path-dep pins, npm manifests, the
+# npm lockfile and Cargo.lock. The one remaining manual step (deliberately) is
+# writing the `## [X.Y.Z]` CHANGELOG section; the app-version check enforces
+# it. Then: commit, push to `candidate/X.Y.Z`, wait for CI and Cross-platform
+# there, fast-forward `main`, `just release-tag X.Y.Z`.
 release-bump VERSION:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/sync-app-version.py --bump {{VERSION}}
     cargo update --workspace
-    cargo update --workspace --manifest-path spec/Cargo.toml
 
 # Tag and push vX.Y.Z, fail-closed: refuses on a dirty tree, an unpushed
 # HEAD, any version-copy drift, a missing CHANGELOG section, or CI not yet
@@ -319,7 +362,10 @@ grammar-generate-check:
 # have. Nothing could regenerate and nothing checked, and the file drifted to 8
 # missing kinds and 6 constants for kinds the grammar no longer had. Recovering
 # the script is only half the fix; this is the half that keeps it true.
-node-types-check:
+#
+# Depends on `lockfile-check`, which fetches the locked dependency graph: the
+# regeneration bootstrap test reads it with `cargo tree --offline`.
+node-types-check: lockfile-check
     #!/usr/bin/env bash
     set -euo pipefail
     uv run --locked --project "{{ justfile_directory() }}/scripts" python -m unittest discover -s scripts -p test_generate_if_changed.py
@@ -353,11 +399,6 @@ grammar-test:
     cd grammar && tree-sitter test
     cd grammar && for q in queries/*.scm; do tree-sitter query "$q" ../corpus/reference/edge-cases/postcodes-and-gems.cha >/dev/null || exit 1; done
 
-# Clippy over the spec workspace, which `just clippy` does not reach.
-clippy-spec:
-    # Same `clippy_lints` as `clippy` above.
-    cargo clippy --manifest-path spec/Cargo.toml --all-targets --locked -- {{ clippy_lints }}
-
 # The model, re2c lexer and re2c parser must keep compiling for wasm32 (no C
 # toolchain).
 wasm-check:
@@ -373,26 +414,29 @@ send2clan-win32-doubles:
 shellcheck:
     bash scripts/lint/shellcheck-all.sh
 
-# Prove the breaking-change changelog gate fires, and stays quiet when it
-# should. Seven cases against a throwaway repo, well under a second.
+# The breaking-change changelog check (scripts/lint/breaking-needs-changelog.sh)
+# fires, and stays quiet when it should. Seven cases against a throwaway repo,
+# well under a second. No tracked hook runs the check itself; a contributor can
+# call it from their own `commit-msg.local`.
 breaking-changelog-test:
     bash scripts/lint/test-breaking-needs-changelog.sh
 
-# Prove the red-evidence commit gate fires, and stays quiet when it should.
+# The red-evidence check (scripts/lint/production-rust-needs-evidence.sh)
+# fires, and stays quiet when it should.
 #
-# The gate refuses a commit that changes production Rust while staging no test,
-# spec, corpus or fixture beside it, unless the message names what was red in a
-# `Red:` trailer. Twelve cases, both directions, including the near miss that
-# the sibling gate's test taught: a filename merely CONTAINING "test"
-# (`attests.rs`) is production code, not a test.
+# The check refuses a commit message for a change to production Rust that
+# stages no test, spec, corpus or fixture beside it, unless the message names
+# what was red in a `Red:` trailer. Twelve cases, both directions, including
+# the near miss that the sibling check's test taught: a filename merely
+# CONTAINING "test" (`attests.rs`) is production code, not a test. Like the
+# changelog check, no tracked hook runs it.
 evidence-gate-test:
     bash scripts/lint/test-production-rust-needs-evidence.sh
 
-# RELEASE-TIME REPORT, deliberately not a gate: name every breaking commit
+# RELEASE-TIME REPORT, deliberately not a check: name every breaking commit
 # after REF that did not touch CHANGELOG.md. Its verdict depends on history
 # rather than on one commit, so a developer cannot make it pass before pushing.
-# Read it while preparing a release; the commit-msg hook is what prevents new
-# ones. Default REF is the newest reachable tag.
+# Read it while preparing a release. Default REF is the newest reachable tag.
 breaking-changelog ref=`git describe --tags --abbrev=0`:
     bash scripts/lint/breaking-needs-changelog.sh --since {{ref}}
 
@@ -413,16 +457,44 @@ deps-check:
 install-hooks:
     git config core.hooksPath .githooks
     @scripts/report-displaced-hooks.sh
-    @echo "hooks installed: pre-push now requires a gate stamp (see just gate)"
+    @echo "hooks installed: main and tags move only to a commit green on a candidate branch with the local-only status"
 
-# Type-check and lint the root workspace, every target kind, for Linux
-# (x86_64-unknown-linux-gnu, without the desktop app) and Windows
-# (x86_64-pc-windows-gnu) from any host, one Clippy pass per target through
-# cargo-zigbuild and zig. Catches platform-only compile and lint errors before
-# a push; it neither links nor runs anything. Fails, never skips, when
+# AN EARLY WARNING, NOT A GATE: type-check and lint the workspace, every
+# target kind, for Linux (x86_64-unknown-linux-gnu, without the desktop app)
+# and Windows (x86_64-pc-windows-gnu) from any host, one Clippy pass per
+# target through cargo-zigbuild and zig. Candidate CI lints natively on Linux
+# (CI), macOS and Windows (Cross-platform), so this is only for seeing a
+# platform-only lint before pushing; `windows-gnu` is not the `msvc` target CI
+# uses. It neither links nor runs anything. Fails, never skips, when
 # cargo-zigbuild, zig or a Rust target is missing. See scripts/cross-build.sh.
+# `just check` runs it through `cross-build-if-needed` when the change touches
+# platform-specific code; run it by hand any time.
 cross-build:
     bash scripts/cross-build.sh {{ clippy_lints }}
+
+# Run `cross-build` only when the change (everything since the merge base with
+# `origin/main`, uncommitted and untracked files included) touches a file on
+# scripts/platform-allowlist.txt or a Cargo manifest; otherwise print one line
+# saying why it was skipped. scripts/cross_build_needed.py decides, reading
+# the allowlist through the platform-allowlist checker's own parser.
+[doc("Run cross-build if the change touches platform-specific code or a Cargo manifest.")]
+cross-build-if-needed:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    decision="$(uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/cross_build_needed.py)"
+    case "$decision" in
+        run:*)
+            echo "cross-build: ${decision#run: }; running it."
+            just cross-build
+            ;;
+        skip:*)
+            echo "cross-build skipped: ${decision#skip: }."
+            ;;
+        *)
+            echo "cross-build-if-needed: unexpected decision '$decision'" >&2
+            exit 1
+            ;;
+    esac
 
 # Platform-conditional code, `unsafe` and FFI only in the files that
 # scripts/platform-allowlist.txt names (AGENTS.md, Portability). The list is a
@@ -431,72 +503,32 @@ cross-build:
 platform-allowlist:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/check_platform_allowlist.py
 
-# Assert CI and the gate cannot describe different checks.
+# Assert the local loop and candidate CI cannot describe different checks, in
+# both directions: every recipe `check`, `check-local-only` or `gate` runs is
+# run by a gated workflow (scripts/gated-workflows.txt) or is named local-only
+# with its reason; every recipe CI runs, `gate` runs too; and every command a
+# gated workflow runs is a recipe or provisioning. Reads the justfile through
+# `just --dump --dump-format json` and the workflows as YAML.
 ci-gate-sync:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/test_check_ci_gate_sync.py
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/check_ci_gate_sync.py
 
-# Refuse a snapshot no test loads.
-#
-# On 2026-09-07 there were 399 of them, 2.15 MB, and nothing had ever asked:
-# the question needs a real run, and the run was blocked. 332 were dead by two
-# independent witnesses (unreferenced by the run, and no test function of that
-# name anywhere in the tree) and were deleted without changing what the suite
-# proves. This is what stops them coming back.
-#
-# Wired into `gate` on 2026-09-08, when the last 56 were resolved. They fell
-# into four families, and each needed the second witness the first sweep
-# insisted on: 47 named `.cha` stems no file in the repository has, from a
-# corpus layout that was reorganised; 4 belonged to a `snapshot_tests` module
-# that kept its name after being rewritten to `assert_eq!`; 3 were superseded
-# copies left behind when their test target was renamed, with the live ones
-# present under the new name; 1 was the same, one directory up; and 1 named a
-# test file that does not exist. The first grep for a surviving `fn` of each
-# name said eight were live, which was the grep matching a PREFIX: `fn
-# pho_tier` also matches the accessor `pho_tier(`. A witness that can be
-# satisfied by a different function is not a witness.
-#
-# It costs 17.6 s in `gate` on a warm build, measured 2026-09-08, because it is
-# a second workspace test run: `cargo insta` can only see which snapshots were
-# referenced by running the tests. Folding it into `test-all` would buy that
-# back and is deliberately not done here, because `gate` cannot be run without
-# the maintainer's word and an unverifiable restructuring of it is worth less
-# than 17 seconds.
-snapshot-hygiene:
-    cargo insta test --unreferenced=reject --workspace
+# The lockfile is current, and the locked dependency graph is fetched: Cargo
+# resolves the manifests without changing the lockfile and downloads what it
+# names. No compilation; seconds on a warm machine. Every other `--locked`
+# command would fail on a stale lockfile too, but only after its own setup;
+# this one fails first. The ONE owner of the fetch: `node-types-check` and
+# `python-tools-check`, whose tests read the graph offline, depend on this
+# recipe rather than fetching again.
+lockfile-check:
+    cargo fetch --locked
 
-
-# THE PRE-PUSH GATE. Locally owned publication checks, one content stamp.
-#
-# It used to be two halves, `gate-fast` and `gate-slow`, and the slow half
-# compiled the same code four or five times (tests, clippy, a feature-off
-# build in its own target dir, and a second cargo workspace for spec/, each
-# a separate cargo unit sharing no artifacts): 10 to 13 minutes, run nine
-# times in one day. The feature-off build was moved out to a release-time
-# recipe then, and came back on 2026-12-01 with the cross-build, because a
-# check that runs only at release time fails only after the release commit is
-# public; CI runs it on every push now too.
-# Clippy came back into the gate on 2026-11-24, once the strict lint baseline
-# (2026-11-20) was clean: a standard counts only when a tool fails on it, and
-# Clippy shares the build cache the tests then reuse. Selected CI workflows
-# share recipes checked by ci-gate-sync; a local pass does not prove hosted
-# provisioning or another platform. Verify CI on the exact candidate.
-# `git rev-parse --git-dir`, never a literal `.git`: in a worktree `.git` is a
-# file.
-#
-# ORDER: EVERY CHECK THAT TAKES SECONDS COMES BEFORE THE FIRST COMPILE, so a
-# formatting slip, a stale generated file, a workflow or shell lint or a doc
-# date fails in seconds instead of after minutes of Clippy and cross-builds.
-# The compiling steps follow in their previous order, with the full test run
-# and the CHECK comparisons last.
-gate:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    source scripts/gate-receipt.sh
-    gate_begin
-    # Seconds each, no Rust compilation. Stale dependency graphs first.
-    cargo metadata --locked --format-version 1 >/dev/null
-    cargo metadata --manifest-path spec/Cargo.toml --locked --format-version 1 >/dev/null
+# THE SECONDS TIER: every check that compiles no Rust and runs in seconds, so
+# a formatting slip, a stale lockfile or generated file, a workflow or shell
+# lint or a doc date fails before the first compile. `check` and `gate` both
+# start here; CI runs each step in its own job.
+fast-checks:
+    just lockfile-check
     just fmt-check
     just actionlint
     just ci-gate-sync
@@ -506,51 +538,126 @@ gate:
     just doc-dates
     just test-rubric
     just shellcheck
+    just node-types-check
+
+# THE EVERYDAY LOOP.
+#
+# Candidate CI is the gate (book: CI and Release); this is the fast local
+# signal, minutes rather than the whole CI set. It runs the seconds tier, then
+# Clippy on this host, then tests at the inner-loop tier `just test` uses.
+# With no arguments both cover the whole workspace; name crates to lint and
+# test only those, for example `just check talkbank-model talkbank-parser`.
+# Last, when the change touches platform-specific code or a Cargo manifest,
+# the Linux and Windows lint preview (`cross-build-if-needed`).
+[doc("Everyday loop: seconds-tier checks, then Clippy and tests (on the named crates, or the whole workspace).")]
+check *crates:
+    just fast-checks
+    just clippy {{ crates }}
+    just _test inner-loop {{ crates }}
+    just cross-build-if-needed
+
+# THE CHECKS HOSTED CI CANNOT RUN, with a receipt of the tree they passed on.
+#
+# Each needs an input a hosted runner does not have: `traversal-verify` the
+# pinned TSGU checkout (`TSGU_DIR`), `check-grounding` and `examples-check` the
+# CLAN CHECK wrapper (`CHATTER_CLAN_RUN`). A missing input FAILS here, before
+# anything runs; it never prints a skip. They run one after another, never in
+# parallel: concurrent CLAN CHECK runs race.
+#
+# On success scripts/gate-receipt.sh records the content stamp of the working
+# tree as the receipt, and refuses to if the tree changed while the checks
+# ran. `just local-only-status` turns a receipt that covers HEAD into the
+# `local-only` commit status the release check requires; `just
+# push-candidate` reuses a receipt rather than running these again.
+#
+# CHECK is the first approximation every change is held to: the parity
+# inventory re-grounded against the newest real CLAN CHECK, and every example
+# Chatter accepts accepted by CHECK too, or a recorded reason.
+[doc("Run the checks hosted CI cannot (TSGU, CLAN CHECK) and keep a receipt of the tree.")]
+check-local-only:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${TSGU_DIR:?check-local-only needs TSGU_DIR, the pinned TSGU checkout (traversal-verify)}"
+    : "${CHATTER_CLAN_RUN:?check-local-only needs CHATTER_CLAN_RUN, the CLAN CHECK wrapper (check-grounding, examples-check)}"
+    source scripts/gate-receipt.sh
+    gate_begin
+    just traversal-verify
+    just check-grounding
+    just examples-check
+    gate_finish
+
+# Post the `local-only` success status on HEAD, from the receipt
+# `check-local-only` wrote. Refuses unless the working tree is clean, the
+# receipt covers HEAD's tree, and GitHub already has HEAD (push it first).
+# scripts/release/require-green-workflows.sh requires this status before
+# `main` or a tag moves to the commit. Needs `gh`, logged in.
+[doc("Post the local-only commit status on a clean, checked, pushed HEAD.")]
+local-only-status:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/gate-receipt.sh
+    gate_post_status
+
+# Push HEAD to `candidate/NAME` on `origin`, run `check-local-only` unless a
+# receipt already covers HEAD's tree, then post the `local-only` status.
+#
+# Pushing first is deliberate: candidate CI starts at once and runs while the
+# local-only checks do, and the status needs a commit GitHub has. The pre-push
+# hook does not slow a branch push down (it checks only `main` and tags), so
+# nothing runs between Git opening its connection and the transfer.
+[doc("Push HEAD to candidate/NAME, run the local-only checks unless already passed on this tree, post the local-only status.")]
+push-candidate name:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/gate-receipt.sh
+    if [[ -n "$(git status --porcelain)" ]]; then
+        echo 'push-candidate: REFUSED: the working tree is not clean; commit first.' >&2
+        exit 1
+    fi
+    git push origin {{ quote("HEAD:refs/heads/candidate/" + name) }}
+    if gate_receipt_covers "$(git rev-parse 'HEAD^{tree}')"; then
+        echo "push-candidate: 'just check-local-only' already passed on this tree; not running it again."
+    else
+        just check-local-only
+    fi
+    just local-only-status
+
+# OPTIONAL: every check this repository has, in one local run. Not required
+# before a push and posts no status (the `check-local-only` step at its end
+# leaves its receipt, which `just push-candidate` then reuses). Candidate CI is
+# the gate; this is for seeing the whole set on one machine, for example before
+# a release candidate.
+#
+# It is not quite CI: it runs on one host, so it neither lints nor tests the
+# platforms this host is not (Cross-platform does, and `just cross-build`
+# previews Linux and Windows lints from any host), and a local pass does not
+# prove hosted provisioning.
+#
+# ORDER: the seconds tier first, then the other checks that compile no Rust,
+# then the compiling steps, with the test run and the CHECK comparisons last.
+gate:
+    just fast-checks
     just breaking-changelog-test
     just evidence-gate-test
     just gate-receipts-test
     just release-verifier-test
     just python-tools-check
     just verify-vendored-lexer
-    just node-types-check
     just grammar-generate-check
     just book
-    # Compiling from here on. Clippy for both workspaces, then the platforms
-    # this host is not: platform-only code type-checked and linted for Linux
-    # and Windows, and talkbank-transform with default features off.
     just clippy
-    just clippy-spec
-    just cross-build
     just check-feature-off
-    just traversal-verify
     just grammar-test
     just wasm-check
     just deps-check
-    just snapshot-hygiene
+    just crates-io-foundation-check
     just test-all
-    # CHECK, the first approximation every change is held to: the parity
-    # inventory re-grounded against the newest real CLAN CHECK, and every
-    # example Chatter accepts accepted by CHECK too, or a recorded reason.
-    # Local-only (hosted CI has no CLAN); both need CHATTER_CLAN_RUN and
-    # fail, never skip, without it.
-    just check-grounding
-    just examples-check
-    gate_finish
+    just check-local-only
 
 # Candidate admission, installer compatibility and executable publication-order
 # contracts share this gate/CI selection; new release test files cannot be orphaned.
 release-verifier-test:
     node --test scripts/release/*.test.mjs
-
-# Gate, then push. Use this instead of `git push`.
-#
-# The gate runs BEFORE git opens its connection, deliberately: a long run
-# between connection and transfer can stall the push past GitHub's SSH idle
-# timeout. That is also why the pre-push hook only READS the gate's stamp and
-# runs no checks of its own.
-push *ARGS:
-    just gate
-    git push {{ARGS}}
 
 # Regenerate symbol registry outputs for grammar and Rust consumers.
 # The generator list is DISCOVERED, not written here. The drift gate
@@ -609,7 +716,7 @@ node-types-gen:
 # Select the source-only package: selecting the runtime package would unify its
 # model-runtime feature and compile the consumer before repairing its sources.
 model-sources-gen:
-    cargo run --quiet --manifest-path {{ justfile_directory() }}/spec/Cargo.toml -p generators --bin model_sources_gen
+    cargo run --quiet -p generators --bin model_sources_gen
 
 # Refresh the schema before later builds embed it. Select only the generator:
 # the currency test in the same binary sees the old compile-time schema.
@@ -700,7 +807,7 @@ spec-node-coverage:
 # Reads CHAT meaning only from the typed AST.
 [doc("Per-mark attestation census for CA notation. Takes a corpus root.")]
 spec-ca-census *ARGS:
-    cargo run --quiet --release --manifest-path {{ justfile_directory() }}/spec/Cargo.toml --bin ca_census -- {{ ARGS }}
+    cargo run --quiet --release --bin ca_census -- {{ ARGS }}
 
 # Generate unreviewed CHAT mutation candidates.
 #
@@ -713,7 +820,7 @@ spec-perturb *ARGS:
 # One validated seed, typed terminator spans, and stdout-only candidate output.
 [doc("Emit unreviewed terminator deletions from a diagnostic-free CHAT seed.")]
 spec-mutation-candidates *ARGS:
-    cargo run --quiet --manifest-path {{ justfile_directory() }}/spec/Cargo.toml --bin mutation_candidates -- {{ ARGS }}
+    {{ spec_run }} mutation_candidates -- {{ ARGS }}
 
 # Find representative CHAT files in the data repos, for corpus curation.
 spec-corpus-candidates *ARGS:
@@ -727,17 +834,18 @@ spec-corpus-candidates *ARGS:
 # spec/tools, which calls these same renderers.
 [doc("Regenerate every site carrying the CHAT form-marker inventory.")]
 form-markers-gen:
-    cargo run --manifest-path {{ justfile_directory() }}/spec/Cargo.toml -p generators --bin gen_form_markers
+    cargo run -p generators --bin gen_form_markers
 
 # Verify the committed re2c lexer matches lexer.re (and everything it includes).
 #
-# Uses the exact generator version in re2c-version.toml. Run after changing
-# lexer.re or its generated includes; the local publication gate also invokes
-# this recipe. A currency check is not a parser-behavior test.
+# Uses the exact generator version in re2c-version.toml, read through
+# scripts/re2c_pin.py, the reader `.github/actions/re2c` uses for the same pin.
+# Run after changing lexer.re or its generated includes; CI's static job and
+# `gate` run it too. A currency check is not a parser-behavior test.
 verify-vendored-lexer:
     #!/usr/bin/env bash
     set -euo pipefail
-    expected="$(uv run --locked --project "{{ justfile_directory() }}/scripts" python -c 'import tomllib; print(tomllib.load(open("{{ justfile_directory() }}/re2c-version.toml", "rb"))["re2c"]["version"])')"
+    expected="$(python3 -I scripts/re2c_pin.py version)"
     actual="$(re2rust --version | awk '{print $2}')"
     if [[ "$actual" != "$expected" ]]; then
         echo "error: re2rust $actual is installed; expected exactly $expected from re2c-version.toml" >&2
@@ -812,7 +920,8 @@ book: book-tools-check
 book-serve: book-tools-check
     cd {{ justfile_directory() }}/book && PATH="{{ book_tools_bin }}:$PATH" mdbook serve
 
-# Gate receipts authorize exact pushed trees, including annotated tags.
+# The gate's evidence end to end: the pre-push hook, the local-only receipt,
+# the `local-only` status and the release verdict over canned GitHub answers.
 gate-receipts-test:
     bash scripts/test-gate-receipts.sh
 
@@ -824,11 +933,10 @@ strict-lints-check:
     python3 -I scripts/check_rust_strict_lints.py
 
 # Explicit acceptance checks for the owned uv development-tools project.
-python-tools-check:
-    # The source-generator dependency control consumes offline Cargo metadata.
-    # Provision its locked graph first, including on a fresh CI runner.
-    cargo fetch --manifest-path spec/Cargo.toml --locked
+# Depends on `lockfile-check`, which fetches the locked dependency graph the
+# source-generator dependency control reads offline.
+python-tools-check: lockfile-check
     uv sync --locked --project "{{ justfile_directory() }}/scripts" --all-groups
     cd scripts && uv run --locked ruff check .
-    cd scripts && uv run --locked mypy
+    cd scripts && uv run --locked ty check
     cd scripts && uv run --locked pytest -q

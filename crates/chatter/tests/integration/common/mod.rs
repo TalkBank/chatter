@@ -326,8 +326,8 @@ mod fixture_root_tests {
         let root = std::env::current_dir()?;
         let fixture = "corpus/reference/core/basic-conversation.cha";
         assert_eq!(
-            reference_fixture(fixture).canonicalize()?,
-            root.join(fixture).canonicalize()?,
+            dunce::canonicalize(reference_fixture(fixture))?,
+            dunce::canonicalize(root.join(fixture))?,
         );
         assert!(!fs::read_to_string(reference_fixture(fixture))?.is_empty());
         Ok(())

@@ -54,8 +54,7 @@ impl PreparedPublication {
         } else {
             receipt_parent
         };
-        let receipt = receipt_parent
-            .canonicalize()
+        let receipt = dunce::canonicalize(receipt_parent)
             .map_err(|_| ReceiptError::Destination)?
             .join(receipt_name);
         if receipt == staged.destination() {

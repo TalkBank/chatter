@@ -845,7 +845,7 @@ impl InputClosure {
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, BinaryIdentityError> {
-    fs::canonicalize(path).map_err(|error| BinaryIdentityError::io(path, error))
+    dunce::canonicalize(path).map_err(|error| BinaryIdentityError::io(path, error))
 }
 
 #[cfg(test)]
@@ -1099,7 +1099,7 @@ mod tests {
         workspace(root.path())?;
         let identity =
             BinaryIdentity::compute(&root.path().join("app"), "1.2.3".to_owned(), &toolchain())?;
-        let canonical_root = fs::canonicalize(root.path())?;
+        let canonical_root = dunce::canonicalize(root.path())?;
         for relative in [
             "Cargo.lock",
             "Cargo.toml",

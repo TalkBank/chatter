@@ -74,14 +74,25 @@ impl CleanedSpelling {
         }
     }
 
-    /// A shortened marker remains lexical for tier selection. Full canonical
-    /// and miscased markers keep their untranscribed interpretation.
-    pub(super) fn lexical_text(&self) -> Option<NonEmptyStr<'_>> {
+    /// The word's lexical reading: its spelling when it names a word, or why
+    /// it does not. A shortened marker (`xx`) remains lexical; a full
+    /// canonical or miscased marker keeps its untranscribed interpretation;
+    /// an empty cleaned spelling spells nothing. The one statement of that
+    /// policy: [`Self::lexical_text`] and the comparison key both read it.
+    pub(super) fn lexical_reading(&self) -> Result<NonEmptyStr<'_>, super::NoLexicalKey> {
         match self {
-            Self::Text(text) => Some(text.as_non_empty()),
-            Self::Shortened(recovery) => Some(recovery.text.as_non_empty()),
-            Self::Empty | Self::Canonical(_) | Self::Miscased(_) => None,
+            Self::Text(text) => Ok(text.as_non_empty()),
+            Self::Shortened(recovery) => Ok(recovery.text.as_non_empty()),
+            Self::Canonical(status) => Err(super::NoLexicalKey::Untranscribed(*status)),
+            Self::Miscased(recovery) => Err(super::NoLexicalKey::Untranscribed(recovery.status)),
+            Self::Empty => Err(super::NoLexicalKey::SpellsNothing),
         }
+    }
+
+    /// The lexical spelling for tier selection: [`Self::lexical_reading`]
+    /// when it names a word.
+    pub(super) fn lexical_text(&self) -> Option<NonEmptyStr<'_>> {
+        self.lexical_reading().ok()
     }
 
     pub(super) const fn marker_spelling(&self) -> MarkerSpelling {

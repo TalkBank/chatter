@@ -1600,7 +1600,7 @@ The batch retains failures and rejects an empty comparison population.
 This does not run complete shared-model validation, compare serialized bytes,
 or compare each transport's model against that backend's authored-input model.
 
-The spec workspace's `example_fragments` integration test reads every
+The `spec-runtime-tools` crate's `example_fragments` integration test reads every
 committed example its page claims `nothing` for (notation, gallery and each
 rule's valid files) and cuts each into the fragments the public APIs take:
 each header line, each utterance, each main tier and each dependent tier,
@@ -1611,11 +1611,12 @@ ordinary file, explicit CA for one declaring `@Options: CA`). Whole-file calls
 have no contextual overload. An empty deck, rejected models and error-bearing
 or internally failed observations refuse acceptance.
 
-This test runs in `just test-spec` and the existing spec-workspace CI test step.
+This test runs in `just test`, the gate and CI, since `spec-runtime-tools` is a
+workspace member, and in the scoped `just test-spec` loop.
 For focused feedback:
 
 ```bash
-cargo test --manifest-path spec/Cargo.toml -p spec-runtime-tools --test example_fragments --locked -- --nocapture
+cargo test -p spec-runtime-tools --test example_fragments --locked -- --nocapture
 ```
 
 It does not compare authored CSTs, run whole-file validation, prove location

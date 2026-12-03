@@ -172,7 +172,7 @@ impl WatchScope {
             path: path.to_path_buf(),
             source,
         };
-        let resolved = path.canonicalize().map_err(inspect)?;
+        let resolved = dunce::canonicalize(path).map_err(inspect)?;
         let metadata = resolved.metadata().map_err(inspect)?;
         if metadata.is_dir() {
             Ok(Self::Directory(resolved))
@@ -308,7 +308,7 @@ mod tests {
         let path = directory.path().join("selected.cha");
         std::fs::write(&path, "").expect("file");
         let scope = WatchScope::admit(&path).expect("admit");
-        let selected = path.canonicalize().expect("resolved path");
+        let selected = dunce::canonicalize(&path).expect("resolved path");
         let (root, mode) = scope.registration();
         assert_eq!(root, selected.parent().expect("parent"));
         assert_eq!(mode, RecursiveMode::NonRecursive);

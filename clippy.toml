@@ -1,8 +1,8 @@
-# Clippy configuration for both workspaces (the root and `spec/`; Clippy
-# searches upward from each crate's manifest, so this file covers both).
+# Clippy configuration for the whole workspace, spec crates included (Clippy
+# searches upward from each crate's manifest, so this one file covers all).
 #
-# The strict lint baseline lives in the `[workspace.lints]` tables of the two
-# root manifests. This file only configures lints; it never relaxes one.
+# The strict lint baseline lives in the `[workspace.lints]` tables of the root
+# manifest. This file only configures lints; it never relaxes one.
 # In particular there is no `allow-unwrap-in-tests`, `allow-expect-in-tests`
 # or `allow-panic-in-tests`: tests are held to the same panic-free standard
 # as production code and return `Result` instead.
@@ -45,6 +45,8 @@ doc-valid-idents = [
 # stage's removal with `disable_cleanup(true)`, which touches no file.
 disallowed-methods = [
     { path = "std::path::Path::to_string_lossy", reason = "a path key must be typed (RelPath or ResolvedPath); lossy host text differs by platform. For a message, use display, or allow with a reason" },
+    { path = "std::fs::canonicalize", reason = "on Windows it returns the extended-length form (\\\\?\\D:\\...), which Node and other tools reject and which differs from paths canonicalized elsewhere; use dunce::canonicalize, the one form the workspace uses" },
+    { path = "std::path::Path::canonicalize", reason = "on Windows it returns the extended-length form (\\\\?\\D:\\...), which Node and other tools reject and which differs from paths canonicalized elsewhere; use dunce::canonicalize, the one form the workspace uses" },
     { path = "tempfile::TempPath::keep", reason = "on Windows it resets the attributes of the stage's path, which fails after a rename; use disable_cleanup(true)" },
     { path = "tempfile::NamedTempFile::keep", reason = "on Windows it resets the attributes of the stage's path, which fails after a rename; use disable_cleanup(true)" },
 ]

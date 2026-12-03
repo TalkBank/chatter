@@ -1,28 +1,42 @@
 name: Cross-platform
 
-# Cross-platform build and test on Linux, macOS and Windows. Runs on push to
-# main, on push to a release candidate branch (`candidate/**`), nightly via
-# cron, and on demand. Kept separate from the primary CI workflow so its badge
-# reports the Ubuntu merge checks alone. It is not optional for a release:
-# `just release-tag` refuses unless this workflow is green on the exact commit,
-# and the release flow gets it green on the candidate branch before main moves
-# (book: CI and release).
+# Clippy and the tests on macOS and Windows, the platforms CI (`ci.yml`, all
+# Linux) does not reach. Runs on push to a candidate branch (`candidate/**`),
+# on pull requests, nightly via cron, and on demand. Kept separate from the
+# primary CI workflow so its badge reports the Linux checks alone. It is part
+# of THE GATE: `main` and tags move only to a commit green here and in CI on a
+# candidate branch (the pre-push hook, `just release-tag` and the tag
+# dispatcher all check; book: CI and Release).
+#
+# NO LINUX LEG. It ran exactly the recipes CI's `rust-test` job runs, at the
+# same tier, and Linux Clippy is CI's `rust-clippy` job, so it repeated them.
+# NO RAW BUILD STEP. A `cargo build --workspace --all-targets` ran before the
+# tests until 2026-12-02; Clippy now type-checks every target kind, and the
+# tests build exactly what they run.
+#
+# CLIPPY AND THE TESTS ARE SEPARATE JOBS, a matrix of OS by task, so the four
+# run in parallel and the wall time is the slowest one rather than Clippy plus
+# the tests on the slower OS. Each pays its own compile, and each has its own
+# rust-cache key so neither's save replaces the other's artifacts.
 
 on:
   push:
-    branches: [main, 'candidate/**']
+    branches: ['candidate/**']
+  pull_request:
+    branches: [main]
   schedule:
-    # 11:00 UTC daily. Catches dependency drift on macOS / Windows
-    # toolchains without waiting for the next push.
+    # 11:00 UTC daily, on `main`. Catches dependency drift on the macOS and
+    # Windows toolchains without waiting for the next candidate, and saves the
+    # caches every other ref restores.
     - cron: '0 11 * * *'
   workflow_dispatch: {}
 
-# One group per commit, never cancelled: grouping by ref alone held a push's
-# run behind the nightly run (or an earlier push) on the same branch, and let a
-# third run cancel the pending second. See ci.yml.
+# A NEW PUSH TO A CANDIDATE BRANCH CANCELS THE RUN IT SUPERSEDES; a scheduled
+# or dispatched run is grouped by its commit and never cancelled. The same
+# block as ci.yml, which says why.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && github.event_name || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -33,7 +47,10 @@ env:
 
 jobs:
   rust:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }} ${{ matrix.task }}
+    # A pull request from a `candidate/` branch runs nothing: the push to that
+    # branch already runs this workflow on the same commit (see ci.yml).
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'candidate/')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -45,35 +62,52 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - ubuntu-latest
           - macos-latest
           - windows-latest
+        task:
+          - clippy
+          - test
     steps:
       - uses: actions/checkout@v7
 
       # The current stable release, as everywhere in this repo. The
       # rust-cache key changes with each new stable, so the first run after a
-      # release builds cold on all three OSes: the same one cold build per
-      # release that bumping a pin cost. Caches are saved by `main` (pushes
-      # and the nightly run) only; see the action for why.
+      # release builds cold: the same one cold build per release that bumping
+      # a pin cost. Caches are saved by `main` (the nightly run) only; see the
+      # action for why.
       - uses: ./.github/actions/setup
         with:
           rust: stable
-          components: rustfmt, clippy
-          cache-key: cross-platform-${{ matrix.os }}
+          components: ${{ matrix.task == 'clippy' && 'clippy' || '' }}
+          cache-key: cross-platform-${{ matrix.os }}-${{ matrix.task }}
 
-      # Tauri Linux system deps. macOS bundles equivalents; Windows
-      # uses WebView2 (preinstalled on runner images).
-      - name: Install Tauri Linux system dependencies
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/tauri-linux-deps
-
-      - name: cargo build
-        run: cargo build --workspace --all-targets --locked
-
-      - name: cargo test --workspace
+      # The same recipe `just check` and CI's Linux Clippy job run, natively
+      # on this platform: platform-only code is linted where it compiles.
+      - name: cargo clippy --workspace --all-targets
+        if: matrix.task == 'clippy'
         timeout-minutes: 30
+        run: just clippy
+
+      # cargo-insta, pinned to the `insta` version in Cargo.lock, as in ci.yml:
+      # `test-workspace` runs the tests through it to reject unreferenced
+      # snapshots.
+      - name: Install cargo-insta
+        if: matrix.task == 'test'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-insta@1.49.0
+
+      # The same strict-tier run, with snapshot hygiene, that CI's `rust-test`
+      # job runs on Linux.
+      # 50 minutes, not 30: this step compiles the workspace as well as
+      # running it (there is no separate build step), and on a cold cache a
+      # Windows compile alone took about 28 minutes (2026-12-02). The job's
+      # own 60-minute limit still bounds a hang.
+      - name: cargo insta test --workspace --tests (strict tier, unreferenced snapshots rejected)
+        if: matrix.task == 'test'
+        timeout-minutes: 50
         run: just test-workspace
 
       - name: cargo test --doc --workspace
+        if: matrix.task == 'test'
         run: just test-doc

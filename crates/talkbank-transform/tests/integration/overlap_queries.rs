@@ -3,10 +3,10 @@
 //! content of a region. Every input is authored minimal CHAT.
 
 use talkbank_model::model::overlaps::{
-    AdmittedImplication, BottomStatus, FileOverlaps, FindingMark, Implication, IndexProposals,
-    OpeningId, OverlapDocument, OverlapFinding, OverlapQuery, PairingEvidence, ProposalError,
-    ProposalMark, RegionExtent, RegionItem, SegmentEnd, SegmentItem, StrictRule, TopStatus,
-    UnresolvedBottom, WordPart,
+    AdmittedImplication, BottomStatus, CutPart, FileOverlaps, FindingMark, Implication,
+    IndexProposals, OpeningId, OverlapDocument, OverlapFinding, OverlapQuery, PairingEvidence,
+    ProposalError, ProposalMark, RegionExtent, RegionItem, SegmentEnd, SegmentItem, StrictRule,
+    TopStatus, UnresolvedBottom,
 };
 use talkbank_model::model::{NonEmptyVec, OverlapIndex, SemanticEq, TranscriptName};
 use talkbank_model::{ErrorCode, NullErrorSink};
@@ -516,6 +516,7 @@ fn spoken(item: &RegionItem<'_>) -> String {
 /// State: [authored-constants]
 /// Concurrency: [own-parse]
 #[test]
+// ANCHOR: book_region_content
 fn region_content_reads_closed_and_onset_only_regions() {
     let source = transcript(&[
         "*MOT:\tthe butt⌈er is ⌉ here .",
@@ -538,6 +539,7 @@ fn region_content_reads_closed_and_onset_only_regions() {
     let words: Vec<String> = onset_only.items().iter().map(spoken).collect();
     assert_eq!(words, ["no", "&=laughs", "way"]);
 }
+// ANCHOR_END: book_region_content
 
 /// A segment item as text: a word's cleaned text, a cut word's part with its
 /// side, an event's description after `&=`, and a marker's label.
@@ -546,9 +548,9 @@ fn segment_text(item: &SegmentItem<'_>) -> String {
         SegmentItem::Word(word) => word.cleaned_text().to_owned(),
         SegmentItem::PartialWord(part) => {
             let side = match part.part() {
-                WordPart::Head => "head",
-                WordPart::Middle => "middle",
-                WordPart::Tail => "tail",
+                CutPart::Head => "head",
+                CutPart::Middle => "middle",
+                CutPart::Tail => "tail",
             };
             format!("{side}:{}", part.text())
         }
@@ -586,6 +588,7 @@ fn segment<D: OverlapDocument + ?Sized>(
 /// State: [authored-constants]
 /// Concurrency: [own-parse]
 #[test]
+// ANCHOR: book_segment_after
 fn segment_after_stops_at_the_next_point_and_cuts_words_at_points() {
     let source = transcript(&[
         "*MOT:	we probab⌈ly can ⌉ go .",
@@ -635,6 +638,7 @@ fn segment_after_stops_at_the_next_point_and_cuts_words_at_points() {
         (SegmentEnd::NextPoint, vec!["no".to_owned()])
     );
 }
+// ANCHOR_END: book_segment_after
 
 /// Guards: After the second of two points side by side inside a word (`hap⌋⌊py`) the
 ///   segment holds the word's tail, the first point's segment stops at the word's head, and

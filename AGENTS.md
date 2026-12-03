@@ -91,9 +91,9 @@ architecture permits recurs for the life of the project.
 ## Portability: one behaviour on every platform
 
 Chatter runs on macOS, Linux and Windows, and nothing it does is
-platform-specific. The local gate builds on one platform, so a line that
-compiles or behaves differently elsewhere is a defect that CI finds only
-after a push.
+platform-specific. Local checks build on one platform, so a line that
+compiles or behaves differently elsewhere is a defect that only candidate CI
+(Linux, macOS and Windows) finds.
 
 - **No platform-conditional code** (`cfg(target_os ...)`, `cfg(windows)`,
   `cfg(unix)`, `cfg(target_family ...)`) outside the allowlist: `send2clan`
@@ -101,8 +101,8 @@ after a push.
   (`apps/chatter-desktop`). Everywhere else use `std` and portable crates.
   Existing exceptions are debt to remove, not precedent.
   `scripts/platform-allowlist.txt` lists the permanent entries and the current
-  debt, and `just platform-allowlist` (in the gate) fails on anything
-  unlisted and on a listed file that no longer offends: remove its entry in
+  debt, and `just platform-allowlist` (in `just check` and CI) fails on
+  anything unlisted and on a listed file that no longer offends: remove its entry in
   the commit that removes its last platform line.
 - **No `unsafe` and no FFI outside the same allowlist.** The workspace denies
   `unsafe_code`; a scoped `#[allow(unsafe_code)]` does not satisfy this rule.
@@ -117,13 +117,14 @@ after a push.
 - **Tests use portable behaviour only:** no pseudo-terminals, Unix modes, raw
   descriptors or OS-specific timestamps, unless the code under test is on the
   allowlist.
-- **Until the exceptions are gone, cross-build before every push:**
-  `just cross-build` (in the gate) runs one Clippy pass over every target
-  kind of the workspace for `x86_64-unknown-linux-gnu` (without the desktop
-  app) and `x86_64-pc-windows-gnu` through `cargo-zigbuild` and `zig`, and
-  fails if either is missing. A cross-build catches compile and lint errors
-  only; linking and the Linux and Windows tests are CI's, on the release
-  candidate branch before `main` moves.
+- **Other platforms are linted and tested by candidate CI:** Clippy and the
+  tests run on Linux (CI) and on macOS and Windows (Cross-platform) on every
+  `candidate/**` push, before `main` moves. `just cross-build` previews Linux
+  and Windows (GNU) Clippy from any host through `cargo-zigbuild` and `zig`;
+  `just check` runs it when the change (since the merge base with
+  `origin/main`, uncommitted files included) touches a file on
+  `scripts/platform-allowlist.txt` or a Cargo manifest. It is an early
+  warning, not a gate.
 - **Use a best-of-class crate before writing infrastructure.** Before writing
   code that is not CHAT domain logic (file writing, paths, locking, caching,
   concurrency, retries, formats, CLI, HTTP, terminal or platform calls),
@@ -195,7 +196,7 @@ defect, report or person that made it necessary), `Kind:` (boundary, wire,
 policy, measurement, contract, journey or transcript), `Not a type:` (why no
 type, typestate or state machine can make the failure unrepresentable),
 `State:` and `Concurrency:` (each `none` or what it builds or shares and why).
-`just test-rubric`, in the gate and CI, enforces it; tests from before the
+`just test-rubric`, in `just check` and CI, enforces it; tests from before the
 policy await review in `test-rubric-baseline.tsv`. Inspection or reliance during
 work triggers migration of retained tests out of that baseline. The list only
 shrinks. `scripts/test_rubric.py` is a copy kept identical upstream;
@@ -217,16 +218,30 @@ no CLI impact when reusing applicable evidence; do not add a per-edit sweep.
 Commit hooks only chain to optional contributor-owned local hooks; do not
 reintroduce automatic date, evidence or changelog commit gates.
 
-Before an authorized push, run `just gate` on final content. Reuse its receipt
-only while the checked inputs/tooling remain valid. `just test` omits doctests
-and cannot replace the gate. Never run concurrent cargo-family commands in the
-same workspace. Clippy (both workspaces, `-D warnings`) is part of `just gate`
-and per-push CI, as are the feature-off build and the Linux and Windows
-cross-build. Release sequence: `just fmt`, `just gate`, reviewed squash of
-unpublished work onto `origin/main`, then, with authorization, push it to
-`candidate/X.Y.Z` (never first to `main`), wait for CI and Cross-platform
-green on that commit, fast-forward `main` to the same commit, and
-`just release-tag X.Y.Z`.
+CI on a `candidate/**` branch is the gate; `main` and tags are only
+fast-forwarded to a commit already green there (the workflows in
+`scripts/gated-workflows.txt`, CI and Cross-platform) that carries the
+`local-only` commit status. The loop: `just check` (seconds-tier checks, then
+Clippy and the tests on the workspace or on `just check <crate>...`, then the
+cross-build preview when the change touches platform-specific code) while
+working; commit; then, with authorization, `just push-candidate <name>`,
+which refuses a dirty tree, pushes HEAD to `candidate/<name>`, runs `just
+check-local-only` (the checks CI cannot run, needing `TSGU_DIR` and
+`CHATTER_CLAN_RUN`; it fails, never skips) unless its receipt already covers
+that tree, and posts the `local-only` status. Wait for CI and Cross-platform
+there; then fast-forward `main`, which the pre-push hook allows only for a
+commit that passed (`scripts/release/require-green-workflows.sh`). A branch
+push needs nothing. `just gate` is an optional full local run, never a
+requirement. Every check runs in candidate CI unless it is named in
+`LOCAL_ONLY` (or, for a preview of a check CI runs natively, `PREVIEWS`) in
+`scripts/check_ci_gate_sync.py`, which `just ci-gate-sync` enforces, along
+with every workflow command being a recipe or provisioning. The compiled-test
+command and its tier are spelled only in the private `_test` recipe. Never
+run concurrent cargo-family commands in the same workspace.
+Release sequence: `just fmt`, `just check`, reviewed squash of unpublished
+work onto `origin/main`, then, with authorization, `just push-candidate
+X.Y.Z` (never first to `main`), wait for CI and Cross-platform green on that
+commit, fast-forward `main` to the same commit, and `just release-tag X.Y.Z`.
 
 ## Task references
 

@@ -5,9 +5,10 @@
 # build before the tagged commit has passed CI" lives here: the dispatch job
 # `needs` the `checks-passed` job, which runs
 # scripts/release/require-green-workflows.sh on the tagged commit. That script
-# is the one owner of the required workflows (CI and Cross-platform, CI
-# including both workspaces' Clippy, formatting and the feature-off check) and
-# of the rule that a successful CI run exists on a `candidate/` branch.
+# owns the rule: every workflow listed in scripts/gated-workflows.txt (CI and
+# Cross-platform) green on the commit with a successful run on a `candidate/`
+# branch, and the maintainer's `local-only` commit status. The pre-push hook
+# applies the same script before `main` or a tag moves at all.
 # `just release-tag` runs the same script before it creates the tag; this job
 # holds a tag pushed by any other route to the same rule. A refusal leaves the
 # tag unreleased; nothing is built or published.
@@ -27,10 +28,12 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      # The workflow runs for the commit, and its `local-only` status.
       actions: read
+      statuses: read
     steps:
       - uses: actions/checkout@v7
-      - name: CI and Cross-platform passed on the tagged commit
+      - name: The tagged commit passed the gate
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

@@ -235,8 +235,9 @@ prevents measurement prevents the work it protects.
 only if it is unreferenced by a run AND no test function of that name exists
 anywhere, or it is an exact duplicate at another path, or its crate prefix names
 a target that no longer exists. A witness a different function can satisfy is
-not a witness (`fn pho_tier` matches the accessor `pho_tier(`). The
-`snapshot-hygiene` gate is part of `gate`.
+not a witness (`fn pho_tier` matches the accessor `pho_tier(`). The strict
+test run, `just test-workspace`, rejects an unreferenced snapshot in the same
+run that tests the workspace, in CI on every platform.
 
 **Undemonstrated codes are read from the registry.** `spec/codes/error-codes.toml`
 carries a status for every code, and three of its values legitimately have no
@@ -305,9 +306,10 @@ built so that its two advertised properties are not reachable around.
 - **A gate's tier is the caller's.** Each gate `Precondition` is compared at a
   tier: `Precondition::at` returns `Unmet::{Skip, Fail}` rather than an `if` on
   a bool inside a test. The tier is a private recipe ARGUMENT (`_test tier`),
-  so `just test` runs at `inner-loop` (a missing input is a skip) and `just
-  gate` runs strict (a missing input is a failure); a gate that can skip itself
-  at the pre-push gate is the state the mechanism exists to forbid.
+  so `just test` and `just check` run at `inner-loop` (a missing input is a
+  skip) and CI's test runs (`just test-workspace` on Linux, macOS and
+  Windows) run strict (a missing input is a failure); a gate that can skip
+  itself in CI is the state the mechanism exists to forbid.
 - **A gate cannot open a second tree.** `Tree::live` is public and
   `pub(crate)` is no barrier inside the crate, and no type expresses "do not
   open a second tree". `gate_discipline` is a registered gate that reads the
@@ -584,7 +586,7 @@ filename-sensitive rules see the same input identity everywhere.
 To regenerate one artifact without rebuilding unrelated generated outputs:
 
 ```bash
-cargo run --manifest-path spec/Cargo.toml --bin spec_gen -- \
+cargo run -p generators --bin spec_gen -- \
   --artifact-root docs/errors
 ```
 
@@ -615,8 +617,8 @@ cargo +nightly llvm-cov --branch --workspace --exclude chatter-desktop --tests \
 ```
 
 This measures the functional suite, excluding gate modules and generated-source
-currency checks. The desktop runtime and the separate spec workspace are not
-measured by this command. Record these limits with the report; a failed run is
+currency checks. The desktop runtime is not measured by this command; the spec
+crates are workspace members, so their tests run and are measured with the rest. Record these limits with the report; a failed run is
 not a complete baseline. The export also includes inline test code, so a source
 directory's raw percentage is not automatically production-only coverage.
 

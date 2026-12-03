@@ -1,6 +1,6 @@
 name: Clippy (rolling stable)
 
-# Weekly canary: the same two-pass clippy as ci.yml, on a schedule. The
+# Weekly canary: the same Clippy recipe as ci.yml, on a schedule. The
 # whole repo tracks the current stable release, and new clippy lints ship
 # with every stable (~every 6 weeks), so this run surfaces them within days
 # of a release instead of inside an unrelated push.
@@ -48,17 +48,12 @@ jobs:
       # `stable` here: explicitly NOT pinned. This is the entire point of
       # this workflow: catch drift between our pinned toolchain and whatever
       # the current stable is. Distinct cache key from ci.yml's jobs so the
-      # CI caches aren't invalidated by rolling-stable runs and vice versa;
-      # both workspaces, since both are linted below (the part after `->` is
-      # relative to the workspace, so the spec workspace's is `target`).
+      # CI caches aren't invalidated by rolling-stable runs and vice versa.
       - uses: ./.github/actions/setup
         with:
           rust: stable
           components: rustfmt, clippy
           cache-key: clippy-rolling
-          workspaces: |
-            . -> target
-            spec -> target
 
       - name: Install Tauri Linux system dependencies
         uses: ./.github/actions/tauri-linux-deps
@@ -69,12 +64,10 @@ jobs:
           cargo --version
           cargo clippy --version
 
-      # The same recipes the pre-push gate and ci.yml run, so this canary
-      # differs from them only in the compiler. Test code needs no `-A`
-      # flags: its relaxations live in source (crate-root allow blocks), and
-      # the panic lints are not relaxed at all in most crates.
-      - name: cargo clippy (root workspace, all targets, -D warnings)
+      # The same recipe `just check` and ci.yml run, over the whole workspace
+      # (the spec crates included), so this canary differs from them only in
+      # the compiler. Test code needs no `-A` flags: its relaxations live in
+      # source (crate-root allow blocks), and the panic lints are not relaxed
+      # at all in most crates.
+      - name: cargo clippy (whole workspace, all targets, -D warnings)
         run: just clippy
-
-      - name: cargo clippy (spec workspace, all targets, -D warnings)
-        run: just clippy-spec

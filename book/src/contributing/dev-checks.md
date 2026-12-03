@@ -9,7 +9,9 @@ recipes; `just --list` shows them all.
 ## The inner loop
 
 ```bash
-just test          # workspace test binaries, complete failure inventory
+just check                    # seconds tier, Clippy, then the workspace tests
+just check <crate> <crate>    # the same, linting and testing only the named crates
+just test                     # workspace test binaries alone, complete failure inventory
 ```
 
 Narrower is better while iterating. Prefer the smallest thing that can fail:
@@ -44,12 +46,16 @@ failure.
 The shared workspace recipe and native CI use `--no-fail-fast`: all test
 binaries run, failures still fail the command, and the result is one repair
 inventory rather than successive first-failure discoveries. This flag does not
-retry tests or weaken assertions. CI and the gate share `just test-workspace`,
-which requires prerequisites rather than permitting inner-loop skips.
-A local gate verifies its own platform, not
-every supported operating system; use authorized incremental push/CI
-checkpoints before freezing a release candidate instead of treating release
-publication as the first cross-platform test.
+retry tests or weaken assertions (cargo-insta, which runs the strict tier,
+never stops at the first failing target either). CI's test runs use the
+strict tier, which requires prerequisites rather than permitting inner-loop
+skips: `just test-workspace` runs on Linux in CI and on macOS and Windows in
+Cross-platform. The private `_test tier [packages...]` recipe is the one place
+the test command and the tier are spelled. A local run
+verifies its own platform, not every supported operating system; candidate CI
+is where every supported platform is tested, before `main` moves (see
+[CI and Release](ci-and-release.md#the-development-loop)), so release
+publication is never the first cross-platform test.
 
 ## The git hooks
 
@@ -61,15 +67,17 @@ and an untracked hook is a gate that exists on exactly one machine.
 |---|---|
 | `pre-commit` | only chains to an optional contributor-owned local hook |
 | `commit-msg` | only chains to an optional contributor-owned local hook, forwarding the message path |
-| `pre-push` | a push with no `just gate` stamp, or a stamp taken on different bytes |
+| `pre-push` | refuses a push to `main` or a tag whose commit has not passed the gate (the gated workflows green on a candidate branch, and the `local-only` commit status); any other branch push passes untouched |
 
 There are no built-in date, evidence or changelog commit gates. Privacy,
 publication metadata, production-change evidence and breaking notes receive
-explicit review. Contributor-owned local hooks remain opt-in. The publication
-hook is unchanged: `pre-push` runs no checks of its own and reads
-the stamp `just gate` writes, because git has already opened its connection to
-the remote by the time a pre-push hook runs, so a multi-minute hook is closed
-by the SSH idle timeout and fails a push that had passed.
+explicit review. Contributor-owned local hooks remain opt-in. `pre-push` runs
+no checks of its own: for `main` or a tag it asks GitHub whether the commit
+passed the gate (see
+[CI and Release](ci-and-release.md#what-the-pre-push-hook-checks)). It does no
+work because git has already opened its connection to the remote by the time
+a pre-push hook runs, so a multi-minute hook is closed by the SSH idle timeout
+and fails a push that had passed.
 
 `just doc-dates` admits each document's publication metadata. Git-derived
 headers follow the document's own history automatically; see
@@ -96,8 +104,9 @@ counts as the failing test**: a construct or parser bug is fixed by writing the 
 and `just regen` turns it into fixtures.
 
 `just evidence-gate-test` and `just breaking-changelog-test` exercise the
-retained standalone review-check scripts in both directions; both remain in
-`just gate`. Their presence does not reinstall automatic commit hooks.
+retained standalone review-check scripts in both directions; both run in CI's
+static checks (and in the optional `just gate`). Their presence does not
+reinstall automatic commit hooks.
 
 ## Before pushing
 
@@ -109,55 +118,98 @@ Record a no-impact conclusion when existing evidence remains applicable.
 This manual review does not add an automatic hook or a per-edit measurement.
 
 ```bash
-just gate          # static checks plus every test CI runs; the pre-push gate
+just check                   # the everyday loop: seconds tier, Clippy, tests
+just push-candidate <name>   # maintainers: push, local-only checks, status
 ```
 
-After maintainer authorization for the reviewed candidate, `just push` runs
-`gate` and then pushes. Do not use it as a local-only verification command.
+**Candidate CI is the gate.** A candidate is pushed to `candidate/<name>`;
+`main` is fast-forwarded to that commit only once CI and Cross-platform are
+green on it and it carries the `local-only` commit status. The loop, and what
+the pre-push hook requires, are in
+[CI and Release](ci-and-release.md#the-development-loop). After maintainer
+authorization for the reviewed candidate, `just push-candidate <name>` refuses
+a dirty tree, pushes HEAD to `candidate/<name>`, runs `just check-local-only`
+unless it already passed on exactly this tree, and posts the `local-only`
+status (`just local-only-status`). Do not use it as a local-only verification
+command. Anyone else pushes a branch with plain `git push`.
 
-The gate includes Clippy over all targets of both workspaces (`just clippy`,
-`just clippy-spec`) with `-D warnings`, the feature-off build
-(`just check-feature-off`, in its own target directory), the Linux and Windows
-cross-build with Clippy (`just cross-build`, which needs `cargo-zigbuild`, `zig`
-and the two Rust targets, and fails without them) and the platform allowlist
-(`just platform-allowlist`).
+`just check` runs the seconds tier first (`just fast-checks`: the lockfile and
+its fetch, formatting, workflow and shell lints, the CI sync check, the
+strict-lint manifests, the platform allowlist, app versions, doc dates, the
+test rubric and the generated node types), so a trivial failure surfaces in
+seconds. Then Clippy over all targets (`just clippy`, with `-D warnings`) and
+the tests at the inner-loop tier, both on the whole workspace (the spec crates
+included) or both only on the crates you name.
 
-`gate` runs every check that takes seconds (locked metadata, formatting,
-workflow and shell lints, the CI sync and platform allowlist, doc dates, the
-test rubric, generated-file currency, the book) before its first Rust
-compilation, so a trivial failure surfaces in seconds. Clippy, the
-cross-build, the feature-off check and the tests follow. The recipe owns the
-ordering.
+Last, `just check` runs `just cross-build-if-needed`: the Linux and Windows
+Clippy preview (`just cross-build`, below) runs only when the change touches
+platform-specific code, and otherwise prints one line saying why it was
+skipped. "The change" is every file that differs from the merge base with
+`origin/main`, uncommitted and untracked files included; it touches
+platform-specific code when one of those files is covered by
+`scripts/platform-allowlist.txt` (read through the platform-allowlist
+checker's own parser, so there is one list) or is a `Cargo.toml` or
+`Cargo.lock`. With no `origin/main` to compare with, it runs.
+`scripts/cross_build_needed.py` decides, and has its own tests. The preview is
+an early warning, not a gate: candidate CI lints all three platforms
+natively, so it is neither local-only nor part of the `local-only` status.
 
-**Do not assemble this by hand from the list below.** A green `just test` is
-not a green gate: `just test` is `--tests`, and doctests are a separate
-compilation it cannot see.
+`just check-local-only` runs `traversal-verify`, `check-grounding` and
+`examples-check`, one after another (concurrent CLAN CHECK runs race), the
+three checks that need an input a hosted runner does not have (the pinned TSGU
+checkout named by `TSGU_DIR`, and the CLAN CHECK wrapper named by
+`CHATTER_CLAN_RUN`). A missing input fails it before anything runs. On
+success it keeps a receipt of the tree's content stamp, which `just
+local-only-status` turns into the `local-only` commit status once that exact
+tree is committed and pushed.
 
-Examples of distinct checks in `gate` (not an exhaustive or executable checklist;
-the current `justfile` owns membership):
+### The optional full local run
+
+`just gate` runs every recipe CI runs, on this host, with
+`check-local-only` at its end (which leaves its receipt). It is not required
+before a push; use it to see the whole set on one machine, for example before
+a release candidate. It runs the seconds tier before its first Rust
+compilation, then the other checks that compile no Rust, then the compiling
+steps, with the tests and the CHECK comparisons last; the recipe owns the
+ordering. It neither lints nor tests the platforms this host is not: CI runs
+Clippy and the tests on Linux, and Cross-platform runs them on macOS and
+Windows.
+
+`just cross-build` is a preview of Linux and Windows Clippy from any host (it
+needs `cargo-zigbuild`, `zig` and the two Rust targets, and fails without
+them). `just check` runs it when the change touches platform-specific code
+(above); run it by hand any time. It is part of no gate.
+
+**Do not assemble CI by hand from the list below.** A green `just test` is not
+a green CI run: `just test` is `--tests` at the inner-loop tier, and doctests
+are a separate compilation it cannot see.
+
+Examples of distinct checks that candidate CI or `check-local-only` runs, all
+reached by `gate` (not an exhaustive or executable checklist; the current
+`justfile` and workflows own membership):
 
 | Step | Catches what nothing else does |
 |---|---|
 | `just fmt-check` | `cargo test` does not run rustfmt; CI does |
 | `just grammar-generate-check` | a stale `parser.c`, `grammar.json` or `node-types.json`, regenerated in staging by the upstream Tree-sitter executable `TREE_SITTER_STOCK_CLI` names, at the release in `tree-sitter-version` |
-| `just traversal-verify` | a views module or vendored runtime crate that is not of the producer commit in `tsgu-revision`, or a vendored file that was edited; needs the producer checkout `TSGU_DIR` names |
-| `just test-workspace` | the compiled test suite with strict prerequisite admission |
-| `cargo test --doc --workspace` | doctests, invisible to `--tests` |
-| `just test-spec` | the `spec/` workspace, which `--workspace` does not reach |
+| `just traversal-verify` | a views module or vendored runtime crate that is not of the producer commit in `tsgu-revision`, or a vendored file that was edited; needs the producer checkout `TSGU_DIR` names, so it is local-only |
+| `just test-workspace` | the compiled test suite at the strict tier, with unreferenced snapshots rejected, on Linux, macOS and Windows |
+| `just test-doc` | doctests, invisible to `--tests` |
 | `just book` | the book renders, publication metadata is present, and offline/internal links resolve; external links are excluded |
 | `just doc-dates` | publication metadata follows the repository's Git-derived/header policy |
 | `just actionlint`, the two sync checks | workflow syntax and version pins |
-| `just cross-build` | Linux-only or Windows-only code that does not compile or pass Clippy, before CI builds it |
 | `just platform-allowlist` | new platform-conditional `cfg`, `unsafe` or FFI outside `scripts/platform-allowlist.txt`, and entries that no longer offend |
 | `just check-feature-off` | code that compiles only with `talkbank-transform`'s default features on |
 
-`scripts/check_ci_gate_sync.py` checks declared recipe coverage and selected
-workflow provisioning conventions. It cannot prove a different operating
+`scripts/check_ci_gate_sync.py` checks declared recipe coverage, that every
+command a gated workflow runs is a recipe or provisioning, the candidate
+triggers, and selected workflow provisioning conventions. It cannot prove a different operating
 system's behavior, service availability or arbitrary CI configuration correct.
 
-`just test-all` is the TEST half of the gate (both workspaces, doctests, the
-proc-macro UI suite) and is what `gate` delegates to. Useful on its own when you
-want the tests without the lints, the grammar checks and the book.
+`just test-all` is the whole test set (`test-workspace`, the compiled tests at
+the strict tier with snapshot hygiene; `test-doc`; and `test-ui`, the
+proc-macro UI suite) without the lints, the grammar checks and the book.
+`gate` runs it.
 
 **`just fmt-check` is not optional.** `cargo test` does not run rustfmt, CI
 does, and formatting drift accumulated across 19 files once while every test run
@@ -166,7 +218,7 @@ stayed green.
 ## By surface
 
 **Parser, model, alignment, serialization, roundtrip** (select the affected
-contracts; retain the final gate separately):
+contracts; candidate CI still runs the whole set):
 
 ```bash
 cargo test -p talkbank-parser-tests --test integration roundtrip_reference_corpus::
@@ -181,7 +233,7 @@ mandatory before any parser behaviour can be trusted.
 
 ```bash
 just spec-status   # derived state: statuses, verified/deferred, parity counts
-just test-spec     # the gates: example codes, manifest, registry drift
+just test-spec     # spec crates alone: example codes, manifest, registry drift
 ```
 
 **The re2c lexer.** After changing `lexer.re` or the generated form-marker code
@@ -193,9 +245,9 @@ just verify-vendored-lexer
 ```
 
 The recipe fails before regeneration if the installed generator version differs
-from that source of truth, and then compares the generated bytes. Nothing else
-checks it: no CI workflow installs re2c, so this is the only check that exists,
-and it takes under a second.
+from that source of truth, and then compares the generated bytes. It takes
+under a second. CI's static checks build the same pinned re2c and run this
+recipe on every candidate.
 
 **Docs:**
 

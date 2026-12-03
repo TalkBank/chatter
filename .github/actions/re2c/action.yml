@@ -1,0 +1,92 @@
+name: Install the pinned re2c
+description: >-
+  Install exactly the re2c release `re2c-version.toml` pins, built from its
+  checksummed source release and cached per version, so that
+  `just verify-vendored-lexer` can regenerate the lexer in CI.
+
+# Why built from source. `verify-vendored-lexer` requires the exact version the
+# committed lexer was generated with, and no package source carries a pinned
+# re2c: Ubuntu's apt has an older major, and Homebrew always has the newest.
+# re2c publishes source releases only. The build takes a few minutes once per
+# version; the installed tree is then cached.
+#
+# THE PIN HAS ONE OWNER, re2c-version.toml, which holds the version and the
+# source archive's SHA-256 side by side, and ONE READER, scripts/re2c_pin.py,
+# which `verify-vendored-lexer` uses too. A version bump without its checksum
+# fails in the reader, before anything is downloaded.
+#
+# THE CACHE IS SAVED only when `.github/actions/setup` says this run saves
+# caches: pass its `save-caches` output as `save-cache`. The rule (and why it
+# is `main` only) lives there, once.
+inputs:
+  save-cache:
+    description: >-
+      `true` to save the built re2c on a cache miss, `false` not to. Pass the
+      `save-caches` output of `.github/actions/setup`.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Read the re2c pin
+      id: pin
+      shell: bash
+      env:
+        SAVE_CACHE: ${{ inputs.save-cache }}
+      run: |
+        set -euo pipefail
+        # GitHub does not enforce `required: true` on an action's inputs.
+        case "$SAVE_CACHE" in
+          true | false) ;;
+          *)
+            echo "::error::save-cache must be true or false (the setup action's save-caches output), not '$SAVE_CACHE'"
+            exit 1
+            ;;
+        esac
+        python3 -I scripts/re2c_pin.py >> "$GITHUB_OUTPUT"
+        version="$(python3 -I scripts/re2c_pin.py version)"
+        echo "prefix=$HOME/.cache/re2c-$version" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the built re2c
+      id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.pin.outputs.prefix }}
+        key: re2c-${{ steps.pin.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Build re2c from its source release
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        RE2C_VERSION: ${{ steps.pin.outputs.version }}
+        RE2C_SHA256: ${{ steps.pin.outputs.sha256 }}
+        RE2C_PREFIX: ${{ steps.pin.outputs.prefix }}
+      run: |
+        set -euo pipefail
+        work="$RUNNER_TEMP/re2c-build"
+        mkdir -p "$work"
+        archive="$work/re2c-$RE2C_VERSION.tar.xz"
+        curl -fsSL --retry 3 -o "$archive" \
+          "https://github.com/skvadrik/re2c/releases/download/$RE2C_VERSION/re2c-$RE2C_VERSION.tar.xz"
+        echo "$RE2C_SHA256  $archive" | sha256sum --check --strict -
+        tar -xJf "$archive" -C "$work"
+        cd "$work/re2c-$RE2C_VERSION"
+        ./configure --prefix="$RE2C_PREFIX"
+        make -j"$(nproc)"
+        make install
+
+    - name: Save the built re2c
+      if: steps.cache.outputs.cache-hit != 'true' && inputs.save-cache == 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.pin.outputs.prefix }}
+        key: re2c-${{ steps.pin.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Put re2rust on PATH
+      shell: bash
+      env:
+        RE2C_PREFIX: ${{ steps.pin.outputs.prefix }}
+      run: |
+        set -euo pipefail
+        "$RE2C_PREFIX/bin/re2rust" --version
+        echo "$RE2C_PREFIX/bin" >> "$GITHUB_PATH"
