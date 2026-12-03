@@ -457,6 +457,8 @@ admission is two typed steps and the site is the step a caller stops at:
   on a main tier. `SpeakerRenameError::InvalidReplacement` carries that
   `SpeakerTokenError`, and `UnspellableReplacement` is gone: match
   `InvalidReplacement(SpeakerTokenError::Unspellable)` instead.
+  `Unspellable` wraps the model's `UnspellableSpeaker` and prints it, so a
+  token with `+` or `-` is refused here as E307 refuses it.
 
 ## A bullet as written and an admitted interval are two types
 
@@ -610,7 +612,11 @@ and nothing in Chatter writes one.
   proof that the code is declared, with `role()` (`DeclaredRole::Primary`,
   `Secondary` or `Further`) and `shortcut_alternate()` (what a bare `@s`
   switches to). Decide a code's role through it instead of comparing against
-  `primary()` or `additional()` yourself.
+  `primary()` or `additional()` yourself. `DeclaredLanguage` is an enum,
+  `InForce(InForceLanguage)` or `Switch(SwitchLanguage)`, and
+  `TierContent::write_in_force_language` / `write_switch_language` take the
+  matching proof, so a writer never decides the role a second time.
+  `DeclaredRole` is `Serialize`.
 - To put a whole utterance in a language, call
   `TierContent::set_utterance_language(declared.member(&code)?)`. It writes
   `[- code]` for a switch and removes the precode for the primary language,
@@ -624,9 +630,14 @@ and nothing in Chatter writes one.
   without a precode); read `tier_language` instead. A word-level caller that
   set `with_tier_language(None)` to mean "the file default" should leave the
   field as built.
-- `LanguageCodes::retag` is removed; `DeclaredLanguages::retag` replaces it on
-  the owned non-empty declaration and merges at the earlier position, so the
-  primary language keeps its place.
+- `LanguageCodes::retag` is removed. Relabelling a code is one file-level
+  operation: build `Relabel::new(source, target)` (it refuses a code
+  relabelled as itself with `SameCode`), then `ChatFile::plan_relabel(relabel)`
+  gives a `RelabelPlan` (`relabel()`, `before()`, `after()`,
+  `moves_declaration()`) and `ChatFile::write_relabel(&plan)` moves
+  `@Languages` and every `@ID` language field together, returning
+  `RelabelledHeaders`. A merged code keeps the earlier position in both, so
+  the primary language keeps its place.
 - New: `OpeningHeader` (admitted by `TryFrom<Header>`, refusing a kind with
   its own place as `UnplaceableHeader`) and
   `ChatFile::insert_opening_header`, which writes it at the end of the
@@ -634,8 +645,9 @@ and nothing in Chatter writes one.
   `@End`. Use it instead of choosing a line for an added `@Comment`.
 - New: `Display` for `utterance_split::TierInvalidationReason`, a reason in
   plain words for a message or `@Comment`; write it instead of `{:?}`.
-- `talkbank_transform::retag_language`: `RetagStats` gains
-  `utterance_scopes_removed`, and `RetagRefusal` gains
+- `talkbank_transform::retag_language` takes a `Relabel`; `RetagStats`
+  implements `AddAssign` and gains `utterance_scopes_removed` and
+  `id_languages`, and `RetagRefusal` gains
   `NamesCodeInMixedMarker`, `UndeclaredScope` and `ShortcutMeaningChanges`.
   Update exhaustive matches and struct literals.
 - `Utterance::language_switch_rewrite` returns `None` for a target that the
@@ -837,29 +849,36 @@ transcript wrote (`Number`, ..., `ParticipantRole`), which is `Known(K)` or
 - `is_overlap_index_digit` is new beside `Word::replace_glue_free`.
 - `TrackOwnership::of` takes a `MediaTiming`. The derived
   `ValidationTagged` impl on a timed pause's projection is removed.
-- `RetagStats` gains `id_languages`, the `@ID` headers whose language field
-  a retag rewrote: `ChatFile::retag_id_languages` applies the new
-  `IdLanguages::retag` (the declaration's merge rule) to every `@ID`.
-  Update struct literals.
 
 ## New APIs
 
 - Language audit (`talkbank-language-audit`): `vet_precodes`,
-  `PrecodeVetting`, `PrecodeVerdict`, `LabelReading`, `PrecodeRole`,
-  `READING_CONFIDENCE`, `vet_unmarked`, `UnmarkedVetting`,
-  `UnmarkedVerdict`, `UnmarkedUtterance`; `RunAbstention` is public.
+  `PrecodeVetting`, `PrecodeVerdict`, `LabelReading`, `READING_CONFIDENCE`,
+  `vet_unmarked`, `UnmarkedVetting`, `UnmarkedVerdict`, `UnmarkedUtterance`,
+  `RunsRefusal`, `ReadingAbstention`, `PrecodedUtterances` and
+  `UnmarkedUtterances`; `RunAbstention` is public. A precode's role is
+  `Option<DeclaredRole>` (`None` for an undeclared code). Verdict fields are
+  private: read them through `line()`, `code()`, `role()`, `text()`,
+  `reading()` and `evidence()`, so evidence always follows from the reading.
   `Utterance::baseline_language` exposes the model's baseline decision.
-- Language repairs in `talkbank_transform`: `language_tagging`
-  (`apply_read_decisions`, `ReadDecision`, `Reading`, `Reason`,
-  `DecisionsFile`, `UnmarkedEvidence`, `TagOutcome`, `TagRefusal`),
-  `redundant_precode` (`drop_vetted_precodes`, `VettedPrecode`,
-  `PrecodeEvidence`), `language_vetting` (`Vettings<T: VettedItem>`,
-  `SourceDigest`, `VettingRecord`) and
+- Vetted language repairs in `talkbank_transform`: one engine,
+  `vetted_repair::run_vetted_repair`, with `DropRedundantPrecodes` or
+  `TagLanguages`, returning `RepairOutcome { changed, left, unmatched }`.
+  Records are keyed by `MainTierLine`; two records for one line are refused
+  and records matching no utterance are reported. `language_vetting` holds
+  the one wire record (`EvidenceRecord`, `ReadRecord`, `ItemsByLine`,
+  `Vettings`, `VettedEdit`, `Unbound`, `SourceDigest`), written by
+  `chatter-languages` and read by the repairs; `SourceBoundEdit::bind` binds
+  a file's source, model and vettings. Also new:
   `primary_language::promote_primary_language`; in the model,
   `DeclaredLanguage::promote` (`Promotion`, `PromotedLanguages`),
   `TierContent::reexpress_utterance_language` (`PrecodeReexpression`),
-  `ChatFile::replace_language_declaration` and
-  `SourceBoundEdit::source_and_model_mut`.
+  `ChatFile::replace_language_declaration`,
+  `LanguageMetadata::shortcut_words_changed` and
+  `LanguageSource::is_shortcut`.
+- `chatter-languages --format precodes|unmarked` records carry `items` and a
+  main-tier `line`; `role` is `null` for an undeclared code and `file` is
+  optional.
 - `language_code!("eng")`, a `RegisteredLanguageCode` checked at compile
   time; `RegisteredLanguageCode::from_static` is its `const` constructor.
   `AgeValue::problem()` returns an `AgeProblem` (`Unreadable`,
