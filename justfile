@@ -549,12 +549,28 @@ fast-checks:
 # test only those, for example `just check talkbank-model talkbank-parser`.
 # Last, when the change touches platform-specific code or a Cargo manifest,
 # the Linux and Windows lint preview (`cross-build-if-needed`).
+#
+# Run with no crates, it records the `check` receipt for the tree it checked
+# (scripts/gate-receipt.sh), and `just push-candidate` refuses a tree that
+# receipt does not cover. A scoped run records nothing: testing only the
+# crates edited misses their reverse dependencies, generated artifacts and
+# repository-wide checks, which is how candidate/0.36 went red on 2026-12-03.
 [doc("Everyday loop: seconds-tier checks, then Clippy and tests (on the named crates, or the whole workspace).")]
 check *crates:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/gate-receipt.sh
+    crates=({{ crates }})
+    if [[ ${#crates[@]} -eq 0 ]]; then
+        gate_begin check
+    fi
     just fast-checks
-    just clippy {{ crates }}
-    just _test inner-loop {{ crates }}
+    just clippy "${crates[@]}"
+    just _test inner-loop "${crates[@]}"
     just cross-build-if-needed
+    if [[ ${#crates[@]} -eq 0 ]]; then
+        gate_finish check
+    fi
 
 # THE CHECKS HOSTED CI CANNOT RUN, with a receipt of the tree they passed on.
 #
@@ -580,11 +596,11 @@ check-local-only:
     : "${TSGU_DIR:?check-local-only needs TSGU_DIR, the pinned TSGU checkout (traversal-verify)}"
     : "${CHATTER_CLAN_RUN:?check-local-only needs CHATTER_CLAN_RUN, the CLAN CHECK wrapper (check-grounding, examples-check)}"
     source scripts/gate-receipt.sh
-    gate_begin
+    gate_begin local-only
     just traversal-verify
     just check-grounding
     just examples-check
-    gate_finish
+    gate_finish local-only
 
 # Post the `local-only` success status on HEAD, from the receipt
 # `check-local-only` wrote. Refuses unless the working tree is clean, the
@@ -614,8 +630,12 @@ push-candidate name:
         echo 'push-candidate: REFUSED: the working tree is not clean; commit first.' >&2
         exit 1
     fi
+    if ! gate_receipt_covers check "$(git rev-parse 'HEAD^{tree}')"; then
+        echo "push-candidate: REFUSED: an unscoped 'just check' has not passed on HEAD's tree; run it first." >&2
+        exit 1
+    fi
     git push origin {{ quote("HEAD:refs/heads/candidate/" + name) }}
-    if gate_receipt_covers "$(git rev-parse 'HEAD^{tree}')"; then
+    if gate_receipt_covers local-only "$(git rev-parse 'HEAD^{tree}')"; then
         echo "push-candidate: 'just check-local-only' already passed on this tree; not running it again."
     else
         just check-local-only

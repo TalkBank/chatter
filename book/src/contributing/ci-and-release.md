@@ -100,7 +100,11 @@ leave evidence on GitHub, attached to the commit they passed on:
 - `just local-only-status` posts the `local-only` success status on HEAD
   through the GitHub statuses API. It refuses unless the working tree is
   clean, the receipt names HEAD's tree, and GitHub already has HEAD.
-- `scripts/gate-receipt.sh` is the one owner of the receipt's name, path and
+- An unscoped `just check` writes a second receipt, `check`, the same way,
+  and `just push-candidate` refuses to push a tree it does not cover: a run
+  scoped to the crates edited misses their reverse dependencies, generated
+  artifacts and repository-wide checks.
+- `scripts/gate-receipt.sh` is the one owner of the receipts' names, paths and
   comparison and of the status context.
 
 ### What the pre-push hook checks

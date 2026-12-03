@@ -224,8 +224,9 @@ fast-forwarded to a commit already green there (the workflows in
 `local-only` commit status. The loop: `just check` (seconds-tier checks, then
 Clippy and the tests on the workspace or on `just check <crate>...`, then the
 cross-build preview when the change touches platform-specific code) while
-working; commit; then, with authorization, `just push-candidate <name>`,
-which refuses a dirty tree, pushes HEAD to `candidate/<name>`, runs `just
+working, unscoped before a candidate push (it records the `check` receipt);
+commit; then, with authorization, `just push-candidate <name>`, which
+refuses a dirty tree or one no unscoped `just check` covers, pushes HEAD to `candidate/<name>`, runs `just
 check-local-only` (the checks CI cannot run, needing `TSGU_DIR` and
 `CHATTER_CLAN_RUN`; it fails, never skips) unless its receipt already covers
 that tree, and posts the `local-only` status. Wait for CI and Cross-platform

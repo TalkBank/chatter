@@ -41,8 +41,10 @@ Commit hooks do not substitute for either.
    the named crates), then `just cross-build-if-needed`, which runs the Linux
    and Windows Clippy preview only when the change since the merge base with
    `origin/main` touches a file on `scripts/platform-allowlist.txt` or a Cargo
-   manifest (`scripts/cross_build_needed.py` decides). Commit, then, on the
-   maintainer's word, `just push-candidate <name>`: it pushes HEAD to
+   manifest (`scripts/cross_build_needed.py` decides). Before a candidate
+   push, run it unscoped: that run records the `check` receipt, and
+   `just push-candidate` refuses a tree it does not cover. Commit, then, on
+   the maintainer's word, `just push-candidate <name>`: it pushes HEAD to
    `candidate/<name>`, runs `just check-local-only` (`traversal-verify`,
    `check-grounding`, `examples-check`, sequentially; they need `TSGU_DIR` and
    `CHATTER_CLAN_RUN`) unless its receipt already covers that tree, and posts

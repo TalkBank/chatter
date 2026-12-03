@@ -100,27 +100,40 @@ git restore source.txt
 # receipt is gone too.
 # shellcheck source=scripts/gate-receipt.sh
 source scripts/gate-receipt.sh
-receipt="$(gate_receipt_path)"
-gate_begin
+receipt="$(gate_receipt_path local-only)"
+gate_begin local-only
 printf 'changed during checks\n' > source.txt
-if gate_finish > "$fixture/output" 2>&1; then
+if gate_finish local-only > "$fixture/output" 2>&1; then
     echo 'FAIL: a receipt recorded content changed during verification' >&2
     exit 1
 fi
 [[ ! -s "$receipt" ]]
-if gate_receipt_covers "$(git rev-parse 'HEAD^{tree}')"; then
+if gate_receipt_covers local-only "$(git rev-parse 'HEAD^{tree}')"; then
     echo 'FAIL: an emptied receipt covered a tree' >&2
     exit 1
 fi
 # Checking loose bytes, then committing exactly those bytes, keeps the receipt.
 printf 'checked\n' > source.txt
-gate_begin
-gate_finish
+gate_begin local-only
+gate_finish local-only
 git commit -qam checked
 checked="$(git rev-parse HEAD)"
-gate_receipt_covers "$(git rev-parse 'HEAD^{tree}')"
-if gate_receipt_covers "$(git rev-parse "$fixed^{tree}")"; then
+gate_receipt_covers local-only "$(git rev-parse 'HEAD^{tree}')"
+if gate_receipt_covers local-only "$(git rev-parse "$fixed^{tree}")"; then
     echo 'FAIL: the receipt covered a tree that was not checked' >&2
+    exit 1
+fi
+# The receipts are separate: the local-only receipt is not a `check` receipt
+# (push-candidate refuses on it), and an unknown receipt name is refused.
+if gate_receipt_covers check "$(git rev-parse 'HEAD^{tree}')"; then
+    echo 'FAIL: the local-only receipt covered a check the tree never had' >&2
+    exit 1
+fi
+gate_begin check
+gate_finish check
+gate_receipt_covers check "$(git rev-parse 'HEAD^{tree}')"
+if gate_receipt_path checked > "$fixture/output" 2>&1; then
+    echo 'FAIL: an unknown receipt name was given a path' >&2
     exit 1
 fi
 

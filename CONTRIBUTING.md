@@ -81,7 +81,8 @@ request: nothing checks a branch push, and the pull request runs every hosted
 check. `just gate` is an optional full local run of every check on this host,
 not a requirement.
 
-A maintainer lands a change with `just push-candidate <name>`: it pushes the
+A maintainer lands a change with `just push-candidate <name>`: it refuses
+unless an unscoped `just check` has passed on HEAD's tree, then pushes the
 committed HEAD to `candidate/<name>`, runs `just check-local-only` (the three
 checks hosted CI cannot run; they need the pinned TSGU checkout and the CLAN
 CHECK wrapper) unless they already passed on exactly that tree, and posts the
