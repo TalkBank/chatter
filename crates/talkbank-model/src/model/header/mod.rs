@@ -23,6 +23,7 @@ mod codes;
 mod enums;
 mod gem;
 mod header_enum;
+pub(crate) use header_enum::HeaderPlace;
 mod id;
 mod media;
 mod types_header;

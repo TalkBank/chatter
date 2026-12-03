@@ -58,7 +58,112 @@ pub enum HeaderKind {
     Unknown,
 }
 
+/// Where a header of one kind stands in a file: the one classification the
+/// validator's placement rules and the model's header insertion both read.
+///
+/// One variant per placement, matched exhaustively by every reader, so a new
+/// header kind must say here where it goes and no reader can place it on its
+/// own terms.
+///
+/// ```mermaid
+/// flowchart LR
+///     H["Hidden: before @Begin"] --> O["Opening: before the first utterance"]
+///     O --> T["the body: Boundary, Marker, Gem, OnceThroughout, Repeatable"]
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeaderPlace {
+    /// Before `@Begin`, read by editors before the transcript proper:
+    /// `@UTF8`, `@PID`, `@Font`, `@Window`, `@Color words`.
+    Hidden,
+    /// In the opening headers only, before the first utterance: `@Begin`,
+    /// `@Languages`, `@Participants`, `@ID`, the participant-qualified
+    /// headers, `@Options`, `@Media`.
+    Opening,
+    /// A marker that ends a stretch of the file: `@End`, `@New Episode`.
+    Boundary,
+    /// A fixed marker placed anywhere after the opening headers that ends
+    /// nothing: `@Blank`.
+    Marker,
+    /// A gem, which opens or closes a stretch of utterances: `@Bg`, `@Eg`,
+    /// `@G`.
+    Gem,
+    /// Placed anywhere after `@Begin`, at most once in a file: `@Types`,
+    /// `@Videos`.
+    OnceThroughout,
+    /// Placed anywhere after `@Begin`, any number of times: `@Comment`,
+    /// `@Date`, `@Situation` and the other descriptive headers.
+    Repeatable,
+    /// A header the parser could not recognize: no label to write, so no
+    /// place of its own.
+    Unlabelled,
+}
+
+impl HeaderPlace {
+    /// Whether a header placed here ends the opening headers, for the
+    /// header insertion that writes at their end
+    /// ([`crate::ChatFile::insert_opening_header`]): a boundary or a gem
+    /// does, as an utterance does.
+    ///
+    /// This is not where the validator's preamble ends: that is the first
+    /// utterance alone (`ObservedHeaders` in `validation::header::preamble`),
+    /// so an opening header after a gem is still checked as part of the
+    /// preamble, while an inserted header goes before the gem.
+    pub(crate) const fn ends_opening_headers(self) -> bool {
+        match self {
+            Self::Boundary | Self::Gem => true,
+            Self::Hidden
+            | Self::Opening
+            | Self::Marker
+            | Self::OnceThroughout
+            | Self::Repeatable
+            | Self::Unlabelled => false,
+        }
+    }
+}
+
 impl HeaderKind {
+    /// Where a header of this kind stands in a file.
+    pub(crate) const fn place(self) -> HeaderPlace {
+        use FixedKind as F;
+        use HeaderPlace as Place;
+        use PlainKind as P;
+        use StructuredKind as S;
+        use TextKind as T;
+
+        match self {
+            Self::Fixed(F::Utf8)
+            | Self::Plain(P::Text(T::Pid | T::Font | T::Window | T::ColorWords)) => Place::Hidden,
+            Self::Fixed(F::Begin | F::Languages | F::Participants | F::Id)
+            | Self::Qualified(_)
+            | Self::Plain(P::Structured(S::Options | S::Media)) => Place::Opening,
+            Self::Fixed(F::End | F::NewEpisode) => Place::Boundary,
+            Self::Fixed(F::Blank) => Place::Marker,
+            Self::Plain(P::Gem(_)) => Place::Gem,
+            Self::Plain(P::Text(T::Videos) | P::Structured(S::Types)) => Place::OnceThroughout,
+            Self::Plain(
+                P::Text(
+                    T::Date
+                    | T::Situation
+                    | T::Activities
+                    | T::Bck
+                    | T::T
+                    | T::Location
+                    | T::Number
+                    | T::RecordingQuality
+                    | T::RoomLayout
+                    | T::TapeLocation
+                    | T::TimeDuration
+                    | T::TimeStart
+                    | T::Transcriber
+                    | T::Transcription
+                    | T::Warning,
+                )
+                | P::Structured(S::Comment | S::Page),
+            ) => Place::Repeatable,
+            Self::Unknown => Place::Unlabelled,
+        }
+    }
+
     /// The canonical label without the leading `@` (`"Unknown"` for a
     /// header the parser could not recognize, which names it in
     /// diagnostics and metadata views but is never written as a prefix).

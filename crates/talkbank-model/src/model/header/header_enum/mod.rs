@@ -25,6 +25,7 @@ pub use empty::{
     WrittenSeparator,
 };
 pub use header::{ChatOptionFlags, Header, LanguageCodes, MalformedOptionList, ParticipantEntries};
+pub(crate) use kind::HeaderPlace;
 pub use kind::{
     FixedKind, GemKind, HeaderKind, HeaderPrefix, ParticipantGap, ParticipantSpacing, PlainKind,
     QualifiedKind, StructuredKind, TextKind,

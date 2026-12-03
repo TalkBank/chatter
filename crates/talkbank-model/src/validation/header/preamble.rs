@@ -1,12 +1,19 @@
 //! Preamble placement over the complete, interleaved model line order.
 
-use crate::model::{FixedKind, HeaderKind, PlainKind, StructuredKind, TextKind};
+use crate::model::header::HeaderPlace;
+use crate::model::{FixedKind, HeaderKind};
 use crate::{
     ChatFile, DiagnosticLocation, ErrorCode, ErrorContext, Header, Line, Location, ParseError, Span,
 };
 
 /// Located headers with the position at which the first utterance closed the
 /// preamble. Constructed from the same line sequence used for validation.
+///
+/// The validator's preamble ends at the first utterance alone; that is not
+/// where an inserted header goes, which is before the first line that ends
+/// the opening headers, a gem or `@New Episode` included
+/// ([`HeaderPlace::ends_opening_headers`]). Where a header kind stands is
+/// [`HeaderKind::place`], which both read.
 pub(crate) struct ObservedHeaders<'source> {
     locations: Vec<(&'source Header, Location)>,
     preamble_end: usize,
@@ -71,85 +78,6 @@ pub(super) enum HeaderRegion {
     Body,
 }
 
-/// Where a header may be written.
-///
-/// Hidden headers do not interrupt the required visible prefix. The
-/// preamble class keeps declarations such as `@Media` before the first
-/// utterance. The ordered prefix and participant-qualified sequence are
-/// enforced by the separate preamble cursors. Other headers can document
-/// changes within the transcript, including the location or clock time.
-#[derive(Clone, Copy)]
-enum HeaderPlacement {
-    Hidden,
-    Preamble,
-    Throughout,
-}
-
-impl HeaderPlacement {
-    const fn for_kind(kind: HeaderKind) -> Self {
-        use FixedKind as F;
-        use HeaderKind as H;
-        use PlainKind as P;
-        use StructuredKind as S;
-        use TextKind as T;
-
-        match kind {
-            H::Fixed(F::Utf8) | H::Plain(P::Text(T::Pid | T::Font | T::Window | T::ColorWords)) => {
-                Self::Hidden
-            }
-            H::Fixed(F::Begin | F::Languages | F::Participants | F::Id)
-            | H::Qualified(_)
-            | H::Plain(P::Structured(S::Options | S::Media)) => Self::Preamble,
-            H::Fixed(F::End | F::NewEpisode | F::Blank)
-            | H::Plain(
-                P::Text(
-                    T::Date
-                    | T::Situation
-                    | T::Activities
-                    | T::Bck
-                    | T::T
-                    | T::Location
-                    | T::Number
-                    | T::RecordingQuality
-                    | T::RoomLayout
-                    | T::TapeLocation
-                    | T::TimeDuration
-                    | T::TimeStart
-                    | T::Transcriber
-                    | T::Transcription
-                    | T::Videos
-                    | T::Warning,
-                )
-                | P::Structured(S::Comment | S::Page | S::Types)
-                | P::Gem(_),
-            )
-            | H::Unknown => Self::Throughout,
-        }
-    }
-}
-
-/// Whether a header of `kind` may stand at the end of the opening headers
-/// any number of times, which is where
-/// [`ChatFile::insert_opening_header`](crate::ChatFile::insert_opening_header)
-/// writes it. That is a header placed throughout the file
-/// ([`HeaderPlacement::Throughout`]) that is not structural (a fixed-shape
-/// marker such as `@End` or `@New Episode`), not positional (a gem, which
-/// opens or closes a stretch of utterances), not counted once
-/// (`@Types`, `@Videos`) and has a label to write. A hidden or opening-only
-/// header has its own place, which this route does not choose.
-pub(crate) const fn stands_at_opening_end(kind: HeaderKind) -> bool {
-    match HeaderPlacement::for_kind(kind) {
-        HeaderPlacement::Hidden | HeaderPlacement::Preamble => false,
-        HeaderPlacement::Throughout => match kind {
-            HeaderKind::Fixed(_) | HeaderKind::Plain(PlainKind::Gem(_)) | HeaderKind::Unknown => {
-                false
-            }
-            HeaderKind::Plain(PlainKind::Text(_) | PlainKind::Structured(_))
-            | HeaderKind::Qualified(_) => !super::structure::counted_once(kind),
-        },
-    }
-}
-
 /// The required visible prefix progresses until it is complete or the first
 /// wrong header is observed. The cardinality pass supplies absence findings.
 pub(super) enum OpeningPrefix {
@@ -172,8 +100,15 @@ impl OpeningPrefix {
             Self::Participants => (FixedKind::Participants, Self::Complete),
             terminal @ (Self::Complete | Self::Interrupted { .. }) => return terminal,
         };
-        if matches!(HeaderPlacement::for_kind(kind), HeaderPlacement::Hidden) {
-            return self;
+        match kind.place() {
+            HeaderPlace::Hidden => return self,
+            HeaderPlace::Opening
+            | HeaderPlace::Boundary
+            | HeaderPlace::Marker
+            | HeaderPlace::Gem
+            | HeaderPlace::OnceThroughout
+            | HeaderPlace::Repeatable
+            | HeaderPlace::Unlabelled => {}
         }
         if kind == HeaderKind::Fixed(expected) {
             next
@@ -238,7 +173,7 @@ impl BeginBoundary {
     ) -> Self {
         const UTF8: HeaderKind = HeaderKind::Fixed(FixedKind::Utf8);
         const BEGIN: HeaderKind = HeaderKind::Fixed(FixedKind::Begin);
-        match (self, HeaderPlacement::for_kind(kind)) {
+        match (self, kind.place()) {
             (Self::Opening, _) if kind == UTF8 => Self::Before,
             // Reported at the header written first, which is where the
             // misplacement begins.
@@ -259,7 +194,7 @@ impl BeginBoundary {
                 first: kind,
                 at: location,
             },
-            (Self::After, HeaderPlacement::Hidden) => {
+            (Self::After, HeaderPlace::Hidden) => {
                 let label = kind.label();
                 findings.push(order_finding(
                     label,
@@ -275,8 +210,15 @@ impl BeginBoundary {
 }
 
 pub(super) fn body_finding(kind: HeaderKind, location: Location) -> Option<ParseError> {
-    if !matches!(HeaderPlacement::for_kind(kind), HeaderPlacement::Preamble) {
-        return None;
+    match kind.place() {
+        HeaderPlace::Opening => {}
+        HeaderPlace::Hidden
+        | HeaderPlace::Boundary
+        | HeaderPlace::Marker
+        | HeaderPlace::Gem
+        | HeaderPlace::OnceThroughout
+        | HeaderPlace::Repeatable
+        | HeaderPlace::Unlabelled => return None,
     }
     let label = kind.label();
     Some(order_finding(

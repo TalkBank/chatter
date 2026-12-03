@@ -6,13 +6,14 @@
 //! at every call site, and one such choice, "before the first utterance, or
 //! else at the last line", wrote the comment after `@End` in a file with no
 //! utterances. [`OpeningHeader`] admits only the kinds that may stand at the
-//! end of the opening headers any number of times, judged by the same
-//! placement classes the validator enforces, and
-//! [`ChatFile::insert_opening_header`] is where it goes: before the first
-//! line that ends the opening headers, which is an utterance, a gem, an
-//! `@New Episode` or `@End`.
+//! end of the opening headers any number of times, judged by the one
+//! placement classification the validator also reads
+//! ([`HeaderKind::place`]), and [`ChatFile::insert_opening_header`] is where
+//! it goes: before the first line that ends the opening headers, which is an
+//! utterance, a gem, an `@New Episode` or `@End`.
 
-use crate::model::{FixedKind, Header, HeaderKind, PlainKind};
+use crate::model::header::HeaderPlace;
+use crate::model::{Header, HeaderKind};
 use crate::{ChatFile, Line, Location};
 
 /// A header that may stand at the end of the opening headers any number of
@@ -42,26 +43,30 @@ pub struct UnplaceableHeader {
 impl TryFrom<Header> for OpeningHeader {
     type Error = UnplaceableHeader;
 
+    /// Admit a header placed anywhere after `@Begin` any number of times;
+    /// refuse every other place, each of which a writer chooses by its own
+    /// rule.
     fn try_from(header: Header) -> Result<Self, Self::Error> {
         let kind = header.kind();
-        if crate::validation::header::preamble::stands_at_opening_end(kind) {
-            Ok(Self(header))
-        } else {
-            Err(UnplaceableHeader { kind })
+        match kind.place() {
+            HeaderPlace::Repeatable => Ok(Self(header)),
+            HeaderPlace::Hidden
+            | HeaderPlace::Opening
+            | HeaderPlace::Boundary
+            | HeaderPlace::Marker
+            | HeaderPlace::Gem
+            | HeaderPlace::OnceThroughout
+            | HeaderPlace::Unlabelled => Err(UnplaceableHeader { kind }),
         }
     }
 }
 
-/// Whether `line` ends the opening headers: an utterance, a gem, an
-/// `@New Episode` or `@End`.
+/// Whether `line` ends the opening headers: an utterance, or a header whose
+/// place ends them ([`HeaderPlace::ends_opening_headers`]).
 fn ends_opening(line: &Line) -> bool {
     match line {
         Line::Utterance(_) => true,
-        Line::Header(header) => matches!(
-            header.header().kind(),
-            HeaderKind::Fixed(FixedKind::End | FixedKind::NewEpisode)
-                | HeaderKind::Plain(PlainKind::Gem(_))
-        ),
+        Line::Header(header) => header.header().kind().place().ends_opening_headers(),
         Line::Unreadable(_) | Line::Record(_) => false,
     }
 }
@@ -84,12 +89,14 @@ impl ChatFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{CommentContent, FixedKind};
+    use crate::model::CommentContent;
 
-    fn comment(text: &str) -> Header {
-        Header::Comment {
-            content: CommentContent::try_from_text(text).expect("nonblank"),
-        }
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn comment(text: &str) -> Result<Header, crate::model::CommentTextError> {
+        Ok(Header::Comment {
+            content: CommentContent::try_from_text(text)?,
+        })
     }
 
     fn kinds(file: &ChatFile) -> Vec<String> {
@@ -112,17 +119,17 @@ mod tests {
     /// State: in-memory model built from header values; no files.
     /// Concurrency: none
     #[test]
-    fn an_opening_header_goes_before_end_when_nothing_else_ends_the_opening() {
+    fn an_opening_header_goes_before_end_when_nothing_else_ends_the_opening() -> TestResult {
         let mut file = ChatFile::new(vec![
             Line::header(Location::Unlocated, Header::Utf8),
             Line::header(Location::Unlocated, Header::Begin),
             Line::header(Location::Unlocated, Header::End),
         ]);
         for text in ["first", "second"] {
-            let header = OpeningHeader::try_from(comment(text)).expect("a comment is placeable");
-            file.insert_opening_header(header);
+            file.insert_opening_header(OpeningHeader::try_from(comment(text)?)?);
         }
         assert_eq!(kinds(&file), ["UTF8", "Begin", "Comment", "Comment", "End"]);
+        Ok(())
     }
 
     /// Guards: structural and once-only headers are refused, a comment is
@@ -133,8 +140,8 @@ mod tests {
     /// State: none
     /// Concurrency: none
     #[test]
-    fn headers_with_their_own_place_are_refused() {
-        assert!(OpeningHeader::try_from(comment("x")).is_ok());
+    fn headers_with_their_own_place_are_refused() -> TestResult {
+        assert!(OpeningHeader::try_from(comment("x")?).is_ok());
         for header in [Header::Begin, Header::End, Header::Utf8] {
             let kind = header.kind();
             assert_eq!(
@@ -142,11 +149,6 @@ mod tests {
                 Err(UnplaceableHeader { kind })
             );
         }
-        assert!(matches!(
-            OpeningHeader::try_from(Header::Begin),
-            Err(UnplaceableHeader {
-                kind: HeaderKind::Fixed(FixedKind::Begin)
-            })
-        ));
+        Ok(())
     }
 }

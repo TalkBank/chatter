@@ -123,12 +123,6 @@ impl PrologueSlot {
     }
 }
 
-/// Whether a header of `kind` has a checked file-level presence or
-/// uniqueness slot, so a second one would be reported.
-pub(crate) const fn counted_once(kind: HeaderKind) -> bool {
-    PrologueSlot::for_kind(kind).is_some()
-}
-
 /// Each checked header owns a single occurrence state in this pass.
 #[derive(Default)]
 struct PrologueSlots([Occurrences; PrologueSlot::End as usize + 1]);
