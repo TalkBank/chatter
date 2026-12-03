@@ -47,6 +47,7 @@ pub(crate) use outln;
 #[command(
     name = "chatter-languages",
     version,
+    long_version = concat!(env!("CARGO_PKG_VERSION"), " (build ", env!("BUILD_HASH"), ")"),
     after_help = "Exit codes:\n  0    Every file was audited, whatever it found\n  1    A file could not be audited, or output could not be written\n  2    Invalid arguments\n  3    Internal failure (parser, worker)"
 )]
 struct Args {

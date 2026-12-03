@@ -6995,6 +6995,7 @@ dependencies = [
  "crossbeam-channel",
  "serde",
  "serde_json",
+ "talkbank-build",
  "talkbank-language-audit",
  "talkbank-model",
  "talkbank-parser",

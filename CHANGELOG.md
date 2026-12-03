@@ -7,6 +7,13 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Before 1.0, breaking changes to the CLI or library APIs bump the minor
 version and are listed under "Changed" / "Removed".
 
+## [Unreleased]
+
+### Fixed
+
+- `chatter-languages --version` now prints its build stamp, as `chatter`
+  does, so an installed copy can be checked against a release.
+
 ## [0.36.0] - 2026-12-03
 
 This pre-1.0 minor release changes what Chatter accepts, adds a separate

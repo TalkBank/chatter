@@ -29,6 +29,9 @@ talkbank-model = { workspace = true }
 talkbank-parser = { workspace = true }
 talkbank-transform = { workspace = true }
 
+[build-dependencies]
+talkbank-build = { workspace = true }
+
 [dev-dependencies]
 serde_json = { workspace = true }
 talkbank-repo = { path = "../talkbank-repo" }
