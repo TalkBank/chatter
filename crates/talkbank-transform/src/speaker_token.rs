@@ -30,7 +30,7 @@ pub enum SpeakerTokenError {
 }
 
 impl SpeakerToken {
-    /// Admit `code` by the model's character rule (nonempty, the parsers'
+    /// Admit `code` by the model's character rule (nonempty, the
     /// speaker class), then its main-tier length rule.
     pub(crate) fn admit(code: SpeakerCode) -> Result<Self, SpeakerTokenError> {
         SpeakerSpelling::admit(code)

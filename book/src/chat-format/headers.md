@@ -54,8 +54,11 @@ spelling rather than silently rewriting it. The accepted vocabulary is the
 model's `StandardRole`. Suggestions are heuristic advice,
 not additional entries in the accepted vocabulary.
 
-Speaker codes are short identifiers; the validator accepts characters
-from `A-Z`, `0-9`, `_`, `-`, and `'`. The speaker of a main tier is at
+Speaker codes are short identifiers of ASCII letters (either case),
+digits, `_` and `'`. A `+` or `-` is refused (E307) wherever the code
+appears: `+` once joined speakers to give one utterance to several, and a
+group speaking together now uses the role `Group` (`GRU`); CLAN CHECK
+rejects a hyphen in a main tier's speaker. The speaker of a main tier is at
 most eight characters, the longest tier name CLAN reads; a code only declared
 in headers has no length limit (E307). The convention
 is three uppercase letters; the most common codes are:

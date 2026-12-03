@@ -83,11 +83,12 @@ use talkbank_derive::{SemanticEq, SpanShift};
 /// typed steps (`SpeakerSpelling`, then `MainTierSpeaker`, in
 /// `talkbank_model::validation`):
 ///
-/// - everywhere: no reserved characters, which are colon (the tier
-///   delimiter), whitespace and non-ASCII
+/// - everywhere: one or more ASCII letters, digits, `_` or `'`; `+` and `-`,
+///   which the parsers read, are refused (E307)
 /// - on a main tier (`*CHI:`), also at most 8 characters, the longest tier
 ///   name CLAN reads; a code only declared in headers has no length limit
-/// - other characters remain representable for legacy and international data
+/// - any other token stays representable here, so a refused code is still
+///   held, reported and written back as it was read
 ///
 /// # References
 ///

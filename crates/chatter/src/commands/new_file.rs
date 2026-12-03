@@ -195,7 +195,7 @@ fn build_validated(
     let language = LanguageCode::new(language).map_err(|e| format!("--language: {e}"))?;
     let corpus = StatedCorpus::new(corpus).map_err(|_| "--corpus cannot be empty".to_string())?;
     // The participant's code meets the character rule (nonempty, the
-    // parsers' speaker class), which is all a declared code must meet; the
+    // speaker class), which is all a declared code must meet; the
     // utterance's speaker is the same proof taken on to the main-tier
     // length rule.
     let speaker = SpeakerSpelling::admit(SpeakerCode::new(speaker))

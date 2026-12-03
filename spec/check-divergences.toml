@@ -2140,3 +2140,7 @@ reason = "maintainer ruling 2026-12-03 (\"Months 0-11, days 0-30\"): an @ID age'
 [[stricter]]
 example = "rules/E517/day-thirty-one.cha"
 reason = "maintainer ruling 2026-12-03 (\"Months 0-11, days 0-30\"): an @ID age's days are 0 to 30, so 2;06.31 is rejected; CHECK accepts days up to 39"
+
+[[stricter]]
+example = "rules/E307/a-hyphen-in-a-declared-only-code-is-invalid.cha"
+reason = "maintainer ruling 2026-12-03: a hyphen is refused in every speaker code, one alphabet at every site; CHECK refuses it in a main tier's speaker (its error 18) and accepts it only in a code that never speaks"
