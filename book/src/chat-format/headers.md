@@ -46,6 +46,21 @@ In the first line, `Target_Child`, `Mother`, and `Father` are roles,
 not names. In the second line, `Alex` and `Mary` are optional names
 sitting between the speaker code and the role.
 
+The middle slot holds a name, a specific role in place of a name, or a
+name joined with a specific role
+([CHAT manual](https://talkbank.org/0info/manuals/CHAT.html#Participants_Header)):
+
+```chat
+@Participants:	CHI Sue_Day Target_Child, TBO Toll_Booth_Operator Adult
+@Participants:	ROS Rose_Maternal_Grandmother Grandmother, ANN Ann/Annie Sister
+```
+
+The slot is one word. A name or specific role of several words joins them
+with `_` (`Sue_Day`, not `Sue Day`); an entry with more words than a code,
+a name and a role is E554. The word may hold any character except a space,
+tab, comma or line break, so `_`, `'`, `/`, digits and non-ASCII letters
+are all accepted (`Ann/Annie` passes both CLAN CHECK and Chatter).
+
 Role labels use their canonical, case-sensitive spelling in both
 `@Participants` and the role field of `@ID`. For example, `Mother` is a role;
 `Mom` is not an alias, and `Target_child` is not `Target_Child`. E532 can offer
@@ -53,6 +68,65 @@ a likely correction, but validation and serialization preserve the original
 spelling rather than silently rewriting it. The accepted vocabulary is the
 model's `StandardRole`. Suggestions are heuristic advice,
 not additional entries in the accepted vocabulary.
+
+#### Standard roles
+
+The roles below are exactly the model's `StandardRole`, in its order; any
+other word in the role position is E532. Purposes and specific forms follow
+the CHAT manual. A specific form is not a role: write it in the name slot
+before the standard role (`TEA Professor Teacher`).
+
+| Role | Purpose | Specific forms |
+| --- | --- | --- |
+| `Target_Child` | The child whose language the transcript studies | |
+| `Target_Adult` | The adult whose language the transcript studies | |
+| `Child` | A child in a large group, sex or relation not known | |
+| `Mother` | Mother of the target child | |
+| `Father` | Father of the target child | |
+| `Brother` | Brother of the target child | |
+| `Sister` | Sister of the target child | |
+| `Sibling` | Sibling of the target child | |
+| `Grandfather` | Grandfather of the target child | `Paternal_Grandfather` |
+| `Grandmother` | Grandmother of the target child | `Paternal_Grandmother` |
+| `Relative` | Any other relation | `Aunt`, `Uncle`, `Cousin`, `Father_in_Law` |
+| `Participant` | Generic adult participant in an interview or conversation | `Patient` |
+| `Therapist` | A therapist; the manual lists it as a specific form of `Investigator` | |
+| `Informant` | An informant; the manual lists it as a specific form of `Participant` | |
+| `Subject` | A subject; the manual lists it as a specific form of `Participant` | |
+| `Investigator` | The researcher's side of the interaction | `Researcher`, `Clinician`, `Observer`, `Camera_Operator` |
+| `Partner` | A person accompanying the participant | |
+| `Boy` | Generic role | |
+| `Girl` | Generic role | |
+| `Adult` | Very generic role, when little else is known | |
+| `Teenager` | Generic role | |
+| `Male` | An adult known only to be male | |
+| `Female` | An adult known only to be female | |
+| `Visitor` | A visitor to a conversation in the home | |
+| `Friend` | A friend of the target participants | |
+| `Playmate` | A child the target child plays with | |
+| `Caretaker` | A person who takes care of the child | `Housekeeper`, `Nursemaid`, `Babysitter` |
+| `Environment` | Environmental sound or speech (used in SBCSAE) | |
+| `Group` | Simultaneous production by a whole group | |
+| `Unidentified` | A participant who cannot be identified | |
+| `Uncertain` | Not clear who produced an utterance | |
+| `Other` | Generic role; give details in the name slot | `Technician`, `Patron`, `Policeman` |
+| `Text` | Written segments | |
+| `Media` | Speech from a television, computer or talking toy | `Computer_Talk` |
+| `PlayRole` | A speaker pretending to be an animal or another person | |
+| `LENA` | HomeBank LENA recordings | the specific LENA role |
+| `Justice` | A justice or judge | `Judge` |
+| `Attorney` | An attorney, lawyer or prosecutor | |
+| `Doctor` | A doctor | |
+| `Nurse` | A nurse | |
+| `Student` | A student | `Graduate_Student`, `Senior`, `High_Schooler` |
+| `Teacher` | A teacher | `Instructor`, `Advisor`, `Faculty`, `Professor`, `Tutor`, `T_A` |
+| `Host` | A host | `ShowHost`, `Interviewer`, `CallTaker` |
+| `Guest` | A guest | `ShowGuest`, `Interviewee`, `Caller` |
+| `Leader` | A leader | `Group_Leader`, `Panel_Moderator`, `Committee_Chair`, `Facilitator`, `Tour_Guide`, `Discussion_Leader` |
+| `Member` | A member | `Committee_Member`, `Group_Member`, `Panelist`, `Tour_Participant` |
+| `Narrator` | A narrator of stories | |
+| `Speaker` | A speaker | `Lecturer`, `Presenter`, `Introducer`, `Welcomer`, `Main_Speaker` |
+| `Audience` | A single audience member | |
 
 Speaker codes are short identifiers of ASCII letters (either case),
 digits, `_` and `'`. A `+` or `-` is refused (E307) wherever the code
@@ -74,12 +148,27 @@ is three uppercase letters; the most common codes are:
 Provides detailed metadata for each participant. One `@ID` line per participant.
 
 ```chat
-@ID:	eng|corpus|CHI|2;6.||||Target_Child|||
+@ID:	eng|corpus|CHI|2;06.||||Target_Child|||
 ```
 
 Fields (pipe-separated): language, corpus, speaker code, age, sex, group, SES, participant role, education, custom field.
 
-Age format: `years;months.days` (e.g., `2;6.` = 2 years, 6 months).
+Age format: `years;months.days`, with months and days written as two
+digits: `2;06.05` is 2 years, 6 months and 5 days. Days may be left off
+(`2;06.`, with the period kept), or months and days together (`2;`).
+Months run from `00` to `11` and days from `00` to `30`. Any other form,
+such as `2;6.`, is E517.
+
+Group, education and custom field (fields 6, 9 and 10) are optional free
+text. Each may be empty, and when present may hold any characters except
+`|`, a tab or a line break, so spaces, commas and non-ASCII letters are
+accepted. Chatter checks no vocabulary for them; the CHAT manual suggests
+labels such as `TD` or `SLI` for the group and `Elem`, `HS`, `UG`, `Grad`
+or `Doc` for education.
+
+```chat
+@ID:	eng|corpus|CHI|3;06.02|female|TD|MC|Target_Child|Grad school|wave 2, visit 3|
+```
 
 SES field: ethnicity (`White`, `Black`, `Asian`, `Latino`, `Pacific`, `Native`, `Multiple`, `Unknown`), socioeconomic code (`UC`, `MC`, `WC`, `LI`), or combined with comma separator (e.g., `White,MC`).
 
