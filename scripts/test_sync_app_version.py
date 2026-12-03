@@ -526,7 +526,7 @@ example = { path = "crates/example", version = "9.8.7" }
         Guards: a `## [X.Y.Z]` section for the version being released (or
           `Unreleased`) longer than the limit fails `--check`; an equally long
           section for an already published release does not.
-        Kind: policy (the release-notes length limit over CHANGELOG bytes).
+        Kind: policy
         Not a type: the input is Markdown text edited by hand; the limit is a
           count over its lines, which no type in this script can carry.
         State: [sync-app-version-state]

@@ -295,7 +295,12 @@ mod tests {
                 );
             }
 
-            for target in ["A_B", "A+B", "A-B", "A'B", "kid", "123"] {
+            // E307: a speaker code is ASCII letters, digits, `_` or `'`, so a
+            // rename to a code with `+` or `-` is refused before any edit.
+            for refused in ["A+B", "A-B"] {
+                assert!(rename_edits(&syntax, position, refused).is_err());
+            }
+            for target in ["A_B", "A'B", "kid", "123"] {
                 let mut edits = rename_edits(&syntax, position, target).unwrap().unwrap();
                 assert_eq!(edits.len(), expected);
                 edits.sort_by_key(|edit| {

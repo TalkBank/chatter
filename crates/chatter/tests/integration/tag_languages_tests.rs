@@ -45,8 +45,8 @@ fn workspace(read: &str) -> Result<Workspace, TestError> {
 ///   `--apply` then writes exactly the authored expected transcript: only the two lines
 ///   decided Italian gain a precode.
 /// Kind: journey
-/// Not a type: the claim spans reading a vetting file, in-place publication on a real
-///   filesystem and the operator-facing report; the transform's types end at the model.
+/// Not a type: which unmarked utterances a person read as another language lives in a
+///   decisions file outside the program; the claim is that only those gain a precode on disk.
 /// State: [chatter-tag-languages-tests-state]
 /// Concurrency: [chatter-primary-language-tests-isolation]
 #[test]
@@ -102,8 +102,8 @@ fn preview_then_apply_tags_only_the_read_tag_decisions() -> Result<(), TestError
 ///   even under `--apply`, and the refusal makes the run exit 1: a line number in a decision
 ///   never applies to other bytes.
 /// Kind: contract
-/// Not a type: the binding is a digest of bytes on disk compared at run time; exit status and
-///   the untouched file are process and filesystem effects.
+/// Not a type: reading decisions name lines in bytes that may have changed since they were
+///   made; only the digest compared at run time can notice, and the refusal is an exit status.
 /// State: [chatter-tag-languages-tests-state]
 /// Concurrency: [chatter-primary-language-tests-isolation]
 #[test]

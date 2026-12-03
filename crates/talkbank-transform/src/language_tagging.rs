@@ -321,9 +321,6 @@ mod tests {
     // parsed by the native Tree-sitter parser and bound, through a source-bound edit, to a
     // decisions text the test writes; nothing touches disk.
 
-    // Test concurrency language-tagging-owned-models: every test parses its own copy of immutable
-    // embedded bytes and owns the resulting model; nothing is shared.
-
     const SOURCE: &str = "@UTF8\n@Begin\n@Languages:\tdeu, ita, eng\n\
         @Participants:\tCHI Target_Child\n@ID:\tdeu|test|CHI|||||Target_Child|||\n\
         *CHI:\tvoglio la palla rossa .\n\
@@ -352,7 +349,7 @@ mod tests {
     /// Not a type: the licence type keeps everything but a tag decision from the writer; what
     ///   remains is matching decisions, data from a file, to utterances by line at run time.
     /// State: [language-tagging-embedded-bytes]
-    /// Concurrency: [language-tagging-owned-models]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn only_read_tag_decisions_tag() {
         let ita = r#"{"tag":"ita"}"#;

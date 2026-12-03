@@ -39,8 +39,8 @@ fn workspace(vetted: &str) -> Result<Workspace, TestError> {
 ///   authored expected transcript: only the confirmed precode is gone, the unjudged redundant
 ///   one and the switching `[- spa]` stay.
 /// Kind: journey
-/// Not a type: the claim spans reading a vetting file, in-place publication on a real
-///   filesystem and the operator-facing report; the transform's types end at the model.
+/// Not a type: which E780 precodes a person confirmed lives in a vetting file outside the
+///   program; the claim is that the command removes exactly those on disk and reports the rest.
 /// State: [chatter-drop-precodes-tests-state]
 /// Concurrency: [chatter-primary-language-tests-isolation]
 #[test]
@@ -84,8 +84,8 @@ fn preview_then_apply_removes_only_the_confirmed_precode() -> Result<(), TestErr
 ///   refused by name and left unchanged even under `--apply`, and the refusal makes the run
 ///   exit 1: a line number in the vetting never applies to other bytes.
 /// Kind: contract
-/// Not a type: the binding is a digest of bytes on disk compared at run time; exit status and
-///   the untouched file are process and filesystem effects.
+/// Not a type: a precode vetting names lines in bytes that may have changed since it was
+///   read; only the digest compared at run time can notice, and the refusal is an exit status.
 /// State: [chatter-drop-precodes-tests-state]
 /// Concurrency: [chatter-primary-language-tests-isolation]
 #[test]

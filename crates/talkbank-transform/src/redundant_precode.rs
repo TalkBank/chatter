@@ -199,9 +199,6 @@ mod tests {
     // parsed by the native Tree-sitter parser and bound, through a source-bound edit, to an
     // evidence text the test writes; nothing touches disk.
 
-    // Test concurrency redundant-precode-owned-models: every test parses its own copy of immutable
-    // embedded bytes and owns the resulting model; nothing is shared.
-
     const SOURCE: &str = "@UTF8\n@Begin\n@Languages:\tspa, eng\n\
         @Participants:\tCHI Target_Child\n@ID:\tspa|test|CHI|||||Target_Child|||\n\
         *CHI:\t[- spa] quiero el perro grande .\n\
@@ -221,7 +218,7 @@ mod tests {
     ///   matched to the model by line at run time; the evidence enum and the removal licence are
     ///   typed, the pairing of an item with a precode is the rule under test.
     /// State: [redundant-precode-embedded-bytes]
-    /// Concurrency: [redundant-precode-owned-models]
+    /// Concurrency: [immutable-input-owned-models]
     #[test]
     fn removes_only_confirmed_redundant_precodes() {
         let item = |line: usize, code: &str, evidence: &str| {
