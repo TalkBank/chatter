@@ -9,6 +9,7 @@ mod primary_language;
 mod report;
 mod retag_language;
 mod sanitize;
+mod tag_languages;
 
 pub(super) use drop_redundant_precodes::run_drop_redundant_precodes;
 pub(super) use fix_s::run_fix_s;
@@ -19,6 +20,7 @@ pub(super) use primary_language::run_primary_language;
 pub use report::AuditError;
 pub(super) use retag_language::run_retag_language;
 pub(super) use sanitize::run_sanitize;
+pub(super) use tag_languages::run_tag_languages;
 
 use super::publication::{PublicationError, RepairOrigin, SourceSnapshot};
 use std::path::{Path, PathBuf};

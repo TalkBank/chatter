@@ -127,6 +127,35 @@ pub enum DebugCommands {
         commit: super::Flag<crate::commands::debug::Commit>,
     } => Shape::Leaf(Contract::DropRedundantPrecodes),
 
+    /// Preview applying recorded language-reading decisions; --apply publishes.
+    ///
+    /// An utterance with no `[- code]` precode is in the first `@Languages`
+    /// language, so an untagged line in another declared language claims the
+    /// wrong one. Which language an utterance is in is decided by a person
+    /// reading it in context, never by a detector alone: the `--decisions`
+    /// file holds, per transcript (bound to its bytes by a BLAKE3 digest), one
+    /// decision per utterance read (its main-tier line; `{"tag": CODE}`,
+    /// `"keep"` or `"unclear"`; a non-blank reason; and the detector's
+    /// reading as evidence). Only a tag decision adds `[- CODE]`; every other
+    /// unmarked utterance is listed by line with the reader's reason, a file
+    /// changed since it was read is refused, and words marked by a bare `@s`
+    /// in a tagged utterance that now resolve differently are counted.
+    /// `chatter-languages --format unmarked` proposes candidates. Dependent
+    /// tiers such as `%mor` are not changed and should be regenerated.
+    TagLanguages {
+        /// The reading decisions for these files (`type: read_decisions`
+        /// JSON lines).
+        #[arg(long)]
+        decisions: PathBuf,
+
+        /// Path to CHAT file(s) or directory trees to rewrite in place.
+        #[arg(required = true)]
+        path: Vec<PathBuf>,
+        /// Publish the proposed edits; without this flag only preview.
+        #[command(flatten)]
+        commit: super::Flag<crate::commands::debug::Commit>,
+    } => Shape::Leaf(Contract::TagLanguages),
+
     /// Join dangling-retrace utterances (E370) with their successor.
     ///
     /// Repairs the unambiguous subset of E370 ("dangling retrace"): an

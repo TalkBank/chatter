@@ -158,6 +158,41 @@ drop-redundant-precodes`, which removes only the redundant precodes whose
 evidence is `confirmed`, and refuses any file whose bytes no longer match the
 digest.
 
+## Per unmarked utterance: `--format unmarked`
+
+`--format unmarked` reads every utterance with no `[- code]` precode
+against the primary language it claims by default:
+
+```text
+chatter-languages --format unmarked corpus/ > unmarked.jsonl
+```
+
+Each file is one `"type": "unmarked"` object with `source` (the digest),
+`primary`, and `utterances`, one per unmarked utterance with its main tier's
+`line`, the `text` read (the words in the primary language by default; words
+under their own `@s` or a span are not), the `reading` (as above, against
+the primary) and the `evidence`: `in_force` (confidently the primary),
+`{"declared": code}` (confidently another declared language), `other` or
+`unjudged`.
+
+These are candidates for a person, never edits. Tagging an utterance
+`[- code]` is a judgement about what the speaker meant, made by reading it
+with its neighbours, speaker and the transcript's conventions; a short `no`,
+a name, or a German sentence with one Italian noun cannot be decided from
+the words alone. The reader records each decision in a `read_decisions`
+file, one object per transcript bound to the same `source` digest:
+
+```json
+{"type":"read_decisions","file":"a.cha","source":"<digest>","decisions":[
+  {"line":7,"decision":{"tag":"ita"},"reason":"CHI non lo so: Italian","detector":{"declared":"ita"}},
+  {"line":9,"decision":"unclear","reason":"CHI no: the word alone does not decide","detector":"unjudged"}]}
+```
+
+`decision` is `{"tag": code}`, `"keep"` or `"unclear"`, and `reason` may not
+be blank. `chatter experimental transform tag-languages --decisions FILE`
+applies only the `tag` decisions and lists every other unmarked utterance
+with its reason.
+
 ## Exit status
 
 | Exit | Meaning |
@@ -188,7 +223,8 @@ digest.
 - A verdict is a reason to look at a transcript, never a repair. Fixing a
   reversed `@Languages` or a wrong precode is a separate, reviewed edit
   (`chatter experimental transform primary-language`, or
-  `drop-redundant-precodes` with a precode vetting).
+  `drop-redundant-precodes` with a precode vetting, or `tag-languages`
+  with a person's reading decisions).
 - The command is experimental: its thresholds, verdict names and JSON shape
   may change.
 

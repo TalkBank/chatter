@@ -44,8 +44,10 @@
 //! - `plan`: each declared code is mapped once to the detector language it
 //!   is judged by (with the Sinitic and alias rules).
 //! - `policy`: the three checks, with their thresholds as named constants.
-//! - `precodes`: check 4, on request ([`vet_precodes`]): a reading of each
-//!   `[- code]` precoded utterance, for the redundant-precode repair.
+//! - `readings`: check 4, on request: a reading of each `[- code]`
+//!   precoded utterance against its code ([`vet_precodes`], for the
+//!   redundant-precode repair) and of each unmarked utterance against the
+//!   primary language ([`vet_unmarked`], for the tagging repair).
 //! - `detector`: the seam. The policy sees only [`LanguageDetector`] and
 //!   [`DetectorFamily`]; [`LinguaDetectors`] is the real implementation.
 //!
@@ -58,7 +60,7 @@ mod findings;
 mod lingua_adapter;
 mod plan;
 mod policy;
-mod precodes;
+mod readings;
 mod runs;
 mod sinitic;
 mod text;
@@ -77,10 +79,13 @@ pub use policy::{
     MAX_EXAMPLES, MIN_JUDGED_DEFAULT_RUNS, MIN_OPEN_LETTERS, MIN_RUN_LETTERS, MISMATCH_SHARE,
     OPEN_TEXT_CAP, TAG_MISMATCH_CONFIDENCE, UNDECLARED_CONFIDENCE, VOTE_CONFIDENCE,
 };
-pub use precodes::{PRECODE_CONFIDENCE, PrecodeReading, PrecodeVerdict, PrecodeVetting};
+pub use readings::{
+    LabelReading, PrecodeVerdict, PrecodeVetting, READING_CONFIDENCE, UnmarkedVerdict,
+    UnmarkedVetting,
+};
 pub use runs::{
     DeclarationProblem, Declared, DetectionRun, PrecodeRole, PrecodedUtterance, Provenance,
-    RunLabel, TranscriptRuns,
+    RunLabel, TranscriptRuns, UnmarkedUtterance,
 };
 pub use sinitic::CantoneseEvidence;
 pub use text::{JudgeableText, LetterCount, LetterMinimum, RunText, TooShort};
@@ -109,8 +114,27 @@ pub fn vet_precodes(
     file: &ErrorFreeSourceChat<'_>,
     detectors: &dyn DetectorFamily,
 ) -> Result<PrecodeVetting, DeclarationProblem> {
-    let source = talkbank_transform::redundant_precode::SourceDigest::of(file.source());
-    Ok(precodes::vet(
+    let source = talkbank_transform::language_vetting::SourceDigest::of(file.source());
+    Ok(readings::vet_precodes(
+        runs::TranscriptRuns::of(file)?,
+        source,
+        detectors,
+    ))
+}
+
+/// Read every unmarked utterance (no `[- code]` precode) of one transcript
+/// against the primary language with `detectors`, bound to the transcript's
+/// bytes by their digest.
+///
+/// # Errors
+/// [`DeclarationProblem`] when the transcript has no usable `@Languages`
+/// declaration, so no utterance has a primary language to be read against.
+pub fn vet_unmarked(
+    file: &ErrorFreeSourceChat<'_>,
+    detectors: &dyn DetectorFamily,
+) -> Result<UnmarkedVetting, DeclarationProblem> {
+    let source = talkbank_transform::language_vetting::SourceDigest::of(file.source());
+    Ok(readings::vet_unmarked(
         runs::TranscriptRuns::of(file)?,
         source,
         detectors,

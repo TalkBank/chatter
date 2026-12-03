@@ -10,8 +10,9 @@ use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
+use talkbank_transform::language_vetting::Vettings;
 use talkbank_transform::redundant_precode::{
-    DropOutcome, DropRefusal, KeptPrecode, KeptReason, RemovedPrecode, Vettings,
+    DropOutcome, DropRefusal, KeptPrecode, KeptReason, RemovedPrecode, VettedPrecode,
     drop_vetted_precodes,
 };
 
@@ -67,8 +68,8 @@ pub fn run_drop_redundant_precodes(
 ) -> crate::exit_codes::CommandResult {
     let text = std::fs::read_to_string(vetting)
         .map_err(|error| die(&format!("cannot read {}: {error}", vetting.display())))?;
-    let vettings =
-        Vettings::read(&text).map_err(|error| die(&format!("{}: {error}", vetting.display())))?;
+    let vettings = Vettings::<VettedPrecode>::read(&text)
+        .map_err(|error| die(&format!("{}: {error}", vetting.display())))?;
     let (files, parser) = super::transcripts_and_parser(paths)?;
 
     let mut done: Vec<Done> = Vec::new();

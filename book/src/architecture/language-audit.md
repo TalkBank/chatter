@@ -209,7 +209,7 @@ precoded utterance. `TranscriptRuns::of` records them in the same walk that
 builds the runs: the precode token's own line, its code, its `PrecodeRole`
 (the model's `DeclaredLanguagesRef::member` decides the role; `Primary` is
 E780), and the governed words, those whose run label has `Precode`
-provenance. `precodes::read` then gives each one a `PrecodeReading`:
+provenance. `readings::read` then gives each one a `LabelReading`:
 
 ```mermaid
 flowchart TD
@@ -235,18 +235,18 @@ declared languages and would confirm Portuguese as Spanish. When the declaration
 detector only one language (one code, or several it cannot separate, such
 as `zho, yue`), that detector has nothing to choose between and would
 confirm any text at full confidence, so the open detector's leading family
-decides (`precodes::Reader::Open`). Either way the detection goes through
+decides (`readings::FileReader`, chosen once per file). Either way the detection goes through
 `FilePlan::interpret`, the same mapping checks 1 to 3 use, so Han text in a
 `zho, yue` file is `Undecidable` for a `[- zho]` precode unless the
 Cantonese rule reads it as `yue`; it never confirms the precode merely
 because Chinese was detected.
-`PRECODE_CONFIDENCE` is 0.9, the same as `TAG_MISMATCH_CONFIDENCE`: a
+`READING_CONFIDENCE` is 0.9, the same as `TAG_MISMATCH_CONFIDENCE`: a
 confirmation licenses a deletion, as strong a claim as calling a mark wrong.
 The family sum of check 2 is shared (`policy::leading_family`).
 
 Each `PrecodeVerdict` flattens in a `talkbank_transform::redundant_precode::VettedPrecode`
 (line, code, `PrecodeEvidence`), and `PrecodeVetting` carries a
-`SourceDigest` of the bytes read. That is the typed contract with
+`talkbank_transform::language_vetting::SourceDigest` of the bytes read. That is the typed contract with
 `chatter experimental transform drop-redundant-precodes`: the transform reads
 the same JSON back into its own types (`Vettings::read`), looks each file up
 by the digest of its current bytes, never by path, and removes a redundant
@@ -254,6 +254,56 @@ precode only when the record at its line and code is `Confirmed`, through
 the shared `TierContent::reexpress_utterance_language` writer. A file edited
 after it was vetted has no vetting and is refused. The detector stays out of
 `chatter` this way, and neither side parses the other's JSON by hand.
+
+## On request: unmarked-utterance readings, and reading decisions
+
+`vet_unmarked` (the CLI's `--format unmarked`) reads every utterance with no
+precode, the same way and with the same `FileReader`, against the primary
+language it claims by default. `TranscriptRuns::of` records them in the same
+walk (`UnmarkedUtterance`: the main tier's line and the words with `Default`
+provenance, so words under their own `@s` or a span are not read). The
+reading gives an `UnmarkedEvidence`: `InForce` (confidently the primary),
+`Declared(code)` (confidently another declared language), `Other`, or
+`Unjudged`.
+
+That evidence **proposes and never decides**. Which language an utterance is
+in is a semantic judgement a person makes by reading it with its neighbours,
+its speaker and the transcript's conventions; a detector cannot tell a bare
+`no` in Italian from one in German, or a German frame with an Italian noun
+from an Italian sentence. So the repair reads a different record: a
+`read_decisions` file, one `DecisionsFile` per transcript, bound to the
+same `SourceDigest`, with one `ReadDecision` per utterance a person read:
+its line, a `Reading` (`Tag(code)`, `Keep` or `Unclear`), a `Reason` that
+cannot be blank, and the detector's evidence carried beside it for the
+audit trail only.
+
+```mermaid
+flowchart LR
+    V["chatter-languages --format unmarked"] -->|candidates| P["a person reads each in context"]
+    P -->|"line, decision, reason"| D["read_decisions file (digest-bound)"]
+    D --> T["chatter experimental transform tag-languages --decisions"]
+    T --> L{"Reading::Tag and a Secondary/Further role?"}
+    L -->|yes| W["TagLicence, consumed by set_utterance_language"]
+    L -->|no| K["left, listed with the reason"]
+```
+
+`talkbank_transform::language_vetting` holds what both repairs share: the
+`SourceDigest`, the `VettingRecord` that tells the record kinds apart by
+their `type`, and `Vettings<T: VettedItem>`, so a repair names in its type
+which kind it reads (`Vettings<VettedPrecode>`, `Vettings<ReadDecision>`)
+and can never be handed the other kind. In `language_tagging`,
+`apply_read_decisions` walks the utterances once. A private `TagLicence` is
+made only from a `Reading::Tag` whose code the model's
+`DeclaredLanguagesRef::member` places as a secondary or further language,
+and the writer `TierContent::set_utterance_language` is reached only by
+consuming one, so no detector reading, missing decision or code naming the
+primary can reach it. A decision at a line that is not an unmarked
+utterance's main tier is reported as not applied, two decisions for one
+line refuse the file, and tagging an utterance with a bare `@s` word
+reports that the word now resolves differently (`shortcut_words_changed`,
+shared with `primary-language`): after a reversed declaration is repaired,
+tagging an Italian utterance is exactly what restores its `Pferd@s` to
+German.
 
 ## Findings are typed, abstentions included
 

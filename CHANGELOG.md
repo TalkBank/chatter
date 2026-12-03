@@ -573,8 +573,26 @@ version and are listed under "Changed" / "Removed".
   `unjudged`), with the BLAKE3 digest of the bytes read. A file declaring a
   single detector language is read by the open detector, since a detector
   with one candidate confirms anything. Library: `vet_precodes`,
-  `PrecodeVetting`, `PrecodeVerdict`, `PrecodeReading`, `PrecodeRole`,
-  `PRECODE_CONFIDENCE`; `RunAbstention` is now public.
+  `PrecodeVetting`, `PrecodeVerdict`, `LabelReading`, `PrecodeRole`,
+  `READING_CONFIDENCE`; `RunAbstention` is now public.
+- **`chatter-languages --format unmarked` reads every utterance with no
+  precode** against the primary language it claims: per utterance its main
+  tier's line, the words read, the reading and the evidence (`in_force`,
+  `declared` with the code, `other`, `unjudged`), with the digest of the
+  bytes read. The output proposes candidates for a person; it is not the
+  input of any repair. Library: `vet_unmarked`, `UnmarkedVetting`,
+  `UnmarkedVerdict`, `UnmarkedUtterance`.
+- **`chatter experimental transform tag-languages --decisions FILE`** adds
+  `[- code]` precodes to unmarked utterances, but only where a person's
+  recorded reading decision says so: FILE holds `read_decisions` records
+  (line, `tag`/`keep`/`unclear`, a non-blank reason, the detector's
+  evidence kept for the audit trail) bound to the digest of the bytes read.
+  Every other unmarked utterance is left and listed with its reason, a file
+  whose bytes do not match is refused unchanged, and the report counts bare
+  `@s` words whose resolution the tag changes. Preview by default, `--apply`
+  publishes. Library: `talkbank_transform::language_tagging`
+  (`apply_read_decisions`, `ReadDecision`, `Reading`, `Reason`,
+  `DecisionsFile`, `UnmarkedEvidence`, `TagOutcome`, `TagRefusal`).
 - **`chatter experimental transform drop-redundant-precodes --vetting FILE`**
   removes redundant precodes (E780) only where that vetting confirms the
   utterance is in the named language; every other redundant precode is kept
@@ -582,7 +600,9 @@ version and are listed under "Changed" / "Removed".
   is refused unchanged. Preview by default, `--apply` publishes, and only
   the edited lines are rewritten. Library:
   `talkbank_transform::redundant_precode` (`drop_vetted_precodes`,
-  `Vettings`, `SourceDigest`, `VettedPrecode`, `PrecodeEvidence`), and
+  `VettedPrecode`, `PrecodeEvidence`), `talkbank_transform::language_vetting`
+  (`Vettings<T: VettedItem>`, `SourceDigest`, `VettingRecord`, shared by both
+  repairs so each names the record kind it reads), and
   `SourceBoundEdit::source_and_model_mut`.
 
 - **`chatter experimental transform primary-language --to <code>`** repairs a

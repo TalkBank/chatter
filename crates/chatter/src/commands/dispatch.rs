@@ -364,6 +364,13 @@ fn run_debug(command: crate::cli::DebugCommands) -> crate::exit_codes::CommandRe
         } => {
             super::debug::run_drop_redundant_precodes(&path, &vetting, commit)?;
         }
+        DebugCommands::TagLanguages {
+            decisions,
+            path,
+            commit: Flag(commit),
+        } => {
+            super::debug::run_tag_languages(&path, &decisions, commit)?;
+        }
         DebugCommands::LanguageRuns {
             path,
             commit: Flag(commit),

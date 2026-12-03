@@ -37,8 +37,8 @@
 //! changed and should be regenerated.
 
 use talkbank_model::model::{
-    ChatFile, DeclaredLanguagesRef, LanguageCode, LanguageDeclarationError, LanguageSource,
-    PrecodeReexpression, PromotedLanguages, Promotion,
+    ChatFile, DeclaredLanguagesRef, LanguageCode, LanguageDeclarationError, LanguageMetadata,
+    LanguageSource, PrecodeReexpression, PromotedLanguages, Promotion,
 };
 
 /// What a promotion did to one file.
@@ -162,19 +162,29 @@ fn reinterpreted_shortcut_words(
     chat_file
         .utterances()
         .map(|utterance| {
-            let old = utterance.resolve_languages(Ok(before));
-            let new = utterance.resolve_languages(Ok(after));
-            old.metadata()
-                .word_languages
-                .iter()
-                .zip(new.metadata().word_languages.iter())
-                .filter(|(old, new)| {
-                    (by_shortcut(&old.source) || by_shortcut(&new.source))
-                        && old.languages != new.languages
-                })
-                .count()
+            let (_, old) = utterance.resolve_languages(Ok(before)).into_parts();
+            let (_, new) = utterance.resolve_languages(Ok(after)).into_parts();
+            shortcut_words_changed(&old, &new)
         })
         .sum()
+}
+
+/// Of one utterance's words, resolved in canonical order under two
+/// readings (`old`, `new`), how many take their language from a bare
+/// shortcut on either side and resolve differently.
+///
+/// Shared by every repair that changes what a bare shortcut means: a
+/// reordered declaration ([`promote_primary_language`]) and a new precode
+/// ([`crate::language_tagging`]), which moves the baseline a bare `@s`
+/// switches away from.
+pub(crate) fn shortcut_words_changed(old: &LanguageMetadata, new: &LanguageMetadata) -> usize {
+    old.word_languages
+        .iter()
+        .zip(new.word_languages.iter())
+        .filter(|(old, new)| {
+            (by_shortcut(&old.source) || by_shortcut(&new.source)) && old.languages != new.languages
+        })
+        .count()
 }
 
 /// Whether a word's language came from a bare shortcut. A shortcut that

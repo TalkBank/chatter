@@ -264,6 +264,7 @@ under an explicit namespace, with a separate input shape for each mode.
 | `chatter experimental transform retag-language` | Previews explicit `--from` / `--to` substitutions |
 | `chatter experimental transform primary-language` | Previews making a declared `--to` code the primary language |
 | `chatter experimental transform drop-redundant-precodes` | Previews removing redundant precodes (E780) a `--vetting` file confirms |
+| `chatter experimental transform tag-languages` | Previews the `[- code]` precodes a person's `--decisions` file records |
 | `chatter experimental transform join-retrace` | Previews joins under `--scope repetition|corrections|all` |
 | `chatter experimental transform redact` | Emits structurally preserved redacted CHAT; no anonymity guarantee |
 | `chatter experimental update` | Contacts GitHub Releases and replaces a supported installer-managed executable |
@@ -273,7 +274,7 @@ refuses a file whose parse reports an error (`it has parse errors and must
 be fixed first`, or for `redact` `the source has parse errors and must be
 fixed first`), leaving it untouched; the in-place transforms go on to the
 next file and exit 1. The in-place repairs (`language-runs`,
-`retag-language`, `primary-language`, `drop-redundant-precodes`, `join-retrace`) write the original bytes plus their edit:
+`retag-language`, `primary-language`, `drop-redundant-precodes`, `tag-languages`, `join-retrace`) write the original bytes plus their edit:
 every untouched line is copied verbatim, and a repaired file is written even
 when it still has other errors, which are reported as a warning. The
 commands that produce a new transcript (`speakers map|match|replay`,
@@ -303,6 +304,20 @@ files (see [Language Audit](language-audit.md)). A redundant precode is often
 the trace of a reversed `@Languages` order, where it is the one correct
 label, so a precode whose utterance read as another language, or could not
 be read confidently (too short, not confident), is kept and listed by line.
+
+`tag-languages --decisions FILE` gives an utterance with no precode the
+`[- code]` precode a person decided on by reading it in context. FILE holds
+`read_decisions` records (see [Language Audit](language-audit.md)), each
+bound to the digest of the bytes that were read; `chatter-languages --format
+unmarked` proposes the candidates and its reading travels in FILE as
+evidence only. Only a `tag` decision naming a declared language other than
+the primary is applied; `keep`, `unclear` and undecided utterances are left
+and listed by line with the reason, and a decision at a line that is not an
+unmarked utterance is reported as not applied. A file whose bytes do not
+match a record's digest is refused unchanged and the command exits 1, so a
+second run after `--apply` refuses every file it edited. Tagging an
+utterance that holds a bare `@s` word changes what that word resolves to;
+the report counts those words.
 The vetting is bound to the bytes it judged by a digest: a file changed
 since, or never vetted, is refused by name and the command exits 1. Every
 removal and every kept precode is printed with its line, so the preview is

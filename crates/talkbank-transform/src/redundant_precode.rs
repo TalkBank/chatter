@@ -13,27 +13,16 @@
 //! ([`crate::primary_language`]), not to delete it. So each removal needs
 //! evidence that the utterance really is in the named language.
 //!
-//! # Two processes, one typed contract
+//! # Evidence from another process
 //!
-//! The detector (`lingua`) lives in the separate `chatter-languages` binary,
-//! which keeps `chatter` small. That binary writes one [`FileVetting`] per
-//! file (`chatter-languages --format precodes`); `chatter experimental
-//! transform drop-redundant-precodes --vetting FILE` reads them back with the
-//! same types, so neither side parses the other's JSON by hand.
-//!
-//! A vetting is bound to the exact bytes it judged by [`SourceDigest`], and
-//! a file is looked up by its digest, never by its path: a file edited after
-//! it was vetted has no vetting and is refused, and a precode's line number
-//! always refers to the bytes that were judged.
+//! The detector lives in `chatter-languages`; its per-precode verdicts
+//! (`--format precodes`) arrive as [`VettedPrecode`] items, read and matched
+//! to the file by the digest of its bytes through the shared contract in
+//! [`crate::language_vetting`].
 //!
 //! ```mermaid
 //! flowchart LR
-//!     S["source bytes"] -->|"SourceDigest::of"| D["digest"]
-//!     L["chatter-languages --format precodes"] --> V["FileVetting: digest + VettedPrecode per precode"]
-//!     D --> M{"vetting with this digest?"}
-//!     V --> M
-//!     M -->|"no"| R["refused: not vetted"]
-//!     M -->|"yes"| E["drop_vetted_precodes"]
+//!     V["Vettings of VettedPrecode, matched by digest"] --> E["drop_vetted_precodes"]
 //!     E -->|"Confirmed"| X["precode removed"]
 //!     E -->|"Contradicted / Unjudged / no record"| K["kept and reported"]
 //! ```
@@ -59,53 +48,7 @@ use serde::{Deserialize, Serialize};
 use talkbank_model::model::{DeclaredRole, LanguageCode, LanguageDeclarationError};
 use talkbank_model::{ChatFileEdit, SourceIndex};
 
-/// The BLAKE3 digest of a transcript's exact bytes, as lowercase hex.
-///
-/// Made from bytes by [`Self::of`], or read back from a vetting file, where
-/// it must be 64 lowercase hex digits; nothing else constructs one.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct SourceDigest(String);
-
-/// The text read back as a digest was not 64 lowercase hex digits.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("not a BLAKE3 hex digest: {0:?}")]
-pub struct NotADigest(String);
-
-impl SourceDigest {
-    /// The digest of `source`.
-    #[must_use]
-    pub fn of(source: &str) -> Self {
-        Self(blake3::hash(source.as_bytes()).to_hex().to_string())
-    }
-}
-
-impl TryFrom<String> for SourceDigest {
-    type Error = NotADigest;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        let well_formed = text.len() == 64
-            && text
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        match well_formed {
-            true => Ok(Self(text)),
-            false => Err(NotADigest(text)),
-        }
-    }
-}
-
-impl From<SourceDigest> for String {
-    fn from(digest: SourceDigest) -> Self {
-        digest.0
-    }
-}
-
-impl std::fmt::Display for SourceDigest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+use crate::language_vetting::SourceDigest;
 
 /// What the detector's reading of a precoded utterance means for its
 /// precode: the part of the reading an edit acts on.
@@ -139,99 +82,6 @@ pub struct FileVetting {
     pub source: SourceDigest,
     /// Every precode of the file, in file order.
     pub precodes: Vec<VettedPrecode>,
-}
-
-/// One line of `chatter-languages --format precodes` output.
-///
-/// Only the per-file precode record is read; the records for files that
-/// could not be read and the run's summary are recognized and skipped, so
-/// any other line is an error rather than something passed over.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum VettingRecord {
-    /// One file's vetted precodes.
-    Precodes(FileVetting),
-    /// A file the audit could not read; it has no vetting.
-    File {},
-    /// The run's totals.
-    Summary {},
-}
-
-/// The vettings of a `chatter-languages --format precodes` run, by the
-/// digest of the bytes each judged.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Vettings(std::collections::HashMap<SourceDigest, Vec<VettedPrecode>>);
-
-/// Why a vetting file could not be read.
-#[derive(Debug, thiserror::Error)]
-pub enum VettingReadError {
-    /// A line is not a record of `chatter-languages --format precodes`.
-    #[error("line {line}: not a precode vetting record: {error}")]
-    Record {
-        /// Its 1-based line.
-        line: usize,
-        /// The parse failure.
-        error: serde_json::Error,
-    },
-    /// Two records for identical bytes disagree, so neither can be trusted.
-    #[error("line {line}: a second, different vetting for the bytes with digest {digest}")]
-    Conflict {
-        /// The 1-based line of the second record.
-        line: usize,
-        /// The digest they share.
-        digest: SourceDigest,
-    },
-    /// No line is a file's precode vetting: the output of another format
-    /// (`--format json`), or of a run that judged nothing. Read as empty, it
-    /// would refuse every file as unvetted.
-    #[error("no precode vetting records; write it with chatter-languages --format precodes")]
-    NoVettings,
-}
-
-impl Vettings {
-    /// Read every line of `text`.
-    ///
-    /// # Errors
-    /// The first line that is not a record, a second record for the same
-    /// bytes that disagrees with the first, or a text with no vetting at all.
-    pub fn read(text: &str) -> Result<Self, VettingReadError> {
-        let mut vettings = std::collections::HashMap::new();
-        for (at, line) in text.lines().enumerate() {
-            let record = serde_json::from_str::<VettingRecord>(line).map_err(|error| {
-                VettingReadError::Record {
-                    line: at + 1,
-                    error,
-                }
-            })?;
-            let vetting = match record {
-                VettingRecord::Precodes(vetting) => vetting,
-                VettingRecord::File {} | VettingRecord::Summary {} => continue,
-            };
-            match vettings.entry(vetting.source) {
-                std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert(vetting.precodes);
-                }
-                std::collections::hash_map::Entry::Occupied(seen) => {
-                    if *seen.get() != vetting.precodes {
-                        return Err(VettingReadError::Conflict {
-                            line: at + 1,
-                            digest: seen.key().clone(),
-                        });
-                    }
-                }
-            }
-        }
-        match vettings.is_empty() {
-            true => Err(VettingReadError::NoVettings),
-            false => Ok(Self(vettings)),
-        }
-    }
-
-    /// The vetting of the bytes `source`, if this run judged them.
-    #[must_use]
-    pub fn of(&self, source: &str) -> Option<&[VettedPrecode]> {
-        self.0.get(&SourceDigest::of(source)).map(Vec::as_slice)
-    }
 }
 
 /// Why a redundant precode was kept.
@@ -501,61 +351,5 @@ mod tests {
         let outcome = drop_vetted_precodes(&mut file, SOURCE, &records).expect("declared");
         assert!(outcome.removed.is_empty());
         assert_eq!(outcome.kept.len(), 4);
-    }
-
-    /// Guards: a vetting file is read by its record type: a precode record is kept by the digest
-    ///   of its bytes with the reading's extra fields ignored, the not-audited and summary records
-    ///   are skipped, an unknown record is an error naming its line, and a text with no precode
-    ///   record at all is refused.
-    /// Kind: wire
-    /// Not a type: the records cross a process boundary as JSON lines written by
-    ///   `chatter-languages`; their shape is admitted here, where they are read back.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn vetting_lines_are_read_by_record_type() {
-        let digest = SourceDigest::of(SOURCE);
-        let text = format!(
-            "{{\"type\":\"precodes\",\"file\":\"a.cha\",\"source\":\"{digest}\",\"unplaced\":0,\
-             \"precodes\":[{{\"line\":6,\"code\":\"spa\",\"evidence\":\"confirmed\",\
-             \"role\":\"primary\",\"text\":\"quiero el perro grande\",\"reading\":\"named\",\
-             \"confidence\":0.97}}]}}\n\
-             {{\"type\":\"file\",\"file\":\"b.cha\",\"status\":\"parse_errors\",\"diagnostics\":2}}\n\
-             {{\"type\":\"summary\",\"total_files\":2}}\n"
-        );
-        let vettings = Vettings::read(&text).expect("three known records");
-        assert_eq!(
-            vettings.of(SOURCE),
-            Some(&[vetted(6, PrecodeEvidence::Confirmed)][..])
-        );
-        assert_eq!(vettings.of("other bytes"), None);
-        assert!(matches!(
-            Vettings::read("{\"type\":\"surprise\"}\n"),
-            Err(VettingReadError::Record { line: 1, .. })
-        ));
-        // Another format's output holds no vetting: refused, not read as an
-        // empty vetting that would refuse every file.
-        assert!(matches!(
-            Vettings::read("{\"type\":\"summary\",\"total_files\":2}\n"),
-            Err(VettingReadError::NoVettings)
-        ));
-    }
-
-    /// Guards: a digest read back from a vetting file must be 64 lowercase hex digits, and the
-    ///   digest of bytes round-trips through its wire form.
-    /// Kind: wire
-    /// Not a type: the digest crosses a process boundary as text; its shape is checked where it
-    ///   is read back.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn digests_admit_only_their_own_wire_form() {
-        let digest = SourceDigest::of(SOURCE);
-        assert_eq!(
-            SourceDigest::try_from(String::from(digest.clone())),
-            Ok(digest)
-        );
-        assert!(SourceDigest::try_from("abc".to_owned()).is_err());
-        assert!(SourceDigest::try_from("G".repeat(64)).is_err());
     }
 }

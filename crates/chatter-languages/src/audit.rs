@@ -37,8 +37,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use talkbank_language_audit::{
     DeclarationProblem, DefaultLanguageFinding, Detected, FileAbstention, LanguageAudit,
-    LinguaDetectors, PrecodeVetting, RunExample, TagFinding, UndeclaredFinding, Verdict,
-    audit_transcript, vet_precodes,
+    LinguaDetectors, PrecodeVetting, RunExample, TagFinding, UndeclaredFinding, UnmarkedVetting,
+    Verdict, audit_transcript, vet_precodes, vet_unmarked,
 };
 
 use talkbank_transform::worker_pool::PoolShortfall;
@@ -63,6 +63,8 @@ enum FileOutcome {
     },
     /// Its precodes were read (`--format precodes`).
     Vetted(Box<PrecodeVetting>),
+    /// Its unmarked utterances were read (`--format unmarked`).
+    VettedUnmarked(Box<UnmarkedVetting>),
     /// The file could not be read.
     Unreadable {
         /// The read error, for a person.
@@ -96,12 +98,20 @@ enum Record<'a> {
         outcome: &'a FileOutcome,
     },
     /// One file's precode readings: the record
-    /// `talkbank_transform::redundant_precode::VettingRecord::Precodes`
+    /// `talkbank_transform::language_vetting::VettingRecord::Precodes`
     /// reads back.
     Precodes {
         file: std::borrow::Cow<'a, str>,
         #[serde(flatten)]
         vetting: &'a PrecodeVetting,
+    },
+    /// One file's unmarked-utterance readings: the record
+    /// `talkbank_transform::language_vetting::VettingRecord::Unmarked`
+    /// reads back.
+    Unmarked {
+        file: std::borrow::Cow<'a, str>,
+        #[serde(flatten)]
+        vetting: &'a UnmarkedVetting,
     },
     /// The run's totals, last.
     Summary(&'a Totals),
@@ -143,8 +153,8 @@ impl Totals {
         self.total_files += 1;
         let verdicts = match outcome {
             FileOutcome::Audited { verdicts, .. } => verdicts,
-            // Precode readings raise no file verdict.
-            FileOutcome::Vetted(_) => {
+            // Per-utterance readings raise no file verdict.
+            FileOutcome::Vetted(_) | FileOutcome::VettedUnmarked(_) => {
                 self.audited += 1;
                 return;
             }
@@ -270,7 +280,9 @@ pub(crate) fn run_language_audit(
     }
 
     match format {
-        Format::Json | Format::Precodes => write_record(&Record::Summary(&totals))?,
+        Format::Json | Format::Precodes | Format::Unmarked => {
+            write_record(&Record::Summary(&totals))?;
+        }
         Format::Text => render_totals(&totals)?,
     }
     match end {
@@ -319,7 +331,13 @@ fn write_outcome(
             file: wire_path(path),
             vetting,
         }),
-        (Format::Json | Format::Precodes, _) => write_record(&Record::File {
+        (Format::Unmarked, FileOutcome::VettedUnmarked(vetting)) => {
+            write_record(&Record::Unmarked {
+                file: wire_path(path),
+                vetting,
+            })
+        }
+        (Format::Json | Format::Precodes | Format::Unmarked, _) => write_record(&Record::File {
             file: wire_path(path),
             outcome,
         }),
@@ -327,8 +345,8 @@ fn write_outcome(
     }
 }
 
-/// Audit one file (or, for `--format precodes`, read its precodes), or say
-/// why it could not be audited.
+/// Audit one file (or, for `--format precodes` and `--format unmarked`,
+/// read its utterances), or say why it could not be audited.
 fn audit_file(
     parser: &talkbank_parser::TreeSitterParser,
     detectors: &LinguaDetectors,
@@ -369,6 +387,8 @@ fn audit_file(
         Format::Precodes => {
             vet_precodes(&file, detectors).map(|vetting| FileOutcome::Vetted(Box::new(vetting)))
         }
+        Format::Unmarked => vet_unmarked(&file, detectors)
+            .map(|vetting| FileOutcome::VettedUnmarked(Box::new(vetting))),
     };
     audited.unwrap_or_else(|problem| FileOutcome::NoDeclaration { problem })
 }
@@ -393,8 +413,8 @@ fn render_file(path: &Path, outcome: &FileOutcome) -> crate::Outcome {
             }
             audit
         }
-        // `--format precodes` writes JSON only.
-        FileOutcome::Vetted(_) => return Ok(()),
+        // `--format precodes` and `--format unmarked` write JSON only.
+        FileOutcome::Vetted(_) | FileOutcome::VettedUnmarked(_) => return Ok(()),
         FileOutcome::Unreadable { error } => {
             outln!("{}: not audited: cannot read: {error}", path.display());
             return Ok(());

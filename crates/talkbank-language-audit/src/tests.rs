@@ -12,6 +12,7 @@ use unicode_script::{Script, UnicodeScript};
 use lingua::Language;
 
 use super::*;
+use talkbank_transform::language_tagging::UnmarkedEvidence;
 use talkbank_transform::parse_source_with_parser;
 use talkbank_transform::redundant_precode::PrecodeEvidence;
 
@@ -153,6 +154,20 @@ fn vet_fixture(name: &str, detectors: &dyn DetectorFamily) -> PrecodeVetting {
         .admit_error_free(&talkbank_model::NullErrorSink)
         .expect("fixture parses without error");
     vet_precodes(&file, detectors).expect("fixture declares its languages")
+}
+
+/// Read the unmarked utterances of one fixture with `detectors`.
+fn vet_unmarked_fixture(name: &str, detectors: &dyn DetectorFamily) -> UnmarkedVetting {
+    let path = talkbank_repo::root()
+        .expect("chatter checkout")
+        .join("test-fixtures/language-audit")
+        .join(name);
+    let source = std::fs::read_to_string(&path).expect("fixture readable");
+    let parser = talkbank_parser::TreeSitterParser::new().expect("parser");
+    let file = parse_source_with_parser(&parser, &source)
+        .admit_error_free(&talkbank_model::NullErrorSink)
+        .expect("fixture parses without error");
+    vet_unmarked(&file, detectors).expect("fixture declares its languages")
 }
 
 /// Each precode's line, role and evidence, for comparing a vetting.
@@ -534,7 +549,7 @@ fn redundant_precodes_on_their_own_language_are_confirmed() {
     .expect("fixture readable");
     assert_eq!(
         vetting.source,
-        talkbank_transform::redundant_precode::SourceDigest::of(&source)
+        talkbank_transform::language_vetting::SourceDigest::of(&source)
     );
 }
 
@@ -560,7 +575,7 @@ fn a_precode_over_another_declared_language_is_contradicted() {
     );
     assert!(matches!(
         &vetting.precodes[1].reading,
-        PrecodeReading::OtherDeclared { detected: Detected::Language(found), .. } if *found == code("hrv")
+        LabelReading::OtherDeclared { detected: Detected::Language(found), .. } if *found == code("hrv")
     ));
 }
 
@@ -588,7 +603,7 @@ fn one_declared_language_is_read_by_the_open_detector() {
     );
     assert!(matches!(
         confident.precodes[1].reading,
-        PrecodeReading::NotJudged {
+        LabelReading::NotJudged {
             reason: RunAbstention::TooShort
         }
     ));
@@ -599,7 +614,7 @@ fn one_declared_language_is_read_by_the_open_detector() {
     );
     assert!(matches!(
         &weak.precodes[0].reading,
-        PrecodeReading::NotConfident { leaning: Detected::Language(found), .. } if *found == code("eng")
+        LabelReading::NotConfident { leaning: Detected::Language(found), .. } if *found == code("eng")
     ));
 
     let undeclared = vet_fixture(
@@ -608,7 +623,7 @@ fn one_declared_language_is_read_by_the_open_detector() {
     );
     assert!(matches!(
         undeclared.precodes[0].reading,
-        PrecodeReading::Undeclared { detected, .. } if detected == Detectable::from(Language::Swedish)
+        LabelReading::Undeclared { detected, .. } if detected == Detectable::from(Language::Swedish)
     ));
     assert_eq!(
         undeclared.precodes[0].vetted.evidence,
@@ -641,12 +656,69 @@ fn codes_read_as_one_language_are_separated_only_by_the_cantonese_rule() {
     );
     assert!(matches!(
         vetting.precodes[0].reading,
-        PrecodeReading::NotJudged {
+        LabelReading::NotJudged {
             reason: RunAbstention::Undecidable
         }
     ));
     assert!(matches!(
         &vetting.precodes[1].reading,
-        PrecodeReading::OtherDeclared { detected: Detected::Language(found), .. } if *found == code("yue")
+        LabelReading::OtherDeclared { detected: Detected::Language(found), .. } if *found == code("yue")
     ));
+}
+
+/// Guards: every unmarked utterance is read against the primary language: in the `eng, spa`
+///   fixture whose untagged lines alternate, the English ones are in force and the Spanish ones
+///   are `declared: spa`, the only evidence a tag is made from; when the open detector reads a
+///   confident undeclared language, an unmarked utterance is `other`, never a declared code.
+///   Precoded utterances get no unmarked record.
+/// Kind: policy
+/// Not a type: which language an utterance's words are in is the detector's answer on text;
+///   the evidence enum is typed, the mapping from readings to it is the policy under test.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn unmarked_utterances_are_read_against_the_primary() {
+    let vetting = vet_unmarked_fixture(
+        "mixed-default.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::English), 0.6)]),
+    );
+    assert_eq!(vetting.primary, code("eng"));
+    let seen: Vec<_> = vetting
+        .utterances
+        .iter()
+        .map(|verdict| (verdict.vetted.line.get(), verdict.vetted.evidence.clone()))
+        .collect();
+    let spa = || UnmarkedEvidence::Declared(code("spa"));
+    assert_eq!(
+        seen,
+        vec![
+            (7, UnmarkedEvidence::InForce),
+            (8, spa()),
+            (9, UnmarkedEvidence::InForce),
+            (10, spa()),
+            (11, UnmarkedEvidence::InForce),
+            (12, spa()),
+            (13, UnmarkedEvidence::InForce),
+            (14, spa()),
+            (15, UnmarkedEvidence::InForce),
+            (16, spa()),
+        ]
+    );
+
+    let undeclared = vet_unmarked_fixture(
+        "reversed-languages.cha",
+        &Doubles::open_says(&[(Detectable::from(Language::Swedish), 0.9)]),
+    );
+    let lines: Vec<_> = undeclared
+        .utterances
+        .iter()
+        .map(|verdict| verdict.vetted.line.get())
+        .collect();
+    assert_eq!(lines, (7..=16).collect::<Vec<_>>());
+    assert!(
+        undeclared
+            .utterances
+            .iter()
+            .all(|verdict| verdict.vetted.evidence == UnmarkedEvidence::Other)
+    );
 }

@@ -68,6 +68,7 @@ mod speaker_id_tests;
 mod speaker_mapping_tests;
 mod stack_limit_tests;
 mod stateful_cli_integration;
+mod tag_languages_tests;
 mod unknown_annotation_every_host_tests;
 mod untranscribed_marker_spelling_tests;
 mod update_command_tests;

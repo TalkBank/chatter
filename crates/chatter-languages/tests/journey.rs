@@ -12,6 +12,14 @@
     clippy::unimplemented
 )]
 
+// Test state chatter-languages-journey-state: each test runs the built binary as a child over
+// committed fixtures under test-fixtures/; the child only reads them and writes nothing to disk,
+// and no cache is touched.
+
+// Test concurrency chatter-languages-journey-isolation: each test spawns its own child process
+// and reads only that child's stdout and exit status; no file, environment variable or other
+// process-wide state is shared or mutated.
+
 /// Guards: the shipped command, with the real lingua detector, reports the authored reversed
 ///   `@Languages: ita, deu` transcript as `default-language-mismatch` naming German, as one
 ///   `type: file` JSON line followed by a `type: summary` line, and exits 0 because a finding is
@@ -19,8 +27,8 @@
 /// Kind: journey
 /// Not a type: the record shape on stdout, the exit status and the detector's real answer on
 ///   real words are only observable by running the binary.
-/// State: reads one committed fixture; the child writes nothing; no cache is touched.
-/// Concurrency: one child process per test with its own stdout; nothing shared.
+/// State: [chatter-languages-journey-state]
+/// Concurrency: [chatter-languages-journey-isolation]
 #[test]
 fn reversed_languages_fixture_reports_a_default_language_mismatch_as_json() {
     let fixture = talkbank_repo::root()
@@ -69,8 +77,8 @@ fn reversed_languages_fixture_reports_a_default_language_mismatch_as_json() {
 /// Kind: journey
 /// Not a type: the record shape on stdout and the detector's real answer on real words are only
 ///   observable by running the binary.
-/// State: reads one committed fixture; the child writes nothing; no cache is touched.
-/// Concurrency: one child process per test with its own stdout; nothing shared.
+/// State: [chatter-languages-journey-state]
+/// Concurrency: [chatter-languages-journey-isolation]
 #[test]
 fn precodes_format_reports_each_precode_with_the_bytes_digest() {
     let fixture = talkbank_repo::root()
@@ -97,7 +105,7 @@ fn precodes_format_reports_each_precode_with_the_bytes_digest() {
     let source = std::fs::read_to_string(&fixture).expect("fixture readable");
     assert_eq!(
         file["source"],
-        talkbank_transform::redundant_precode::SourceDigest::of(&source).to_string()
+        talkbank_transform::language_vetting::SourceDigest::of(&source).to_string()
     );
     let precodes = file["precodes"].as_array().expect("precodes");
     let seen: Vec<_> = precodes
@@ -117,5 +125,74 @@ fn precodes_format_reports_each_precode_with_the_bytes_digest() {
             .map(|line| (Some(line), Some("ita"), Some("primary"), Some("confirmed")))
             .to_vec()
     );
+    assert_eq!(records[1]["type"], "summary");
+}
+
+/// Guards: `--format unmarked` writes one `type: unmarked` record per file, bound to the exact
+///   bytes read, in the shape `talkbank_transform::language_tagging::UnmarkedFileVetting` reads:
+///   every unmarked line of the reversed `ita, deu` fixture (7 to 16, German) has a record, read with the real
+///   detector as the declared `deu` or, below the confidence bar, as unjudged (never in force),
+///   and the precoded lines (17 to 19) have no record. These are
+///   the candidates a reader decides on, never a repair's input.
+/// Kind: journey
+/// Not a type: the record shape on stdout and the detector's answer on real words are only
+///   observable by running the binary.
+/// State: [chatter-languages-journey-state]
+/// Concurrency: [chatter-languages-journey-isolation]
+#[test]
+fn unmarked_format_reads_every_unmarked_utterance() {
+    use talkbank_transform::language_tagging::{UnmarkedEvidence, UnmarkedFileVetting};
+
+    let fixture = talkbank_repo::root()
+        .expect("runtime chatter checkout")
+        .join("test-fixtures/language-audit/reversed-languages.cha");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chatter-languages"))
+        .args(["--format", "unmarked"])
+        .arg(&fixture)
+        .output()
+        .expect("audit process");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    let records: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
+        .collect();
+    assert_eq!(records.len(), 2, "{stdout}");
+    assert_eq!(records[0]["type"], "unmarked");
+    assert_eq!(records[0]["primary"], "ita");
+    let vetting: UnmarkedFileVetting =
+        serde_json::from_value(records[0].clone()).expect("an unmarked vetting");
+    let source = std::fs::read_to_string(&fixture).expect("fixture readable");
+    assert_eq!(
+        vetting.source,
+        talkbank_transform::language_vetting::SourceDigest::of(&source)
+    );
+    let lines: Vec<_> = vetting
+        .utterances
+        .iter()
+        .map(|record| record.line.get())
+        .collect();
+    assert_eq!(lines, (7..=16).collect::<Vec<_>>(), "{stdout}");
+    // German under an Italian primary: each line is German, or below the
+    // confidence bar (the real detector reads short lines near 0.9), never
+    // the language in force nor anything else.
+    let deu = talkbank_model::model::LanguageCode::new("deu").expect("code");
+    let german = vetting
+        .utterances
+        .iter()
+        .filter(|record| record.evidence == UnmarkedEvidence::Declared(deu.clone()))
+        .count();
+    assert!(
+        vetting.utterances.iter().all(|record| matches!(
+            &record.evidence,
+            UnmarkedEvidence::Declared(code) if *code == deu
+        ) || record.evidence == UnmarkedEvidence::Unjudged),
+        "{stdout}"
+    );
+    assert!(german >= 8, "{stdout}");
     assert_eq!(records[1]["type"], "summary");
 }

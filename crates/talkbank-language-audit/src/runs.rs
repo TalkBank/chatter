@@ -121,6 +121,20 @@ pub struct PrecodedUtterance {
     pub(super) text: RunText,
 }
 
+/// One utterance with no precode, and the words in the language in force.
+///
+/// What the unmarked reading (`--format unmarked`) judges: whether an
+/// utterance that claims, by having no precode, to be in the primary
+/// language really is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnmarkedUtterance {
+    /// The 1-based line of its main tier (`*SPK:`).
+    pub(super) line: NonZeroUsize,
+    /// The words in the language in force (not those under their own `@s`
+    /// or a span), joined in order: what the detector reads.
+    pub(super) text: RunText,
+}
+
 /// Why a transcript's `@Languages` declaration could not be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -190,6 +204,11 @@ pub struct TranscriptRuns {
     /// Precodes the model holds without a source position, so with no line
     /// to report. A parsed file places every precode; counted, not dropped.
     pub(super) unplaced_precodes: usize,
+    /// Every utterance with no precode, in file order.
+    pub(super) unmarked: Vec<UnmarkedUtterance>,
+    /// Utterances with no precode and no source position; counted, not
+    /// dropped.
+    pub(super) unplaced_unmarked: usize,
 }
 
 impl TranscriptRuns {
@@ -219,6 +238,8 @@ impl TranscriptRuns {
         let mut unlabelled_words = 0;
         let mut precoded = Vec::new();
         let mut unplaced_precodes = 0;
+        let mut unmarked = Vec::new();
+        let mut unplaced_unmarked = 0;
         let mut words = Vec::new();
         for utterance in document.utterances() {
             let line = utterance
@@ -237,28 +258,40 @@ impl TranscriptRuns {
                 .iter()
                 .map(|word| (label_of(word, &baseline, declaration), word.text.as_str()))
                 .collect();
-            if let Some(precode) = &utterance.main.content.language_code {
-                let placed = precode
-                    .location
-                    .span()
-                    .map(|span| index.position_of(span.start()).line);
-                match placed {
-                    Some(line) => precoded.push(PrecodedUtterance {
-                        line,
-                        code: precode.code.clone(),
-                        role: PrecodeRole::of(&precode.code, declaration),
-                        text: RunText::of_words(labelled.iter().filter_map(|(label, text)| {
-                            match label.as_ref().map(|label| label.provenance) {
-                                Some(Provenance::Precode) => Some(*text),
-                                Some(
-                                    Provenance::Default | Provenance::WordMark | Provenance::Span,
-                                )
-                                | None => None,
-                            }
-                        })),
-                    }),
-                    None => unplaced_precodes += 1,
+            // The words the utterance's own language governs: those whose
+            // label has `governing` provenance (Precode under a precode,
+            // Default without one).
+            let governed = |governing: Provenance| {
+                RunText::of_words(labelled.iter().filter_map(move |(label, text)| {
+                    match label.as_ref().map(|label| label.provenance) {
+                        Some(provenance) if provenance == governing => Some(*text),
+                        Some(_) | None => None,
+                    }
+                }))
+            };
+            match &utterance.main.content.language_code {
+                Some(precode) => {
+                    let placed = precode
+                        .location
+                        .span()
+                        .map(|span| index.position_of(span.start()).line);
+                    match placed {
+                        Some(line) => precoded.push(PrecodedUtterance {
+                            line,
+                            code: precode.code.clone(),
+                            role: PrecodeRole::of(&precode.code, declaration),
+                            text: governed(Provenance::Precode),
+                        }),
+                        None => unplaced_precodes += 1,
+                    }
                 }
+                None => match line {
+                    Some(line) => unmarked.push(UnmarkedUtterance {
+                        line,
+                        text: governed(Provenance::Default),
+                    }),
+                    None => unplaced_unmarked += 1,
+                },
             }
             // A run is a maximal stretch of equal labels; a stretch with no
             // label is counted, never judged.
@@ -281,6 +314,8 @@ impl TranscriptRuns {
             unlabelled_words,
             precoded,
             unplaced_precodes,
+            unmarked,
+            unplaced_unmarked,
         })
     }
 }

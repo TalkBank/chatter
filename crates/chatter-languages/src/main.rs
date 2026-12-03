@@ -55,8 +55,9 @@ struct Args {
     path: Vec<PathBuf>,
 
     /// Output format: a per-file report; one JSON object per file and a
-    /// summary object per line; or, with `precodes`, a reading of every
-    /// `[- code]` precoded utterance instead of the file checks
+    /// summary object per line; or, with `precodes` or `unmarked`, a reading
+    /// of every `[- code]` precoded utterance, or of every utterance with no
+    /// precode, instead of the file checks
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 
@@ -84,6 +85,19 @@ pub(crate) enum Format {
     /// of the bytes judged; it is the input of `chatter experimental
     /// transform drop-redundant-precodes --vetting`
     Precodes,
+    /// Per unmarked utterance, one JSON object per file and a summary, one
+    /// per line: for each utterance with no `[- code]` precode, its main
+    /// tier's line, the words in the primary language it claims by default,
+    /// what the detectors read them as against that primary (`named` is the
+    /// primary; `other_declared`, `undeclared`, `not_confident`,
+    /// `not_judged` with the reason) and the evidence that gives
+    /// (`in_force`, `declared` with the code, `other`, `unjudged`). The
+    /// file's record (`type: unmarked`) carries the digest of the bytes
+    /// judged and the primary. It only proposes: a person reads each
+    /// candidate in context, and their recorded decisions, bound to the
+    /// same digest, are what `chatter experimental transform tag-languages
+    /// --decisions` applies
+    Unmarked,
 }
 
 /// Why a run did not end cleanly, already reported on standard error.

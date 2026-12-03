@@ -12,15 +12,11 @@ use crate::common::{
 };
 use std::{fs, path::PathBuf, process::Output};
 use talkbank_parser_tests::test_error::TestError;
-use talkbank_transform::redundant_precode::SourceDigest;
+use talkbank_transform::language_vetting::SourceDigest;
 
 // Test state chatter-drop-precodes-tests-state: one isolated CliHarness and one owned temporary
 // directory holding a copy of the authored fixture and a vetting file written by the test; the
 // native child edits only those copies, which are read back after it completes.
-
-// Test concurrency chatter-drop-precodes-tests-isolation: each test owns its temporary directory
-// and harness (isolated HOME and cache), and every child runs to completion before its files are
-// read. No process-wide environment is mutated.
 
 const FIXTURE: &str = "redundant.cha";
 
@@ -101,7 +97,7 @@ impl Workspace {
 /// Not a type: the claim spans reading a vetting file, in-place publication on a real
 ///   filesystem and the operator-facing report; the transform's types end at the model.
 /// State: [chatter-drop-precodes-tests-state]
-/// Concurrency: [chatter-drop-precodes-tests-isolation]
+/// Concurrency: [chatter-primary-language-tests-isolation]
 #[test]
 fn preview_then_apply_removes_only_the_confirmed_precode() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
@@ -146,7 +142,7 @@ fn preview_then_apply_removes_only_the_confirmed_precode() -> Result<(), TestErr
 /// Not a type: the binding is a digest of bytes on disk compared at run time; exit status and
 ///   the untouched file are process and filesystem effects.
 /// State: [chatter-drop-precodes-tests-state]
-/// Concurrency: [chatter-drop-precodes-tests-isolation]
+/// Concurrency: [chatter-primary-language-tests-isolation]
 #[test]
 fn bytes_not_vetted_are_refused_unchanged() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
