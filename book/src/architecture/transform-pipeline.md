@@ -49,8 +49,9 @@ After the header block, a description holds its body in document order,
 
 An `UtteranceDesc` names its speaker as a `MainTierSpeaker` (admitted by
 `talkbank_model::validation::MainTierSpeaker::admit`: nonempty ASCII
-letters, digits, `_`, `'`, `+` and `-`, the class both parsers read, at
-most eight characters), so the builder neither splices an
+letters, digits, `_` and `'`, the speaker alphabet `SpeakerSpelling` owns,
+at most eight characters; both parsers also read `+` and `-` in a speaker
+token, which validation refuses as E307), so the builder neither splices an
 unchecked string into the text route's `*SPK:` prefix nor builds an
 unchecked `SpeakerCode` on the typed route. A participant names its code as
 a `SpeakerSpelling` (`ParticipantDesc::id`, admitted by

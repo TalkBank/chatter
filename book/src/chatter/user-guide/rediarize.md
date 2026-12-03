@@ -187,7 +187,8 @@ the caller's concern; the format is:
     `end_ms >= start_ms`.
 
 The JSON reader requires each track to be a valid CHAT speaker token: one or
-more ASCII letters, digits, underscores, plus signs, hyphens or apostrophes.
+more ASCII letters, digits, underscores or apostrophes, at most eight
+characters (the longest speaker a main tier can carry).
 Invalid tracks are rejected with their zero-based turn index before output
 destinations are opened. Negative or noninteger timestamps fail JSON admission. Zero-duration
 turns are accepted but contribute no positive overlap.

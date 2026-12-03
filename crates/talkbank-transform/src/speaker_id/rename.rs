@@ -92,16 +92,14 @@ mod tests {
     #[test]
     fn rename_admission_preserves_identity_and_token_boundaries() {
         for target in [
-            "", "A B", "CH:I", "A|B", "\n@End", "\u{15}", "🦀", "A.B", "A\"B",
+            "", "A B", "CH:I", "A|B", "\n@End", "\u{15}", "🦀", "A.B", "A\"B", "A+B", "A-B",
         ] {
             assert!(
                 SpeakerRename::admit("CHI", target, ["CHI", "MOT"]).is_err(),
                 "{target:?}"
             );
         }
-        for target in [
-            "KID", "A_B", "A+B", "A-B", "A'B", "kid", "123", "ABC1234", "CHILDREN",
-        ] {
+        for target in ["KID", "A_B", "A'B", "kid", "123", "ABC1234", "CHILDREN"] {
             let SpeakerRenameDecision::Rename(rename) =
                 SpeakerRename::admit("CHI", target, ["CHI", "MOT"]).unwrap()
             else {
