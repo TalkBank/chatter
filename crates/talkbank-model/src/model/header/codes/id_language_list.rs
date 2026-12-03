@@ -18,7 +18,7 @@
 //!
 //! Ruled 2026-11-18: an empty list item is an error in both parsers.
 
-use super::LanguageCode;
+use super::{LanguageCode, Relabel};
 use crate::model::{LanguageCodes, NonEmptyVec, WriteChat};
 use crate::{ErrorCode, ErrorSink, ParseError, Span};
 use schemars::JsonSchema;
@@ -175,34 +175,21 @@ impl IdLanguages {
         }
     }
 
-    /// Name `to` wherever this list names `from`, reporting whether it
-    /// changed, by the same rule as
-    /// [`DeclaredLanguages::retag`](crate::model::DeclaredLanguages::retag):
-    /// a `to` the list already names merges with it, and the merged code
-    /// keeps the EARLIER of the two positions, so a participant's first
-    /// language stays the same language under its right name. An empty item
-    /// keeps its place among the codes.
-    pub fn retag(&mut self, from: &LanguageCode, to: &LanguageCode) -> bool {
-        if from == to || !self.codes().iter().any(|code| code == from) {
+    /// Relabel this list, reporting whether it named the source, by the one
+    /// rule [`Relabel`] states for every ordered code list: a target the list
+    /// already names merges with it at the EARLIER position, so a
+    /// participant's first language stays the same language under its right
+    /// name. An empty item keeps its place among the codes.
+    pub(crate) fn relabel(&mut self, relabel: &Relabel) -> bool {
+        if !self.codes().iter().any(|code| code == relabel.source()) {
             return false;
         }
-        let mut named_to = false;
+        let mut merge = relabel.merge();
         let items: Vec<Option<LanguageCode>> = self
             .items()
             .filter_map(|item| match item {
                 None => Some(None),
-                Some(code) => {
-                    let code = if code == from { to } else { code };
-                    if code == to {
-                        // Only the earlier of `to` and the relabelled `from`
-                        // is kept.
-                        if named_to {
-                            return None;
-                        }
-                        named_to = true;
-                    }
-                    Some(Some(code.clone()))
-                }
+                Some(code) => merge.next(code).map(|code| Some(code.clone())),
             })
             .collect();
         *self = Self::from(items);

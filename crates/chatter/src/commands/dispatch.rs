@@ -348,7 +348,7 @@ fn run_debug(command: crate::cli::DebugCommands) -> crate::exit_codes::CommandRe
             path,
             commit: Flag(commit),
         } => {
-            super::debug::run_retag_language(&path, &from, &to, commit)?;
+            super::debug::run_retag_language(&path, from, to, commit)?;
         }
         DebugCommands::PrimaryLanguage {
             to,

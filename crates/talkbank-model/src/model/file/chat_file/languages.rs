@@ -1,7 +1,7 @@
 //! Admission of the current file's language declaration, without a stale cache.
 
 use super::ChatFile;
-use crate::model::{Header, LanguageCode};
+use crate::model::{Header, LanguageCode, Relabel};
 
 /// A nonempty ordered declaration, distinct from an observed header's raw list.
 /// Individual code validity remains the language-code validator's job.
@@ -48,54 +48,75 @@ impl DeclaredLanguages {
         self.additional.extend(codes);
     }
 
-    /// Declare `to` wherever `from` was declared, reporting whether it moved.
-    ///
-    /// DEDUPLICATES rather than duplicating: retagging a code already declared
-    /// merges the two entries (`swe, fin, sun` -> `swe, fin`), the common shape
-    /// for a mislabelled code declared beside the right one.
-    ///
-    /// The merged `to` keeps the EARLIER of the two positions. Order is
-    /// meaning: the first code is the language every utterance without a
-    /// precode is in, and the second is what a bare `@s` switches to. A retag
-    /// relabels, so `sun, swe, fin` -> `fin, swe` keeps the primary language
-    /// the same language under its right name. The primary always survives,
+    /// The declaration under `relabel`, by the one rule for ordered code
+    /// lists ([`Relabel`]): a target already declared merges with the source
+    /// at the EARLIER of the two positions, so `sun, swe, fin` relabelled
+    /// `sun` to `fin` is `fin, swe` and the primary language stays the same
+    /// language under its right name. The primary position always survives,
     /// so the declaration cannot become empty.
-    pub fn retag(&mut self, from: &LanguageCode, to: &LanguageCode) -> bool {
-        // Identity is not deduplication: the existing target is the source
-        // itself, so removing it would erase a declaration.
-        if from == to {
-            return false;
+    pub(crate) fn relabelled(&self, relabel: &Relabel) -> Self {
+        // A declaration that does not name the source is not relabelled: a
+        // repeated target in it is the file's own, not a merge.
+        if !self.as_ref().contains(relabel.source()) {
+            return self.clone();
         }
-        let target = self.additional.iter().position(|code| code == to);
-        if &self.primary == from {
-            // `to` takes the primary place; a later `to` is the duplicate.
-            if let Some(later) = target {
-                self.additional.remove(later);
-            }
-            self.primary = to.clone();
-            return true;
+        let (primary, mut merge) = relabel.merge_after(&self.primary);
+        Self {
+            primary: primary.clone(),
+            additional: self
+                .additional
+                .iter()
+                .filter_map(|code| merge.next(code))
+                .cloned()
+                .collect(),
         }
-        let Some(at) = self.additional.iter().position(|code| code == from) else {
-            return false;
-        };
-        match (&self.primary == to, target) {
-            // `to` is declared earlier (the primary, or before `from`): `from`'s
-            // entry is the duplicate.
-            (true, _) => {
-                self.additional.remove(at);
-            }
-            (false, Some(existing)) if existing < at => {
-                self.additional.remove(at);
-            }
-            // `to` is declared later: it takes `from`'s earlier place.
-            (false, Some(existing)) => {
-                self.additional.remove(existing);
-                self.additional[at] = to.clone();
-            }
-            (false, None) => self.additional[at] = to.clone(),
-        }
-        true
     }
+}
+
+/// One relabel planned on a file's own declaration: the declaration before
+/// and after it. Made only by [`ChatFile::plan_relabel`], and written by
+/// [`ChatFile::write_relabel`], so the `@Languages` a caller decides by is the
+/// one written, and the `@ID` fields move with it by the same rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelabelPlan {
+    relabel: Relabel,
+    before: DeclaredLanguages,
+    after: DeclaredLanguages,
+}
+
+impl RelabelPlan {
+    /// The relabel.
+    #[must_use]
+    pub const fn relabel(&self) -> &Relabel {
+        &self.relabel
+    }
+
+    /// The declaration as the file has it.
+    #[must_use]
+    pub fn before(&self) -> DeclaredLanguagesRef<'_> {
+        self.before.as_ref()
+    }
+
+    /// The declaration as the relabel leaves it.
+    #[must_use]
+    pub fn after(&self) -> DeclaredLanguagesRef<'_> {
+        self.after.as_ref()
+    }
+
+    /// Whether the declaration names the source, so writing changes it.
+    #[must_use]
+    pub fn moves_declaration(&self) -> bool {
+        self.before().contains(self.relabel.source())
+    }
+}
+
+/// What [`ChatFile::write_relabel`] changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelabelledHeaders {
+    /// `@Languages` headers rewritten: 0 or 1.
+    pub declarations: usize,
+    /// `@ID` headers whose language field was rewritten.
+    pub id_languages: usize,
 }
 
 impl<'a> DeclaredLanguagesRef<'a> {
@@ -521,6 +542,51 @@ impl ChatFile {
     ) -> Result<DeclaredLanguagesRef<'_>, LanguageDeclarationError> {
         DeclaredLanguagesRef::from_headers(self.headers())
     }
+
+    /// Plan `relabel` on this file's declaration, changing nothing, so a
+    /// caller can decide by the declaration as it will be before it writes.
+    ///
+    /// # Errors
+    /// The file has no single usable `@Languages` declaration.
+    pub fn plan_relabel(&self, relabel: Relabel) -> Result<RelabelPlan, LanguageDeclarationError> {
+        let before = self.language_declaration()?.to_owned();
+        let after = before.relabelled(&relabel);
+        Ok(RelabelPlan {
+            relabel,
+            before,
+            after,
+        })
+    }
+
+    /// Write `plan`: `@Languages` as the plan leaves it, when it named the
+    /// source, and every `@ID` language field relabelled by the same rule,
+    /// so no participant is left declared in a language the file no longer
+    /// names (E519).
+    ///
+    /// # Errors
+    /// The file has no structured `@Languages` header to write.
+    pub fn write_relabel(
+        &mut self,
+        plan: &RelabelPlan,
+    ) -> Result<RelabelledHeaders, LanguageDeclarationError> {
+        let declarations = usize::from(plan.moves_declaration());
+        if plan.moves_declaration() {
+            self.replace_language_declaration(plan.after())?;
+        }
+        let mut id_languages = 0;
+        for line in self.lines_mut() {
+            if let crate::model::Line::Header(header) = line
+                && let Header::ID(id) = header.header_mut()
+                && id.language.relabel(plan.relabel())
+            {
+                id_languages += 1;
+            }
+        }
+        Ok(RelabelledHeaders {
+            declarations,
+            id_languages,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -576,15 +642,18 @@ mod admission_tests {
         Ok(())
     }
 
-    /// Guards: Retagging merges a code already declared at the EARLIER of the two positions, so
-    ///   the primary (and every role before the merge point) keeps its language.
+    /// Guards: Relabelling merges a code already declared at the EARLIER of the two positions,
+    ///   so the primary (and every role before the merge point) keeps its language; a
+    ///   declaration that does not name the source is unchanged, even one that repeats the
+    ///   target; and a code is never relabelled as itself.
     /// Kind: policy
     /// Not a type: Declaration order carries meaning (primary, then the bare `@s` alternate) that
     ///   the non-empty type cannot state; the concrete positions of the two codes decide the merge.
+    ///   The identity refusal is `Relabel`'s validating constructor.
     /// State: none
     /// Concurrency: none
     #[test]
-    fn retag_merges_at_the_earlier_position() -> Result<(), Box<dyn std::error::Error>> {
+    fn relabel_merges_at_the_earlier_position() -> Result<(), Box<dyn std::error::Error>> {
         let codes = |list: &[&str]| -> Result<DeclaredLanguages, Box<dyn std::error::Error>> {
             let parsed = list
                 .iter()
@@ -593,24 +662,31 @@ mod admission_tests {
             Ok(DeclaredLanguages::new(parsed)?)
         };
         let (sun, fin) = (LanguageCode::new("sun")?, LanguageCode::new("fin")?);
+        let relabel = Relabel::new(sun, fin.clone())?;
         for (before, after) in [
-            // The primary is retagged into a later code: it keeps first place.
+            // The primary is relabelled into a later code: it keeps first place.
             (&["sun", "swe", "fin"][..], &["fin", "swe"][..]),
-            // Retagged into the primary: the later entry is the duplicate.
+            // Relabelled into the primary: the later entry is the duplicate.
             (&["fin", "swe", "sun"][..], &["fin", "swe"][..]),
             // Two additional codes: the earlier place survives.
             (&["swe", "sun", "fin"][..], &["swe", "fin"][..]),
             (&["swe", "fin", "sun"][..], &["swe", "fin"][..]),
             // Not yet declared: replaced in place.
             (&["swe", "sun"][..], &["swe", "fin"][..]),
+            // The source not declared: nothing moves, a repeated target included.
+            (&["swe", "fin"][..], &["swe", "fin"][..]),
+            (&["fin", "swe", "fin"][..], &["fin", "swe", "fin"][..]),
         ] {
-            let mut declared = codes(before)?;
-            assert!(declared.retag(&sun, &fin), "{before:?}");
-            assert_eq!(declared, codes(after)?, "{before:?}");
+            assert_eq!(
+                codes(before)?.relabelled(&relabel),
+                codes(after)?,
+                "{before:?}"
+            );
         }
-        let mut untouched = codes(&["swe", "fin"])?;
-        assert!(!untouched.retag(&sun, &fin));
-        assert!(!untouched.retag(&fin, &fin));
+        assert_eq!(
+            Relabel::new(fin.clone(), fin.clone()),
+            Err(crate::model::SameCode(fin))
+        );
         Ok(())
     }
 

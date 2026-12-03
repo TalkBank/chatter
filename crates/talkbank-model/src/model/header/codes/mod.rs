@@ -21,6 +21,7 @@ mod multiple_languages;
 mod page_number;
 mod participant;
 mod participant_role;
+mod relabel;
 mod ses;
 mod speaker;
 pub(crate) mod time_values;
@@ -41,6 +42,7 @@ pub use participant::{
     ParticipantOverflow, ParticipantWord, ParticipantWords, TooFewForOverflow,
 };
 pub use participant_role::{ParticipantRole, StandardRole};
+pub use relabel::{Relabel, SameCode};
 pub use ses::{Ethnicity, SesCode, SesValue};
 pub use speaker::SpeakerCode;
 pub(crate) use time_values::{InvalidTimeDuration, InvalidTimeStart};

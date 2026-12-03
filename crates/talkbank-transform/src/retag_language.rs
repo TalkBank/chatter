@@ -44,7 +44,7 @@ use talkbank_model::alignment::helpers::{
 };
 use talkbank_model::model::{
     ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, LanguageCode, Line, PrecodeReexpression,
-    TierContent, Word, WordLanguageMarker,
+    Relabel, RelabelledHeaders, TierContent, Word, WordLanguageMarker,
 };
 
 /// What a retag changed, per notation, so a caller can report the work done
@@ -73,6 +73,24 @@ impl RetagStats {
     }
 }
 
+impl std::ops::AddAssign for RetagStats {
+    /// Add another file's counts, notation by notation.
+    fn add_assign(&mut self, other: Self) {
+        let Self {
+            declarations,
+            id_languages,
+            utterance_scopes,
+            utterance_scopes_removed,
+            word_markers,
+        } = other;
+        self.declarations += declarations;
+        self.id_languages += id_languages;
+        self.utterance_scopes += utterance_scopes;
+        self.utterance_scopes_removed += utterance_scopes_removed;
+        self.word_markers += word_markers;
+    }
+}
+
 /// Why a file could not be retagged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RetagRefusal {
@@ -95,12 +113,15 @@ pub enum RetagRefusal {
     Declaration(talkbank_model::model::LanguageDeclarationError),
 }
 
-/// Retag `from` as `to` everywhere in `chat_file`.
+/// Retag the relabel's source as its target everywhere in `chat_file`.
 ///
-/// `to` is deduplicated in `@Languages`: retagging a code the file ALREADY
-/// declares (the `sun` -> `fin` case, where `fin` is declared alongside it)
-/// removes the entry rather than producing a duplicate, keeping the earlier of
-/// the two positions so the primary language stays the same language.
+/// The target is deduplicated in `@Languages`: retagging a code the file
+/// ALREADY declares (the `sun` -> `fin` case, where `fin` is declared
+/// alongside it) removes the entry rather than producing a duplicate,
+/// keeping the earlier of the two positions so the primary language stays
+/// the same language; `@Languages` and every `@ID` follow that one rule
+/// ([`Relabel`], [`ChatFile::plan_relabel`]). A code relabelled as itself is
+/// not a [`Relabel`], so it never reaches here.
 ///
 /// A retag RELABELS: every utterance and word keeps its language under the
 /// new name. A `[- code]` precode that, after the relabel, names the primary
@@ -110,8 +131,6 @@ pub enum RetagRefusal {
 /// language, and keeping it would write the precode E780 refuses. The
 /// primary itself always keeps its place, so precode removal never needs a
 /// refusal; a change to what a bare `@s` means does (see the module notes).
-/// Equal source and target codes are an unchanged success, including when
-/// unsupported span notation is present: no rewrite is required.
 ///
 /// # Errors
 ///
@@ -119,59 +138,53 @@ pub enum RetagRefusal {
 /// [`RetagRefusal::NamesCodeInSpan`] and
 /// [`RetagRefusal::NamesCodeInMixedMarker`] for notations this cannot
 /// rewrite, [`RetagRefusal::UndeclaredScope`] for a scope naming an
-/// undeclared `from`, [`RetagRefusal::ShortcutMeaningChanges`] when a bare
+/// undeclared source, [`RetagRefusal::ShortcutMeaningChanges`] when a bare
 /// `@s` would switch to a different language, and
 /// [`RetagRefusal::Declaration`] when the language declaration is
-/// unavailable. An identity retag remains an unchanged success.
+/// unavailable.
 pub fn retag_language(
     chat_file: &mut talkbank_model::ChatFileEdit,
-    from: &LanguageCode,
-    to: &LanguageCode,
+    relabel: Relabel,
 ) -> Result<RetagStats, RetagRefusal> {
     // The edit owns mutable access. Completed output must pass its consuming admission.
     let chat_file = chat_file.document_mut();
-    if from == to {
-        return Ok(RetagStats::default());
-    }
-    let declaration = chat_file
-        .language_declaration()
-        .map_err(RetagRefusal::Declaration)?
-        .to_owned();
+    // The declaration as the retag leaves it, planned ONCE on the file's own
+    // declaration, then both written to the headers and used to decide every
+    // precode, so the two cannot disagree.
+    let plan = chat_file
+        .plan_relabel(relabel)
+        .map_err(RetagRefusal::Declaration)?;
+    let (from, to) = (plan.relabel().source(), plan.relabel().target());
     if names_code_in_span(chat_file, from) {
         return Err(RetagRefusal::NamesCodeInSpan);
     }
     if names_code_in_mixed_marker(chat_file, from) {
         return Err(RetagRefusal::NamesCodeInMixedMarker);
     }
-
-    // The declaration as the retag leaves it, computed ONCE on the owned
-    // non-empty declaration and then both written to the header and used to
-    // decide every precode. Deriving it again at the header line could
-    // disagree with the decisions already taken for the utterances.
-    let mut retagged = declaration.clone();
-    let declaration_moved = retagged.retag(from, to);
-    let after = retagged.as_ref();
-    if !declaration.as_ref().contains(from) && scope_names(chat_file, from) {
+    if !plan.moves_declaration() && scope_names(chat_file, from) {
         return Err(RetagRefusal::UndeclaredScope);
     }
-    if shortcut_pair(declaration.as_ref(), from, to) != shortcut_pair(after, to, to)
+    if shortcut_pair(plan.before(), Some(plan.relabel())) != shortcut_pair(plan.after(), None)
         && holds_shortcut(chat_file)
     {
         return Err(RetagRefusal::ShortcutMeaningChanges);
     }
 
-    chat_file
-        .replace_language_declaration(after)
+    let RelabelledHeaders {
+        declarations,
+        id_languages,
+    } = chat_file
+        .write_relabel(&plan)
         .map_err(RetagRefusal::Declaration)?;
     let mut stats = RetagStats {
-        declarations: usize::from(declaration_moved),
-        id_languages: chat_file.retag_id_languages(from, to),
+        declarations,
+        id_languages,
         ..RetagStats::default()
     };
     // A refused line's bytes are not read, so only utterances are retagged.
     for utterance in chat_file.utterances_mut() {
         let content = &mut utterance.edit_tiers().main.content;
-        retag_precode(content, from, to, after, &mut stats);
+        retag_precode(content, from, to, plan.after(), &mut stats);
         walk_words_mut(content.content.as_mut_slice(), None, &mut |item| {
             stats.word_markers += retag_word_item(item, from, to);
         });
@@ -216,17 +229,19 @@ fn retag_precode(
     }
 }
 
-/// The language a bare `@s` switches between, read from a declaration with
-/// `from` relabelled `to`: the primary and the secondary, if any.
+/// The languages a bare `@s` switches between, read from a declaration,
+/// under `relabel` when given: the primary and the secondary, if any.
 fn shortcut_pair<'a>(
     declaration: DeclaredLanguagesRef<'a>,
-    from: &'a LanguageCode,
-    to: &'a LanguageCode,
+    relabel: Option<&'a Relabel>,
 ) -> (&'a LanguageCode, Option<&'a LanguageCode>) {
-    let relabel = |code: &'a LanguageCode| if code == from { to } else { code };
+    let name = |code: &'a LanguageCode| match relabel {
+        Some(relabel) => relabel.code(code),
+        None => code,
+    };
     (
-        relabel(declaration.primary()),
-        declaration.additional().first().map(relabel),
+        name(declaration.primary()),
+        declaration.additional().first().map(name),
     )
 }
 
@@ -357,6 +372,12 @@ mod tests {
     use super::*;
     use crate::test_support::{code, parse, render};
 
+    /// The relabel every test here makes: `sun`, the CHAT manual's slip for
+    /// Finnish, to `fin`.
+    fn sun_to_fin() -> Relabel {
+        Relabel::new(code("sun"), code("fin")).expect("two codes")
+    }
+
     /// All three notations move together, and the header DEDUPLICATES.
     ///
     /// This is the `sun` -> `fin` shape exactly: the right code is already
@@ -373,7 +394,7 @@ mod tests {
             @Participants:\tCHI Target_Child\n@ID:\tswe|c|CHI|||||Target_Child|||\n\
             *CHI:\t[- sun] ankka .\n*CHI:\tseuraava@s:sun on .\n@End\n";
         let mut file = parse(source);
-        let stats = retag_language(&mut file, &code("sun"), &code("fin")).expect("no span");
+        let stats = retag_language(&mut file, sun_to_fin()).expect("no span");
 
         assert_eq!(stats.declarations, 1, "the header entry moved");
         assert_eq!(stats.utterance_scopes, 1, "the [- sun] scope moved");
@@ -401,7 +422,7 @@ mod tests {
             @Participants:\tCHI Target_Child\n@ID:\tswe|c|CHI|||||Target_Child|||\n\
             *CHI:\tankka@s:sun .\n@End\n";
         let mut file = parse(source);
-        retag_language(&mut file, &code("sun"), &code("fin")).expect("no span");
+        retag_language(&mut file, sun_to_fin()).expect("no span");
         assert!(
             render(&file).contains("@Languages:\tswe, fin\n"),
             "replaced in place: {}",
@@ -425,7 +446,7 @@ mod tests {
             @Participants:\tCHI Target_Child\n@ID:\tswe|c|CHI|||||Target_Child|||\n\
             *CHI:\tnyt olis sun vuoro asunut@s:sun .\n@End\n";
         let mut file = parse(source);
-        retag_language(&mut file, &code("sun"), &code("fin")).expect("no span");
+        retag_language(&mut file, sun_to_fin()).expect("no span");
 
         let out = render(&file);
         assert!(
@@ -450,7 +471,7 @@ mod tests {
             @Participants:\tCHI Target_Child\n@ID:\tfin|c|CHI|||||Target_Child|||\n\
             *CHI:\t[- sun] ankka .\n*CHI:\t[- swe] hej .\n@End\n";
         let mut file = parse(source);
-        let stats = retag_language(&mut file, &code("sun"), &code("fin")).expect("no span");
+        let stats = retag_language(&mut file, sun_to_fin()).expect("no span");
         assert_eq!(
             stats,
             RetagStats {
@@ -492,7 +513,7 @@ mod tests {
             let mut file = parse(&source);
             let before = file.document().clone();
             assert_eq!(
-                retag_language(&mut file, &code("sun"), &code("fin")),
+                retag_language(&mut file, sun_to_fin()),
                 Err(RetagRefusal::ShortcutMeaningChanges),
                 "{languages}"
             );
@@ -518,7 +539,7 @@ mod tests {
             let mut file = parse(&source);
             let before = file.document().clone();
             assert_eq!(
-                retag_language(&mut file, &code("sun"), &code("fin")),
+                retag_language(&mut file, sun_to_fin()),
                 Err(RetagRefusal::NamesCodeInMixedMarker),
                 "{marker}"
             );
@@ -541,7 +562,7 @@ mod tests {
         let mut file = parse(source);
         let before = file.document().clone();
         assert_eq!(
-            retag_language(&mut file, &code("sun"), &code("fin")),
+            retag_language(&mut file, sun_to_fin()),
             Err(RetagRefusal::NamesCodeInSpan)
         );
         assert_eq!(*file.document(), before, "nothing was changed");

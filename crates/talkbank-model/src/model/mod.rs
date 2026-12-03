@@ -100,11 +100,11 @@ pub use file::{
     LanguageDeclarationError, LanguageSwitchRewrite, LenientChatFile, Line, LineStart,
     LoweredTiers, OpeningHeader, OwnedFileStem, OwnedTranscriptName, ParseHealth, ParseHealthState,
     ParseHealthTier, PromotedLanguages, Promotion, ReadChatFile, ReadOnlyChatFile,
-    RecordedTranscriptTiming, RecoveredParse, RecoveryFault, RecoveryRecord,
-    ResolvedUtteranceLanguages, SelectedMedia, SelectedMediaBullet, SelectedMediaTiming,
-    SwitchLanguage, TranscriptName, TranscriptTimingEvidence, UnheldRecovery, UnplaceableHeader,
-    UnreadableBytes, UnreadableLine, UnvalidatedChatText, Utterance, UtteranceLanguage,
-    UtteranceTiers, select_media_bullet,
+    RecordedTranscriptTiming, RecoveredParse, RecoveryFault, RecoveryRecord, RelabelPlan,
+    RelabelledHeaders, ResolvedUtteranceLanguages, SelectedMedia, SelectedMediaBullet,
+    SelectedMediaTiming, SwitchLanguage, TranscriptName, TranscriptTimingEvidence, UnheldRecovery,
+    UnplaceableHeader, UnreadableBytes, UnreadableLine, UnvalidatedChatText, Utterance,
+    UtteranceLanguage, UtteranceTiers, select_media_bullet,
 };
 pub(crate) use file::{TierRecord, UnheldRegions};
 
@@ -209,8 +209,10 @@ pub use header::{
     QualifiedKind,
     RecordingQuality,
     RegisteredLanguageCode,
+    Relabel,
     RequiredIdField,
     RoomLayoutDescription,
+    SameCode,
     SesCode,
     SesValue,
     Sex,

@@ -957,14 +957,16 @@ fn reference_normalization_preserves_models_and_is_idempotent() {
     }
 }
 
-/// Guards: language retagging is reversible or refuses without partial changes.
+/// Guards: language retagging is reversible or refuses without partial changes. (A code
+///   retagged as itself is not a `Relabel`, so the identity case this once checked cannot be
+///   written.)
 /// Kind: policy
 /// Not a type: Closed language code types do not determine whether a concrete span or mixed-marker notation is supported or whether two successive admitted rewrites preserve the original semantics.
 /// State: [diagnostic-corpus-sources]
 /// Concurrency: [immutable-input-owned-models]
 #[test]
 fn reference_language_retagging_is_reversible_or_refuses_atomically() {
-    use talkbank_model::model::LanguageCode;
+    use talkbank_model::model::{LanguageCode, Relabel};
     use talkbank_transform::retag_language::{RetagRefusal, retag_language};
 
     let parser = TreeSitterParser::new().expect("parser");
@@ -979,8 +981,11 @@ fn reference_language_retagging_is_reversible_or_refuses_atomically() {
         // Establish a collision-free temporary name over the transform's
         // complete supported domain, including undeclared word markers.
         let mut probe = original.edit_copy();
-        let probe_stats = retag_language(&mut probe, &temporary, &probe_target)
-            .expect("temporary code absent from unsupported spans");
+        let probe_stats = retag_language(
+            &mut probe,
+            Relabel::new(temporary.clone(), probe_target.clone()).expect("two codes"),
+        )
+        .expect("temporary code absent from unsupported spans");
         assert!(
             probe_stats.is_empty(),
             "temporary-name collision: {}",
@@ -992,22 +997,13 @@ fn reference_language_retagging_is_reversible_or_refuses_atomically() {
             .expect("admitted declaration")
             .iter()
         {
-            let mut unchanged = original.edit_copy();
-            let identity = retag_language(&mut unchanged, from, from)
-                .expect("identity retagging needs no unsupported-span rewrite");
-            assert!(
-                identity.is_empty(),
-                "identity retagging must report no changes"
-            );
-            assert!(
-                original.semantic_eq(&unchanged),
-                "identity must preserve declarations and content"
-            );
             let mut renamed = original.edit_copy();
-            match retag_language(&mut renamed, from, &temporary) {
+            let away = Relabel::new(from.clone(), temporary.clone()).expect("a fresh code");
+            let back = Relabel::new(temporary.clone(), from.clone()).expect("a fresh code");
+            match retag_language(&mut renamed, away) {
                 Ok(stats) => {
                     assert!(stats.declarations > 0, "declared source must move");
-                    let restored_stats = retag_language(&mut renamed, &temporary, from)
+                    let restored_stats = retag_language(&mut renamed, back)
                         .expect("supported rename must be reversible");
                     assert_eq!(
                         stats,
@@ -1071,7 +1067,7 @@ fn reference_language_retagging_is_reversible_or_refuses_atomically() {
 /// Concurrency: Immutable fixtures are cached once; the repair owns its edit.
 #[test]
 fn language_retagging_matches_authored_reference_output() {
-    use talkbank_model::model::LanguageCode;
+    use talkbank_model::model::{LanguageCode, Relabel};
     use talkbank_transform::retag_language::{RetagStats, retag_language};
 
     let root = workspace_root().join("corpus/reference/word-features");
@@ -1112,8 +1108,11 @@ fn language_retagging_matches_authored_reference_output() {
             .expect("target passes required validation");
         let stats = retag_language(
             &mut actual,
-            &LanguageCode::new("sun").expect("source code"),
-            &LanguageCode::new("fin").expect("target code"),
+            Relabel::new(
+                LanguageCode::new("sun").expect("source code"),
+                LanguageCode::new("fin").expect("target code"),
+            )
+            .expect("two codes"),
         )
         .expect("all authored notations supported");
         assert_eq!(stats, expected_stats);

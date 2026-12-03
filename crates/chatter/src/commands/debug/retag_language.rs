@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use talkbank_model::model::LanguageCode;
-use talkbank_transform::retag_language::{RetagRefusal, retag_language};
+use talkbank_model::model::{LanguageCode, Relabel, SameCode};
+use talkbank_transform::retag_language::{RetagRefusal, RetagStats, retag_language};
 
 use super::*;
 
@@ -28,17 +28,20 @@ use super::*;
 /// [`InPlace::open`] for what that covers.
 pub fn run_retag_language(
     paths: &[PathBuf],
-    from: &LanguageCode,
-    to: &LanguageCode,
+    from: LanguageCode,
+    to: LanguageCode,
     commit: Commit,
 ) -> crate::exit_codes::CommandResult {
-    if from == to {
-        return Err(die("--from and --to are the same code; nothing to retag"));
-    }
+    let relabel = Relabel::new(from, to).map_err(|SameCode(code)| {
+        die(&format!(
+            "--from and --to are both {code}; nothing to retag"
+        ))
+    })?;
+    let (from, to) = (relabel.source(), relabel.target());
 
     let (files, parser) = super::transcripts_and_parser(paths)?;
-    let (mut files_changed, mut declarations, mut ids, mut scopes, mut removed, mut markers) =
-        (0usize, 0, 0, 0, 0, 0);
+    let mut files_changed = 0usize;
+    let mut totals = RetagStats::default();
     let mut refused: Vec<PathBuf> = Vec::new();
     let mut declaration_refusals = 0usize;
 
@@ -48,7 +51,7 @@ pub fn run_retag_language(
             continue;
         };
 
-        let stats = match retag_language(open.model_mut(), from, to) {
+        let stats = match retag_language(open.model_mut(), relabel.clone()) {
             Ok(stats) => stats,
             Err(RetagRefusal::Declaration(reason)) => {
                 declaration_refusals += 1;
@@ -75,11 +78,7 @@ pub fn run_retag_language(
         match open.commit(commit)? {
             Ok(Committed::Wrote | Committed::WouldWrite) => {
                 files_changed += 1;
-                declarations += stats.declarations;
-                ids += stats.id_languages;
-                scopes += stats.utterance_scopes;
-                removed += stats.utterance_scopes_removed;
-                markers += stats.word_markers;
+                totals += stats;
             }
             Ok(Committed::Unchanged) => {}
             Err(error) => {
@@ -96,10 +95,17 @@ pub fn run_retag_language(
     if files_changed == 0 && declaration_refusals == 0 && refused.is_empty() {
         outln!("No {from} occurrences to retag.");
     } else {
+        let RetagStats {
+            declarations,
+            id_languages,
+            utterance_scopes,
+            utterance_scopes_removed,
+            word_markers,
+        } = totals;
         outln!(
             "{action} {from} -> {to} in {files_changed} file(s): \
-             {declarations} declaration(s), {ids} @ID language field(s), {scopes} utterance scope(s), {markers} word marker(s); \
-             {removed} utterance scope(s) removed as naming the primary language."
+             {declarations} declaration(s), {id_languages} @ID language field(s), {utterance_scopes} utterance scope(s), {word_markers} word marker(s); \
+             {utterance_scopes_removed} utterance scope(s) removed as naming the primary language."
         );
     }
 
