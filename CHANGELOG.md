@@ -9,10 +9,21 @@ version and are listed under "Changed" / "Removed".
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-03
+
+A patch release: the language-audit program reports its build, and
+dependencies are current. Nothing Chatter accepts or rejects changes.
+
 ### Fixed
 
 - `chatter-languages --version` now prints its build stamp, as `chatter`
   does, so an installed copy can be checked against a release.
+
+### Changed
+
+- Dependencies updated, among them jiff 1.1, jsonschema 0.64 and rustls
+  0.23.47; the `fraction` and `num` crates and `nix` 0.31 are no longer
+  used.
 
 ## [0.36.0] - 2026-12-03
 
@@ -6494,7 +6505,8 @@ release because the book did not record one; dates are those the book gave.
   once file and fragment participant recovery agreed and both lexers preserved
   single logical line breaks.
 
-[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.36.1...HEAD
+[0.36.1]: https://github.com/TalkBank/chatter/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/TalkBank/chatter/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/TalkBank/chatter/compare/v0.34.3...v0.35.0
 [0.34.3]: https://github.com/TalkBank/chatter/compare/v0.34.2...v0.34.3
