@@ -70,7 +70,8 @@ fn reversed_languages_fixture_reports_a_default_language_mismatch_as_json() {
 }
 
 /// Guards: `--format precodes` writes one `type: precodes` record per file, carrying the digest
-///   of the exact bytes read and, for each `[- ita]` precode of the reversed fixture, its line,
+///   of the exact bytes read and, for each `[- ita]` precode of the reversed fixture, its
+///   utterance's main-tier line,
 ///   its role (`primary`: redundant, E780) and the real detector's confirmation that the Italian
 ///   utterance is Italian; then the summary. This record is what `chatter experimental transform
 ///   drop-redundant-precodes --vetting` reads back.
@@ -107,7 +108,7 @@ fn precodes_format_reports_each_precode_with_the_bytes_digest() {
         file["source"],
         talkbank_transform::language_vetting::SourceDigest::of(&source).to_string()
     );
-    let precodes = file["precodes"].as_array().expect("precodes");
+    let precodes = file["items"].as_array().expect("items");
     let seen: Vec<_> = precodes
         .iter()
         .map(|precode| {
@@ -129,7 +130,8 @@ fn precodes_format_reports_each_precode_with_the_bytes_digest() {
 }
 
 /// Guards: `--format unmarked` writes one `type: unmarked` record per file, bound to the exact
-///   bytes read, in the shape `talkbank_transform::language_tagging::UnmarkedFileVetting` reads:
+///   bytes read, in the shape the shared reader `talkbank_transform::language_vetting::ReadRecord`
+///   reads:
 ///   every unmarked line of the reversed `ita, deu` fixture (7 to 16, German) has a record, read with the real
 ///   detector as the declared `deu` or, below the confidence bar, as unjudged (never in force),
 ///   and the precoded lines (17 to 19) have no record. These are
@@ -141,7 +143,8 @@ fn precodes_format_reports_each_precode_with_the_bytes_digest() {
 /// Concurrency: [chatter-languages-journey-isolation]
 #[test]
 fn unmarked_format_reads_every_unmarked_utterance() {
-    use talkbank_transform::language_tagging::{UnmarkedEvidence, UnmarkedFileVetting};
+    use talkbank_transform::language_tagging::UnmarkedEvidence;
+    use talkbank_transform::language_vetting::{EvidenceRecord, ReadRecord};
 
     let fixture = talkbank_repo::root()
         .expect("runtime chatter checkout")
@@ -164,17 +167,21 @@ fn unmarked_format_reads_every_unmarked_utterance() {
     assert_eq!(records.len(), 2, "{stdout}");
     assert_eq!(records[0]["type"], "unmarked");
     assert_eq!(records[0]["primary"], "ita");
-    let vetting: UnmarkedFileVetting =
-        serde_json::from_value(records[0].clone()).expect("an unmarked vetting");
+    let record: ReadRecord =
+        serde_json::from_value(records[0].clone()).expect("an evidence record");
+    let EvidenceRecord::Unmarked(unmarked) = record else {
+        panic!("an unmarked record: {stdout}");
+    };
+    let vetting = unmarked.vetting;
     let source = std::fs::read_to_string(&fixture).expect("fixture readable");
     assert_eq!(
         vetting.source,
         talkbank_transform::language_vetting::SourceDigest::of(&source)
     );
     let lines: Vec<_> = vetting
-        .utterances
+        .items
         .iter()
-        .map(|record| record.line.get())
+        .map(|record| record.line.get().get())
         .collect();
     assert_eq!(lines, (7..=16).collect::<Vec<_>>(), "{stdout}");
     // German under an Italian primary: each line is German, or below the
@@ -182,12 +189,12 @@ fn unmarked_format_reads_every_unmarked_utterance() {
     // the language in force nor anything else.
     let deu = talkbank_model::model::LanguageCode::new("deu").expect("code");
     let german = vetting
-        .utterances
+        .items
         .iter()
         .filter(|record| record.evidence == UnmarkedEvidence::Declared(deu.clone()))
         .count();
     assert!(
-        vetting.utterances.iter().all(|record| matches!(
+        vetting.items.iter().all(|record| matches!(
             &record.evidence,
             UnmarkedEvidence::Declared(code) if *code == deu
         ) || record.evidence == UnmarkedEvidence::Unjudged),

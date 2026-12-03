@@ -1,92 +1,37 @@
 //! `chatter experimental transform drop-redundant-precodes`: preview,
 //! publication and refusal through the real binary, over the authored
-//! fixtures in `test-fixtures/drop-redundant-precodes/`.
-//!
-//! The vetting each test passes is written by the test with the transform's
-//! own digest, standing in for `chatter-languages --format precodes` (a
-//! separate binary): what is under test here is what the command does with a
-//! vetting, not how the detector reads the words.
+//! fixtures in `test-fixtures/drop-redundant-precodes/`, in the shared
+//! vetted-repair workspace (`common::vetted_repair`).
 
-use crate::common::{
-    CliHarness, assert_success, combined_output, reference_fixture, stdout_string,
-};
-use std::{fs, path::PathBuf, process::Output};
+use crate::common::vetted_repair::{Command, Mode, Workspace};
+use crate::common::{CliHarness, assert_success, combined_output, stdout_string};
+use std::fs;
 use talkbank_parser_tests::test_error::TestError;
-use talkbank_transform::language_vetting::SourceDigest;
 
 // Test state chatter-drop-precodes-tests-state: one isolated CliHarness and one owned temporary
 // directory holding a copy of the authored fixture and a vetting file written by the test; the
 // native child edits only those copies, which are read back after it completes.
 
-const FIXTURE: &str = "redundant.cha";
+const COMMAND: Command = Command {
+    name: "drop-redundant-precodes",
+    flag: "--vetting",
+    record: "precodes",
+    fixtures: "drop-redundant-precodes",
+    fixture: "redundant.cha",
+};
 
-/// Whether the child only previews or publishes.
-#[derive(Clone, Copy)]
-enum Mode {
-    Preview,
-    Apply,
-}
-
-/// A copy of the authored fixture and a vetting, in a directory the test owns.
-struct Workspace {
-    directory: tempfile::TempDir,
-}
-
-impl Workspace {
-    /// Copy the fixture and write a vetting of `vetted` bytes: line 8 confirmed, line 9
-    /// unjudged, line 10 (a switching precode) confirmed.
-    fn with_vetting_of(vetted: &str) -> Result<Self, TestError> {
-        let directory = tempfile::tempdir()?;
-        fs::copy(Self::authored(FIXTURE), directory.path().join(FIXTURE))?;
-        let record = serde_json::json!({
-            "type": "precodes",
-            "file": FIXTURE,
-            "source": SourceDigest::of(vetted).to_string(),
-            "precodes": [
-                {"line": 8, "code": "eng", "evidence": "confirmed"},
-                {"line": 9, "code": "eng", "evidence": "unjudged"},
-                {"line": 10, "code": "spa", "evidence": "confirmed"},
-            ],
-        });
-        let summary = serde_json::json!({"type": "summary", "total_files": 1});
-        fs::write(
-            directory.path().join("vetting.jsonl"),
-            format!("{record}\n{summary}\n"),
-        )?;
-        Ok(Self { directory })
-    }
-
-    fn authored(name: &str) -> PathBuf {
-        reference_fixture(&format!("test-fixtures/drop-redundant-precodes/{name}"))
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.directory.path().join(name)
-    }
-
-    fn read(&self) -> Result<String, TestError> {
-        Ok(fs::read_to_string(self.path(FIXTURE))?)
-    }
-
-    fn run(&self, harness: &CliHarness, mode: Mode) -> Result<Output, TestError> {
-        let mut command = harness.chatter_cmd();
-        command
-            .args([
-                "experimental",
-                "transform",
-                "drop-redundant-precodes",
-                "--vetting",
-            ])
-            .arg(self.path("vetting.jsonl"));
-        match mode {
-            Mode::Preview => {}
-            Mode::Apply => {
-                command.arg("--apply");
-            }
-        }
-        command.arg(self.path(FIXTURE));
-        Ok(command.output()?)
-    }
+/// A vetting of `vetted` bytes: line 8 confirmed, line 9 unjudged, line 10 (a switching
+/// precode) confirmed.
+fn workspace(vetted: &str) -> Result<Workspace, TestError> {
+    Workspace::new(
+        COMMAND,
+        vetted,
+        &serde_json::json!([
+            {"line": 8, "code": "eng", "evidence": "confirmed"},
+            {"line": 9, "code": "eng", "evidence": "unjudged"},
+            {"line": 10, "code": "spa", "evidence": "confirmed"},
+        ]),
+    )
 }
 
 /// Guards: the preview lists, by line, the confirmed redundant precode it would remove and the
@@ -101,8 +46,8 @@ impl Workspace {
 #[test]
 fn preview_then_apply_removes_only_the_confirmed_precode() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    let source = fs::read_to_string(Workspace::authored(FIXTURE))?;
-    let workspace = Workspace::with_vetting_of(&source)?;
+    let source = fs::read_to_string(COMMAND.authored(COMMAND.fixture))?;
+    let workspace = workspace(&source)?;
 
     let preview = workspace.run(&harness, Mode::Preview)?;
     assert_success(&preview, "preview");
@@ -130,7 +75,7 @@ fn preview_then_apply_removes_only_the_confirmed_precode() -> Result<(), TestErr
     );
     assert_eq!(
         workspace.read()?,
-        fs::read_to_string(Workspace::authored("redundant-expected.cha"))?
+        fs::read_to_string(COMMAND.authored("redundant-expected.cha"))?
     );
     Ok(())
 }
@@ -146,7 +91,7 @@ fn preview_then_apply_removes_only_the_confirmed_precode() -> Result<(), TestErr
 #[test]
 fn bytes_not_vetted_are_refused_unchanged() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    let workspace = Workspace::with_vetting_of("other bytes")?;
+    let workspace = workspace("other bytes")?;
     let source = workspace.read()?;
 
     let output = workspace.run(&harness, Mode::Apply)?;

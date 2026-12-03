@@ -36,6 +36,8 @@ use std::ops::Range;
 use talkbank_model::model::{ChatFile, ChatString, ChatWriter, Line};
 use talkbank_model::{ChatFileEdit, ErrorFreeChatFile, RefusedChatEdit};
 
+use crate::language_vetting::{Unbound, UtteranceLines, VettedEdit, VettedItem, Vettings};
+
 /// The parse did not reproduce its source, so no line owns a source slice
 /// and an edit could not be bound to bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -175,11 +177,23 @@ impl<'source, Origin> SourceBoundEdit<'source, Origin> {
         &mut self.edit
     }
 
-    /// The unedited source text beside the model, for an edit that maps
-    /// model positions back to the bytes it was parsed from (positions in
-    /// the model stay those of `source` until a line is edited).
-    pub fn source_and_model_mut(&mut self) -> (&str, &mut ChatFileEdit) {
-        (&self.source, &mut self.edit)
+    /// Bind the model to the evidence judged on its exact bytes, with the
+    /// main-tier line of each of its utterances, for a vetted repair.
+    ///
+    /// Call it before any other edit: the lines are read from the model's
+    /// positions, which are those of the source only until a line changes.
+    ///
+    /// # Errors
+    /// [`Unbound::NotVetted`] when the evidence has no record for these
+    /// bytes; [`Unbound::Unlocated`] when the parse left an utterance
+    /// without a position (a parser defect).
+    pub fn bind<'e, T: VettedItem>(
+        &'e mut self,
+        vettings: &'e Vettings<T>,
+    ) -> Result<VettedEdit<'e, T>, Unbound> {
+        let items = vettings.of(&self.source).ok_or(Unbound::NotVetted)?;
+        let lines = UtteranceLines::of(self.edit.document(), &self.source)?;
+        Ok(VettedEdit::new(&mut self.edit, lines, items))
     }
 
     /// The origin carried with the exact source bytes.

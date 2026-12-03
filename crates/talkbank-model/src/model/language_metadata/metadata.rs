@@ -198,6 +198,28 @@ impl LanguageMetadata {
         counts
     }
 
+    /// Of this utterance's words, resolved in canonical order, how many take
+    /// their language from a bare shortcut (`word@s` or a `[@s]`
+    /// annotation) under either this reading or `new`, and resolve
+    /// differently in `new`.
+    ///
+    /// For a repair that changes what a bare shortcut means: a reordered
+    /// declaration, or a new precode, which moves the baseline a bare `@s`
+    /// switches away from. A shortcut that switches to nothing (from a
+    /// further language, or with no secondary) is `Unresolved` on that
+    /// side, so both sides are asked.
+    #[must_use]
+    pub fn shortcut_words_changed(&self, new: &Self) -> usize {
+        self.word_languages
+            .iter()
+            .zip(new.word_languages.iter())
+            .filter(|(old, new)| {
+                (old.source.is_shortcut() || new.source.is_shortcut())
+                    && old.languages != new.languages
+            })
+            .count()
+    }
+
     /// Return whether this utterance should be treated as code-switching.
     ///
     /// This returns `true` when at least two distinct languages appear across

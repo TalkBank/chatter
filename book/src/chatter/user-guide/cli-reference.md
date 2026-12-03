@@ -303,7 +303,9 @@ FILE is the output of `chatter-languages --format precodes` for the same
 files (see [Language Audit](language-audit.md)). A redundant precode is often
 the trace of a reversed `@Languages` order, where it is the one correct
 label, so a precode whose utterance read as another language, or could not
-be read confidently (too short, not confident), is kept and listed by line.
+be read confidently (too short, not confident), is kept and listed by line,
+and a vetting item at a line with no precode it could remove is reported as
+not applied.
 
 `tag-languages --decisions FILE` gives an utterance with no precode the
 `[- code]` precode a person decided on by reading it in context. FILE holds

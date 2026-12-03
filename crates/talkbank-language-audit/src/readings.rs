@@ -38,25 +38,26 @@
 //! [`LabelReading::NotJudged`] with the reason. Every utterance read gets
 //! exactly one reading; none is dropped.
 //!
-//! The results are a [`PrecodeVetting`] and an [`UnmarkedVetting`], each
-//! bound to the judged bytes by their digest. Their records carry the
-//! [`VettedPrecode`] and [`VettedUnmarked`] fields flattened in, so the
-//! repairs in `chatter` (`drop-redundant-precodes`, `tag-languages`) read the
-//! same JSON back with their own types.
+//! The results are written as the shared evidence record
+//! ([`talkbank_transform::language_vetting::EvidenceRecord`]): a
+//! [`PrecodeVetting`] and an [`UnmarkedVetting`], each bound to the judged
+//! bytes by their digest, whose verdicts carry the fields a repair reads
+//! ([`VettedPrecode`], [`VettedUnmarked`]) flattened in. A verdict is made
+//! only from its reading, so its evidence cannot contradict it.
 
 use serde::Serialize;
-use talkbank_model::model::LanguageCode;
+use talkbank_model::model::{DeclaredRole, LanguageCode};
 use talkbank_transform::language_tagging::{UnmarkedEvidence, VettedUnmarked};
-use talkbank_transform::language_vetting::SourceDigest;
+use talkbank_transform::language_vetting::{FileVetting, MainTierLine, SourceDigest, UnmarkedFile};
 use talkbank_transform::redundant_precode::{PrecodeEvidence, VettedPrecode};
 
 use super::detectable::{Detectable, coverage};
 use super::detector::{Confidence, DetectorFamily, LanguageDetector};
-use super::findings::RunAbstention;
+use super::findings::ReadingAbstention;
 use super::plan::{Detected, FilePlan};
-use super::policy::{MIN_RUN_LETTERS, UNDECLARED_CONFIDENCE, leading_family};
-use super::runs::{PrecodeRole, PrecodedUtterance, TranscriptRuns, UnmarkedUtterance};
-use super::text::{Refusal, RunText};
+use super::policy::{UNDECLARED_CONFIDENCE, decidable, judgeable, leading_family, read_among};
+use super::runs::{PrecodedUtterance, PrecodedUtterances, UnmarkedUtterance, UnmarkedUtterances};
+use super::text::RunText;
 
 /// Confidence an utterance's reading needs, for its labelled language or for
 /// another declared one.
@@ -102,7 +103,7 @@ pub enum LabelReading {
     /// Not read.
     NotJudged {
         /// Why.
-        reason: RunAbstention,
+        reason: ReadingAbstention,
     },
 }
 
@@ -119,46 +120,78 @@ impl LabelReading {
 }
 
 /// One precode, its utterance's text, and the reading.
+///
+/// Made only by [`Self::of`], which computes the evidence from the reading,
+/// so the two cannot disagree; read through its accessors.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PrecodeVerdict {
-    /// Line, code and evidence: the fields the transform reads back. The
-    /// evidence is computed from `reading` when the verdict is made.
+    /// Line, code and evidence: the fields the repair reads back.
     #[serde(flatten)]
-    pub vetted: VettedPrecode,
-    /// The code's role in `@Languages`; `primary` is E780.
-    pub role: PrecodeRole,
+    vetted: VettedPrecode,
+    /// The code's role in `@Languages`; `primary` is E780, `null` an
+    /// undeclared code (E755).
+    role: Option<DeclaredRole>,
     /// The governed words as the detector read them.
-    pub text: String,
+    text: String,
     /// The reading.
     #[serde(flatten)]
-    pub reading: LabelReading,
+    reading: LabelReading,
 }
 
 impl PrecodeVerdict {
-    fn of(utterance: &PrecodedUtterance, reading: LabelReading) -> Self {
+    fn of(utterance: PrecodedUtterance, reading: LabelReading) -> Self {
         Self {
             vetted: VettedPrecode {
                 line: utterance.line,
-                code: utterance.code.clone(),
+                code: utterance.code,
                 evidence: reading.precode_evidence(),
             },
             role: utterance.role,
-            text: utterance.text.as_str().to_owned(),
+            text: utterance.text.into_string(),
             reading,
         }
     }
+
+    /// The precoded utterance's main-tier line.
+    #[must_use]
+    pub const fn line(&self) -> MainTierLine {
+        self.vetted.line
+    }
+
+    /// The code the precode names.
+    #[must_use]
+    pub const fn code(&self) -> &LanguageCode {
+        &self.vetted.code
+    }
+
+    /// The code's role in `@Languages`; `None` for an undeclared code.
+    #[must_use]
+    pub const fn role(&self) -> Option<DeclaredRole> {
+        self.role
+    }
+
+    /// The governed words as the detector read them.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The reading.
+    #[must_use]
+    pub const fn reading(&self) -> &LabelReading {
+        &self.reading
+    }
+
+    /// What the reading means for the precode.
+    #[must_use]
+    pub const fn evidence(&self) -> PrecodeEvidence {
+        self.vetted.evidence
+    }
 }
 
-/// Every precode of one file, read, and bound to the bytes judged.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct PrecodeVetting {
-    /// The digest of the judged bytes.
-    pub source: SourceDigest,
-    /// One verdict per placed precode, in file order.
-    pub precodes: Vec<PrecodeVerdict>,
-    /// Precodes with no source position, which no verdict can name.
-    pub unplaced: usize,
-}
+/// Every precode of one file, read, and bound to the bytes judged: the
+/// `precodes` evidence record.
+pub type PrecodeVetting = FileVetting<PrecodeVerdict>;
 
 /// Which detector decides a file's precoded utterances, chosen once per
 /// file from the languages its declaration gives the detector.
@@ -199,59 +232,96 @@ impl<'d> FileReader<'d> {
 
     /// Read `text` against its label `code`.
     fn read(&self, code: &LanguageCode, text: &RunText) -> LabelReading {
-        match &self.reader {
+        let read = match &self.reader {
             Some(reader) => read(&self.plan, reader, self.open, code, text),
             // The declaration names no language the detector models, so no
             // label can be judged: a code the detector models is not among
             // the declared ones it models, any other is unsupported.
-            None => LabelReading::NotJudged {
-                reason: match coverage(code).detectable() {
-                    Some(_) => RunAbstention::NotDeclared,
-                    None => RunAbstention::Unsupported,
-                },
-            },
-        }
+            None => Err(match coverage(code).detectable() {
+                Some(_) => ReadingAbstention::NotDeclared,
+                None => ReadingAbstention::Unsupported,
+            }),
+        };
+        read.unwrap_or_else(|reason| LabelReading::NotJudged { reason })
     }
 }
 
-/// Read every precode of `runs`, from a file whose bytes have `source`.
+/// Read every precode of `precoded`, from a file whose bytes have `source`.
 pub(super) fn vet_precodes(
-    runs: TranscriptRuns,
+    precoded: PrecodedUtterances,
     source: SourceDigest,
     detectors: &dyn DetectorFamily,
 ) -> PrecodeVetting {
-    let TranscriptRuns {
+    let PrecodedUtterances {
         declared,
-        precoded,
-        unplaced_precodes,
-        ..
-    } = runs;
+        utterances,
+    } = precoded;
     let reader = FileReader::of(declared, detectors);
-    let precodes = precoded
-        .iter()
+    let items = utterances
+        .into_iter()
         .map(|utterance| {
-            PrecodeVerdict::of(utterance, reader.read(&utterance.code, &utterance.text))
+            let reading = reader.read(&utterance.code, &utterance.text);
+            PrecodeVerdict::of(utterance, reading)
         })
         .collect();
-    PrecodeVetting {
+    FileVetting {
+        file: None,
         source,
-        precodes,
-        unplaced: unplaced_precodes,
+        items,
     }
 }
 
 /// One unmarked utterance, its text, and the reading against the primary.
+///
+/// Made only by [`Self::of`], which computes the evidence from the reading,
+/// so the two cannot disagree; read through its accessors.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct UnmarkedVerdict {
-    /// Line and evidence: the fields the transform reads back. The evidence
-    /// is computed from `reading` when the verdict is made.
+    /// Line and evidence: the fields a reader's tool reads back.
     #[serde(flatten)]
-    pub vetted: VettedUnmarked,
+    vetted: VettedUnmarked,
     /// The words in the language in force as the detector read them.
-    pub text: String,
+    text: String,
     /// The reading, against the primary language.
     #[serde(flatten)]
-    pub reading: LabelReading,
+    reading: LabelReading,
+}
+
+impl UnmarkedVerdict {
+    fn of(utterance: UnmarkedUtterance, reading: LabelReading) -> Self {
+        Self {
+            vetted: VettedUnmarked {
+                line: utterance.line,
+                evidence: reading.unmarked_evidence(),
+            },
+            text: utterance.text.into_string(),
+            reading,
+        }
+    }
+
+    /// The utterance's main-tier line.
+    #[must_use]
+    pub const fn line(&self) -> MainTierLine {
+        self.vetted.line
+    }
+
+    /// The words in the language in force as the detector read them.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The reading, against the primary language.
+    #[must_use]
+    pub const fn reading(&self) -> &LabelReading {
+        &self.reading
+    }
+
+    /// What the reading means for the utterance.
+    #[must_use]
+    pub const fn evidence(&self) -> &UnmarkedEvidence {
+        &self.vetted.evidence
+    }
 }
 
 impl LabelReading {
@@ -277,89 +347,69 @@ impl LabelReading {
     }
 }
 
-/// Every unmarked utterance of one file, read, and bound to the bytes judged.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct UnmarkedVetting {
-    /// The digest of the judged bytes.
-    pub source: SourceDigest,
-    /// The language every unmarked utterance is labelled with.
-    pub primary: LanguageCode,
-    /// One verdict per placed unmarked utterance, in file order.
-    pub utterances: Vec<UnmarkedVerdict>,
-    /// Unmarked utterances with no source position, which no verdict can
-    /// name.
-    pub unplaced: usize,
-}
+/// Every unmarked utterance of one file, read against the primary, and
+/// bound to the bytes judged: the `unmarked` evidence record.
+pub type UnmarkedVetting = UnmarkedFile<UnmarkedVerdict>;
 
-/// Read every unmarked utterance of `runs` against the primary language,
+/// Read every unmarked utterance of `unmarked` against the primary language,
 /// from a file whose bytes have `source`.
 pub(super) fn vet_unmarked(
-    runs: TranscriptRuns,
+    unmarked: UnmarkedUtterances,
     source: SourceDigest,
     detectors: &dyn DetectorFamily,
 ) -> UnmarkedVetting {
-    let TranscriptRuns {
+    let UnmarkedUtterances {
         declared,
-        unmarked,
-        unplaced_unmarked,
-        ..
-    } = runs;
+        utterances,
+    } = unmarked;
     let primary = declared.primary().clone();
     let reader = FileReader::of(declared, detectors);
-    let utterances = unmarked
-        .iter()
-        .map(|utterance: &UnmarkedUtterance| {
+    let items = utterances
+        .into_iter()
+        .map(|utterance| {
             let reading = reader.read(&primary, &utterance.text);
-            UnmarkedVerdict {
-                vetted: VettedUnmarked {
-                    line: utterance.line,
-                    evidence: reading.unmarked_evidence(),
-                },
-                text: utterance.text.as_str().to_owned(),
-                reading,
-            }
+            UnmarkedVerdict::of(utterance, reading)
         })
         .collect();
-    UnmarkedVetting {
-        source,
+    UnmarkedFile {
+        vetting: FileVetting {
+            file: None,
+            source,
+            items,
+        },
         primary,
-        utterances,
-        unplaced: unplaced_unmarked,
     }
 }
 
 /// Read one utterance's governed words `text` against its label `label`.
+///
+/// The same steps as a run's reading ([`super::policy`]): the label and
+/// text admitted by [`judgeable`], the file's detector by [`read_among`],
+/// an undecidable reading refused by [`decidable`]; between them, the open
+/// detector's say on an undeclared language, and the one-language case.
 fn read(
     plan: &FilePlan,
     reader: &Reader<'_>,
     open: &dyn LanguageDetector,
     label: &LanguageCode,
     text: &RunText,
-) -> LabelReading {
-    let not_judged = |reason| LabelReading::NotJudged { reason };
-    if let Err(reason) = plan.admit_label(label) {
-        return not_judged(reason);
-    }
-    let text = match text.judgeable(MIN_RUN_LETTERS, plan.scripts()) {
-        Ok(text) => text,
-        Err(Refusal::TooShort(_)) => return not_judged(RunAbstention::TooShort),
-        Err(Refusal::Romanized(_)) => return not_judged(RunAbstention::Romanized),
-    };
+) -> Result<LabelReading, ReadingAbstention> {
+    let text = judgeable(plan, label, text)?;
     // 1. The open detector: a confident undeclared family overrides.
     let open_leader = match open.scores(&text) {
         Ok(Some(scores)) => Some(leading_family(&scores, text.letters())),
         // Nothing scored: the file detector below may still read it.
         Ok(None) => None,
-        Err(_) => return not_judged(RunAbstention::DetectorFault),
+        Err(_) => return Err(ReadingAbstention::DetectorFault),
     };
     if let Some((detected, confidence)) = open_leader
         && !plan.declares_kin_of(detected)
         && confidence.reaches(UNDECLARED_CONFIDENCE)
     {
-        return LabelReading::Undeclared {
+        return Ok(LabelReading::Undeclared {
             detected,
             confidence,
-        };
+        });
     }
     // 2. What the deciding detector reads, as this file's declaration means it.
     let (detected, confidence) = match reader {
@@ -369,28 +419,16 @@ fn read(
                 true => (plan.interpret(*only, text.as_str()), confidence),
                 false => (Detected::Outside(leader), confidence),
             },
-            None => return not_judged(RunAbstention::NoDetection),
+            None => return Err(ReadingAbstention::NoDetection),
         },
-        Reader::Among(among) => match among.scores(&text) {
-            Ok(Some(scores)) => {
-                let best = scores.best();
-                (
-                    plan.interpret(best.language.as_read_in(text.letters()), text.as_str()),
-                    best.confidence,
-                )
-            }
-            Ok(None) => return not_judged(RunAbstention::NoDetection),
-            Err(_) => return not_judged(RunAbstention::DetectorFault),
-        },
+        Reader::Among(among) => read_among(plan, among.as_ref(), &text)?,
     };
+    let detected = decidable(detected, label)?;
     let named = match &detected {
         Detected::Language(code) => code == label,
-        Detected::OneOf(languages) if languages.contains(label) => {
-            return not_judged(RunAbstention::Undecidable);
-        }
         Detected::OneOf(_) | Detected::Outside(_) => false,
     };
-    match (confidence.reaches(READING_CONFIDENCE), named) {
+    Ok(match (confidence.reaches(READING_CONFIDENCE), named) {
         (true, true) => LabelReading::Named { confidence },
         (true, false) => LabelReading::OtherDeclared {
             detected,
@@ -400,5 +438,5 @@ fn read(
             leaning: detected,
             confidence,
         },
-    }
+    })
 }

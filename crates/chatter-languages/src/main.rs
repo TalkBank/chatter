@@ -76,9 +76,10 @@ pub(crate) enum Format {
     /// One JSON object per file and a summary, one per line
     Json,
     /// Per precode, one JSON object per file and a summary, one per line:
-    /// for each `[- code]` precoded utterance, the precode's line, code and
-    /// role in `@Languages` (`primary` is a redundant precode, E780), the
-    /// words it governs, what the detectors read them as (`named`,
+    /// in the file record's `items`, for each `[- code]` precoded utterance,
+    /// its main tier's line, the precode's code and its role in `@Languages`
+    /// (`primary` is a redundant precode, E780; `null` for a code the header
+    /// does not declare), the words it governs, what the detectors read them as (`named`,
     /// `other_declared`, `undeclared`, `not_confident` or `not_judged` with
     /// the reason) and the evidence that gives (`confirmed`, `contradicted`,
     /// `unjudged`). The file's record (`type: precodes`) carries the digest
@@ -86,7 +87,8 @@ pub(crate) enum Format {
     /// transform drop-redundant-precodes --vetting`
     Precodes,
     /// Per unmarked utterance, one JSON object per file and a summary, one
-    /// per line: for each utterance with no `[- code]` precode, its main
+    /// per line: in the file record's `items`, for each utterance with no
+    /// `[- code]` precode, its main
     /// tier's line, the words in the primary language it claims by default,
     /// what the detectors read them as against that primary (`named` is the
     /// primary; `other_declared`, `undeclared`, `not_confident`,

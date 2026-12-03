@@ -130,10 +130,11 @@ chatter-languages --format precodes corpus/ > vetting.jsonl
 ```
 
 Each file is one `"type": "precodes"` object: `source`, the BLAKE3 digest
-of the exact bytes read, and `precodes`, one entry per precode in file order
-with its `line` (the line of the `[- code]` token), `code`, `role` in
-`@Languages` (`primary` is the redundant E780 case; `secondary`, `further`,
-`undeclared`), the `text` of the words it governs (not those under their own
+of the exact bytes read, and `items`, one entry per precoded utterance in
+file order with its `line` (the utterance's main-tier line), `code`, `role`
+in `@Languages` (`primary` is the redundant E780 case; `secondary`,
+`further`; `null` for a code the header does not declare), the `text` of the
+words it governs (not those under their own
 `@s` or a span), the `reading` and the `evidence` it gives:
 
 | `reading` | Means | `evidence` |
@@ -168,7 +169,7 @@ chatter-languages --format unmarked corpus/ > unmarked.jsonl
 ```
 
 Each file is one `"type": "unmarked"` object with `source` (the digest),
-`primary`, and `utterances`, one per unmarked utterance with its main tier's
+`primary`, and `items`, one per unmarked utterance with its main tier's
 `line`, the `text` read (the words in the primary language by default; words
 under their own `@s` or a span are not), the `reading` (as above, against
 the primary) and the `evidence`: `in_force` (confidently the primary),
@@ -183,13 +184,14 @@ the words alone. The reader records each decision in a `read_decisions`
 file, one object per transcript bound to the same `source` digest:
 
 ```json
-{"type":"read_decisions","file":"a.cha","source":"<digest>","decisions":[
+{"type":"read_decisions","file":"a.cha","source":"<digest>","items":[
   {"line":7,"decision":{"tag":"ita"},"reason":"CHI non lo so: Italian","detector":{"declared":"ita"}},
   {"line":9,"decision":"unclear","reason":"CHI no: the word alone does not decide","detector":"unjudged"}]}
 ```
 
-`decision` is `{"tag": code}`, `"keep"` or `"unclear"`, and `reason` may not
-be blank. `chatter experimental transform tag-languages --decisions FILE`
+`decision` is `{"tag": code}`, `"keep"` or `"unclear"`, `reason` may not
+be blank, `line` is the utterance's main-tier line, and `file` is for a
+person and may be left out. `chatter experimental transform tag-languages --decisions FILE`
 applies only the `tag` decisions and lists every other unmarked utterance
 with its reason.
 

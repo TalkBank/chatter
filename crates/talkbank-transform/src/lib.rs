@@ -98,6 +98,7 @@ mod test_support;
 pub use speaker_headers::SpeakerRewriteError;
 pub mod splice;
 pub mod utterance_split;
+pub mod vetted_repair;
 
 // Transcript merge / adjudication surface (corpus-agnostic workflow).
 pub mod adjudication;

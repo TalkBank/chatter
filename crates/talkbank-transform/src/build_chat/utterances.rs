@@ -17,8 +17,8 @@
 
 use talkbank_model::Location;
 use talkbank_model::model::{
-    Bullet, DeclaredLanguage, DependentTier, Header, LanguageCode, Line, MainTier, MainTierLocations,
-    Utterance,
+    Bullet, DeclaredLanguage, DependentTier, Header, LanguageCode, Line, MainTier,
+    MainTierLocations, Utterance,
 };
 use talkbank_model::validation::MainTierSpeaker;
 

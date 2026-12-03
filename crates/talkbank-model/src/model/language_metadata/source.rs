@@ -73,3 +73,19 @@ pub enum LanguageSource {
     #[validation_tag(error)]
     Unresolved,
 }
+
+impl LanguageSource {
+    /// Whether the language came from a bare shortcut: `word@s` or a bare
+    /// `[@s]` annotation.
+    #[must_use]
+    pub const fn is_shortcut(&self) -> bool {
+        match self {
+            Self::WordShortcut | Self::SpanShortcut => true,
+            Self::Default
+            | Self::TierScoped
+            | Self::WordExplicit
+            | Self::SpanExplicit
+            | Self::Unresolved => false,
+        }
+    }
+}

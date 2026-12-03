@@ -12,12 +12,12 @@
 use super::detectable::{Detectable, Kinship};
 use super::detector::{Confidence, DetectorFamily, LanguageDetector};
 use super::findings::{
-    DefaultLanguageFinding, FileAbstention, LanguageAudit, RunAbstention, RunExample, RunTally,
-    TagFinding, TagMismatch, UndeclaredFinding, Votes,
+    DefaultLanguageFinding, FileAbstention, LanguageAudit, ReadingAbstention, RunAbstention,
+    RunExample, RunTally, TagFinding, TagMismatch, UndeclaredFinding, Votes,
 };
 use super::plan::{Detected, FilePlan, PrimaryReading};
 use super::runs::{DetectionRun, Provenance, TranscriptRuns};
-use super::text::{LetterMinimum, Refusal, RunText};
+use super::text::{JudgeableText, LetterMinimum, Refusal, RunText};
 use talkbank_model::model::NonEmptyVec;
 
 /// Letters (in alphabetic equivalents) a run needs before it is judged.
@@ -109,33 +109,71 @@ fn read_run(
     run: &DetectionRun,
     threshold: Confidence,
 ) -> RunReading {
-    if let Err(reason) = plan.admit_label(&run.label().code) {
-        return RunReading::Abstained(reason);
-    }
-    let text = match run.text().judgeable(MIN_RUN_LETTERS, plan.scripts()) {
-        Ok(text) => text,
-        Err(Refusal::TooShort(_)) => return RunReading::Abstained(RunAbstention::TooShort),
-        Err(Refusal::Romanized(_)) => return RunReading::Abstained(RunAbstention::Romanized),
-    };
-    let scores = match detector.scores(&text) {
-        Ok(Some(scores)) => scores,
-        Ok(None) => return RunReading::Abstained(RunAbstention::NoDetection),
-        Err(_) => return RunReading::Abstained(RunAbstention::DetectorFault),
-    };
-    let best = scores.best();
-    let detected = plan.interpret(best.language.as_read_in(text.letters()), text.as_str());
-    match &detected {
-        Detected::OneOf(languages) if languages.contains(&run.label().code) => {
-            return RunReading::Abstained(RunAbstention::Undecidable);
-        }
-        Detected::OneOf(_) | Detected::Language(_) | Detected::Outside(_) => {}
-    }
-    match best.confidence.reaches(threshold) {
-        true => RunReading::Read {
-            detected,
-            confidence: best.confidence,
+    let label = &run.label().code;
+    let read = judgeable(plan, label, run.text()).and_then(|text| {
+        let (detected, confidence) = read_among(plan, detector, &text)?;
+        Ok((decidable(detected, label)?, confidence))
+    });
+    match read {
+        Ok((detected, confidence)) => match confidence.reaches(threshold) {
+            true => RunReading::Read {
+                detected,
+                confidence,
+            },
+            false => RunReading::Abstained(RunAbstention::NotConfident),
         },
-        false => RunReading::Abstained(RunAbstention::NotConfident),
+        Err(reason) => RunReading::Abstained(reason.into()),
+    }
+}
+
+/// The text of a run or an utterance labelled `label`, if a detector can
+/// judge it in this file: the first steps of every reading, a run's
+/// ([`read_run`]) and an utterance's ([`super::readings`]).
+pub(super) fn judgeable<'t>(
+    plan: &FilePlan,
+    label: &talkbank_model::model::LanguageCode,
+    text: &'t RunText,
+) -> Result<JudgeableText<'t>, ReadingAbstention> {
+    plan.admit_label(label)?;
+    match text.judgeable(MIN_RUN_LETTERS, plan.scripts()) {
+        Ok(text) => Ok(text),
+        Err(Refusal::TooShort(_)) => Err(ReadingAbstention::TooShort),
+        Err(Refusal::Romanized(_)) => Err(ReadingAbstention::Romanized),
+    }
+}
+
+/// What `detector`, choosing among this file's declared languages, reads
+/// `text` as: its best language as the plan interprets it, and its
+/// confidence.
+pub(super) fn read_among(
+    plan: &FilePlan,
+    detector: &dyn LanguageDetector,
+    text: &JudgeableText<'_>,
+) -> Result<(Detected, Confidence), ReadingAbstention> {
+    match detector.scores(text) {
+        Ok(Some(scores)) => {
+            let best = scores.best();
+            Ok((
+                plan.interpret(best.language.as_read_in(text.letters()), text.as_str()),
+                best.confidence,
+            ))
+        }
+        Ok(None) => Err(ReadingAbstention::NoDetection),
+        Err(_) => Err(ReadingAbstention::DetectorFault),
+    }
+}
+
+/// `detected`, unless it is several languages the detector cannot separate
+/// with `label` among them, which no reading can decide.
+pub(super) fn decidable(
+    detected: Detected,
+    label: &talkbank_model::model::LanguageCode,
+) -> Result<Detected, ReadingAbstention> {
+    match &detected {
+        Detected::OneOf(languages) if languages.contains(label) => {
+            Err(ReadingAbstention::Undecidable)
+        }
+        Detected::OneOf(_) | Detected::Language(_) | Detected::Outside(_) => Ok(detected),
     }
 }
 

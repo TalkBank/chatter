@@ -30,6 +30,7 @@
 //! cannot write (a closed pipe) returns, which closes the channel, and each
 //! worker stops at its next send.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -37,34 +38,33 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use talkbank_language_audit::{
     DeclarationProblem, DefaultLanguageFinding, Detected, FileAbstention, LanguageAudit,
-    LinguaDetectors, PrecodeVetting, RunExample, TagFinding, UndeclaredFinding, UnmarkedVetting,
-    Verdict, audit_transcript, vet_precodes, vet_unmarked,
+    LinguaDetectors, PrecodeVetting, RunExample, RunsRefusal, TagFinding, UndeclaredFinding,
+    UnmarkedVetting, Verdict, audit_transcript, vet_precodes, vet_unmarked,
 };
-
-use talkbank_transform::worker_pool::PoolShortfall;
-
+use talkbank_transform::ErrorFreeSourceChat;
 use talkbank_transform::json_lines::{wire_path, write_json_line};
+use talkbank_transform::language_vetting::EvidenceRecord;
+use talkbank_transform::worker_pool::PoolShortfall;
 
 use crate::{Format, Stop, outln, parser_init_failed};
 
 /// Tag mismatches shown per file in the text report (the JSON has all).
 const TEXT_EXAMPLES: usize = 3;
 
-/// What happened to one file.
+/// What happened to one file: what its mode read from it, or why nothing
+/// was read.
+enum FileOutcome<R> {
+    /// The file was read in the run's mode.
+    Read(R),
+    /// The file could not be read.
+    NotRead(NotRead),
+}
+
+/// Why a file was not read. Serialized as the `status` of its `file`
+/// record, in every JSON mode.
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
-enum FileOutcome {
-    /// The file was audited.
-    Audited {
-        /// The verdicts that flag it, in check order; empty when none did.
-        verdicts: Vec<Verdict>,
-        /// The full audit.
-        audit: Box<LanguageAudit>,
-    },
-    /// Its precodes were read (`--format precodes`).
-    Vetted(Box<PrecodeVetting>),
-    /// Its unmarked utterances were read (`--format unmarked`).
-    VettedUnmarked(Box<UnmarkedVetting>),
+enum NotRead {
     /// The file could not be read.
     Unreadable {
         /// The read error, for a person.
@@ -75,7 +75,8 @@ enum FileOutcome {
         /// How many parse diagnostics it has.
         diagnostics: usize,
     },
-    /// The parser failed on the file: a tool fault, not a verdict on it.
+    /// The parser failed on the file, or left an utterance it cannot place:
+    /// a tool fault, not a verdict on it.
     ParserFault {
         /// The failure, for a person.
         detail: String,
@@ -87,35 +88,39 @@ enum FileOutcome {
     },
 }
 
-/// One JSON line.
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum Record<'a> {
-    /// One file's outcome.
-    File {
-        file: std::borrow::Cow<'a, str>,
-        #[serde(flatten)]
-        outcome: &'a FileOutcome,
-    },
-    /// One file's precode readings: the record
-    /// `talkbank_transform::language_vetting::VettingRecord::Precodes`
-    /// reads back.
-    Precodes {
-        file: std::borrow::Cow<'a, str>,
-        #[serde(flatten)]
-        vetting: &'a PrecodeVetting,
-    },
-    /// One file's unmarked-utterance readings: the record
-    /// `talkbank_transform::language_vetting::VettingRecord::Unmarked`
-    /// reads back.
-    Unmarked {
-        file: std::borrow::Cow<'a, str>,
-        #[serde(flatten)]
-        vetting: &'a UnmarkedVetting,
-    },
-    /// The run's totals, last.
-    Summary(&'a Totals),
+impl From<RunsRefusal> for NotRead {
+    fn from(refusal: RunsRefusal) -> Self {
+        match refusal {
+            RunsRefusal::Declaration(problem) => Self::NoDeclaration { problem },
+            RunsRefusal::Unlocated(unlocated) => Self::ParserFault {
+                detail: unlocated.to_string(),
+            },
+        }
+    }
 }
+
+/// A whole-file audit (`--format text` and `--format json`).
+#[derive(Serialize)]
+#[serde(tag = "status", rename = "audited")]
+struct Audited {
+    /// The verdicts that flag it, in check order; empty when none did.
+    verdicts: Vec<Verdict>,
+    /// The full audit.
+    audit: Box<LanguageAudit>,
+}
+
+/// The payload of a `file` record: the file's path and its status, either
+/// an [`Audited`] or a [`NotRead`].
+#[derive(Serialize)]
+struct FileRecord<'a, Status> {
+    file: Cow<'a, str>,
+    #[serde(flatten)]
+    status: &'a Status,
+}
+
+/// One JSON line, in the shared evidence format; a mode fills the record
+/// types it writes and leaves the others as `()`, never constructed.
+type Line<'a, Precode, Unmarked, File> = EvidenceRecord<Precode, Unmarked, File, &'a Totals>;
 
 /// The run's totals.
 #[derive(Default, Serialize)]
@@ -149,23 +154,22 @@ impl Totals {
         self.not_audited += missing.get();
     }
 
-    fn count(&mut self, outcome: &FileOutcome) {
+    /// Count one file: read, with its verdicts (none for a per-utterance
+    /// reading), or not.
+    fn count(&mut self, outcome: Result<&[Verdict], &NotRead>) {
         self.total_files += 1;
         let verdicts = match outcome {
-            FileOutcome::Audited { verdicts, .. } => verdicts,
-            // Per-utterance readings raise no file verdict.
-            FileOutcome::Vetted(_) | FileOutcome::VettedUnmarked(_) => {
-                self.audited += 1;
-                return;
-            }
-            FileOutcome::ParserFault { .. } => {
+            Ok(verdicts) => verdicts,
+            Err(NotRead::ParserFault { .. }) => {
                 self.not_audited += 1;
                 self.parser_faults += 1;
                 return;
             }
-            FileOutcome::Unreadable { .. }
-            | FileOutcome::ParseErrors { .. }
-            | FileOutcome::NoDeclaration { .. } => {
+            Err(
+                NotRead::Unreadable { .. }
+                | NotRead::ParseErrors { .. }
+                | NotRead::NoDeclaration { .. },
+            ) => {
                 self.not_audited += 1;
                 return;
             }
@@ -183,6 +187,184 @@ impl Totals {
             };
             *counter += 1;
         }
+    }
+}
+
+/// One `--format`: what is read from each file and how it is written.
+///
+/// Each format is its own type, so a file read in one mode can only be
+/// written by that mode: no format meets another format's reading, and no
+/// match needs an arm for the pairings that cannot happen.
+trait Mode: Sync {
+    /// What one file yields in this mode.
+    type Read: Send;
+
+    /// Read one parsed file.
+    fn read(
+        &self,
+        file: &ErrorFreeSourceChat<'_>,
+        detectors: &LinguaDetectors,
+    ) -> Result<Self::Read, RunsRefusal>;
+
+    /// The file verdicts a reading raises, for the totals.
+    fn verdicts(read: &Self::Read) -> &[Verdict];
+
+    /// Write one file's outcome.
+    fn write(&self, path: &Path, outcome: FileOutcome<Self::Read>) -> crate::Outcome;
+
+    /// Write the run's totals, last.
+    fn finish(&self, totals: &Totals) -> crate::Outcome;
+}
+
+/// `--format text`: a per-file report for a person.
+struct TextReport;
+/// `--format json`: one `file` record per file.
+struct JsonReport;
+/// `--format precodes`: one `precodes` record per file.
+struct PrecodeReadings;
+/// `--format unmarked`: one `unmarked` record per file.
+struct UnmarkedReadings;
+
+/// The whole-file audit both report modes read.
+fn audit(
+    file: &ErrorFreeSourceChat<'_>,
+    detectors: &LinguaDetectors,
+) -> Result<Audited, RunsRefusal> {
+    audit_transcript(file, detectors).map(|audit| Audited {
+        verdicts: audit.verdicts(),
+        audit: Box::new(audit),
+    })
+}
+
+/// Write a JSON file's not-read outcome as its `file` record.
+fn write_not_read(path: &Path, not_read: &NotRead) -> crate::Outcome {
+    write_record(&Line::<(), (), _>::File(FileRecord {
+        file: wire_path(path),
+        status: not_read,
+    }))
+}
+
+/// Write the totals as the last JSON line.
+fn write_summary(totals: &Totals) -> crate::Outcome {
+    write_record(&Line::<(), (), ()>::Summary(totals))
+}
+
+impl Mode for TextReport {
+    type Read = Audited;
+
+    fn read(
+        &self,
+        file: &ErrorFreeSourceChat<'_>,
+        detectors: &LinguaDetectors,
+    ) -> Result<Audited, RunsRefusal> {
+        audit(file, detectors)
+    }
+
+    fn verdicts(read: &Audited) -> &[Verdict] {
+        &read.verdicts
+    }
+
+    fn write(&self, path: &Path, outcome: FileOutcome<Audited>) -> crate::Outcome {
+        match outcome {
+            FileOutcome::Read(audited) => render_audit(path, &audited),
+            FileOutcome::NotRead(not_read) => render_not_read(path, &not_read),
+        }
+    }
+
+    fn finish(&self, totals: &Totals) -> crate::Outcome {
+        render_totals(totals)
+    }
+}
+
+impl Mode for JsonReport {
+    type Read = Audited;
+
+    fn read(
+        &self,
+        file: &ErrorFreeSourceChat<'_>,
+        detectors: &LinguaDetectors,
+    ) -> Result<Audited, RunsRefusal> {
+        audit(file, detectors)
+    }
+
+    fn verdicts(read: &Audited) -> &[Verdict] {
+        &read.verdicts
+    }
+
+    fn write(&self, path: &Path, outcome: FileOutcome<Audited>) -> crate::Outcome {
+        match outcome {
+            FileOutcome::Read(audited) => write_record(&Line::<(), (), _>::File(FileRecord {
+                file: wire_path(path),
+                status: &audited,
+            })),
+            FileOutcome::NotRead(not_read) => write_not_read(path, &not_read),
+        }
+    }
+
+    fn finish(&self, totals: &Totals) -> crate::Outcome {
+        write_summary(totals)
+    }
+}
+
+impl Mode for PrecodeReadings {
+    type Read = PrecodeVetting;
+
+    fn read(
+        &self,
+        file: &ErrorFreeSourceChat<'_>,
+        detectors: &LinguaDetectors,
+    ) -> Result<PrecodeVetting, RunsRefusal> {
+        vet_precodes(file, detectors)
+    }
+
+    fn verdicts(_: &PrecodeVetting) -> &[Verdict] {
+        // Per-utterance readings raise no file verdict.
+        &[]
+    }
+
+    fn write(&self, path: &Path, outcome: FileOutcome<PrecodeVetting>) -> crate::Outcome {
+        match outcome {
+            FileOutcome::Read(mut vetting) => {
+                vetting.file = Some(wire_path(path).into_owned());
+                write_record(&Line::<_, (), ()>::Precodes(vetting))
+            }
+            FileOutcome::NotRead(not_read) => write_not_read(path, &not_read),
+        }
+    }
+
+    fn finish(&self, totals: &Totals) -> crate::Outcome {
+        write_summary(totals)
+    }
+}
+
+impl Mode for UnmarkedReadings {
+    type Read = UnmarkedVetting;
+
+    fn read(
+        &self,
+        file: &ErrorFreeSourceChat<'_>,
+        detectors: &LinguaDetectors,
+    ) -> Result<UnmarkedVetting, RunsRefusal> {
+        vet_unmarked(file, detectors)
+    }
+
+    fn verdicts(_: &UnmarkedVetting) -> &[Verdict] {
+        // Per-utterance readings raise no file verdict.
+        &[]
+    }
+
+    fn write(&self, path: &Path, outcome: FileOutcome<UnmarkedVetting>) -> crate::Outcome {
+        match outcome {
+            FileOutcome::Read(mut unmarked) => {
+                unmarked.vetting.file = Some(wire_path(path).into_owned());
+                write_record(&Line::<(), _, ()>::Unmarked(unmarked))
+            }
+            FileOutcome::NotRead(not_read) => write_not_read(path, &not_read),
+        }
+    }
+
+    fn finish(&self, totals: &Totals) -> crate::Outcome {
+        write_summary(totals)
     }
 }
 
@@ -211,6 +393,16 @@ pub(crate) fn run_language_audit(
     format: Format,
     jobs: Option<NonZeroUsize>,
 ) -> crate::Outcome {
+    match format {
+        Format::Text => run(paths, jobs, &TextReport),
+        Format::Json => run(paths, jobs, &JsonReport),
+        Format::Precodes => run(paths, jobs, &PrecodeReadings),
+        Format::Unmarked => run(paths, jobs, &UnmarkedReadings),
+    }
+}
+
+/// Run `mode` over `paths` on `jobs` workers.
+fn run<M: Mode>(paths: &[PathBuf], jobs: Option<NonZeroUsize>, mode: &M) -> crate::Outcome {
     let files = talkbank_transform::paths::inputs::readable_transcripts(paths)
         .map_err(|refusal| {
             eprintln!("ERROR: {refusal}");
@@ -222,9 +414,9 @@ pub(crate) fn run_language_audit(
         Stop::Internal
     })?;
     let detectors = LinguaDetectors::new();
-    let (sender, receiver) = crossbeam_channel::unbounded::<(InputIndex, FileOutcome)>();
+    let (sender, receiver) = crossbeam_channel::unbounded::<(InputIndex, FileOutcome<M::Read>)>();
     let (printed, pool) = std::thread::scope(|scope| {
-        let printer = scope.spawn(|| print_in_order(&files, &receiver, format));
+        let printer = scope.spawn(|| print_in_order(&files, &receiver, mode));
         let numbered = files
             .iter()
             .enumerate()
@@ -234,7 +426,7 @@ pub(crate) fn run_language_audit(
             let parser = seed.parser().map_err(|error| parser_init_failed(&error))?;
             for (index, path) in work {
                 if sender
-                    .send((index, audit_file(&parser, &detectors, path, format)))
+                    .send((index, read_file(&parser, &detectors, path, mode)))
                     .is_err()
                 {
                     // The printer has stopped; nothing more can be reported.
@@ -279,12 +471,7 @@ pub(crate) fn run_language_audit(
         }
     }
 
-    match format {
-        Format::Json | Format::Precodes | Format::Unmarked => {
-            write_record(&Record::Summary(&totals))?;
-        }
-        Format::Text => render_totals(&totals)?,
-    }
+    mode.finish(&totals)?;
     match end {
         RunEnd::Clean => Ok(()),
         RunEnd::InputRefused => Err(Stop::Refused),
@@ -297,68 +484,47 @@ pub(crate) fn run_language_audit(
 /// one is written; when the stream ends, outcomes still held (behind a file
 /// whose worker died) are written in order too, so no audited file goes
 /// unreported.
-fn print_in_order(
+fn print_in_order<M: Mode>(
     files: &[PathBuf],
-    outcomes: &crossbeam_channel::Receiver<(InputIndex, FileOutcome)>,
-    format: Format,
+    outcomes: &crossbeam_channel::Receiver<(InputIndex, FileOutcome<M::Read>)>,
+    mode: &M,
 ) -> crate::Outcome<Totals> {
     let mut totals = Totals::default();
-    let mut waiting: BTreeMap<InputIndex, FileOutcome> = BTreeMap::new();
+    let mut waiting: BTreeMap<InputIndex, FileOutcome<M::Read>> = BTreeMap::new();
     let mut next = InputIndex(0);
+    let mut write = |index: InputIndex, outcome: FileOutcome<M::Read>| {
+        totals.count(match &outcome {
+            FileOutcome::Read(read) => Ok(M::verdicts(read)),
+            FileOutcome::NotRead(not_read) => Err(not_read),
+        });
+        mode.write(&files[index.0], outcome)
+    };
     for (index, outcome) in outcomes {
         waiting.insert(index, outcome);
         while let Some(outcome) = waiting.remove(&next) {
-            write_outcome(&files[next.0], &outcome, format, &mut totals)?;
+            write(next, outcome)?;
             next = InputIndex(next.0 + 1);
         }
     }
     for (index, outcome) in waiting {
-        write_outcome(&files[index.0], &outcome, format, &mut totals)?;
+        write(index, outcome)?;
     }
     Ok(totals)
 }
 
-/// Count and write one file's outcome.
-fn write_outcome(
-    path: &Path,
-    outcome: &FileOutcome,
-    format: Format,
-    totals: &mut Totals,
-) -> crate::Outcome {
-    totals.count(outcome);
-    match (format, outcome) {
-        (Format::Precodes, FileOutcome::Vetted(vetting)) => write_record(&Record::Precodes {
-            file: wire_path(path),
-            vetting,
-        }),
-        (Format::Unmarked, FileOutcome::VettedUnmarked(vetting)) => {
-            write_record(&Record::Unmarked {
-                file: wire_path(path),
-                vetting,
-            })
-        }
-        (Format::Json | Format::Precodes | Format::Unmarked, _) => write_record(&Record::File {
-            file: wire_path(path),
-            outcome,
-        }),
-        (Format::Text, _) => render_file(path, outcome),
-    }
-}
-
-/// Audit one file (or, for `--format precodes` and `--format unmarked`,
-/// read its utterances), or say why it could not be audited.
-fn audit_file(
+/// Read one file in `mode`, or say why it could not be read.
+fn read_file<M: Mode>(
     parser: &talkbank_parser::TreeSitterParser,
     detectors: &LinguaDetectors,
     path: &Path,
-    format: Format,
-) -> FileOutcome {
+    mode: &M,
+) -> FileOutcome<M::Read> {
     let source = match std::fs::read_to_string(path) {
         Ok(source) => source,
         Err(error) => {
-            return FileOutcome::Unreadable {
+            return FileOutcome::NotRead(NotRead::Unreadable {
                 error: error.to_string(),
-            };
+            });
         }
     };
     let file = match talkbank_transform::parse_source_with_parser(parser, &source)
@@ -366,35 +532,27 @@ fn audit_file(
     {
         Ok(file) => file,
         Err(refusal) => {
-            return match &refusal {
-                talkbank_model::ParseRefusal::ParseErrors(_) => FileOutcome::ParseErrors {
+            return FileOutcome::NotRead(match &refusal {
+                talkbank_model::ParseRefusal::ParseErrors(_) => NotRead::ParseErrors {
                     diagnostics: refusal.diagnostics().len(),
                 },
                 talkbank_model::ParseRefusal::Internal(_)
-                | talkbank_model::ParseRefusal::UnreportedRecovery(_) => FileOutcome::ParserFault {
+                | talkbank_model::ParseRefusal::UnreportedRecovery(_) => NotRead::ParserFault {
                     detail: refusal.to_string(),
                 },
-            };
+            });
         }
     };
-    let audited = match format {
-        Format::Text | Format::Json => {
-            audit_transcript(&file, detectors).map(|audit| FileOutcome::Audited {
-                verdicts: audit.verdicts(),
-                audit: Box::new(audit),
-            })
-        }
-        Format::Precodes => {
-            vet_precodes(&file, detectors).map(|vetting| FileOutcome::Vetted(Box::new(vetting)))
-        }
-        Format::Unmarked => vet_unmarked(&file, detectors)
-            .map(|vetting| FileOutcome::VettedUnmarked(Box::new(vetting))),
-    };
-    audited.unwrap_or_else(|problem| FileOutcome::NoDeclaration { problem })
+    match mode.read(&file, detectors) {
+        Ok(read) => FileOutcome::Read(read),
+        Err(refusal) => FileOutcome::NotRead(refusal.into()),
+    }
 }
 
 /// Write one JSON line to stdout; a failed write ends the run.
-fn write_record(record: &Record<'_>) -> crate::Outcome {
+fn write_record<P: Serialize, U: Serialize, F: Serialize>(
+    record: &Line<'_, P, U, F>,
+) -> crate::Outcome {
     use std::io::Write;
     let mut stdout = std::io::stdout().lock();
     write_json_line(&mut stdout, record)
@@ -402,43 +560,39 @@ fn write_record(record: &Record<'_>) -> crate::Outcome {
         .map_err(Stop::Output)
 }
 
-/// Render one file's outcome for a person.
-fn render_file(path: &Path, outcome: &FileOutcome) -> crate::Outcome {
-    let audit = match outcome {
-        FileOutcome::Audited { verdicts, audit } => {
-            let names: Vec<&str> = verdicts.iter().map(|verdict| verdict.name()).collect();
-            match names.is_empty() {
-                true => outln!("{}: no verdict", path.display()),
-                false => outln!("{}: {}", path.display(), names.join(", ")),
-            }
-            audit
-        }
-        // `--format precodes` and `--format unmarked` write JSON only.
-        FileOutcome::Vetted(_) | FileOutcome::VettedUnmarked(_) => return Ok(()),
-        FileOutcome::Unreadable { error } => {
+/// Render a file that could not be read, for a person.
+fn render_not_read(path: &Path, not_read: &NotRead) -> crate::Outcome {
+    match not_read {
+        NotRead::Unreadable { error } => {
             outln!("{}: not audited: cannot read: {error}", path.display());
-            return Ok(());
         }
-        FileOutcome::ParseErrors { diagnostics } => {
+        NotRead::ParseErrors { diagnostics } => {
             outln!(
                 "{}: not audited: {diagnostics} parse diagnostic(s); run `chatter validate` on it",
                 path.display()
             );
-            return Ok(());
         }
-        FileOutcome::ParserFault { detail } => {
+        NotRead::ParserFault { detail } => {
             outln!("{}: not audited: parser fault: {detail}", path.display());
-            return Ok(());
         }
-        FileOutcome::NoDeclaration { problem } => {
+        NotRead::NoDeclaration { problem } => {
             outln!(
                 "{}: not audited: {}",
                 path.display(),
                 declaration_problem(*problem)
             );
-            return Ok(());
         }
-    };
+    }
+    Ok(())
+}
+
+/// Render one audited file, for a person.
+fn render_audit(path: &Path, Audited { verdicts, audit }: &Audited) -> crate::Outcome {
+    let names: Vec<&str> = verdicts.iter().map(|verdict| verdict.name()).collect();
+    match names.is_empty() {
+        true => outln!("{}: no verdict", path.display()),
+        false => outln!("{}: {}", path.display(), names.join(", ")),
+    }
     outln!("  declared: {}", codes_text(audit.declared.iter(), ", "));
     if !audit.unsupported.is_empty() {
         outln!(
@@ -608,10 +762,7 @@ fn codes_text<'a>(
 }
 
 fn line_text(example: &RunExample) -> String {
-    match example.line {
-        Some(line) => format!("line {line}"),
-        None => "unplaced".to_owned(),
-    }
+    format!("line {}", example.line)
 }
 
 fn detected_text(detected: &Detected) -> String {

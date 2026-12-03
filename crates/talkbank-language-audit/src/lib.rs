@@ -70,8 +70,8 @@ pub use detector::{
     Candidates, Confidence, DetectorFamily, LanguageDetector, NotAProbability, Scored, Scores,
 };
 pub use findings::{
-    DefaultLanguageFinding, FileAbstention, LanguageAudit, RunAbstention, RunExample, RunTally,
-    TagFinding, TagMismatch, UndeclaredFinding, Verdict, Votes,
+    DefaultLanguageFinding, FileAbstention, LanguageAudit, ReadingAbstention, RunAbstention,
+    RunExample, RunTally, TagFinding, TagMismatch, UndeclaredFinding, Verdict, Votes,
 };
 pub use lingua_adapter::LinguaDetectors;
 pub use plan::{Detected, InseparableLanguages};
@@ -84,23 +84,26 @@ pub use readings::{
     UnmarkedVetting,
 };
 pub use runs::{
-    DeclarationProblem, Declared, DetectionRun, PrecodeRole, PrecodedUtterance, Provenance,
-    RunLabel, TranscriptRuns, UnmarkedUtterance,
+    DeclarationProblem, Declared, DetectionRun, PrecodedUtterance, PrecodedUtterances, Provenance,
+    RunLabel, RunsRefusal, TranscriptRuns, UnmarkedUtterance, UnmarkedUtterances,
 };
 pub use sinitic::CantoneseEvidence;
 pub use text::{JudgeableText, LetterCount, LetterMinimum, RunText, TooShort};
 
 use talkbank_transform::ErrorFreeSourceChat;
+use talkbank_transform::language_vetting::SourceDigest;
 
 /// Audit one transcript's language labels with `detectors`.
 ///
 /// # Errors
-/// [`DeclarationProblem`] when the transcript has no usable `@Languages`
-/// declaration, so no word has a language to check.
+/// [`RunsRefusal::Declaration`] when the transcript has no usable
+/// `@Languages` declaration, so no word has a language to check;
+/// [`RunsRefusal::Unlocated`] for a parse that left an utterance without a
+/// position (a parser defect).
 pub fn audit_transcript(
     file: &ErrorFreeSourceChat<'_>,
     detectors: &dyn DetectorFamily,
-) -> Result<LanguageAudit, DeclarationProblem> {
+) -> Result<LanguageAudit, RunsRefusal> {
     Ok(policy::audit(runs::TranscriptRuns::of(file)?, detectors))
 }
 
@@ -108,16 +111,14 @@ pub fn audit_transcript(
 /// `detectors`, bound to the transcript's bytes by their digest.
 ///
 /// # Errors
-/// [`DeclarationProblem`] when the transcript has no usable `@Languages`
-/// declaration, so no precode has a role.
+/// As [`audit_transcript`].
 pub fn vet_precodes(
     file: &ErrorFreeSourceChat<'_>,
     detectors: &dyn DetectorFamily,
-) -> Result<PrecodeVetting, DeclarationProblem> {
-    let source = talkbank_transform::language_vetting::SourceDigest::of(file.source());
+) -> Result<PrecodeVetting, RunsRefusal> {
     Ok(readings::vet_precodes(
-        runs::TranscriptRuns::of(file)?,
-        source,
+        runs::PrecodedUtterances::of(file)?,
+        SourceDigest::of(file.source()),
         detectors,
     ))
 }
@@ -127,16 +128,14 @@ pub fn vet_precodes(
 /// bytes by their digest.
 ///
 /// # Errors
-/// [`DeclarationProblem`] when the transcript has no usable `@Languages`
-/// declaration, so no utterance has a primary language to be read against.
+/// As [`audit_transcript`].
 pub fn vet_unmarked(
     file: &ErrorFreeSourceChat<'_>,
     detectors: &dyn DetectorFamily,
-) -> Result<UnmarkedVetting, DeclarationProblem> {
-    let source = talkbank_transform::language_vetting::SourceDigest::of(file.source());
+) -> Result<UnmarkedVetting, RunsRefusal> {
     Ok(readings::vet_unmarked(
-        runs::TranscriptRuns::of(file)?,
-        source,
+        runs::UnmarkedUtterances::of(file)?,
+        SourceDigest::of(file.source()),
         detectors,
     ))
 }

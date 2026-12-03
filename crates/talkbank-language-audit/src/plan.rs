@@ -15,7 +15,7 @@ use talkbank_model::model::LanguageCode;
 
 use super::detectable::{Detectable, coverage};
 use super::detector::Candidates;
-use super::findings::RunAbstention;
+use super::findings::ReadingAbstention;
 use super::runs::Declared;
 use super::sinitic::{CANTONESE, CantoneseEvidence};
 use super::text::ScriptRule;
@@ -157,11 +157,11 @@ impl FilePlan {
     }
 
     /// Admit a run labelled `code` for judging, or say why it cannot be.
-    pub(super) fn admit_label(&self, code: &LanguageCode) -> Result<(), RunAbstention> {
+    pub(super) fn admit_label(&self, code: &LanguageCode) -> Result<(), ReadingAbstention> {
         match coverage(code).detectable() {
-            None => Err(RunAbstention::Unsupported),
+            None => Err(ReadingAbstention::Unsupported),
             Some(language) if self.readings.contains_key(&language) => Ok(()),
-            Some(_) => Err(RunAbstention::NotDeclared),
+            Some(_) => Err(ReadingAbstention::NotDeclared),
         }
     }
 

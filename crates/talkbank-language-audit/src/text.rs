@@ -223,6 +223,12 @@ impl RunText {
         &self.text
     }
 
+    /// The text, for a report that keeps it after the count is done.
+    #[must_use]
+    pub(super) fn into_string(self) -> String {
+        self.text
+    }
+
     /// The letters, counted once.
     #[must_use]
     pub const fn letters(&self) -> LetterCount {

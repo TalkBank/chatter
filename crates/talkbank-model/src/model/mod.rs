@@ -95,15 +95,16 @@ pub use intern::{pos_interner, speaker_interner, stem_interner};
 // Re-export file types
 pub use file::{
     BulletSlot, ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguage, DeclaredLanguages,
-    DeclaredLanguagesRef, DeclaredRole, DependentLowering, InForceLanguage, SwitchLanguage, DocumentLanguages, FileRecordLine,
-    FileRecovery, FileStem, FileStemError, HeaderLine, HeaderRecovery, LanguageDeclarationError,
-    LanguageSwitchRewrite, LenientChatFile, Line, LineStart, LoweredTiers, OpeningHeader,
-    OwnedFileStem, OwnedTranscriptName, ParseHealth, ParseHealthState, ParseHealthTier,
-    PromotedLanguages, Promotion, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming,
-    RecoveredParse, RecoveryFault, RecoveryRecord, ResolvedUtteranceLanguages, SelectedMedia,
-    SelectedMediaBullet, SelectedMediaTiming, TranscriptName, TranscriptTimingEvidence,
-    UnheldRecovery, UnplaceableHeader, UnreadableBytes, UnreadableLine, UnvalidatedChatText,
-    Utterance, UtteranceLanguage, UtteranceTiers, select_media_bullet,
+    DeclaredLanguagesRef, DeclaredRole, DependentLowering, DocumentLanguages, FileRecordLine,
+    FileRecovery, FileStem, FileStemError, HeaderLine, HeaderRecovery, InForceLanguage,
+    LanguageDeclarationError, LanguageSwitchRewrite, LenientChatFile, Line, LineStart,
+    LoweredTiers, OpeningHeader, OwnedFileStem, OwnedTranscriptName, ParseHealth, ParseHealthState,
+    ParseHealthTier, PromotedLanguages, Promotion, ReadChatFile, ReadOnlyChatFile,
+    RecordedTranscriptTiming, RecoveredParse, RecoveryFault, RecoveryRecord,
+    ResolvedUtteranceLanguages, SelectedMedia, SelectedMediaBullet, SelectedMediaTiming,
+    SwitchLanguage, TranscriptName, TranscriptTimingEvidence, UnheldRecovery, UnplaceableHeader,
+    UnreadableBytes, UnreadableLine, UnvalidatedChatText, Utterance, UtteranceLanguage,
+    UtteranceTiers, select_media_bullet,
 };
 pub(crate) use file::{TierRecord, UnheldRegions};
 

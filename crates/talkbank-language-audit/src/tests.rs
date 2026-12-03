@@ -12,6 +12,7 @@ use unicode_script::{Script, UnicodeScript};
 use lingua::Language;
 
 use super::*;
+use talkbank_model::model::DeclaredRole;
 use talkbank_transform::language_tagging::UnmarkedEvidence;
 use talkbank_transform::parse_source_with_parser;
 use talkbank_transform::redundant_precode::PrecodeEvidence;
@@ -171,15 +172,15 @@ fn vet_unmarked_fixture(name: &str, detectors: &dyn DetectorFamily) -> UnmarkedV
 }
 
 /// Each precode's line, role and evidence, for comparing a vetting.
-fn readings(vetting: &PrecodeVetting) -> Vec<(usize, PrecodeRole, PrecodeEvidence)> {
+fn readings(vetting: &PrecodeVetting) -> Vec<(usize, Option<DeclaredRole>, PrecodeEvidence)> {
     vetting
-        .precodes
+        .items
         .iter()
         .map(|verdict| {
             (
-                verdict.vetted.line.get(),
-                verdict.role,
-                verdict.vetted.evidence,
+                verdict.line().get().get(),
+                verdict.role(),
+                verdict.evidence(),
             )
         })
         .collect()
@@ -219,7 +220,7 @@ fn reversed_declaration_is_a_default_language_mismatch() {
     assert_eq!(primary, &code("ita"));
     assert_eq!(winner, &Detected::Language(code("deu")));
     assert_eq!(examples.len(), MAX_EXAMPLES);
-    assert_eq!(examples[0].line.map(std::num::NonZeroUsize::get), Some(7));
+    assert_eq!(examples[0].line.get().get(), 7);
     assert_eq!(audit.verdicts(), vec![Verdict::DefaultLanguageMismatch]);
     // The `[- ita]` lines are Italian, as tagged.
     assert!(matches!(
@@ -310,7 +311,7 @@ fn half_and_half_default_lines_are_mixed() {
     assert!(
         examples
             .iter()
-            .filter_map(|example| example.line.map(std::num::NonZeroUsize::get))
+            .map(|example| example.line.get().get())
             .all(|line| line % 2 == 0 && (8..=16).contains(&line)),
         "examples are the Spanish lines: {examples:?}"
     );
@@ -341,7 +342,7 @@ fn a_mistagged_precode_run_is_a_tag_mismatch() {
                 mismatch.label.provenance,
                 mismatch.label.code.as_str().to_owned(),
                 mismatch.detected.clone(),
-                mismatch.example.line.map(std::num::NonZeroUsize::get),
+                mismatch.example.line.get().get(),
             )
         })
         .collect();
@@ -352,13 +353,13 @@ fn a_mistagged_precode_run_is_a_tag_mismatch() {
                 Provenance::Precode,
                 "eng".to_owned(),
                 Detected::Language(code("hrv")),
-                Some(16)
+                16
             ),
             (
                 Provenance::Precode,
                 "eng".to_owned(),
                 Detected::Language(code("hrv")),
-                Some(17)
+                17
             ),
         ]
     );
@@ -536,9 +537,9 @@ fn redundant_precodes_on_their_own_language_are_confirmed() {
     assert_eq!(
         readings(&vetting),
         vec![
-            (17, PrecodeRole::Primary, PrecodeEvidence::Confirmed),
-            (18, PrecodeRole::Primary, PrecodeEvidence::Confirmed),
-            (19, PrecodeRole::Primary, PrecodeEvidence::Confirmed),
+            (17, Some(DeclaredRole::Primary), PrecodeEvidence::Confirmed),
+            (18, Some(DeclaredRole::Primary), PrecodeEvidence::Confirmed),
+            (19, Some(DeclaredRole::Primary), PrecodeEvidence::Confirmed),
         ]
     );
     let source = std::fs::read_to_string(
@@ -568,13 +569,25 @@ fn a_precode_over_another_declared_language_is_contradicted() {
     assert_eq!(
         readings(&vetting),
         vec![
-            (15, PrecodeRole::Secondary, PrecodeEvidence::Confirmed),
-            (16, PrecodeRole::Secondary, PrecodeEvidence::Contradicted),
-            (17, PrecodeRole::Secondary, PrecodeEvidence::Contradicted),
+            (
+                15,
+                Some(DeclaredRole::Secondary),
+                PrecodeEvidence::Confirmed
+            ),
+            (
+                16,
+                Some(DeclaredRole::Secondary),
+                PrecodeEvidence::Contradicted
+            ),
+            (
+                17,
+                Some(DeclaredRole::Secondary),
+                PrecodeEvidence::Contradicted
+            ),
         ]
     );
     assert!(matches!(
-        &vetting.precodes[1].reading,
+        vetting.items[1].reading(),
         LabelReading::OtherDeclared { detected: Detected::Language(found), .. } if *found == code("hrv")
     ));
 }
@@ -597,14 +610,14 @@ fn one_declared_language_is_read_by_the_open_detector() {
     assert_eq!(
         readings(&confident),
         vec![
-            (8, PrecodeRole::Primary, PrecodeEvidence::Confirmed),
-            (9, PrecodeRole::Primary, PrecodeEvidence::Unjudged),
+            (8, Some(DeclaredRole::Primary), PrecodeEvidence::Confirmed),
+            (9, Some(DeclaredRole::Primary), PrecodeEvidence::Unjudged),
         ]
     );
     assert!(matches!(
-        confident.precodes[1].reading,
+        confident.items[1].reading(),
         LabelReading::NotJudged {
-            reason: RunAbstention::TooShort
+            reason: ReadingAbstention::TooShort
         }
     ));
 
@@ -613,7 +626,7 @@ fn one_declared_language_is_read_by_the_open_detector() {
         &Doubles::open_says(&[(Detectable::from(Language::English), 0.6)]),
     );
     assert!(matches!(
-        &weak.precodes[0].reading,
+        weak.items[0].reading(),
         LabelReading::NotConfident { leaning: Detected::Language(found), .. } if *found == code("eng")
     ));
 
@@ -622,11 +635,11 @@ fn one_declared_language_is_read_by_the_open_detector() {
         &Doubles::open_says(&[(Detectable::from(Language::Swedish), 0.9)]),
     );
     assert!(matches!(
-        undeclared.precodes[0].reading,
-        LabelReading::Undeclared { detected, .. } if detected == Detectable::from(Language::Swedish)
+        undeclared.items[0].reading(),
+        LabelReading::Undeclared { detected, .. } if *detected == Detectable::from(Language::Swedish)
     ));
     assert_eq!(
-        undeclared.precodes[0].vetted.evidence,
+        undeclared.items[0].evidence(),
         PrecodeEvidence::Contradicted
     );
 }
@@ -649,19 +662,23 @@ fn codes_read_as_one_language_are_separated_only_by_the_cantonese_rule() {
     assert_eq!(
         readings(&vetting),
         vec![
-            (7, PrecodeRole::Primary, PrecodeEvidence::Unjudged),
-            (8, PrecodeRole::Primary, PrecodeEvidence::Contradicted),
-            (9, PrecodeRole::Secondary, PrecodeEvidence::Confirmed),
+            (7, Some(DeclaredRole::Primary), PrecodeEvidence::Unjudged),
+            (
+                8,
+                Some(DeclaredRole::Primary),
+                PrecodeEvidence::Contradicted
+            ),
+            (9, Some(DeclaredRole::Secondary), PrecodeEvidence::Confirmed),
         ]
     );
     assert!(matches!(
-        vetting.precodes[0].reading,
+        vetting.items[0].reading(),
         LabelReading::NotJudged {
-            reason: RunAbstention::Undecidable
+            reason: ReadingAbstention::Undecidable
         }
     ));
     assert!(matches!(
-        &vetting.precodes[1].reading,
+        vetting.items[1].reading(),
         LabelReading::OtherDeclared { detected: Detected::Language(found), .. } if *found == code("yue")
     ));
 }
@@ -684,9 +701,10 @@ fn unmarked_utterances_are_read_against_the_primary() {
     );
     assert_eq!(vetting.primary, code("eng"));
     let seen: Vec<_> = vetting
-        .utterances
+        .vetting
+        .items
         .iter()
-        .map(|verdict| (verdict.vetted.line.get(), verdict.vetted.evidence.clone()))
+        .map(|verdict| (verdict.line().get().get(), verdict.evidence().clone()))
         .collect();
     let spa = || UnmarkedEvidence::Declared(code("spa"));
     assert_eq!(
@@ -710,15 +728,17 @@ fn unmarked_utterances_are_read_against_the_primary() {
         &Doubles::open_says(&[(Detectable::from(Language::Swedish), 0.9)]),
     );
     let lines: Vec<_> = undeclared
-        .utterances
+        .vetting
+        .items
         .iter()
-        .map(|verdict| verdict.vetted.line.get())
+        .map(|verdict| verdict.line().get().get())
         .collect();
     assert_eq!(lines, (7..=16).collect::<Vec<_>>());
     assert!(
         undeclared
-            .utterances
+            .vetting
+            .items
             .iter()
-            .all(|verdict| verdict.vetted.evidence == UnmarkedEvidence::Other)
+            .all(|verdict| *verdict.evidence() == UnmarkedEvidence::Other)
     );
 }

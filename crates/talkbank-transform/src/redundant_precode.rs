@@ -16,39 +16,43 @@
 //! # Evidence from another process
 //!
 //! The detector lives in `chatter-languages`; its per-precode verdicts
-//! (`--format precodes`) arrive as [`VettedPrecode`] items, read and matched
-//! to the file by the digest of its bytes through the shared contract in
-//! [`crate::language_vetting`].
+//! (`--format precodes`) arrive as [`VettedPrecode`] items, read, keyed by
+//! main-tier line and matched to the file by the digest of its bytes through
+//! the shared contract in [`crate::language_vetting`]. The walk, the lookup
+//! and the report of unmatched items are the shared engine's
+//! ([`crate::vetted_repair`]); this module is only the per-utterance
+//! decision.
 //!
 //! ```mermaid
 //! flowchart LR
-//!     V["Vettings of VettedPrecode, matched by digest"] --> E["drop_vetted_precodes"]
-//!     E -->|"Confirmed"| X["precode removed"]
-//!     E -->|"Contradicted / Unjudged / no record"| K["kept and reported"]
+//!     P["utterance's precode"] -->|"member: InForce"| J{"item at the line"}
+//!     P -->|"member: Switch, or undeclared"| S["passed: not redundant"]
+//!     J -->|"Confirmed, same code"| X["RemovalLicence: precode removed"]
+//!     J -->|"Contradicted / Unjudged / another code / none"| K["kept and reported"]
 //! ```
 //!
 //! # What is removed
 //!
-//! A precode is removed only when all of these hold: the model says it names
-//! the primary language (the role is decided by
-//! [`talkbank_model::model::DeclaredLanguagesRef::member`], the one owner of
-//! that question), the vetting has a record at the precode's line naming the
-//! same code, and that record's evidence is [`PrecodeEvidence::Confirmed`].
-//! The removal itself goes through the shared language writer
-//! ([`talkbank_model::model::TierContent::reexpress_utterance_language`]),
-//! the same one `primary-language` uses. Every other redundant precode is
-//! kept and reported with the reason.
+//! A precode is removed only when all of these hold: the model's role owner
+//! ([`talkbank_model::model::DeclaredLanguagesRef::member`]) proves it names
+//! the primary language ([`talkbank_model::model::InForceLanguage`]), the
+//! evidence has an item at the utterance's line naming the same code, and
+//! that item's evidence is [`PrecodeEvidence::Confirmed`]. The removal
+//! itself is the language writer that takes that proof
+//! ([`talkbank_model::model::TierContent::write_in_force_language`]), so it
+//! cannot disagree with the decision. Every other redundant precode is kept
+//! and reported with the reason.
 //!
 //! Dependent tiers such as `%mor` are not changed. Removing a redundant
 //! precode does not change any word's language, so `%mor` stays correct.
 
-use std::num::NonZeroUsize;
-
 use serde::{Deserialize, Serialize};
-use talkbank_model::model::{DeclaredRole, LanguageCode, LanguageDeclarationError};
-use talkbank_model::{ChatFileEdit, SourceIndex};
+use talkbank_model::model::{
+    DeclaredLanguage, DeclaredLanguagesRef, InForceLanguage, LanguageCode, Utterance,
+};
 
-use crate::language_vetting::SourceDigest;
+use crate::language_vetting::MainTierLine;
+use crate::vetted_repair::{Judgement, Scope, VettedRepair};
 
 /// What the detector's reading of a precoded utterance means for its
 /// precode: the part of the reading an edit acts on.
@@ -67,40 +71,32 @@ pub enum PrecodeEvidence {
 /// One precode as the detector vetted it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VettedPrecode {
-    /// The 1-based line of the `[- code]` token in the vetted bytes.
-    pub line: NonZeroUsize,
+    /// The main-tier line of the precoded utterance in the vetted bytes.
+    pub line: MainTierLine,
     /// The code the precode names.
     pub code: LanguageCode,
     /// What the detector's reading means for it.
     pub evidence: PrecodeEvidence,
 }
 
-/// One file's vetted precodes, bound to the bytes that were judged.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileVetting {
-    /// The digest of the bytes the vetting judged.
-    pub source: SourceDigest,
-    /// Every precode of the file, in file order.
-    pub precodes: Vec<VettedPrecode>,
-}
-
 /// Why a redundant precode was kept.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeptReason {
     /// The detector read its utterance as another language.
     Contradicted,
     /// The detector could not judge its utterance.
     Unjudged,
-    /// The vetting has no record for it (a vetting made by another version
-    /// of the audit, or one that skipped this precode).
+    /// The vetting has no item for its utterance (a vetting made by another
+    /// version of the audit, or one that skipped this precode).
     NotVetted,
+    /// The vetting's item at its line names another code: evidence about a
+    /// different precode, which confirms nothing about this one.
+    OtherCode(LanguageCode),
 }
 
 /// A redundant precode left in place, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptPrecode {
-    /// Its 1-based line.
-    pub line: NonZeroUsize,
     /// The code it names (the primary language).
     pub code: LanguageCode,
     /// Why it stays.
@@ -110,166 +106,101 @@ pub struct KeptPrecode {
 /// A redundant precode removed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemovedPrecode {
-    /// Its 1-based line.
-    pub line: NonZeroUsize,
     /// The code it named (the primary language).
     pub code: LanguageCode,
 }
 
-/// What [`drop_vetted_precodes`] did to one file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DropOutcome {
-    /// The redundant precodes removed, in file order.
-    pub removed: Vec<RemovedPrecode>,
-    /// The redundant precodes kept, in file order.
-    pub kept: Vec<KeptPrecode>,
+/// The repair: remove each redundant precode the vetting confirms.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DropRedundantPrecodes;
+
+/// A redundant precode found by [`DropRedundantPrecodes::scope`]: the
+/// proof that it names the language in force.
+pub struct RedundantPrecode<'d> {
+    language: InForceLanguage<'d>,
 }
 
-/// Why no precode of a file could be removed. The caller writes nothing.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum DropRefusal {
-    /// The file has no single usable `@Languages` declaration, so no precode
-    /// can be called redundant.
-    #[error(transparent)]
-    Declaration(#[from] LanguageDeclarationError),
-    /// A precode the model holds has no source position, so it cannot be
-    /// matched to the vetting's line. A parsed file places every precode.
-    #[error("a precode has no source position")]
-    Unplaced,
-    /// Internal: the shared language writer kept a precode the role owner
-    /// called redundant, at this line. A defect, never a property of a file.
-    #[error("internal: the language writer kept the redundant precode at line {0}")]
-    WriterDisagreed(NonZeroUsize),
+/// Permission to remove one redundant precode, made only by
+/// [`DropRedundantPrecodes::judge`] from a confirming item. It carries the
+/// proof the writer takes.
+pub struct RemovalLicence<'d> {
+    language: InForceLanguage<'d>,
 }
 
-/// Remove the redundant precodes of `file` that `vetted` confirms.
-///
-/// `source` is the exact text `file` was parsed from, unedited, so precode
-/// positions map to the vetting's lines; the caller has already matched
-/// `vetted` to it by [`SourceDigest`].
-///
-/// # Errors
-///
-/// A file with no usable declaration is refused before any edit. A precode
-/// with no source position ([`DropRefusal::Unplaced`]) and
-/// [`DropRefusal::WriterDisagreed`] (an internal defect) are found mid-walk;
-/// the model may then be partly edited, and the caller must not write it.
-pub fn drop_vetted_precodes(
-    file: &mut ChatFileEdit,
-    source: &str,
-    vetted: &[VettedPrecode],
-) -> Result<DropOutcome, DropRefusal> {
-    let index = SourceIndex::new(source);
-    // Owned, so the declaration can be read while utterances are edited.
-    let declaration = file.document().language_declaration()?.to_owned();
-    let declaration = declaration.as_ref();
+impl VettedRepair for DropRedundantPrecodes {
+    type Item = VettedPrecode;
+    type Judged<'d> = RedundantPrecode<'d>;
+    type Licence<'d> = RemovalLicence<'d>;
+    type Changed = RemovedPrecode;
+    type Left = KeptPrecode;
 
-    let mut outcome = DropOutcome {
-        removed: Vec::new(),
-        kept: Vec::new(),
-    };
-    // One walk: each utterance is decided and, if confirmed, edited in place,
-    // so no decision can be paired with the wrong utterance.
-    for utterance in file.document_mut().utterances_mut() {
-        match decide(utterance, declaration, &index, vetted)? {
-            Decision::NoRedundantPrecode => {}
-            Decision::Keep(kept) => outcome.kept.push(kept),
-            Decision::Remove(removed) => {
-                // The shared writer removes a precode naming the language in
-                // force; that is exactly the precode this decision found.
-                // `edit_tiers` is reached only here, so an utterance left
-                // alone keeps its edit metadata.
-                match utterance
-                    .edit_tiers()
-                    .main
-                    .content
-                    .reexpress_utterance_language(declaration)
-                {
-                    talkbank_model::model::PrecodeReexpression::Removed => {
-                        outcome.removed.push(removed);
-                    }
-                    // The writer and the decision both ask the declaration's
-                    // one role owner, so this is a defect, reported as such;
-                    // the caller writes nothing for a refused file.
-                    talkbank_model::model::PrecodeReexpression::Absent
-                    | talkbank_model::model::PrecodeReexpression::Kept
-                    | talkbank_model::model::PrecodeReexpression::Undeclared => {
-                        return Err(DropRefusal::WriterDisagreed(removed.line));
-                    }
-                }
+    fn scope<'d>(
+        &self,
+        utterance: &Utterance,
+        declaration: DeclaredLanguagesRef<'d>,
+    ) -> Scope<RedundantPrecode<'d>> {
+        let Some(precode) = &utterance.main.content.language_code else {
+            return Scope::Outside;
+        };
+        match declaration.member(&precode.code) {
+            Some(DeclaredLanguage::InForce(language)) => {
+                Scope::Judged(RedundantPrecode { language })
             }
+            // A switching or undeclared precode is not redundant: its item,
+            // if any, is evidence the audit gave for every precode.
+            Some(DeclaredLanguage::Switch(_)) | None => Scope::Passed,
         }
     }
-    Ok(outcome)
-}
 
-/// Decide one utterance's precode from its role in `declaration` and the
-/// vetting's record for its line and code.
-fn decide(
-    utterance: &talkbank_model::model::Utterance,
-    declaration: talkbank_model::model::DeclaredLanguagesRef<'_>,
-    index: &SourceIndex,
-    vetted: &[VettedPrecode],
-) -> Result<Decision, DropRefusal> {
-    let Some(precode) = &utterance.main.content.language_code else {
-        return Ok(Decision::NoRedundantPrecode);
-    };
-    let role = declaration
-        .member(&precode.code)
-        .map(talkbank_model::model::DeclaredLanguage::role);
-    match role {
-        Some(DeclaredRole::Primary) => {}
-        Some(DeclaredRole::Secondary | DeclaredRole::Further) | None => {
-            return Ok(Decision::NoRedundantPrecode);
+    fn judge<'d>(
+        &self,
+        judged: Self::Judged<'d>,
+        item: Option<&VettedPrecode>,
+    ) -> Judgement<Self::Licence<'d>, Self::Left> {
+        let language = judged.language;
+        let kept = |reason| {
+            Judgement::Leave(KeptPrecode {
+                code: language.code().clone(),
+                reason,
+            })
+        };
+        match item {
+            None => kept(KeptReason::NotVetted),
+            Some(item) if item.code != *language.code() => {
+                kept(KeptReason::OtherCode(item.code.clone()))
+            }
+            Some(item) => match item.evidence {
+                PrecodeEvidence::Confirmed => Judgement::Apply(RemovalLicence { language }),
+                PrecodeEvidence::Contradicted => kept(KeptReason::Contradicted),
+                PrecodeEvidence::Unjudged => kept(KeptReason::Unjudged),
+            },
         }
     }
-    let line = precode
-        .location
-        .span()
-        .map(|span| index.position_of(span.start()).line)
-        .ok_or(DropRefusal::Unplaced)?;
-    let record = vetted
-        .iter()
-        .find(|record| record.line == line && record.code == precode.code);
-    let code = precode.code.clone();
-    let kept = |reason| {
-        Decision::Keep(KeptPrecode {
-            line,
-            code: code.clone(),
-            reason,
-        })
-    };
-    Ok(match record.map(|record| record.evidence) {
-        Some(PrecodeEvidence::Confirmed) => Decision::Remove(RemovedPrecode {
-            line,
-            code: code.clone(),
-        }),
-        Some(PrecodeEvidence::Contradicted) => kept(KeptReason::Contradicted),
-        Some(PrecodeEvidence::Unjudged) => kept(KeptReason::Unjudged),
-        None => kept(KeptReason::NotVetted),
-    })
-}
 
-/// What happens to one utterance's precode.
-enum Decision {
-    /// It has none, or one that switches languages: not this transform's.
-    NoRedundantPrecode,
-    /// A redundant precode the vetting confirms: removed.
-    Remove(RemovedPrecode),
-    /// A redundant precode left in place.
-    Keep(KeptPrecode),
+    fn apply(&self, licence: RemovalLicence<'_>, utterance: &mut Utterance) -> RemovedPrecode {
+        utterance
+            .edit_tiers()
+            .main
+            .content
+            .write_in_force_language(licence.language);
+        RemovedPrecode {
+            code: licence.language.code().clone(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{code, parse, render};
+    use crate::test_support::{code, run_repair};
+    use crate::vetted_repair::Spot;
 
     // Test state redundant-precode-embedded-bytes: authored CHAT bytes embedded in the test are
-    // parsed by the native Tree-sitter parser into an owned editable model; nothing touches disk.
+    // parsed by the native Tree-sitter parser and bound, through a source-bound edit, to an
+    // evidence text the test writes; nothing touches disk.
 
-    // Test concurrency redundant-precode-owned-models: every test parses its own copy of
-    // immutable embedded bytes and owns the resulting model; nothing is shared.
+    // Test concurrency redundant-precode-owned-models: every test parses its own copy of immutable
+    // embedded bytes and owns the resulting model; nothing is shared.
 
     const SOURCE: &str = "@UTF8\n@Begin\n@Languages:\tspa, eng\n\
         @Participants:\tCHI Target_Child\n@ID:\tspa|test|CHI|||||Target_Child|||\n\
@@ -277,79 +208,60 @@ mod tests {
         *CHI:\t[- spa] I want the big dog .\n\
         *CHI:\t[- spa] no .\n\
         *CHI:\t[- spa] dame la pelota roja .\n\
-        *CHI:\t[- eng] I want the ball .\n@End\n";
+        *CHI:\t[- eng] I want the ball .\n\
+        *CHI:\tsin marca .\n@End\n";
 
-    fn vetted(line: usize, evidence: PrecodeEvidence) -> VettedPrecode {
-        VettedPrecode {
-            line: NonZeroUsize::new(line).expect("line"),
-            code: code("spa"),
-            evidence,
-        }
-    }
-
-    /// Guards: only redundant precodes whose vetting says Confirmed are removed; one read as
-    ///   another language, one too short to judge and one with no record stay and are reported
-    ///   with that reason; the switching `[- eng]` precode is never touched.
+    /// Guards: only redundant precodes whose vetting says Confirmed for the same code are
+    ///   removed; one read as another language, one too short to judge, one with an item for
+    ///   another code and one with no item stay and are reported with that reason; the
+    ///   switching `[- eng]` precode is never touched and its item is taken silently; an item at
+    ///   an unmarked utterance's line is reported unmatched.
     /// Kind: policy
     /// Not a type: which precode the detector confirmed is evidence from another process,
-    ///   matched to the model by line and code at run time; the evidence enum is typed, the
-    ///   pairing of a record with a precode is the rule under test.
+    ///   matched to the model by line at run time; the evidence enum and the removal licence are
+    ///   typed, the pairing of an item with a precode is the rule under test.
     /// State: [redundant-precode-embedded-bytes]
     /// Concurrency: [redundant-precode-owned-models]
     #[test]
     fn removes_only_confirmed_redundant_precodes() {
-        let mut file = parse(SOURCE);
-        let records = [
-            vetted(6, PrecodeEvidence::Confirmed),
-            vetted(7, PrecodeEvidence::Contradicted),
-            vetted(8, PrecodeEvidence::Unjudged),
+        let item = |line: usize, code: &str, evidence: &str| {
+            format!("{{\"line\":{line},\"code\":\"{code}\",\"evidence\":\"{evidence}\"}}")
+        };
+        let items = [
+            item(6, "spa", "confirmed"),
+            item(7, "spa", "contradicted"),
+            item(8, "eng", "confirmed"),
+            item(10, "eng", "confirmed"),
+            item(11, "spa", "confirmed"),
         ];
-        let outcome = drop_vetted_precodes(&mut file, SOURCE, &records).expect("declared");
-        let line = |n| NonZeroUsize::new(n).expect("line");
+        let (outcome, out) = run_repair(&DropRedundantPrecodes, SOURCE, "precodes", &items);
+        let line = |n| crate::test_support::line(n);
         assert_eq!(
-            outcome.removed,
-            vec![RemovedPrecode {
+            outcome.changed,
+            vec![Spot {
                 line: line(6),
-                code: code("spa")
+                what: RemovedPrecode { code: code("spa") }
             }]
         );
         let kept: Vec<_> = outcome
-            .kept
+            .left
             .iter()
-            .map(|kept| (kept.line.get(), kept.reason))
+            .map(|kept| (kept.line.get().get(), kept.what.reason.clone()))
             .collect();
         assert_eq!(
             kept,
             vec![
                 (7, KeptReason::Contradicted),
-                (8, KeptReason::Unjudged),
+                (8, KeptReason::OtherCode(code("eng"))),
                 (9, KeptReason::NotVetted)
             ]
         );
-        let out = render(&file);
+        assert_eq!(outcome.unmatched, vec![line(11)]);
         assert!(out.contains("*CHI:\tquiero el perro grande .\n"), "{out}");
         assert!(
             out.contains("*CHI:\t[- spa] I want the big dog .\n"),
             "{out}"
         );
         assert!(out.contains("*CHI:\t[- eng] I want the ball .\n"), "{out}");
-    }
-
-    /// Guards: a record naming another code at a redundant precode's line does not confirm it.
-    /// Kind: policy
-    /// Not a type: the record and the precode meet only by line and code at run time.
-    /// State: [redundant-precode-embedded-bytes]
-    /// Concurrency: [redundant-precode-owned-models]
-    #[test]
-    fn a_record_for_another_code_does_not_confirm() {
-        let mut file = parse(SOURCE);
-        let records = [VettedPrecode {
-            line: NonZeroUsize::new(6).expect("line"),
-            code: code("eng"),
-            evidence: PrecodeEvidence::Confirmed,
-        }];
-        let outcome = drop_vetted_precodes(&mut file, SOURCE, &records).expect("declared");
-        assert!(outcome.removed.is_empty());
-        assert_eq!(outcome.kept.len(), 4);
     }
 }

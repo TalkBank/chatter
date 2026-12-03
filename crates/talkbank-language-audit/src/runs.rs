@@ -4,23 +4,29 @@
 //! [`talkbank_transform::extract::collect_utterance_content`] (the `%mor` extraction every
 //! NLP consumer reads), each word's language from
 //! [`talkbank_transform::extract::ExtractedWord::resolve_language`], and the utterance's
-//! baseline from [`talkbank_model::Utterance::baseline_language`]. This module
-//! only groups: consecutive words of one utterance whose language AND whose
-//! reason for that language agree form one run.
-
-use std::num::NonZeroUsize;
+//! baseline from [`talkbank_model::Utterance::baseline_language`], and each
+//! utterance's line from [`UtteranceLines::of`], the one key the repairs read
+//! too. This module only groups: consecutive words of one utterance whose
+//! language AND whose reason for that language agree form one run.
+//!
+//! One walk ([`walk`]) labels each utterance's words; what is collected from
+//! it depends on the check asked for, and nothing else is built: the runs
+//! ([`TranscriptRuns`]), the precoded utterances ([`PrecodedUtterances`]) or
+//! the unmarked ones ([`UnmarkedUtterances`]).
 
 use serde::Serialize;
 use talkbank_model::alignment::helpers::PositionalDomain;
 use talkbank_model::model::{
     DeclaredLanguagesRef, DeclaredRole, LanguageCode, LanguageDeclarationError, NonEmptyVec,
+    Utterance,
 };
 use talkbank_model::validation::LanguageResolution;
-use talkbank_model::{GoverningMarkKind, SourceIndex, UtteranceLanguage};
+use talkbank_model::{GoverningMarkKind, UtteranceLanguage};
 
 use super::text::RunText;
 use talkbank_transform::ErrorFreeSourceChat;
 use talkbank_transform::extract::{ExtractedWord, collect_utterance_content};
+use talkbank_transform::language_vetting::{MainTierLine, UnlocatedUtterance, UtteranceLines};
 
 /// Why a run has the language it is labelled with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -50,7 +56,7 @@ pub struct RunLabel {
 pub struct DetectionRun {
     label: RunLabel,
     text: RunText,
-    line: Option<NonZeroUsize>,
+    line: MainTierLine,
 }
 
 impl DetectionRun {
@@ -66,56 +72,24 @@ impl DetectionRun {
         &self.text
     }
 
-    /// The 1-based line of its utterance's main tier; `None` only for an
-    /// utterance the model does not place (a parsed file places every one).
+    /// The main-tier line of its utterance.
     #[must_use]
-    pub const fn line(&self) -> Option<NonZeroUsize> {
+    pub const fn line(&self) -> MainTierLine {
         self.line
-    }
-}
-
-/// What a `[- code]` precode's code is in the file's declaration.
-///
-/// `Primary` is the redundant precode (E780): it names the language every
-/// unmarked utterance is already in. The role is the model's own decision
-/// ([`DeclaredLanguagesRef::member`]); this only adds the undeclared case.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PrecodeRole {
-    /// The first `@Languages` code: the precode is redundant (E780).
-    Primary,
-    /// The second code: what a bare `@s` switches to from the primary.
-    Secondary,
-    /// A later code.
-    Further,
-    /// A code `@Languages` does not declare (E755).
-    Undeclared,
-}
-
-impl PrecodeRole {
-    /// The role of `code` in `declaration`.
-    fn of(code: &LanguageCode, declaration: DeclaredLanguagesRef<'_>) -> Self {
-        match declaration
-            .member(code)
-            .map(talkbank_model::model::DeclaredLanguage::role)
-        {
-            Some(DeclaredRole::Primary) => Self::Primary,
-            Some(DeclaredRole::Secondary) => Self::Secondary,
-            Some(DeclaredRole::Further) => Self::Further,
-            None => Self::Undeclared,
-        }
     }
 }
 
 /// One utterance with a `[- code]` precode, and the words it governs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrecodedUtterance {
-    /// The 1-based line of the precode token itself.
-    pub(super) line: NonZeroUsize,
-    /// The code it names.
+    /// Its main-tier line.
+    pub(super) line: MainTierLine,
+    /// The code the precode names.
     pub(super) code: LanguageCode,
-    /// The code's role in the declaration.
-    pub(super) role: PrecodeRole,
+    /// The code's role in the declaration, from the model's one role owner
+    /// ([`DeclaredLanguagesRef::member`]); `None` for a code `@Languages`
+    /// does not declare (E755). `Primary` is the redundant precode (E780).
+    pub(super) role: Option<DeclaredRole>,
     /// The words the precode governs (not those under their own `@s` or a
     /// span), joined in order: what the detector reads.
     pub(super) text: RunText,
@@ -128,8 +102,8 @@ pub struct PrecodedUtterance {
 /// language really is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnmarkedUtterance {
-    /// The 1-based line of its main tier (`*SPK:`).
-    pub(super) line: NonZeroUsize,
+    /// Its main-tier line.
+    pub(super) line: MainTierLine,
     /// The words in the language in force (not those under their own `@s`
     /// or a span), joined in order: what the detector reads.
     pub(super) text: RunText,
@@ -190,6 +164,83 @@ impl Declared {
     }
 }
 
+/// Why a transcript's words could not be grouped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RunsRefusal {
+    /// The transcript's `@Languages` declaration cannot be used, so no word
+    /// has a language to check.
+    #[error("no usable @Languages declaration: {0:?}")]
+    Declaration(DeclarationProblem),
+    /// An utterance has no line: a parser defect, never a property of the
+    /// file.
+    #[error(transparent)]
+    Unlocated(#[from] UnlocatedUtterance),
+}
+
+impl From<LanguageDeclarationError> for RunsRefusal {
+    fn from(error: LanguageDeclarationError) -> Self {
+        Self::Declaration(error.into())
+    }
+}
+
+/// One utterance as the walk hands it to a collector: its line, the
+/// utterance, its words with their labels, and the declaration.
+pub(super) struct LabelledUtterance<'w> {
+    line: MainTierLine,
+    utterance: &'w Utterance,
+    labelled: &'w [(Option<RunLabel>, &'w str)],
+    declaration: DeclaredLanguagesRef<'w>,
+}
+
+impl LabelledUtterance<'_> {
+    /// The words the utterance's own language governs: those whose label
+    /// has `governing` provenance (Precode under a precode, Default without
+    /// one).
+    fn governed(&self, governing: Provenance) -> RunText {
+        RunText::of_words(self.labelled.iter().filter_map(|(label, text)| {
+            match label.as_ref().map(|label| label.provenance) {
+                Some(provenance) if provenance == governing => Some(*text),
+                Some(_) | None => None,
+            }
+        }))
+    }
+}
+
+/// Label every word of every utterance of `file` and hand each utterance to
+/// `visit`, in file order; return the declaration.
+///
+/// # Errors
+/// The declaration cannot be used, or an utterance has no line.
+fn walk(
+    file: &ErrorFreeSourceChat<'_>,
+    mut visit: impl FnMut(LabelledUtterance<'_>),
+) -> Result<Declared, RunsRefusal> {
+    let document = file.document();
+    let declaration = document.language_declaration()?;
+    let lines = UtteranceLines::of(document, file.source())?;
+    let mut words = Vec::new();
+    for (line, utterance) in lines.iter().zip(document.utterances()) {
+        let baseline = utterance.baseline_language(Ok(declaration));
+        words.clear();
+        collect_utterance_content(
+            &utterance.main.content.content,
+            PositionalDomain::Mor,
+            &mut words,
+        );
+        let labelled: Vec<(Option<RunLabel>, &str)> = words
+            .iter()
+            .map(|word| (label_of(word, &baseline, declaration), word.text.as_str()))
+            .collect();
+        visit(LabelledUtterance {
+            line,
+            utterance,
+            labelled: &labelled,
+            declaration,
+        });
+    }
+    Ok(Declared::of(declaration))
+}
+
 /// A transcript's runs, in file order, with its declaration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscriptRuns {
@@ -199,16 +250,6 @@ pub struct TranscriptRuns {
     /// `@s:eng&spa`, or a mark that could not be resolved). They end a run
     /// and are counted, never judged.
     pub(super) unlabelled_words: usize,
-    /// Every utterance with a precode, in file order.
-    pub(super) precoded: Vec<PrecodedUtterance>,
-    /// Precodes the model holds without a source position, so with no line
-    /// to report. A parsed file places every precode; counted, not dropped.
-    pub(super) unplaced_precodes: usize,
-    /// Every utterance with no precode, in file order.
-    pub(super) unmarked: Vec<UnmarkedUtterance>,
-    /// Utterances with no precode and no source position; counted, not
-    /// dropped.
-    pub(super) unplaced_unmarked: usize,
 }
 
 impl TranscriptRuns {
@@ -228,94 +269,95 @@ impl TranscriptRuns {
     /// Group `file`'s words into runs.
     ///
     /// # Errors
-    /// The transcript's `@Languages` declaration cannot be used, so no word
-    /// has a language to check.
-    pub fn of(file: &ErrorFreeSourceChat<'_>) -> Result<Self, DeclarationProblem> {
-        let document = file.document();
-        let declaration = document.language_declaration()?;
-        let index = SourceIndex::new(file.source());
+    /// The declaration cannot be used, or an utterance has no line.
+    pub fn of(file: &ErrorFreeSourceChat<'_>) -> Result<Self, RunsRefusal> {
         let mut runs = Vec::new();
         let mut unlabelled_words = 0;
-        let mut precoded = Vec::new();
-        let mut unplaced_precodes = 0;
-        let mut unmarked = Vec::new();
-        let mut unplaced_unmarked = 0;
-        let mut words = Vec::new();
-        for utterance in document.utterances() {
-            let line = utterance
-                .main
-                .location
-                .span()
-                .map(|span| index.position_of(span.start()).line);
-            let baseline = utterance.baseline_language(Ok(declaration));
-            words.clear();
-            collect_utterance_content(
-                &utterance.main.content.content,
-                PositionalDomain::Mor,
-                &mut words,
-            );
-            let labelled: Vec<(Option<RunLabel>, &str)> = words
-                .iter()
-                .map(|word| (label_of(word, &baseline, declaration), word.text.as_str()))
-                .collect();
-            // The words the utterance's own language governs: those whose
-            // label has `governing` provenance (Precode under a precode,
-            // Default without one).
-            let governed = |governing: Provenance| {
-                RunText::of_words(labelled.iter().filter_map(move |(label, text)| {
-                    match label.as_ref().map(|label| label.provenance) {
-                        Some(provenance) if provenance == governing => Some(*text),
-                        Some(_) | None => None,
-                    }
-                }))
-            };
-            match &utterance.main.content.language_code {
-                Some(precode) => {
-                    let placed = precode
-                        .location
-                        .span()
-                        .map(|span| index.position_of(span.start()).line);
-                    match placed {
-                        Some(line) => precoded.push(PrecodedUtterance {
-                            line,
-                            code: precode.code.clone(),
-                            role: PrecodeRole::of(&precode.code, declaration),
-                            text: governed(Provenance::Precode),
-                        }),
-                        None => unplaced_precodes += 1,
-                    }
-                }
-                None => match line {
-                    Some(line) => unmarked.push(UnmarkedUtterance {
-                        line,
-                        text: governed(Provenance::Default),
-                    }),
-                    None => unplaced_unmarked += 1,
-                },
-            }
+        let declared = walk(file, |utterance| {
             // A run is a maximal stretch of equal labels; a stretch with no
             // label is counted, never judged.
-            for stretch in labelled.chunk_by(|a, b| a.0 == b.0) {
+            for stretch in utterance.labelled.chunk_by(|a, b| a.0 == b.0) {
                 match stretch.first() {
                     Some((Some(label), _)) => runs.push(DetectionRun {
                         label: label.clone(),
                         text: RunText::of_words(stretch.iter().map(|(_, text)| *text)),
-                        line,
+                        line: utterance.line,
                     }),
                     Some((None, _)) => unlabelled_words += stretch.len(),
                     // `chunk_by` never yields an empty stretch.
                     None => {}
                 }
             }
-        }
+        })?;
         Ok(Self {
-            declared: Declared::of(declaration),
+            declared,
             runs,
             unlabelled_words,
-            precoded,
-            unplaced_precodes,
-            unmarked,
-            unplaced_unmarked,
+        })
+    }
+}
+
+/// Every utterance of a transcript with a precode, in file order, with its
+/// declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrecodedUtterances {
+    pub(super) declared: Declared,
+    pub(super) utterances: Vec<PrecodedUtterance>,
+}
+
+impl PrecodedUtterances {
+    /// Collect `file`'s precoded utterances.
+    ///
+    /// # Errors
+    /// The declaration cannot be used, or an utterance has no line.
+    pub fn of(file: &ErrorFreeSourceChat<'_>) -> Result<Self, RunsRefusal> {
+        let mut utterances = Vec::new();
+        let declared = walk(file, |utterance| {
+            if let Some(precode) = &utterance.utterance.main.content.language_code {
+                utterances.push(PrecodedUtterance {
+                    line: utterance.line,
+                    code: precode.code.clone(),
+                    role: utterance
+                        .declaration
+                        .member(&precode.code)
+                        .map(talkbank_model::model::DeclaredLanguage::role),
+                    text: utterance.governed(Provenance::Precode),
+                });
+            }
+        })?;
+        Ok(Self {
+            declared,
+            utterances,
+        })
+    }
+}
+
+/// Every utterance of a transcript with no precode, in file order, with its
+/// declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnmarkedUtterances {
+    pub(super) declared: Declared,
+    pub(super) utterances: Vec<UnmarkedUtterance>,
+}
+
+impl UnmarkedUtterances {
+    /// Collect `file`'s unmarked utterances.
+    ///
+    /// # Errors
+    /// The declaration cannot be used, or an utterance has no line.
+    pub fn of(file: &ErrorFreeSourceChat<'_>) -> Result<Self, RunsRefusal> {
+        let mut utterances = Vec::new();
+        let declared = walk(file, |utterance| {
+            if utterance.utterance.main.content.language_code.is_none() {
+                utterances.push(UnmarkedUtterance {
+                    line: utterance.line,
+                    text: utterance.governed(Provenance::Default),
+                });
+            }
+        })?;
+        Ok(Self {
+            declared,
+            utterances,
         })
     }
 }

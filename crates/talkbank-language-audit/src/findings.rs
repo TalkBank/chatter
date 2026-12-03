@@ -5,8 +5,6 @@
 //! not judge; none is silent. The three checks are independent, so one file
 //! can carry several verdicts.
 
-use std::num::NonZeroUsize;
-
 use serde::Serialize;
 use talkbank_model::model::{LanguageCode, NonEmptyVec};
 
@@ -95,8 +93,8 @@ impl LanguageAudit {
 /// A run quoted for a person: where it is and what it says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RunExample {
-    /// The 1-based line of its utterance.
-    pub line: Option<NonZeroUsize>,
+    /// The main-tier line of its utterance.
+    pub line: talkbank_transform::language_vetting::MainTierLine,
     /// The run's cleaned text.
     pub text: String,
 }
@@ -259,7 +257,7 @@ pub enum FileAbstention {
     DetectorFault(NotAProbability),
 }
 
-/// Why one run (or one precoded utterance) was not judged.
+/// Why one run was not judged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunAbstention {
@@ -281,6 +279,45 @@ pub enum RunAbstention {
     NotConfident,
     /// The detector returned a score that is not a probability.
     DetectorFault,
+}
+
+/// Why one utterance's reading was not judged: every reason a run abstains
+/// but a weak score, which a reading reports instead as
+/// [`super::LabelReading::NotConfident`] with the language it leans to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadingAbstention {
+    /// Fewer letters than [`super::MIN_RUN_LETTERS`].
+    TooShort,
+    /// Labelled with a language the detector has no model for.
+    Unsupported,
+    /// Latin script in a file declaring a language whose model reads only
+    /// another script: possibly that language romanized.
+    Romanized,
+    /// Labelled with a language the file does not declare.
+    NotDeclared,
+    /// Read as one of several declared languages the detector cannot
+    /// separate, the label among them.
+    Undecidable,
+    /// The detector scored nothing.
+    NoDetection,
+    /// The detector returned a score that is not a probability.
+    DetectorFault,
+}
+
+impl From<ReadingAbstention> for RunAbstention {
+    /// Total: a run abstains for every reason a reading does.
+    fn from(reason: ReadingAbstention) -> Self {
+        match reason {
+            ReadingAbstention::TooShort => Self::TooShort,
+            ReadingAbstention::Unsupported => Self::Unsupported,
+            ReadingAbstention::Romanized => Self::Romanized,
+            ReadingAbstention::NotDeclared => Self::NotDeclared,
+            ReadingAbstention::Undecidable => Self::Undecidable,
+            ReadingAbstention::NoDetection => Self::NoDetection,
+            ReadingAbstention::DetectorFault => Self::DetectorFault,
+        }
+    }
 }
 
 /// What happened to every run of a transcript.

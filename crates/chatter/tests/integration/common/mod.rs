@@ -7,6 +7,7 @@ pub mod command_surface;
 pub mod json_output;
 #[cfg(unix)]
 pub mod terminal;
+pub mod vetted_repair;
 
 use std::fs;
 use std::path::{Path, PathBuf};

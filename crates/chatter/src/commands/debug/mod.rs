@@ -10,6 +10,7 @@ mod report;
 mod retag_language;
 mod sanitize;
 mod tag_languages;
+mod vetted_repair;
 
 pub(super) use drop_redundant_precodes::run_drop_redundant_precodes;
 pub(super) use fix_s::run_fix_s;
@@ -150,10 +151,16 @@ impl InPlace {
         self.file.model_mut()
     }
 
-    /// The unedited source text beside the model, for an edit that matches
-    /// the source to evidence about it (a digest, line numbers).
-    pub(super) fn source_and_model_mut(&mut self) -> (&str, &mut talkbank_model::ChatFileEdit) {
-        self.file.source_and_model_mut()
+    /// The model bound to the evidence judged on its exact bytes, for a
+    /// vetted repair ([`vetted_repair`]).
+    pub(super) fn bind<'e, T: talkbank_transform::language_vetting::VettedItem>(
+        &'e mut self,
+        vettings: &'e talkbank_transform::language_vetting::Vettings<T>,
+    ) -> Result<
+        talkbank_transform::language_vetting::VettedEdit<'e, T>,
+        talkbank_transform::language_vetting::Unbound,
+    > {
+        self.file.bind(vettings)
     }
 
     /// Write the source bytes plus the edit over the source file.

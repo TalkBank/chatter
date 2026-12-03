@@ -27,7 +27,7 @@ fn main() {
         for run in runs.runs() {
             let record = serde_json::json!({
                 "file": path,
-                "line": run.line().map(std::num::NonZeroUsize::get),
+                "line": run.line().get(),
                 "provenance": run.label().provenance,
                 "code": run.label().code.as_str(),
                 "declared": declared,

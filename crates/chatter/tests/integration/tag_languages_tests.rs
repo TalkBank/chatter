@@ -1,91 +1,42 @@
 //! `chatter experimental transform tag-languages`: preview, publication and
 //! refusal through the real binary, over the authored fixtures in
-//! `test-fixtures/tag-languages/`.
-//!
-//! The decisions file each test passes is written by the test with the
-//! transform's own digest, standing in for a reader's recorded decisions.
+//! `test-fixtures/tag-languages/`, in the shared vetted-repair workspace
+//! (`common::vetted_repair`).
 
-use crate::common::{
-    CliHarness, assert_success, combined_output, reference_fixture, stdout_string,
-};
-use std::{fs, path::PathBuf, process::Output};
+use crate::common::vetted_repair::{Command, Mode, Workspace};
+use crate::common::{CliHarness, assert_success, combined_output, stdout_string};
+use std::fs;
 use talkbank_parser_tests::test_error::TestError;
-use talkbank_transform::language_vetting::SourceDigest;
 
 // Test state chatter-tag-languages-tests-state: one isolated CliHarness and one owned temporary
 // directory holding a copy of the authored fixture and a decisions file written by the test; the
 // native child edits only those copies, which are read back after it completes.
 
-const FIXTURE: &str = "untagged.cha";
+const COMMAND: Command = Command {
+    name: "tag-languages",
+    flag: "--decisions",
+    record: "read_decisions",
+    fixtures: "tag-languages",
+    fixture: "untagged.cha",
+};
 
-/// Whether the child only previews or publishes.
-#[derive(Clone, Copy)]
-enum Mode {
-    Preview,
-    Apply,
-}
-
-/// A copy of the authored fixture and decisions, in a directory the test owns.
-struct Workspace {
-    directory: tempfile::TempDir,
-}
-
-impl Workspace {
-    /// Copy the fixture and write decisions on `read` bytes: line 7 kept, lines 8 and 11 tagged
-    /// Italian, line 9 unclear although the detector read it as Italian; line 10 is precoded
-    /// and has no decision.
-    fn with_decisions_on(read: &str) -> Result<Self, TestError> {
-        let directory = tempfile::tempdir()?;
-        fs::copy(Self::authored(FIXTURE), directory.path().join(FIXTURE))?;
-        let record = serde_json::json!({
-            "type": "read_decisions",
-            "file": FIXTURE,
-            "source": SourceDigest::of(read).to_string(),
-            "decisions": [
-                {"line": 7, "decision": "keep", "reason": "the mother in German",
-                 "detector": "in_force"},
-                {"line": 8, "decision": {"tag": "ita"}, "reason": "the child in Italian",
-                 "detector": {"declared": "ita"}},
-                {"line": 9, "decision": "unclear", "reason": "no in both languages",
-                 "detector": {"declared": "ita"}},
-                {"line": 11, "decision": {"tag": "ita"}, "reason": "the child in Italian",
-                 "detector": null},
-            ],
-        });
-        let summary = serde_json::json!({"type": "summary", "total_files": 1});
-        fs::write(
-            directory.path().join("decisions.jsonl"),
-            format!("{record}\n{summary}\n"),
-        )?;
-        Ok(Self { directory })
-    }
-
-    fn authored(name: &str) -> PathBuf {
-        reference_fixture(&format!("test-fixtures/tag-languages/{name}"))
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.directory.path().join(name)
-    }
-
-    fn read(&self) -> Result<String, TestError> {
-        Ok(fs::read_to_string(self.path(FIXTURE))?)
-    }
-
-    fn run(&self, harness: &CliHarness, mode: Mode) -> Result<Output, TestError> {
-        let mut command = harness.chatter_cmd();
-        command
-            .args(["experimental", "transform", "tag-languages", "--decisions"])
-            .arg(self.path("decisions.jsonl"));
-        match mode {
-            Mode::Preview => {}
-            Mode::Apply => {
-                command.arg("--apply");
-            }
-        }
-        command.arg(self.path(FIXTURE));
-        Ok(command.output()?)
-    }
+/// Decisions on `read` bytes: line 7 kept, lines 8 and 11 tagged Italian, line 9 unclear
+/// although the detector read it as Italian; line 10 is precoded and has no decision.
+fn workspace(read: &str) -> Result<Workspace, TestError> {
+    Workspace::new(
+        COMMAND,
+        read,
+        &serde_json::json!([
+            {"line": 7, "decision": "keep", "reason": "the mother in German",
+             "detector": "in_force"},
+            {"line": 8, "decision": {"tag": "ita"}, "reason": "the child in Italian",
+             "detector": {"declared": "ita"}},
+            {"line": 9, "decision": "unclear", "reason": "no in both languages",
+             "detector": {"declared": "ita"}},
+            {"line": 11, "decision": {"tag": "ita"}, "reason": "the child in Italian",
+             "detector": null},
+        ]),
+    )
 }
 
 /// Guards: the preview lists, by line with the reader's reason and the detector's evidence, the
@@ -101,8 +52,8 @@ impl Workspace {
 #[test]
 fn preview_then_apply_tags_only_the_read_tag_decisions() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    let source = fs::read_to_string(Workspace::authored(FIXTURE))?;
-    let workspace = Workspace::with_decisions_on(&source)?;
+    let source = fs::read_to_string(COMMAND.authored(COMMAND.fixture))?;
+    let workspace = workspace(&source)?;
 
     let preview = workspace.run(&harness, Mode::Preview)?;
     assert_success(&preview, "preview");
@@ -142,7 +93,7 @@ fn preview_then_apply_tags_only_the_read_tag_decisions() -> Result<(), TestError
     );
     assert_eq!(
         workspace.read()?,
-        fs::read_to_string(Workspace::authored("untagged-expected.cha"))?
+        fs::read_to_string(COMMAND.authored("untagged-expected.cha"))?
     );
     Ok(())
 }
@@ -158,7 +109,7 @@ fn preview_then_apply_tags_only_the_read_tag_decisions() -> Result<(), TestError
 #[test]
 fn bytes_not_read_are_refused_unchanged() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    let workspace = Workspace::with_decisions_on("other bytes")?;
+    let workspace = workspace("other bytes")?;
     let source = workspace.read()?;
 
     let output = workspace.run(&harness, Mode::Apply)?;
