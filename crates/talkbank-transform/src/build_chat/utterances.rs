@@ -17,7 +17,7 @@
 
 use talkbank_model::Location;
 use talkbank_model::model::{
-    Bullet, DeclaredRole, DependentTier, Header, LanguageCode, Line, MainTier, MainTierLocations,
+    Bullet, DeclaredLanguage, DependentTier, Header, LanguageCode, Line, MainTier, MainTierLocations,
     Utterance,
 };
 use talkbank_model::validation::MainTierSpeaker;
@@ -160,8 +160,9 @@ fn build_typed(
 /// (`member`), and its role decides both refusals: no membership is
 /// [`UtteranceBuildError::UndeclaredLanguage`], the primary role is
 /// [`UtteranceBuildError::PrimaryLanguage`]. The precode is then written by
-/// [`TierContent::set_utterance_language`](talkbank_model::model::TierContent::set_utterance_language),
-/// the one writer every transform uses, so nothing here compares codes.
+/// [`TierContent::write_switch_language`](talkbank_model::model::TierContent::write_switch_language),
+/// which takes the switch proof the match holds, so nothing here compares
+/// codes.
 fn state_facts(
     context: &BuildChatContext<'_>,
     main: &mut MainTier,
@@ -171,18 +172,20 @@ fn state_facts(
         let Some(member) = context.declaration().member(&language) else {
             return Err(UtteranceBuildError::UndeclaredLanguage { language });
         };
-        match member.role() {
+        let switch = match member {
             // The utterance is in the primary language already; a marker
             // repeating the language in force is not written (E780).
-            DeclaredRole::Primary => return Err(UtteranceBuildError::PrimaryLanguage { language }),
-            DeclaredRole::Secondary | DeclaredRole::Further => {}
-        }
+            DeclaredLanguage::InForce(_) => {
+                return Err(UtteranceBuildError::PrimaryLanguage { language });
+            }
+            DeclaredLanguage::Switch(switch) => switch,
+        };
         if main.content.language_code.is_some() {
             return Err(UtteranceBuildError::StatedTwice(UtteranceFact::Language));
         }
         // A built utterance has no source for its precode, so the writer
         // leaves it unlocated.
-        main.content.set_utterance_language(member);
+        main.content.write_switch_language(switch);
     }
     if let Some(timing) = facts.timing {
         // The description holds an admitted interval, so the bullet written

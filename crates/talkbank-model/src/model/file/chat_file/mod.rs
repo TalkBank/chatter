@@ -32,8 +32,8 @@ mod languages;
 mod lenient;
 mod opening_header;
 pub use languages::{
-    DeclaredLanguage, DeclaredLanguages, DeclaredLanguagesRef, DeclaredRole,
-    LanguageDeclarationError, PromotedLanguages, Promotion,
+    DeclaredLanguage, DeclaredLanguages, DeclaredLanguagesRef, DeclaredRole, InForceLanguage,
+    LanguageDeclarationError, PromotedLanguages, Promotion, SwitchLanguage,
 };
 pub use lenient::{ChatFileRef, LenientChatFile, ReadChatFile, ReadOnlyChatFile, RecoveredParse};
 pub use opening_header::{OpeningHeader, UnplaceableHeader};

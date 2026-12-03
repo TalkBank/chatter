@@ -63,7 +63,7 @@ use talkbank_model::WriteChat;
 use talkbank_model::generated::phon_tier_labels::PhonTierKind;
 use talkbank_model::model::header::{Header, LanguageCodes, ParticipantEntries, ParticipantEntry};
 use talkbank_model::model::{
-    ChatFile, DeclaredLanguage, DeclaredRole, LanguageCode, Line, Utterance,
+    ChatFile, DeclaredLanguage, LanguageCode, Line, Utterance,
 };
 use talkbank_model::validation::{DeferredTimingChatRef, DeferredTimingDocument, FindingKey};
 
@@ -1602,9 +1602,9 @@ impl<'a> DeclaredLanguages<'a> {
     /// "language in force" question uses), not by comparing codes here.
     fn require_same_primary(&self, reference: &Self) -> Result<(), MergeError> {
         let donor = self.0.primary();
-        match reference.0.member(donor).map(DeclaredLanguage::role) {
-            Some(DeclaredRole::Primary) => Ok(()),
-            Some(DeclaredRole::Secondary | DeclaredRole::Further) | None => {
+        match reference.0.member(donor) {
+            Some(DeclaredLanguage::InForce(_)) => Ok(()),
+            Some(DeclaredLanguage::Switch(_)) | None => {
                 Err(MergeError::PrimaryLanguageMismatch {
                     reference: reference.0.primary().clone(),
                     donor: donor.clone(),

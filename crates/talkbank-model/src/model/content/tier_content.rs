@@ -202,30 +202,42 @@ impl TierContent {
     ///
     /// THE ONE WRITER of an utterance language for transforms. It takes a
     /// [`DeclaredLanguage`](crate::model::DeclaredLanguage), the proof that the
-    /// code is declared and of its role, so it cannot write an undeclared
-    /// precode (E755). A language other than the one in force is written as
-    /// `[- code]`, keeping the old precode's location; the language already in
-    /// force (the primary) needs no precode, so any precode is removed rather
-    /// than written as one E780 refuses. Both outcomes leave the utterance in
-    /// that language.
+    /// code is declared, split by its role, so it cannot write an undeclared
+    /// precode (E755). A caller that already holds one side of the split
+    /// calls that side's writer directly ([`Self::write_switch_language`],
+    /// [`Self::write_in_force_language`]) and gets no outcome to re-check.
     pub fn set_utterance_language(
         &mut self,
         language: crate::model::DeclaredLanguage<'_>,
     ) -> UtteranceLanguageWrite {
-        match language.precode_effect() {
-            crate::model::PrecodeEffect::Repeats => {
-                self.language_code = None;
+        match language {
+            crate::model::DeclaredLanguage::InForce(language) => {
+                self.write_in_force_language(language);
                 UtteranceLanguageWrite::InForce
             }
-            crate::model::PrecodeEffect::Switches => {
-                let location = self
-                    .language_code
-                    .as_ref()
-                    .map_or(crate::Location::Unlocated, |precode| precode.location);
-                self.language_code = Some(LanguagePrecode::new(location, language.code().clone()));
+            crate::model::DeclaredLanguage::Switch(language) => {
+                self.write_switch_language(language);
                 UtteranceLanguageWrite::Precode
             }
         }
+    }
+
+    /// Put the whole utterance in a language other than the one in force:
+    /// the tier carries `[- code]`, keeping the old precode's location.
+    pub fn write_switch_language(&mut self, language: crate::model::SwitchLanguage<'_>) {
+        let location = self
+            .language_code
+            .as_ref()
+            .map_or(crate::Location::Unlocated, |precode| precode.location);
+        self.language_code = Some(LanguagePrecode::new(location, language.code().clone()));
+    }
+
+    /// Put the whole utterance in the language already in force: it needs
+    /// no precode, so any precode is removed rather than written as one E780
+    /// refuses. The proof is what makes the removal lossless: the utterance
+    /// is in that language without it.
+    pub fn write_in_force_language(&mut self, _language: crate::model::InForceLanguage<'_>) {
+        self.language_code = None;
     }
 
     /// Re-express this utterance's precode under a changed declaration.

@@ -21,7 +21,7 @@ pub(crate) use chat_file::{
 };
 pub use chat_file::{
     ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguage, DeclaredLanguages,
-    DeclaredLanguagesRef, DeclaredRole, FileRecovery, FileStem, FileStemError,
+    DeclaredLanguagesRef, DeclaredRole, FileRecovery, InForceLanguage, SwitchLanguage, FileStem, FileStemError,
     LanguageDeclarationError, LenientChatFile, OpeningHeader, OwnedFileStem, OwnedTranscriptName,
     PromotedLanguages, Promotion, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming,
     RecoveredParse, RecoveryFault, TranscriptName, TranscriptTimingEvidence, UnplaceableHeader,

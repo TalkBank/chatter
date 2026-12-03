@@ -141,32 +141,37 @@ impl<'a> DeclaredLanguagesRef<'a> {
         self.iter().any(|declared| declared == code)
     }
 
-    /// Evidence that `code` is declared here, and in which role.
+    /// Evidence that `code` is declared here, split by what a precode for it
+    /// does.
     ///
-    /// THE ONE place a code's role in the declaration is decided: whether it
-    /// is the primary language (the one in force for an utterance without a
-    /// precode), the secondary (what a bare `@s` from the primary switches
-    /// to), or a further language. `None` is an undeclared code.
+    /// THE ONE place a code's role in the declaration is decided: the
+    /// primary language is [`DeclaredLanguage::InForce`] (the language of an
+    /// utterance without a precode), the secondary (what a bare `@s` from the
+    /// primary switches to) and every further language are
+    /// [`DeclaredLanguage::Switch`]. `None` is an undeclared code. A caller
+    /// matches the variant once and hands the proof it holds to a writer
+    /// that takes exactly that proof, so no writer asks the role again.
     #[must_use]
     pub fn member(self, code: &LanguageCode) -> Option<DeclaredLanguage<'a>> {
-        let (code, role) = if self.primary == code {
-            (self.primary, DeclaredRole::Primary)
-        } else {
-            let at = self
-                .additional
-                .iter()
-                .position(|declared| declared == code)?;
-            let role = match at {
-                0 => DeclaredRole::Secondary,
-                _ => DeclaredRole::Further,
-            };
-            (&self.additional[at], role)
+        if self.primary == code {
+            return Some(DeclaredLanguage::InForce(InForceLanguage {
+                declaration: self,
+                code: self.primary,
+            }));
+        }
+        let at = self
+            .additional
+            .iter()
+            .position(|declared| declared == code)?;
+        let place = match at {
+            0 => SwitchPlace::Secondary,
+            _ => SwitchPlace::Further,
         };
-        Some(DeclaredLanguage {
+        Some(DeclaredLanguage::Switch(SwitchLanguage {
             declaration: self,
-            code,
-            role,
-        })
+            code: &self.additional[at],
+            place,
+        }))
     }
 
     /// Copy the codes for an explicitly mutable transformation.
@@ -185,8 +190,14 @@ impl<'a> DeclaredLanguagesRef<'a> {
     }
 }
 
-/// A code's role in the ordered declaration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A code's role in the ordered declaration, for a report.
+///
+/// A writer never decides by this: it takes the proof
+/// [`DeclaredLanguagesRef::member`] splits a role into
+/// ([`InForceLanguage`] or [`SwitchLanguage`]). Serializes as `primary`,
+/// `secondary` or `further`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DeclaredRole {
     /// The first code: the language in force without a precode.
     Primary,
@@ -196,42 +207,102 @@ pub enum DeclaredRole {
     Further,
 }
 
-/// Proof that a language is declared, carrying its role and the declaration
-/// it was found in.
+/// Proof that a language is declared, split by what a whole-utterance
+/// precode for it does.
 ///
 /// Only [`DeclaredLanguagesRef::member`] makes one, so a holder cannot name an
 /// undeclared code or guess a role. Writers of an utterance language take
-/// this proof rather than a bare code, which is what keeps them from writing
-/// an undeclared precode (E755) or one naming the language in force (E780).
+/// one of the two proofs rather than a bare code, which is what keeps them
+/// from writing an undeclared precode (E755) or one naming the language in
+/// force (E780).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DeclaredLanguage<'a> {
-    declaration: DeclaredLanguagesRef<'a>,
-    code: &'a LanguageCode,
-    role: DeclaredRole,
+pub enum DeclaredLanguage<'a> {
+    /// The primary language: already in force without a precode.
+    InForce(InForceLanguage<'a>),
+    /// A secondary or further language: a precode for it switches.
+    Switch(SwitchLanguage<'a>),
 }
 
-impl<'a> DeclaredLanguage<'a> {
+/// Proof that a code is the primary language of a declaration: the one an
+/// utterance without a precode is in. Made only by
+/// [`DeclaredLanguagesRef::member`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InForceLanguage<'a> {
+    declaration: DeclaredLanguagesRef<'a>,
+    code: &'a LanguageCode,
+}
+
+/// Proof that a code is declared but is not the primary, so a whole-utterance
+/// precode for it switches languages. Made only by
+/// [`DeclaredLanguagesRef::member`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwitchLanguage<'a> {
+    declaration: DeclaredLanguagesRef<'a>,
+    code: &'a LanguageCode,
+    place: SwitchPlace,
+}
+
+/// Where a switch language stands after the primary. Private: the public
+/// reading is [`SwitchLanguage::role`], which cannot be `Primary`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SwitchPlace {
+    /// The second code.
+    Secondary,
+    /// A later code.
+    Further,
+}
+
+impl<'a> InForceLanguage<'a> {
+    /// The primary code.
+    #[must_use]
+    pub const fn code(self) -> &'a LanguageCode {
+        self.code
+    }
+}
+
+impl<'a> SwitchLanguage<'a> {
     /// The declared code.
     #[must_use]
     pub const fn code(self) -> &'a LanguageCode {
         self.code
     }
 
+    /// Its role: secondary or further, never primary.
+    #[must_use]
+    pub const fn role(self) -> DeclaredRole {
+        match self.place {
+            SwitchPlace::Secondary => DeclaredRole::Secondary,
+            SwitchPlace::Further => DeclaredRole::Further,
+        }
+    }
+}
+
+impl<'a> DeclaredLanguage<'a> {
+    /// The declared code.
+    #[must_use]
+    pub const fn code(self) -> &'a LanguageCode {
+        match self {
+            Self::InForce(language) => language.code,
+            Self::Switch(language) => language.code,
+        }
+    }
+
     /// The code's role in the declaration.
     #[must_use]
     pub const fn role(self) -> DeclaredRole {
-        self.role
+        match self {
+            Self::InForce(_) => DeclaredRole::Primary,
+            Self::Switch(language) => language.role(),
+        }
     }
 
     /// Whether a whole-utterance precode for this language would switch, or
     /// repeat the language already in force.
     #[must_use]
     pub(crate) const fn precode_effect(self) -> crate::model::PrecodeEffect {
-        match self.role {
-            DeclaredRole::Primary => crate::model::PrecodeEffect::Repeats,
-            DeclaredRole::Secondary | DeclaredRole::Further => {
-                crate::model::PrecodeEffect::Switches
-            }
+        match self {
+            Self::InForce(_) => crate::model::PrecodeEffect::Repeats,
+            Self::Switch(_) => crate::model::PrecodeEffect::Switches,
         }
     }
 
@@ -242,22 +313,23 @@ impl<'a> DeclaredLanguage<'a> {
     /// first place, the former primary takes second (so a bare `@s` from the
     /// new primary switches to it), and every other code keeps its relative
     /// order after them: `ita, eng, deu` promoting `deu` gives `deu, ita, eng`.
-    /// The role decides the outcome, so an undeclared code cannot get here.
+    /// The proof decides the outcome, so an undeclared code cannot get here.
     #[must_use]
     pub fn promote(self) -> Promotion {
-        match self.role {
-            DeclaredRole::Primary => Promotion::AlreadyPrimary,
-            DeclaredRole::Secondary | DeclaredRole::Further => {
-                let declaration = self.declaration;
-                // `self.code` borrows the very entry `member` found, so identity,
-                // not equality, removes exactly that one even if a code repeats.
+        match self {
+            Self::InForce(_) => Promotion::AlreadyPrimary,
+            Self::Switch(language) => {
+                let declaration = language.declaration;
+                // `language.code` borrows the very entry `member` found, so
+                // identity, not equality, removes exactly that one even if a
+                // code repeats.
                 let rest = declaration
                     .additional()
                     .iter()
-                    .filter(|code| !std::ptr::eq(*code, self.code))
+                    .filter(|code| !std::ptr::eq(*code, language.code))
                     .cloned();
                 Promotion::Promoted(PromotedLanguages {
-                    primary: self.code.clone(),
+                    primary: language.code.clone(),
                     additional: crate::model::NonEmptyVec::new(declaration.primary().clone(), rest),
                 })
             }
@@ -270,10 +342,17 @@ impl<'a> DeclaredLanguage<'a> {
     /// alone.
     #[must_use]
     pub fn shortcut_alternate(self) -> Option<&'a LanguageCode> {
-        match self.role {
-            DeclaredRole::Primary => self.declaration.additional().first(),
-            DeclaredRole::Secondary => Some(self.declaration.primary()),
-            DeclaredRole::Further => None,
+        match self {
+            Self::InForce(language) => language.declaration.additional().first(),
+            Self::Switch(SwitchLanguage {
+                declaration,
+                place: SwitchPlace::Secondary,
+                ..
+            }) => Some(declaration.primary()),
+            Self::Switch(SwitchLanguage {
+                place: SwitchPlace::Further,
+                ..
+            }) => None,
         }
     }
 }

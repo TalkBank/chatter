@@ -95,7 +95,7 @@ pub use intern::{pos_interner, speaker_interner, stem_interner};
 // Re-export file types
 pub use file::{
     BulletSlot, ChatFile, ChatFileLines, ChatFileRef, DeclaredLanguage, DeclaredLanguages,
-    DeclaredLanguagesRef, DeclaredRole, DependentLowering, DocumentLanguages, FileRecordLine,
+    DeclaredLanguagesRef, DeclaredRole, DependentLowering, InForceLanguage, SwitchLanguage, DocumentLanguages, FileRecordLine,
     FileRecovery, FileStem, FileStemError, HeaderLine, HeaderRecovery, LanguageDeclarationError,
     LanguageSwitchRewrite, LenientChatFile, Line, LineStart, LoweredTiers, OpeningHeader,
     OwnedFileStem, OwnedTranscriptName, ParseHealth, ParseHealthState, ParseHealthTier,
