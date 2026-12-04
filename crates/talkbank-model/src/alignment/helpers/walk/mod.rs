@@ -119,6 +119,41 @@ pub enum WordItemMut<'a> {
     Separator(&'a mut Separator),
 }
 
+impl<'a> WordItem<'a> {
+    /// Visit the words this item holds, in the order the model reads them:
+    /// a word, or a replaced word and then each of its replacement words; a
+    /// separator holds none.
+    pub fn for_each_word(self, mut visit: impl FnMut(&'a Word)) {
+        match self {
+            Self::Word(word) => visit(word),
+            Self::ReplacedWord(replaced) => {
+                visit(&replaced.word);
+                for word in &replaced.replacement.words {
+                    visit(word);
+                }
+            }
+            Self::Separator(_) => {}
+        }
+    }
+}
+
+impl WordItemMut<'_> {
+    /// Visit, mutably, the words this item holds, in the same order as
+    /// [`WordItem::for_each_word`].
+    pub fn for_each_word(self, mut visit: impl FnMut(&mut Word)) {
+        match self {
+            Self::Word(word) => visit(word),
+            Self::ReplacedWord(replaced) => {
+                visit(&mut replaced.word);
+                for word in &mut replaced.replacement.words {
+                    visit(word);
+                }
+            }
+            Self::Separator(_) => {}
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // walk_content, emit ALL non-container items
 // ---------------------------------------------------------------------------

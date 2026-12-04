@@ -40,12 +40,12 @@
 //! the retag could change.
 
 use talkbank_model::alignment::helpers::{
-    WordItem, WordItemMut, walk_code_switch_spans, walk_words, walk_words_mut,
+    WordItemMut, walk_code_switch_spans, walk_words, walk_words_mut,
 };
 use talkbank_model::model::{
-    ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, LanguageCode, LanguageMetadata, Line,
-    LanguageSlotRefusal, PrecodeReexpression, Relabel, RelabelledHeaders, TierContent,
-    UtteranceContent, Word, WordLanguageMark, WordLanguageMarker,
+    ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, LanguageCode, LanguageMetadata,
+    LanguageSlotRefusal, Line, PrecodeReexpression, Relabel, RelabelledHeaders, TierContent,
+    UtteranceContent, WordLanguageMark, WordLanguageMarker,
 };
 
 /// What a retag changed, per notation, so a caller can report the work done
@@ -259,7 +259,7 @@ fn holds_shortcut(chat_file: &ChatFile) -> bool {
 pub(crate) fn holds_bare_shortcut(content: &[UtteranceContent]) -> bool {
     let mut found = holds_bare_shortcut_span(content);
     walk_words(content, None, &mut |item| {
-        for_each_word(item, |word| {
+        item.for_each_word(|word| {
             found |= matches!(word.language_marker(), Some(WordLanguageMarker::Shortcut));
         });
     });
@@ -305,7 +305,7 @@ fn names_code_in_mixed_marker(chat_file: &ChatFile, from: &LanguageCode) -> bool
     any_utterance(chat_file, |content| {
         let mut found = false;
         walk_words(content, None, &mut |item| {
-            for_each_word(item, |word| {
+            item.for_each_word(|word| {
                 if let Some(
                     WordLanguageMarker::Multiple(codes) | WordLanguageMarker::Ambiguous(codes),
                 ) = word.language_marker()
@@ -339,35 +339,6 @@ fn any_utterance(chat_file: &ChatFile, mut test: impl FnMut(&[UtteranceContent])
     })
 }
 
-/// Visit the word of a word item and every word of a replacement.
-pub(crate) fn for_each_word<'a>(item: WordItem<'a>, mut visit: impl FnMut(&'a Word)) {
-    match item {
-        WordItem::Word(word) => visit(word),
-        WordItem::ReplacedWord(replaced) => {
-            visit(&replaced.word);
-            for word in &replaced.replacement.words {
-                visit(word);
-            }
-        }
-        WordItem::Separator(_) => {}
-    }
-}
-
-/// Visit, mutably, the word of a word item and every word of a
-/// replacement: the twin of [`for_each_word`] for a writer.
-pub(crate) fn for_each_word_mut(item: WordItemMut<'_>, mut visit: impl FnMut(&mut Word)) {
-    match item {
-        WordItemMut::Word(word) => visit(word),
-        WordItemMut::ReplacedWord(replaced) => {
-            visit(&mut replaced.word);
-            for word in &mut replaced.replacement.words {
-                visit(word);
-            }
-        }
-        WordItemMut::Separator(_) => {}
-    }
-}
-
 /// Whether any `<...> [@s:code]` span names `from`.
 fn names_code_in_span(chat_file: &ChatFile, from: &LanguageCode) -> bool {
     let mut found = false;
@@ -390,7 +361,7 @@ fn names_code_in_span(chat_file: &ChatFile, from: &LanguageCode) -> bool {
 /// word's language: `@s:from` becomes `@s:to`, still explicit.
 fn retag_word_item(item: WordItemMut<'_>, from: &LanguageCode, to: &LanguageCode) -> usize {
     let mut retagged = 0;
-    for_each_word_mut(item, |word| match word.language_slot_mut() {
+    item.for_each_word(|word| match word.language_slot_mut() {
         Ok(slot) => {
             let names_from = matches!(
                 slot.marker(),

@@ -27,7 +27,7 @@
 //!
 //! One rule, one owner, so the two backends cannot disagree about it again.
 
-use crate::alignment::helpers::{WordItemMut, walk_words_mut};
+use crate::alignment::helpers::walk_words_mut;
 use crate::model::{Word, WordCategory, WordContent};
 
 /// What a leaf can be in a CA omission word: the one decision both the
@@ -130,17 +130,7 @@ pub fn normalize_ca_omission_word(word: &mut Word) {
 /// The same normalization for a single main tier, as the fragment APIs need.
 pub fn normalize_ca_omissions_in_main_tier(main: &mut crate::model::MainTier) {
     walk_words_mut(main.content.content.as_mut_slice(), None, &mut |item| {
-        match item {
-            WordItemMut::Word(word) => normalize_ca_omission_word(word),
-            WordItemMut::ReplacedWord(replaced) => {
-                normalize_ca_omission_word(&mut replaced.word);
-                for word in &mut replaced.replacement.words {
-                    normalize_ca_omission_word(word);
-                }
-            }
-            // A separator carries no word to normalize.
-            WordItemMut::Separator(_) => {}
-        }
+        item.for_each_word(normalize_ca_omission_word);
     });
 }
 

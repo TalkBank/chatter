@@ -53,7 +53,6 @@ use talkbank_model::validation::{GoverningMark, LanguageResolution};
 
 use crate::language_tagging::Reason;
 use crate::language_vetting::{EvidenceRecord, FileVetting, MainTierLine, ReadRecord, VettedItem};
-use crate::retag_language::{for_each_word, for_each_word_mut};
 use crate::vetted_repair::{Judgement, Scope, Unevidenced, VettedRepair};
 
 /// A word's spelling as a decision names it: the word's cleaned text
@@ -341,7 +340,7 @@ impl VettedRepair for TagWordLanguages {
                 LanguageScope::Utterance => None,
                 LanguageScope::CodeSwitch(span) => Some(span),
             };
-            for_each_word(item, |word| {
+            item.for_each_word(|word| {
                 let text = word.cleaned_text();
                 let count = counts.entry(text).or_default();
                 *count += 1;
@@ -452,7 +451,7 @@ impl VettedRepair for TagWordLanguages {
         walk_words_mut(
             utterance.edit_tiers().main.content.content.as_mut_slice(),
             None,
-            &mut |item| for_each_word_mut(item, &mut visit),
+            &mut |item| item.for_each_word(&mut visit),
         );
         let mut missed: Vec<WordKey> = pending.into_keys().collect();
         missed.sort();

@@ -1,9 +1,9 @@
 //! Rewrite whole-utterance `@s` runs into utterance-level `[- LANG]` precodes.
 
-use talkbank_model::alignment::helpers::{WordItem, walk_code_switch_spans, walk_words};
+use talkbank_model::alignment::helpers::{walk_code_switch_spans, walk_words};
 use talkbank_model::model::{
-    ChatFile, CodeSwitchSpan, LanguageCode, Line, MainTier, RegisteredLanguageCode, ReplacedWord,
-    Word, WordLanguageMarker,
+    ChatFile, CodeSwitchSpan, LanguageCode, Line, MainTier, RegisteredLanguageCode, Word,
+    WordLanguageMarker,
 };
 
 /// Rewrite summary for one CHAT file.
@@ -139,24 +139,9 @@ fn collect_missing_explicit_languages_from_main_tier(
     // retraced or reformulated material now reach `@Languages`. That is the
     // intended direction (the header should say which languages the transcript
     // contains), but it is a change in what `fix-s` writes.
-    walk_words(&main_tier.content.content, None, &mut |item| match item {
-        WordItem::Word(word) => record_missing_explicit_language(word, known, missing),
-        WordItem::ReplacedWord(replaced) => {
-            record_missing_explicit_languages_in_replaced_word(replaced, known, missing);
-        }
-        WordItem::Separator(_) => {}
+    walk_words(&main_tier.content.content, None, &mut |item| {
+        item.for_each_word(|word| record_missing_explicit_language(word, known, missing));
     });
-}
-
-fn record_missing_explicit_languages_in_replaced_word(
-    replaced: &ReplacedWord,
-    known: &mut Vec<LanguageCode>,
-    missing: &mut Vec<RegisteredLanguageCode>,
-) {
-    record_missing_explicit_language(&replaced.word, known, missing);
-    for word in &replaced.replacement.words {
-        record_missing_explicit_language(word, known, missing);
-    }
 }
 
 fn record_missing_explicit_language(

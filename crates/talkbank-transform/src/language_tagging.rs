@@ -97,7 +97,7 @@ use talkbank_model::model::{
 use talkbank_model::validation::{GoverningMark, LanguageResolution};
 
 use crate::language_vetting::MainTierLine;
-use crate::retag_language::{for_each_word_mut, holds_bare_shortcut, holds_bare_shortcut_span};
+use crate::retag_language::{holds_bare_shortcut, holds_bare_shortcut_span};
 use crate::vetted_repair::{Judgement, Scope, Unevidenced, VettedRepair};
 
 /// What the detector's reading of an unmarked utterance means for it: the
@@ -428,7 +428,7 @@ fn make_shortcuts_explicit(
     walk_words_mut(
         utterance.edit_tiers().main.content.content.as_mut_slice(),
         None,
-        &mut |item| for_each_word_mut(item, &mut explicit),
+        &mut |item| item.for_each_word(&mut explicit),
     );
     written
 }

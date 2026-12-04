@@ -89,4 +89,3 @@ impl DiagnosticKind {
 pub const fn kind_of(code: ErrorCode) -> DiagnosticKind {
     super::generated_diagnostic_kind::kind_of_from_spec(code)
 }
-

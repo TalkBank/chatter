@@ -1,7 +1,7 @@
 //! Exclusive rewrite admission retains the exact tier and declaration loan.
 
 use super::Utterance;
-use crate::alignment::helpers::{WordItemMut, walk_words_mut};
+use crate::alignment::helpers::walk_words_mut;
 use crate::model::{DeclaredLanguage, DeclaredLanguagesRef, LanguageCode};
 
 /// An admitted edit borrowing its actual utterance and declaration input.
@@ -53,20 +53,9 @@ impl LanguageSwitchRewrite<'_> {
     /// warns about.
     pub fn apply(self) {
         let main = &mut self.utterance.edit_tiers().main;
-        walk_words_mut(
-            main.content.content.as_mut_slice(),
-            None,
-            &mut |item| match item {
-                WordItemMut::Word(word) => word.clear_language_marker(),
-                WordItemMut::ReplacedWord(replaced) => {
-                    replaced.word.clear_language_marker();
-                    for word in &mut replaced.replacement.words {
-                        word.clear_language_marker();
-                    }
-                }
-                WordItemMut::Separator(_) => {}
-            },
-        );
+        walk_words_mut(main.content.content.as_mut_slice(), None, &mut |item| {
+            item.for_each_word(crate::model::Word::clear_language_marker)
+        });
         main.content.set_utterance_language(self.language);
     }
 }

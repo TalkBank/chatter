@@ -94,4 +94,3 @@ impl WriteChat for WordSuffix {
         }
     }
 }
-

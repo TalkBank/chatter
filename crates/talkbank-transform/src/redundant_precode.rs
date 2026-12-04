@@ -178,7 +178,9 @@ impl VettedRepair for DropRedundantPrecodes {
             PrecodeEvidence::Confirmed => Judgement::Apply(RemovalLicence {
                 language: judged.language,
             }),
-            PrecodeEvidence::Contradicted => Judgement::Leave(judged.kept(KeptReason::Contradicted)),
+            PrecodeEvidence::Contradicted => {
+                Judgement::Leave(judged.kept(KeptReason::Contradicted))
+            }
             PrecodeEvidence::Unjudged => Judgement::Leave(judged.kept(KeptReason::Unjudged)),
         }
     }
