@@ -8,10 +8,6 @@ use crate::common::{CliHarness, assert_success, combined_output, stdout_string};
 use std::fs;
 use talkbank_parser_tests::test_error::TestError;
 
-// Test state chatter-tag-word-languages-tests-state: one isolated CliHarness and one owned
-// temporary directory holding a copy of the authored fixture and a decisions file written by the
-// test; the native child edits only those copies, which are read back after it completes.
-
 const COMMAND: Command = Command {
     name: "tag-word-languages",
     flag: "--decisions",
@@ -30,7 +26,7 @@ const COMMAND: Command = Command {
 /// Not a type: which word a person decided is in which language lives in a decisions file
 ///   outside the program and names lines in bytes that may change; the claims are what lands
 ///   on disk and that only the digest compared at run time keeps stale decisions off.
-/// State: [chatter-tag-word-languages-tests-state]
+/// State: [chatter-tag-languages-tests-state]
 /// Concurrency: [chatter-primary-language-tests-isolation]
 #[test]
 fn preview_apply_then_stale_decisions_are_refused() -> Result<(), TestError> {

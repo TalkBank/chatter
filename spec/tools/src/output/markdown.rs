@@ -215,7 +215,8 @@ mod tests {
     /// Not a type: the link is prose an author writes in Markdown; the published page is text a
     ///   reader's viewer resolves, and the rewrite acts on that text.
     /// State: Reads the checked-in E529 spec and renders it in memory.
-    /// Concurrency: The checkout is immutable and each test owns its rendered page.
+    /// Concurrency: Only reads the checked-in spec directory; the rendered page and the rewritten
+    ///   sample text are values this test alone holds.
     #[test]
     fn rule_links_resolve_in_the_published_directory() -> Result<()> {
         let registry = crate::test_registry::declaring(&[("E529", Status::Implemented)])?;
