@@ -470,9 +470,9 @@ impl Gate for CatchAllGate {
             "design rule 3",
             |edit| {
                 edit.replace_once(
-                    "crates/talkbank-transform/src/fix_s.rs",
-                    "        WordItem::Separator(_) => {}",
-                    "        _ => {}",
+                    "crates/talkbank-transform/src/pseudonymize/plan.rs",
+                    "                    WordItem::Separator(_) => {}",
+                    "                    _ => {}",
                 )
             },
         )
