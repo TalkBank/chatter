@@ -130,6 +130,7 @@ impl OrderDecisions {
                 | EvidenceRecord::Orders(_)
                 | EvidenceRecord::Shortcuts(_)
                 | EvidenceRecord::ReadDecisions(_)
+                | EvidenceRecord::WordDecisions(_)
                 | EvidenceRecord::File(_)
                 | EvidenceRecord::Summary(_) => None,
             })

@@ -156,6 +156,39 @@ pub enum DebugCommands {
         commit: super::Flag<crate::commands::debug::Commit>,
     } => Shape::Leaf(Contract::TagLanguages),
 
+    /// Preview applying recorded word-level language decisions; --apply
+    /// publishes.
+    ///
+    /// The word-level sibling of `tag-languages`. The `--decisions` file
+    /// holds, per transcript (bound to its bytes by a BLAKE3 digest), one
+    /// `word_decisions` record whose items each name an utterance's main-tier
+    /// line, a word's spelling, which occurrence of it in the utterance, the
+    /// language a person decided it is in, and a non-blank reason. Each
+    /// decided word gets the smallest marker that resolves to that language:
+    /// none when it is the utterance's language, a bare `@s` when it is that
+    /// language's shortcut alternate, `@s:CODE` otherwise, whether or not
+    /// `@Languages` declares CODE (a word-level `@s:CODE` needs no
+    /// declaration, so `@Languages` is never changed). The decisions for one
+    /// line are applied together or not at all: a word not found, inside a
+    /// `<...> [@s]` span, or unable to take a marker leaves the line, listed
+    /// with every reason. A word already in its
+    /// decided language is reported as already right. A file changed since
+    /// it was decided is refused. Dependent tiers such as `%mor` should be
+    /// regenerated.
+    TagWordLanguages {
+        /// The word decisions for these files (`type: word_decisions` JSON
+        /// lines).
+        #[arg(long)]
+        decisions: PathBuf,
+
+        /// Path to CHAT file(s) or directory trees to rewrite in place.
+        #[arg(required = true)]
+        path: Vec<PathBuf>,
+        /// Publish the proposed edits; without this flag only preview.
+        #[command(flatten)]
+        commit: super::Flag<crate::commands::debug::Commit>,
+    } => Shape::Leaf(Contract::TagWordLanguages),
+
     /// Preview setting @Languages to a decided order; --apply publishes.
     ///
     /// The first `@Languages` code is the language of every utterance

@@ -309,6 +309,7 @@ fn machine_discovery_covers_executable_leaves_and_their_help() {
         "experimental transform primary-language",
         "experimental transform drop-redundant-precodes",
         "experimental transform tag-languages",
+        "experimental transform tag-word-languages",
         "experimental transform reorder-languages",
         "experimental transform join-retrace",
         "experimental transform redact",

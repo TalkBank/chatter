@@ -72,6 +72,17 @@ impl WordLanguageMarker {
     }
 }
 
+/// Why a word cannot take a word-level language marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LanguageSlotRefusal {
+    /// A phonetic form (`tʃɛ:@u`) has no language slot.
+    #[error("a phonetic form takes no language marker")]
+    Phonetic,
+    /// A form marker (`@b`, `@c`, ...) fills the one suffix slot.
+    #[error("a form marker fills the word's one suffix slot")]
+    FormMarker,
+}
+
 #[cfg(test)]
 mod tests {
     use super::WordLanguageMarker;

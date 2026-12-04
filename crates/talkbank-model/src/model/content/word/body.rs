@@ -240,6 +240,17 @@ impl WordBody {
         self.spelling.clear_language_marker();
     }
 
+    pub(super) const fn language_slot(&self) -> Result<(), super::LanguageSlotRefusal> {
+        self.spelling.language_slot()
+    }
+
+    pub(super) fn write_language_marker(
+        &mut self,
+        marker: Option<WordLanguageMarker>,
+    ) -> Result<(), super::LanguageSlotRefusal> {
+        self.spelling.write_language_marker(marker)
+    }
+
     pub(super) const fn phonetic_leaf(&self) -> Option<&WordContent> {
         self.spelling.phonetic_leaf()
     }

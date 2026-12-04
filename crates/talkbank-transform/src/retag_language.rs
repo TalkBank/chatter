@@ -340,7 +340,7 @@ fn any_utterance(chat_file: &ChatFile, mut test: impl FnMut(&[UtteranceContent])
 }
 
 /// Visit the word of a word item and every word of a replacement.
-fn for_each_word<'a>(item: WordItem<'a>, mut visit: impl FnMut(&'a Word)) {
+pub(crate) fn for_each_word<'a>(item: WordItem<'a>, mut visit: impl FnMut(&'a Word)) {
     match item {
         WordItem::Word(word) => visit(word),
         WordItem::ReplacedWord(replaced) => {

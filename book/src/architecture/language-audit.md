@@ -297,6 +297,17 @@ flowchart LR
     L -->|no| K["left, listed with the reason"]
 ```
 
+Its word-level sibling, `talkbank_transform::word_tagging`, reads
+`word_decisions` items (line, spelling, occurrence, language, reason),
+grouped by line into one engine item. The scope records every word of the
+utterance with its occurrence, current resolution, enclosing span and
+whether its suffix slot can take a language marker; the judge admits all of
+a line's words or leaves the line. The marker is a `WordLanguageMark` made
+only by `DeclaredLanguagesRef::word_mark_for` from the utterance language's
+role proof (none, bare `@s`, or `@s:code`, the last also for an undeclared
+code, which a word-level marker may name), and `Word::write_language` is the
+one writer that takes it. `@Languages` is never touched.
+
 `talkbank_transform::language_vetting` holds what both repairs share: the
 `SourceDigest`, the `MainTierLine` key, the `EvidenceRecord` that tells the
 record kinds apart by their `type`, and `Vettings<T: VettedItem>`, so a

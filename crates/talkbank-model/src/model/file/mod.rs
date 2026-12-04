@@ -25,7 +25,7 @@ pub use chat_file::{
     LanguageDeclarationError, LenientChatFile, OpeningHeader, OwnedFileStem, OwnedTranscriptName,
     PromotedLanguages, Promotion, ReadChatFile, ReadOnlyChatFile, RecordedTranscriptTiming,
     RecoveredParse, RecoveryFault, RelabelPlan, RelabelledHeaders, SwitchLanguage, TranscriptName,
-    TranscriptTimingEvidence, UnplaceableHeader, UnvalidatedChatText,
+    TranscriptTimingEvidence, UnplaceableHeader, UnvalidatedChatText, WordLanguageMark,
 };
 pub use line::{FileRecordLine, HeaderLine, HeaderRecovery, Line};
 pub use unreadable_line::{LineStart, UnreadableBytes, UnreadableLine};

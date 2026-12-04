@@ -22,7 +22,7 @@ use super::body::WordBody;
 use super::category::{PrefixCategory, TextWriting, WordCategory};
 use super::content::{WordContent, WordText};
 use super::form::FormType;
-use super::language::WordLanguageMarker;
+use super::language::{LanguageSlotRefusal, WordLanguageMarker};
 use super::pos_tag::WordPosTag;
 use super::spelling::{SpellingConflict, WordSpelling};
 use super::suffix::WordSuffix;
@@ -380,6 +380,34 @@ impl Word {
     /// Remove an existing word-level language marker during a tier rewrite.
     pub(crate) fn clear_language_marker(&mut self) {
         self.body.clear_language_marker();
+    }
+
+    /// Whether this word can take a word-level language marker: a phonetic
+    /// form has no language slot, and a form marker (`@b`, `@c`, ...)
+    /// occupies the one suffix slot a language marker would need.
+    ///
+    /// # Errors
+    /// The [`LanguageSlotRefusal`] that keeps a marker off this word.
+    pub const fn language_slot(&self) -> Result<(), LanguageSlotRefusal> {
+        self.body.language_slot()
+    }
+
+    /// Write the word-level language marker `mark` stands for (or remove
+    /// the marker, when it stands for none).
+    ///
+    /// THE ONE WRITER of a word's language for transforms. It takes a
+    /// [`WordLanguageMark`](crate::model::WordLanguageMark), made only from
+    /// the declaration the word is read under, so the marker written is
+    /// the smallest one that resolves to the language decided.
+    ///
+    /// # Errors
+    /// [`LanguageSlotRefusal`] when the word cannot take a marker
+    /// ([`Self::language_slot`]); nothing is changed.
+    pub fn write_language(
+        &mut self,
+        mark: &crate::model::WordLanguageMark,
+    ) -> Result<(), LanguageSlotRefusal> {
+        self.body.write_language_marker(mark.marker())
     }
 
     pub(super) fn normalize_structured_ca_omission(&mut self) {

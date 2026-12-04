@@ -1,6 +1,6 @@
 //! The workspace every evidence-driven command test runs in
 //! (`drop-redundant-precodes --vetting`, `tag-languages --decisions`,
-//! `reorder-languages --decisions`): a copy of one authored fixture and an
+//! `tag-word-languages --decisions`, `reorder-languages --decisions`): a copy of one authored fixture and an
 //! evidence file the test writes, in a directory the test owns, and the
 //! command run over them.
 //!

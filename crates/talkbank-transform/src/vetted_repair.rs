@@ -15,6 +15,7 @@
 //!     S -->|"Passed: this repair's, nothing to do"| P["item at the line taken, nothing reported"]
 //!     S -->|"Judged(J)"| J{"judge(J, item at the line)"}
 //!     J -->|"Leave(left)"| L["left, reported with its reason"]
+//!     J -->|"Untouched: no item, nothing to say"| N["not reported"]
 //!     J -->|"Apply(licence)"| A["apply(licence): the writer, consuming it"]
 //!     O --> M["after the walk: items no utterance took are reported unmatched"]
 //! ```
@@ -50,6 +51,10 @@ pub enum Judgement<Licence, Left> {
     Apply(Licence),
     /// Leave it, with the reason reported.
     Leave(Left),
+    /// Nothing recorded for it and nothing to report: for a repair that
+    /// acts only where evidence names something (a word), an utterance
+    /// with no item is not an utterance left.
+    Untouched,
 }
 
 /// One repair driven by per-utterance evidence.
@@ -142,6 +147,7 @@ pub fn run_vetted_repair<R: VettedRepair>(
         taken.insert(line);
         match repair.judge(judged, items.get(line)) {
             Judgement::Leave(what) => outcome.left.push(Spot { line, what }),
+            Judgement::Untouched => {}
             Judgement::Apply(licence) => outcome.changed.push(Spot {
                 line,
                 // `edit_tiers` is reached only here, so an utterance left

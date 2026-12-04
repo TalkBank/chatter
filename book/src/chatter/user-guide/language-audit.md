@@ -195,6 +195,21 @@ person and may be left out. `chatter experimental transform tag-languages --deci
 applies only the `tag` decisions and lists every other unmarked utterance
 with its reason.
 
+A word in another language inside a line is decided the same way, one word
+at a time, in a `word_decisions` record:
+
+```json
+{"type":"word_decisions","file":"a.cha","source":"<digest>","items":[
+  {"line":809,"word":"yaparsa","occurrence":1,"language":"tur","reason":"Turkish light verb in a Turkish line"},
+  {"line":574,"word":"quien","occurrence":1,"language":"spa","reason":"Spanish, retraced"}]}
+```
+
+`word` is the word's spelling without its markers, `occurrence` counts that
+spelling within the utterance from 1, and an unknown field is refused.
+`chatter experimental transform tag-word-languages --decisions FILE` writes
+each word's smallest marker (none, `@s` or `@s:code`) and never changes
+`@Languages`.
+
 ## Per `@Languages` order: `--format orders`
 
 A reversed `@Languages` order is repaired by reordering the header, and the
@@ -347,7 +362,8 @@ changed since it was assessed matches no record and is refused.
   (`chatter experimental transform primary-language`, or
   `reorder-languages` with a person's order decisions, or
   `drop-redundant-precodes` with a precode vetting, or `tag-languages`
-  with a person's reading decisions).
+  with a person's reading decisions, or `tag-word-languages` with a
+  person's word decisions).
 - The command is experimental: its thresholds, verdict names and JSON shape
   may change.
 

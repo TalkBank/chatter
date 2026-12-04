@@ -196,6 +196,23 @@ impl<'a> DeclaredLanguagesRef<'a> {
         }))
     }
 
+    /// The smallest word-level marker that puts a word in `target` inside
+    /// an utterance whose language is `utterance` (a member of this
+    /// declaration): [`DeclaredLanguage::word_mark_in`] for a declared
+    /// code, and `@s:code` for an undeclared one, which a word-level
+    /// explicit marker may name without a declaration.
+    #[must_use]
+    pub fn word_mark_for(
+        self,
+        target: &LanguageCode,
+        utterance: DeclaredLanguage<'a>,
+    ) -> WordLanguageMark {
+        match self.member(target) {
+            Some(target) => target.word_mark_in(utterance),
+            None => WordLanguageMark(WordMark::Explicit(target.clone())),
+        }
+    }
+
     /// Copy the codes for an explicitly mutable transformation.
     #[must_use]
     pub fn to_vec(self) -> Vec<LanguageCode> {
@@ -375,6 +392,71 @@ impl<'a> DeclaredLanguage<'a> {
                 place: SwitchPlace::Further,
                 ..
             }) => None,
+        }
+    }
+
+    /// The smallest word-level marker that puts a word in this language,
+    /// inside an utterance whose language is `utterance` (its precode's, or
+    /// the primary): none when the two are the same language, a bare `@s`
+    /// when this is the utterance language's shortcut alternate
+    /// ([`Self::shortcut_alternate`]), `@s:code` otherwise.
+    ///
+    /// Both proofs come from [`DeclaredLanguagesRef::member`] of the one
+    /// declaration the word is read under, so the marker cannot disagree
+    /// with how the model resolves it.
+    #[must_use]
+    pub fn word_mark_in(self, utterance: Self) -> WordLanguageMark {
+        let target = self.code();
+        let mark = match (utterance.code() == target, utterance.shortcut_alternate()) {
+            (true, _) => WordMark::Unmarked,
+            (false, Some(alternate)) if alternate == target => WordMark::Shortcut,
+            (false, Some(_) | None) => WordMark::Explicit(target.clone()),
+        };
+        WordLanguageMark(mark)
+    }
+}
+
+/// The word-level language marker a writer puts on one word: none, a bare
+/// `@s`, or `@s:code`.
+///
+/// Made only by [`DeclaredLanguage::word_mark_in`] and
+/// [`DeclaredLanguagesRef::word_mark_for`], from the declaration the word is
+/// read under, and written only by [`crate::model::Word::write_language`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordLanguageMark(WordMark);
+
+/// The three markers, private so no caller can name one without a proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WordMark {
+    /// The utterance's own language: no marker.
+    Unmarked,
+    /// The utterance language's shortcut alternate: a bare `@s`.
+    Shortcut,
+    /// Any other language: `@s:code`.
+    Explicit(LanguageCode),
+}
+
+impl WordLanguageMark {
+    /// The marker as the model stores it in a word's suffix slot; `None`
+    /// is no marker.
+    #[must_use]
+    pub fn marker(&self) -> Option<crate::model::WordLanguageMarker> {
+        match &self.0 {
+            WordMark::Unmarked => None,
+            WordMark::Shortcut => Some(crate::model::WordLanguageMarker::Shortcut),
+            WordMark::Explicit(code) => {
+                Some(crate::model::WordLanguageMarker::Explicit(code.clone()))
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for WordLanguageMark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            WordMark::Unmarked => f.write_str("no marker"),
+            WordMark::Shortcut => f.write_str("@s"),
+            WordMark::Explicit(code) => write!(f, "@s:{code}"),
         }
     }
 }

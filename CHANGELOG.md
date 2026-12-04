@@ -11,6 +11,16 @@ version and are listed under "Changed" / "Removed".
 
 ### Added
 
+- `chatter experimental transform tag-word-languages --decisions FILE
+  [--apply]` puts single words in the language a person decided, the
+  word-level sibling of `tag-languages`. FILE holds `word_decisions`
+  records bound to the digest of the bytes read; each item names a line, a
+  word's spelling and occurrence, a language and a reason. The word gets
+  the smallest marker that resolves to that language (none, a bare `@s`,
+  or `@s:code`, declared or not), and `@Languages` is never changed. A
+  line's decisions are applied together or not at all: a word not found,
+  inside a `<...> [@s]` span, or unable to take a marker leaves the line
+  with every reason; a word already right is reported as such.
 - `chatter-languages --format orders` compares every choice of the first two
   `@Languages` codes by literally reordering the header: for the
   transcriber's order and each other order, how many unmarked runs and bare

@@ -265,6 +265,7 @@ under an explicit namespace, with a separate input shape for each mode.
 | `chatter experimental transform primary-language` | Previews making a declared `--to` code the primary language |
 | `chatter experimental transform drop-redundant-precodes` | Previews removing redundant precodes (W780) a `--vetting` file confirms |
 | `chatter experimental transform tag-languages` | Previews the `[- code]` precodes a person's `--decisions` file records |
+| `chatter experimental transform tag-word-languages` | Previews the word-level language markers a person's `--decisions` file records |
 | `chatter experimental transform reorder-languages` | Previews the `@Languages` order a person's `--decisions` file records, rewriting only that line |
 | `chatter experimental transform join-retrace` | Previews joins under `--scope repetition|corrections|all` |
 | `chatter experimental transform redact` | Emits structurally preserved redacted CHAT; no anonymity guarantee |
@@ -275,7 +276,7 @@ refuses a file whose parse reports an error (`it has parse errors and must
 be fixed first`, or for `redact` `the source has parse errors and must be
 fixed first`), leaving it untouched; the in-place transforms go on to the
 next file and exit 1. The in-place repairs (`language-runs`,
-`retag-language`, `primary-language`, `drop-redundant-precodes`, `tag-languages`, `reorder-languages`, `join-retrace`) write the original bytes plus their edit:
+`retag-language`, `primary-language`, `drop-redundant-precodes`, `tag-languages`, `tag-word-languages`, `reorder-languages`, `join-retrace`) write the original bytes plus their edit:
 every untouched line is copied verbatim, and a repaired file is written even
 when it still has other errors, which are reported as a warning. The
 commands that produce a new transcript (`speakers map|match|replay`,
@@ -325,6 +326,24 @@ first two `@Languages` codes, so a tag naming a third or later code first
 writes each bare `word@s` as `word@s:code`, with the code it resolved to
 before, and the report counts those too; an utterance holding a bare
 `<...> [@s]` span is left, with the reason, for a person to mark.
+`tag-word-languages --decisions FILE` is its word-level sibling: it puts
+single words in the language a person decided. FILE holds `word_decisions`
+records (see [Language Audit](language-audit.md)), each bound to the digest
+of the bytes that were read; an item names the utterance's main-tier line,
+the word's spelling, which occurrence of that spelling in the utterance, the
+language and a reason. Each word gets the smallest marker that resolves to
+that language relative to its utterance's language (its precode's, or the
+first `@Languages` code): none when they are the same, a bare `@s` when the
+decided language is the other of the first two codes, `@s:code` otherwise,
+whether or not `@Languages` declares the code, since a word-level `@s:code`
+needs no declaration. `@Languages` is never changed, so no other word
+changes language. The decisions for one line are applied together or not at
+all: a word that is not there, sits inside a `<...> [@s]` span (whose marker
+governs it), or cannot take a marker (a phonetic form, or a form marker such
+as `@b`) leaves the whole line, listed with each word's reason. A word
+already in its decided language is reported as already right. A file whose
+bytes do not match a record's digest is refused unchanged and the command
+exits 1.
 `reorder-languages --decisions FILE` sets `@Languages` to the order a
 person decided after reading `chatter-languages --format orders` and
 `--format shortcuts`, and changes nothing else. FILE holds one

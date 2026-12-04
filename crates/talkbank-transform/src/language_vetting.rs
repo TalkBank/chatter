@@ -18,6 +18,7 @@
 //! | `chatter-languages --format orders` | `orders` | one per file: every `@Languages` order compared | a person, who decides the order |
 //! | `chatter-languages --format shortcuts` | `shortcuts` | one per bare-`@s` word, under the transcriber's and the proposed order | a person, who decides the order |
 //! | a person deciding a file's `@Languages` order | `order_decision` | one per file: [`OrderDecision`] | [`crate::language_order`] |
+//! | a person deciding single words' languages | `word_decisions` | [`WordDecision`], grouped by line | [`crate::word_tagging`] |
 //!
 //! # Bound to bytes, keyed by utterance
 //!
@@ -58,6 +59,7 @@ use talkbank_model::{ChatFileEdit, SourceIndex};
 use crate::language_order::OrderDecision;
 use crate::language_tagging::{ReadDecision, VettedUnmarked};
 use crate::redundant_precode::VettedPrecode;
+use crate::word_tagging::WordDecision;
 
 /// The BLAKE3 digest of a transcript's exact bytes, as lowercase hex.
 ///
@@ -215,6 +217,8 @@ pub enum EvidenceRecord<Precode, Unmarked, Orders, Shortcuts, File, Summary> {
     ReadDecisions(FileVetting<ReadDecision>),
     /// One file's `@Languages` order, decided by a person.
     OrderDecision(OrderDecision),
+    /// One file's word-level language decisions, recorded by a person.
+    WordDecisions(FileVetting<WordDecision>),
     /// A file the writer could not read, or a whole-file audit.
     File(File),
     /// The run's totals.
@@ -236,7 +240,8 @@ pub type ReadRecord = EvidenceRecord<
 /// What one kind of evidence judges per utterance: the items a repair
 /// reads.
 ///
-/// Implemented by [`VettedPrecode`] and [`ReadDecision`] only, so a repair
+/// Implemented by [`VettedPrecode`], [`ReadDecision`] and
+/// [`crate::word_tagging::WordDecisions`] only, so a repair
 /// names the kind it reads in its type, `Vettings<VettedPrecode>`, and can
 /// never be handed the other kind's items.
 pub trait VettedItem: Sized + PartialEq {
@@ -265,6 +270,7 @@ impl VettedItem for VettedPrecode {
             | EvidenceRecord::Shortcuts(_)
             | EvidenceRecord::ReadDecisions(_)
             | EvidenceRecord::OrderDecision(_)
+            | EvidenceRecord::WordDecisions(_)
             | EvidenceRecord::File(_)
             | EvidenceRecord::Summary(_) => None,
         }
@@ -286,6 +292,7 @@ impl VettedItem for ReadDecision {
             | EvidenceRecord::Orders(_)
             | EvidenceRecord::Shortcuts(_)
             | EvidenceRecord::OrderDecision(_)
+            | EvidenceRecord::WordDecisions(_)
             | EvidenceRecord::File(_)
             | EvidenceRecord::Summary(_) => None,
         }

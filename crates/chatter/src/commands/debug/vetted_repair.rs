@@ -1,5 +1,6 @@
 //! The one command driver for every repair made from per-utterance evidence
-//! (`drop-redundant-precodes --vetting`, `tag-languages --decisions`).
+//! (`drop-redundant-precodes --vetting`, `tag-languages --decisions`,
+//! `tag-word-languages --decisions`).
 //!
 //! The walk over a file is the transform's
 //! ([`talkbank_transform::vetted_repair::run_vetted_repair`]); this is the

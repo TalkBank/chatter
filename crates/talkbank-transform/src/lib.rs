@@ -100,6 +100,7 @@ pub use speaker_headers::SpeakerRewriteError;
 pub mod splice;
 pub mod utterance_split;
 pub mod vetted_repair;
+pub mod word_tagging;
 
 // Transcript merge / adjudication surface (corpus-agnostic workflow).
 pub mod adjudication;

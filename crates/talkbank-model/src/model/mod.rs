@@ -104,7 +104,7 @@ pub use file::{
     RelabelledHeaders, ResolvedUtteranceLanguages, SelectedMedia, SelectedMediaBullet,
     SelectedMediaTiming, SwitchLanguage, TranscriptName, TranscriptTimingEvidence, UnheldRecovery,
     UnplaceableHeader, UnreadableBytes, UnreadableLine, UnvalidatedChatText, Utterance,
-    UtteranceLanguage, UtteranceTiers, select_media_bullet,
+    UtteranceLanguage, UtteranceTiers, WordLanguageMark, select_media_bullet,
 };
 pub(crate) use file::{TierRecord, UnheldRegions};
 
@@ -280,6 +280,7 @@ pub use content::{
     InvalidTimedPauseSpelling,
     InvalidWordPosTag,
     LanguagePrecode,
+    LanguageSlotRefusal,
     LeadingText,
     LeafRun,
     LexicalKey,
