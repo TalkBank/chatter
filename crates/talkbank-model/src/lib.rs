@@ -65,7 +65,9 @@ pub use model::*;
 pub use parser_api::*;
 pub use pipeline::*;
 pub use text_types::{ChatCleanedText, ChatRawText};
-pub use validation::{GoverningMark, GoverningMarkKind, Validate, ValidationContext};
+pub use validation::{
+    GoverningMark, GoverningMarkKind, ShortcutScope, Validate, ValidationContext,
+};
 
 /// Compiles this crate's README so its examples cannot rot.
 ///

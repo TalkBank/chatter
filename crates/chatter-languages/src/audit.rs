@@ -38,8 +38,9 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use talkbank_language_audit::{
     DeclarationProblem, DefaultLanguageFinding, Detected, FileAbstention, LanguageAudit,
-    LinguaDetectors, PrecodeVetting, RunExample, RunsRefusal, TagFinding, UndeclaredFinding,
-    UnmarkedVetting, Verdict, audit_transcript, vet_precodes, vet_unmarked,
+    LinguaDetectors, OrderVetting, PrecodeVetting, RunExample, RunsRefusal, TagFinding,
+    UndeclaredFinding, UnmarkedVetting, Verdict, assess_orders, audit_transcript, vet_precodes,
+    vet_unmarked,
 };
 use talkbank_transform::ErrorFreeSourceChat;
 use talkbank_transform::json_lines::{wire_path, write_json_line};
@@ -120,7 +121,8 @@ struct FileRecord<'a, Status> {
 
 /// One JSON line, in the shared evidence format; a mode fills the record
 /// types it writes and leaves the others as `()`, never constructed.
-type Line<'a, Precode, Unmarked, File> = EvidenceRecord<Precode, Unmarked, File, &'a Totals>;
+type Line<'a, Precode, Unmarked, Orders, File> =
+    EvidenceRecord<Precode, Unmarked, Orders, File, &'a Totals>;
 
 /// The run's totals.
 #[derive(Default, Serialize)]
@@ -224,6 +226,8 @@ struct JsonReport;
 struct PrecodeReadings;
 /// `--format unmarked`: one `unmarked` record per file.
 struct UnmarkedReadings;
+/// `--format orders`: one `orders` record per file.
+struct OrderReadings;
 
 /// The whole-file audit both report modes read.
 fn audit(
@@ -238,7 +242,7 @@ fn audit(
 
 /// Write a JSON file's not-read outcome as its `file` record.
 fn write_not_read(path: &Path, not_read: &NotRead) -> crate::Outcome {
-    write_record(&Line::<(), (), _>::File(FileRecord {
+    write_record(&Line::<(), (), (), _>::File(FileRecord {
         file: wire_path(path),
         status: not_read,
     }))
@@ -246,7 +250,7 @@ fn write_not_read(path: &Path, not_read: &NotRead) -> crate::Outcome {
 
 /// Write the totals as the last JSON line.
 fn write_summary(totals: &Totals) -> crate::Outcome {
-    write_record(&Line::<(), (), ()>::Summary(totals))
+    write_record(&Line::<(), (), (), ()>::Summary(totals))
 }
 
 impl Mode for TextReport {
@@ -293,7 +297,7 @@ impl Mode for JsonReport {
 
     fn write(&self, path: &Path, outcome: FileOutcome<Audited>) -> crate::Outcome {
         match outcome {
-            FileOutcome::Read(audited) => write_record(&Line::<(), (), _>::File(FileRecord {
+            FileOutcome::Read(audited) => write_record(&Line::<(), (), (), _>::File(FileRecord {
                 file: wire_path(path),
                 status: &audited,
             })),
@@ -326,7 +330,7 @@ impl Mode for PrecodeReadings {
         match outcome {
             FileOutcome::Read(mut vetting) => {
                 vetting.file = Some(wire_path(path).into_owned());
-                write_record(&Line::<_, (), ()>::Precodes(vetting))
+                write_record(&Line::<_, (), (), ()>::Precodes(vetting))
             }
             FileOutcome::NotRead(not_read) => write_not_read(path, &not_read),
         }
@@ -357,7 +361,38 @@ impl Mode for UnmarkedReadings {
         match outcome {
             FileOutcome::Read(mut unmarked) => {
                 unmarked.vetting.file = Some(wire_path(path).into_owned());
-                write_record(&Line::<(), _, ()>::Unmarked(unmarked))
+                write_record(&Line::<(), _, (), ()>::Unmarked(unmarked))
+            }
+            FileOutcome::NotRead(not_read) => write_not_read(path, &not_read),
+        }
+    }
+
+    fn finish(&self, totals: &Totals) -> crate::Outcome {
+        write_summary(totals)
+    }
+}
+
+impl Mode for OrderReadings {
+    type Read = OrderVetting;
+
+    fn read(
+        &self,
+        file: &ErrorFreeSourceChat<'_>,
+        detectors: &LinguaDetectors,
+    ) -> Result<OrderVetting, RunsRefusal> {
+        assess_orders(file, detectors)
+    }
+
+    fn verdicts(_: &OrderVetting) -> &[Verdict] {
+        // A proposal is for a person to decide; it raises no file verdict.
+        &[]
+    }
+
+    fn write(&self, path: &Path, outcome: FileOutcome<OrderVetting>) -> crate::Outcome {
+        match outcome {
+            FileOutcome::Read(mut orders) => {
+                orders.file = Some(wire_path(path).into_owned());
+                write_record(&Line::<(), (), _, ()>::Orders(orders))
             }
             FileOutcome::NotRead(not_read) => write_not_read(path, &not_read),
         }
@@ -398,6 +433,7 @@ pub(crate) fn run_language_audit(
         Format::Json => run(paths, jobs, &JsonReport),
         Format::Precodes => run(paths, jobs, &PrecodeReadings),
         Format::Unmarked => run(paths, jobs, &UnmarkedReadings),
+        Format::Orders => run(paths, jobs, &OrderReadings),
     }
 }
 
@@ -550,8 +586,8 @@ fn read_file<M: Mode>(
 }
 
 /// Write one JSON line to stdout; a failed write ends the run.
-fn write_record<P: Serialize, U: Serialize, F: Serialize>(
-    record: &Line<'_, P, U, F>,
+fn write_record<P: Serialize, U: Serialize, O: Serialize, F: Serialize>(
+    record: &Line<'_, P, U, O, F>,
 ) -> crate::Outcome {
     use std::io::Write;
     let mut stdout = std::io::stdout().lock();
@@ -610,14 +646,14 @@ fn render_audit(path: &Path, Audited { verdicts, audit }: &Audited) -> crate::Ou
         runs.default_runs,
         runs.tagged_runs,
         runs.judged,
-        runs.too_short,
-        runs.not_confident,
-        runs.undecidable,
-        runs.unsupported,
-        runs.romanized,
-        runs.not_declared,
-        runs.no_detection,
-        runs.detector_faults,
+        runs.unjudged.too_short,
+        runs.unjudged.not_confident,
+        runs.unjudged.undecidable,
+        runs.unjudged.unsupported,
+        runs.unjudged.romanized,
+        runs.unjudged.not_declared,
+        runs.unjudged.no_detection,
+        runs.unjudged.detector_faults,
         runs.unlabelled_words
     );
     Ok(())

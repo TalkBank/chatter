@@ -19,4 +19,4 @@ pub mod structure;
 #[cfg(test)]
 mod tests;
 
-pub use language::{GoverningMark, GoverningMarkKind, LanguageResolutionOutcome};
+pub use language::{GoverningMark, GoverningMarkKind, LanguageResolutionOutcome, ShortcutScope};

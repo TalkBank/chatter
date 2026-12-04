@@ -117,7 +117,7 @@ pub use async_runtime::{
     AsyncValidationError, ValidationInput, validate_async, validate_with_rules_async,
 };
 pub use word::language::LanguageResolution;
-pub use word::{GoverningMark, GoverningMarkKind, LanguageResolutionOutcome};
+pub use word::{GoverningMark, GoverningMarkKind, LanguageResolutionOutcome, ShortcutScope};
 
 pub(crate) use bullet::{check_bullet, check_word_interval};
 pub use speaker::{

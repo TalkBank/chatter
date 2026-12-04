@@ -58,7 +58,8 @@ struct Args {
     /// Output format: a per-file report; one JSON object per file and a
     /// summary object per line; or, with `precodes` or `unmarked`, a reading
     /// of every `[- code]` precoded utterance, or of every utterance with no
-    /// precode, instead of the file checks
+    /// precode, or with `orders`, a comparison of every `@Languages` order,
+    /// instead of the file checks
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 
@@ -101,6 +102,18 @@ pub(crate) enum Format {
     /// same digest, are what `chatter experimental transform tag-languages
     /// --decisions` applies
     Unmarked,
+    /// Per `@Languages` order, one JSON object per file and a summary, one
+    /// per line: the transcriber's order and every other choice of first
+    /// and second code (the codes not chosen keep the transcriber's
+    /// relative order), each with the unmarked runs and bare `@s` words the
+    /// detector judged under it, how many it contradicts, the unjudged ones
+    /// by reason, and whether its counts are comparable; then the proposal:
+    /// `reorder` when one order alone has the fewest contradicted computed
+    /// languages, fewer than the transcriber's, or `stands` with the reason
+    /// (`fewest`, `tied`, `too_few_judged`, `transcriber_not_comparable`).
+    /// The file's record (`type: orders`) carries the digest of the bytes
+    /// judged. It only proposes: a person decides
+    Orders,
 }
 
 /// Why a run did not end cleanly, already reported on standard error.

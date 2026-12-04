@@ -203,3 +203,66 @@ fn unmarked_format_reads_every_unmarked_utterance() {
     assert!(german >= 8, "{stdout}");
     assert_eq!(records[1]["type"], "summary");
 }
+
+/// Guards: `--format orders` writes one `type: orders` record per file, bound to the exact
+///   bytes read: for the reversed `ita, deu` fixture, the transcriber's order and the one other
+///   choice of first and second code, each with its counts, and with the real detector the
+///   proposal to reorder to `deu, ita`, whose German unmarked runs it contradicts least; the
+///   shared evidence reader recognizes the record and passes over it.
+/// Kind: journey
+/// Not a type: the record shape on stdout and the real detector's answers on real words are
+///   only observable by running the binary.
+/// State: [chatter-languages-journey-state]
+/// Concurrency: [chatter-languages-journey-isolation]
+#[test]
+fn orders_format_proposes_the_order_the_words_support() {
+    use talkbank_transform::language_vetting::{EvidenceRecord, ReadRecord};
+
+    let fixture = talkbank_repo::root()
+        .expect("runtime chatter checkout")
+        .join("test-fixtures/language-audit/reversed-languages.cha");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chatter-languages"))
+        .args(["--format", "orders"])
+        .arg(&fixture)
+        .output()
+        .expect("audit process");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    let records: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
+        .collect();
+    assert_eq!(records.len(), 2, "{stdout}");
+    let file = &records[0];
+    assert_eq!(file["type"], "orders");
+    let source = std::fs::read_to_string(&fixture).expect("fixture readable");
+    assert_eq!(
+        file["source"],
+        talkbank_transform::language_vetting::SourceDigest::of(&source).to_string()
+    );
+    assert_eq!(file["declared"], serde_json::json!(["ita", "deu"]));
+    assert_eq!(file["status"], "assessed");
+    assert_eq!(
+        file["transcriber"]["order"],
+        serde_json::json!(["ita", "deu"])
+    );
+    assert_eq!(file["transcriber"]["standing"], "comparable");
+    let alternatives = file["alternatives"].as_array().expect("alternatives");
+    assert_eq!(alternatives.len(), 1, "{stdout}");
+    assert_eq!(alternatives[0]["order"], serde_json::json!(["deu", "ita"]));
+    let proposal = &file["proposal"];
+    assert_eq!(proposal["outcome"], "reorder", "{stdout}");
+    assert_eq!(proposal["order"], serde_json::json!(["deu", "ita"]));
+    assert!(
+        proposal["transcriber_contradicted"].as_u64() > proposal["contradicted"].as_u64(),
+        "{stdout}"
+    );
+    let record: ReadRecord =
+        serde_json::from_value(records[0].clone()).expect("an evidence record");
+    assert!(matches!(record, EvidenceRecord::Orders(_)), "{stdout}");
+    assert_eq!(records[1]["type"], "summary");
+}

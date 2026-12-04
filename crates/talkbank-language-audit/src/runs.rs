@@ -11,8 +11,10 @@
 //!
 //! One walk ([`walk`]) labels each utterance's words; what is collected from
 //! it depends on the check asked for, and nothing else is built: the runs
-//! ([`TranscriptRuns`]), the precoded utterances ([`PrecodedUtterances`]) or
-//! the unmarked ones ([`UnmarkedUtterances`]).
+//! ([`TranscriptRuns`]), the precoded utterances ([`PrecodedUtterances`]),
+//! the unmarked ones ([`UnmarkedUtterances`]), or what a comparison of
+//! `@Languages` orders reads ([`OrderInputs`]). Runs are grouped in one
+//! place ([`LabelledUtterance::group`]) whichever collector asks.
 
 use serde::Serialize;
 use talkbank_model::alignment::helpers::PositionalDomain;
@@ -162,6 +164,11 @@ impl Declared {
     pub fn iter(&self) -> impl Iterator<Item = &LanguageCode> {
         self.0.iter()
     }
+
+    /// The codes, primary first, each once.
+    pub(super) const fn codes(&self) -> &NonEmptyVec<LanguageCode> {
+        &self.0
+    }
 }
 
 /// Why a transcript's words could not be grouped.
@@ -185,24 +192,44 @@ impl From<LanguageDeclarationError> for RunsRefusal {
 
 /// One utterance as the walk hands it to a collector: its line, the
 /// utterance, its words with their labels, and the declaration.
-pub(super) struct LabelledUtterance<'w> {
+pub(super) struct LabelledUtterance<'f, 'w> {
     line: MainTierLine,
-    utterance: &'w Utterance,
-    labelled: &'w [(Option<RunLabel>, &'w str)],
-    declaration: DeclaredLanguagesRef<'w>,
+    utterance: &'f Utterance,
+    labelled: &'w [(Option<RunLabel>, &'w ExtractedWord)],
+    declaration: DeclaredLanguagesRef<'f>,
 }
 
-impl LabelledUtterance<'_> {
+impl LabelledUtterance<'_, '_> {
     /// The words the utterance's own language governs: those whose label
     /// has `governing` provenance (Precode under a precode, Default without
     /// one).
     fn governed(&self, governing: Provenance) -> RunText {
-        RunText::of_words(self.labelled.iter().filter_map(|(label, text)| {
+        RunText::of_words(self.labelled.iter().filter_map(|(label, word)| {
             match label.as_ref().map(|label| label.provenance) {
-                Some(provenance) if provenance == governing => Some(*text),
+                Some(provenance) if provenance == governing => Some(word.text.as_str()),
                 Some(_) | None => None,
             }
         }))
+    }
+
+    /// THE run grouping: hand each maximal stretch of equal labels to `run`
+    /// as one run, and return how many words had no label (a stretch with
+    /// no label is counted, never judged).
+    fn group(&self, mut run: impl FnMut(DetectionRun)) -> usize {
+        let mut unlabelled_words = 0;
+        for stretch in self.labelled.chunk_by(|a, b| a.0 == b.0) {
+            match stretch.first() {
+                Some((Some(label), _)) => run(DetectionRun {
+                    label: label.clone(),
+                    text: RunText::of_words(stretch.iter().map(|(_, word)| word.text.as_str())),
+                    line: self.line,
+                }),
+                Some((None, _)) => unlabelled_words += stretch.len(),
+                // `chunk_by` never yields an empty stretch.
+                None => {}
+            }
+        }
+        unlabelled_words
     }
 }
 
@@ -211,9 +238,9 @@ impl LabelledUtterance<'_> {
 ///
 /// # Errors
 /// The declaration cannot be used, or an utterance has no line.
-fn walk(
-    file: &ErrorFreeSourceChat<'_>,
-    mut visit: impl FnMut(LabelledUtterance<'_>),
+fn walk<'f>(
+    file: &'f ErrorFreeSourceChat<'_>,
+    mut visit: impl FnMut(LabelledUtterance<'f, '_>),
 ) -> Result<Declared, RunsRefusal> {
     let document = file.document();
     let declaration = document.language_declaration()?;
@@ -227,9 +254,9 @@ fn walk(
             PositionalDomain::Mor,
             &mut words,
         );
-        let labelled: Vec<(Option<RunLabel>, &str)> = words
+        let labelled: Vec<(Option<RunLabel>, &ExtractedWord)> = words
             .iter()
-            .map(|word| (label_of(word, &baseline, declaration), word.text.as_str()))
+            .map(|word| (label_of(word, &baseline, declaration), word))
             .collect();
         visit(LabelledUtterance {
             line,
@@ -274,20 +301,7 @@ impl TranscriptRuns {
         let mut runs = Vec::new();
         let mut unlabelled_words = 0;
         let declared = walk(file, |utterance| {
-            // A run is a maximal stretch of equal labels; a stretch with no
-            // label is counted, never judged.
-            for stretch in utterance.labelled.chunk_by(|a, b| a.0 == b.0) {
-                match stretch.first() {
-                    Some((Some(label), _)) => runs.push(DetectionRun {
-                        label: label.clone(),
-                        text: RunText::of_words(stretch.iter().map(|(_, text)| *text)),
-                        line: utterance.line,
-                    }),
-                    Some((None, _)) => unlabelled_words += stretch.len(),
-                    // `chunk_by` never yields an empty stretch.
-                    None => {}
-                }
-            }
+            unlabelled_words += utterance.group(|run| runs.push(run));
         })?;
         Ok(Self {
             declared,
@@ -358,6 +372,99 @@ impl UnmarkedUtterances {
         Ok(Self {
             declared,
             utterances,
+        })
+    }
+}
+
+/// One word governed by a bare `@s` (its own `word@s`, or an enclosing
+/// `<...> [@s]` span), kept with its utterance so that what it resolves to
+/// can be asked under any `@Languages` order ([`Self::under`]).
+#[derive(Clone, Debug)]
+pub struct ShortcutWord<'f> {
+    /// The word's cleaned text: what the detector reads.
+    pub(super) text: RunText,
+    utterance: &'f Utterance,
+    word: ExtractedWord,
+}
+
+/// What one bare-`@s` word is in under one `@Languages` order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ShortcutResolution {
+    /// The utterance's language under the order (its precode, or the
+    /// order's first code).
+    pub(super) utterance: UtteranceLanguage,
+    /// The word's single language under the order; `None` when it has
+    /// none (a bare `@s` in an utterance whose language is a third or later
+    /// code: E248).
+    pub(super) word: Option<LanguageCode>,
+}
+
+impl ShortcutWord<'_> {
+    /// What this word is in under `declaration`, by the model's one
+    /// resolution: the utterance's baseline under it
+    /// ([`Utterance::baseline_language`]), then the word's governing mark
+    /// ([`ExtractedWord::resolve_language`]).
+    pub(super) fn under(&self, declaration: DeclaredLanguagesRef<'_>) -> ShortcutResolution {
+        let utterance = self.utterance.baseline_language(Ok(declaration));
+        let word = match self
+            .word
+            .resolve_language(utterance.code(), declaration)
+            .resolution
+        {
+            LanguageResolution::Single(code) => Some(code),
+            LanguageResolution::Multiple(_)
+            | LanguageResolution::Ambiguous(_)
+            | LanguageResolution::Unresolved => None,
+        };
+        ShortcutResolution { utterance, word }
+    }
+}
+
+/// What a comparison of `@Languages` orders reads from one transcript.
+///
+/// Two kinds of computed language change with the order, and nothing else
+/// does: every unmarked run is in the order's first code, and every
+/// bare-`@s` word is in whatever its order makes it. Precoded words and
+/// words with an explicit `@s:code` are in the same language under every
+/// order, so they cannot tell orders apart and are not collected.
+#[derive(Clone, Debug)]
+pub struct OrderInputs<'f> {
+    pub(super) declared: Declared,
+    /// The runs the one run grouping labels `Default`: whatever the order,
+    /// the same words group the same way, since a `Default` run ends at
+    /// every word that is not unmarked.
+    pub(super) unmarked_runs: Vec<DetectionRun>,
+    /// Every bare-`@s` word, in file order.
+    pub(super) shortcut_words: Vec<ShortcutWord<'f>>,
+}
+
+impl<'f> OrderInputs<'f> {
+    /// Collect `file`'s unmarked runs and bare-`@s` words.
+    ///
+    /// # Errors
+    /// The declaration cannot be used, or an utterance has no line.
+    pub fn of(file: &'f ErrorFreeSourceChat<'_>) -> Result<Self, RunsRefusal> {
+        let mut unmarked_runs = Vec::new();
+        let mut shortcut_words = Vec::new();
+        let declared = walk(file, |utterance| {
+            utterance.group(|run| match run.label.provenance {
+                Provenance::Default => unmarked_runs.push(run),
+                Provenance::Precode | Provenance::WordMark | Provenance::Span => {}
+            });
+            for (_, word) in utterance.labelled {
+                if word.shortcut().is_some() {
+                    shortcut_words.push(ShortcutWord {
+                        text: RunText::of_words(std::iter::once(word.text.as_str())),
+                        utterance: utterance.utterance,
+                        word: (*word).clone(),
+                    });
+                }
+            }
+        })?;
+        Ok(Self {
+            declared,
+            unmarked_runs,
+            shortcut_words,
         })
     }
 }

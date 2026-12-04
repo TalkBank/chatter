@@ -15,6 +15,7 @@
 //! | `chatter-languages --format precodes` | `precodes` | [`VettedPrecode`] | [`crate::redundant_precode`] |
 //! | `chatter-languages --format unmarked` | `unmarked` | [`VettedUnmarked`] | a person, who records decisions |
 //! | a person reading each utterance in context | `read_decisions` | [`ReadDecision`] | [`crate::language_tagging`] |
+//! | `chatter-languages --format orders` | `orders` | one per file: every `@Languages` order compared | a person, who decides the order |
 //!
 //! # Bound to bytes, keyed by utterance
 //!
@@ -196,11 +197,14 @@ pub struct UnmarkedFile<T> {
 /// the fields it acts on ([`ReadRecord`]), and serde passes over the rest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum EvidenceRecord<Precode, Unmarked, File, Summary> {
+pub enum EvidenceRecord<Precode, Unmarked, Orders, File, Summary> {
     /// One file's vetted precodes (`--format precodes`).
     Precodes(FileVetting<Precode>),
     /// One file's readings of its unmarked utterances (`--format unmarked`).
     Unmarked(UnmarkedFile<Unmarked>),
+    /// One file's `@Languages` orders compared (`--format orders`); a whole
+    /// record, as the writer defines it.
+    Orders(Orders),
     /// One file's reading decisions, recorded by a person.
     ReadDecisions(FileVetting<ReadDecision>),
     /// A file the writer could not read, or a whole-file audit.
@@ -212,8 +216,13 @@ pub enum EvidenceRecord<Precode, Unmarked, File, Summary> {
 /// An evidence record as a reader sees it: the vetted fields, and the
 /// records a repair does not read recognized and passed over, so any other
 /// line is an error rather than something skipped.
-pub type ReadRecord =
-    EvidenceRecord<VettedPrecode, VettedUnmarked, serde::de::IgnoredAny, serde::de::IgnoredAny>;
+pub type ReadRecord = EvidenceRecord<
+    VettedPrecode,
+    VettedUnmarked,
+    serde::de::IgnoredAny,
+    serde::de::IgnoredAny,
+    serde::de::IgnoredAny,
+>;
 
 /// What one kind of evidence judges per utterance: the items a repair
 /// reads.
@@ -243,6 +252,7 @@ impl VettedItem for VettedPrecode {
         match record {
             EvidenceRecord::Precodes(vetting) => Some(vetting),
             EvidenceRecord::Unmarked(_)
+            | EvidenceRecord::Orders(_)
             | EvidenceRecord::ReadDecisions(_)
             | EvidenceRecord::File(_)
             | EvidenceRecord::Summary(_) => None,
@@ -262,6 +272,7 @@ impl VettedItem for ReadDecision {
             EvidenceRecord::ReadDecisions(vetting) => Some(vetting),
             EvidenceRecord::Precodes(_)
             | EvidenceRecord::Unmarked(_)
+            | EvidenceRecord::Orders(_)
             | EvidenceRecord::File(_)
             | EvidenceRecord::Summary(_) => None,
         }
@@ -459,7 +470,8 @@ mod tests {
 
     /// Guards: an evidence file is read by its record type: the records of the kind asked for
     ///   are kept by the digest of their bytes, keyed by line, with extra fields ignored; the
-    ///   other kinds, the file and the summary records are skipped; an unknown record, a
+    ///   other kinds (an `orders` record among them), the file and the summary records are
+    ///   skipped; an unknown record, a
     ///   decision whose reason is blank, and two different items for one utterance are errors
     ///   naming their line; and a text with no record of the kind asked for is refused, naming
     ///   the record type.
@@ -484,6 +496,8 @@ mod tests {
              \"detector\":{{\"declared\":\"eng\"}},\"text\":\"I want the ball\"}},\
              {{\"line\":8,\"decision\":\"unclear\",\"reason\":\"no in either language\",\
              \"detector\":null}}]}}\n\
+             {{\"type\":\"orders\",\"source\":\"{digest}\",\"declared\":[\"spa\"],\
+             \"status\":\"abstained\",\"reason\":\"one_detectable_language\"}}\n\
              {{\"type\":\"file\",\"file\":\"b.cha\",\"status\":\"parse_errors\",\"diagnostics\":2}}\n\
              {{\"type\":\"summary\",\"total_files\":2}}\n"
         );

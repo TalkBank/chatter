@@ -320,42 +320,33 @@ impl From<ReadingAbstention> for RunAbstention {
     }
 }
 
-/// What happened to every run of a transcript.
+/// How many items (runs, or words) were not judged, by reason: one counter
+/// per [`RunAbstention`], filled only by [`Self::count`], whose exhaustive
+/// match makes a new reason a compile error until it has a counter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct RunTally {
-    /// Runs in the file.
-    pub runs: usize,
-    /// Runs in the primary language by default.
-    pub default_runs: usize,
-    /// Runs with a precode, `@s` or span.
-    pub tagged_runs: usize,
-    /// Runs the detector judged.
-    pub judged: usize,
-    /// Runs below the letter minimum.
+pub struct Unjudged {
+    /// Items below the letter minimum.
     pub too_short: usize,
-    /// Runs whose best language fell below the confidence threshold.
+    /// Items whose best language fell below the confidence threshold.
     pub not_confident: usize,
-    /// Runs the detector could not place between inseparable languages.
+    /// Items the detector could not place between inseparable languages.
     pub undecidable: usize,
-    /// Runs labelled with a language the detector does not model.
+    /// Items labelled with a language the detector does not model.
     pub unsupported: usize,
-    /// Latin-script runs in a file that declares a language whose model
+    /// Latin-script items in a file that declares a language whose model
     /// reads another script (possibly that language romanized).
     pub romanized: usize,
-    /// Runs labelled with a language the file does not declare.
+    /// Items labelled with a language the file does not declare.
     pub not_declared: usize,
-    /// Runs the detector scored nothing for.
+    /// Items the detector scored nothing for.
     pub no_detection: usize,
-    /// Runs the detector returned a non-probability for (a detector fault).
+    /// Items the detector returned a non-probability for (a detector fault).
     pub detector_faults: usize,
-    /// Words with no single resolved language (`@s:eng+spa`, `@s:eng&spa`),
-    /// which end a run and are not judged.
-    pub unlabelled_words: usize,
 }
 
-impl RunTally {
-    /// Count one run's abstention.
-    pub(super) fn abstained(&mut self, reason: RunAbstention) {
+impl Unjudged {
+    /// Count one item's abstention.
+    pub(super) fn count(&mut self, reason: RunAbstention) {
         let counter = match reason {
             RunAbstention::TooShort => &mut self.too_short,
             RunAbstention::Unsupported => &mut self.unsupported,
@@ -367,5 +358,31 @@ impl RunTally {
             RunAbstention::DetectorFault => &mut self.detector_faults,
         };
         *counter += 1;
+    }
+}
+
+/// What happened to every run of a transcript.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct RunTally {
+    /// Runs in the file.
+    pub runs: usize,
+    /// Runs in the primary language by default.
+    pub default_runs: usize,
+    /// Runs with a precode, `@s` or span.
+    pub tagged_runs: usize,
+    /// Runs the detector judged.
+    pub judged: usize,
+    /// Runs not judged, by reason.
+    #[serde(flatten)]
+    pub unjudged: Unjudged,
+    /// Words with no single resolved language (`@s:eng+spa`, `@s:eng&spa`),
+    /// which end a run and are not judged.
+    pub unlabelled_words: usize,
+}
+
+impl RunTally {
+    /// Count one run's abstention.
+    pub(super) fn abstained(&mut self, reason: RunAbstention) {
+        self.unjudged.count(reason);
     }
 }

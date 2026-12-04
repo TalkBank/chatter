@@ -15,7 +15,7 @@ mod resolve;
 
 pub(crate) use digits::check_word_digits_multi;
 pub(crate) use governing::GoverningMarker;
-pub use governing::{GoverningMark, GoverningMarkKind};
+pub use governing::{GoverningMark, GoverningMarkKind, ShortcutScope};
 pub(crate) use helpers::mixed_language_allows_prefix_marker;
 pub use resolve::{LanguageResolution, LanguageResolutionOutcome};
 pub(crate) use resolve::{LanguageResolutionScope, ShortcutObservation};

@@ -51,6 +51,8 @@ const LEXICON: &[(Language, &[&str])] = &[
         ],
     ),
     (Language::French, &["oui", "non", "merci"]),
+    // One word long enough to be judged on its own, for a bare `@s` word.
+    (Language::Catalan, &["desgraciadament"]),
 ];
 
 /// A detector that counts function words among its languages.
@@ -129,8 +131,11 @@ impl DetectorFamily for Doubles {
     }
 }
 
-/// Audit one fixture with `detectors`.
-fn audit_fixture(name: &str, detectors: &dyn DetectorFamily) -> LanguageAudit {
+/// Parse one fixture without errors and hand it to `read`.
+fn with_fixture<T>(
+    name: &str,
+    read: impl FnOnce(&talkbank_transform::ErrorFreeSourceChat<'_>) -> T,
+) -> T {
     let path = talkbank_repo::root()
         .expect("chatter checkout")
         .join("test-fixtures/language-audit")
@@ -140,35 +145,56 @@ fn audit_fixture(name: &str, detectors: &dyn DetectorFamily) -> LanguageAudit {
     let file = parse_source_with_parser(&parser, &source)
         .admit_error_free(&talkbank_model::NullErrorSink)
         .expect("fixture parses without error");
-    audit_transcript(&file, detectors).expect("fixture declares its languages")
+    read(&file)
+}
+
+/// Audit one fixture with `detectors`.
+fn audit_fixture(name: &str, detectors: &dyn DetectorFamily) -> LanguageAudit {
+    with_fixture(name, |file| {
+        audit_transcript(file, detectors).expect("fixture declares its languages")
+    })
 }
 
 /// Read the precodes of one fixture with `detectors`.
 fn vet_fixture(name: &str, detectors: &dyn DetectorFamily) -> PrecodeVetting {
-    let path = talkbank_repo::root()
-        .expect("chatter checkout")
-        .join("test-fixtures/language-audit")
-        .join(name);
-    let source = std::fs::read_to_string(&path).expect("fixture readable");
-    let parser = talkbank_parser::TreeSitterParser::new().expect("parser");
-    let file = parse_source_with_parser(&parser, &source)
-        .admit_error_free(&talkbank_model::NullErrorSink)
-        .expect("fixture parses without error");
-    vet_precodes(&file, detectors).expect("fixture declares its languages")
+    with_fixture(name, |file| {
+        vet_precodes(file, detectors).expect("fixture declares its languages")
+    })
 }
 
 /// Read the unmarked utterances of one fixture with `detectors`.
 fn vet_unmarked_fixture(name: &str, detectors: &dyn DetectorFamily) -> UnmarkedVetting {
-    let path = talkbank_repo::root()
-        .expect("chatter checkout")
-        .join("test-fixtures/language-audit")
-        .join(name);
-    let source = std::fs::read_to_string(&path).expect("fixture readable");
-    let parser = talkbank_parser::TreeSitterParser::new().expect("parser");
-    let file = parse_source_with_parser(&parser, &source)
-        .admit_error_free(&talkbank_model::NullErrorSink)
-        .expect("fixture parses without error");
-    vet_unmarked(&file, detectors).expect("fixture declares its languages")
+    with_fixture(name, |file| {
+        vet_unmarked(file, detectors).expect("fixture declares its languages")
+    })
+}
+
+/// Compare the `@Languages` orders of one fixture with the double, which
+/// reads only the declared languages here (the open answer is unused).
+fn orders_fixture(name: &str) -> OrderAssessment {
+    let detectors = Doubles::open_says(&[]);
+    with_fixture(name, |file| {
+        assess_orders(file, &detectors).expect("fixture declares its languages")
+    })
+    .assessment
+}
+
+/// The comparison of an assessed file.
+fn compared(assessment: &OrderAssessment) -> &OrdersCompared {
+    match assessment {
+        OrderAssessment::Assessed(compared) => compared,
+        OrderAssessment::Abstained(reason) => panic!("expected an assessment, got {reason:?}"),
+    }
+}
+
+/// An order of codes.
+fn order(codes: &[&str]) -> Vec<talkbank_model::model::LanguageCode> {
+    codes.iter().map(|text| code(text)).collect()
+}
+
+/// The codes of an order.
+fn codes_of(order: &HeaderOrder) -> Vec<talkbank_model::model::LanguageCode> {
+    order.iter().cloned().collect()
 }
 
 /// Each precode's line, role and evidence, for comparing a vetting.
@@ -255,7 +281,7 @@ fn correctly_ordered_bilingual_file_raises_nothing() {
             ..
         } if detected == Detectable::from(Language::English)
     ));
-    assert_eq!(audit.runs.too_short, 1, "the agua@s run");
+    assert_eq!(audit.runs.unjudged.too_short, 1, "the agua@s run");
 }
 
 /// Guards: in a `jpn, eng` file written in romaji, no Latin-script run is judged (all ten,
@@ -273,7 +299,7 @@ fn romanized_text_is_not_judged_by_a_model_for_another_script() {
         "romanized.cha",
         &Doubles::open_says(&[(Detectable::from(Language::Swahili), 0.95)]),
     );
-    assert_eq!(audit.runs.romanized, 10);
+    assert_eq!(audit.runs.unjudged.romanized, 10);
     assert_eq!(audit.runs.judged, 0);
     assert!(matches!(
         &audit.undeclared_language,
@@ -394,7 +420,7 @@ fn cantonese_and_mandarin_together_are_undecidable() {
         TagFinding::NoneFound { tagged_runs: 3 }
     ));
     assert_eq!(
-        audit.runs.undecidable, 1,
+        audit.runs.unjudged.undecidable, 1,
         "the [- yue] line without 嘅 唔 咗 ..."
     );
     assert_eq!(audit.verdicts(), Vec::<Verdict>::new());
@@ -413,7 +439,7 @@ fn short_utterances_abstain_as_too_short() {
         &Doubles::open_says(&[(Detectable::from(Language::English), 1.0)]),
     );
     assert_eq!(audit.runs.runs, 6);
-    assert_eq!(audit.runs.too_short, 6);
+    assert_eq!(audit.runs.unjudged.too_short, 6);
     assert_eq!(audit.runs.judged, 0);
     assert!(matches!(
         audit.default_language,
@@ -741,4 +767,158 @@ fn unmarked_utterances_are_read_against_the_primary() {
             .iter()
             .all(|verdict| *verdict.evidence() == UnmarkedEvidence::Other)
     );
+}
+
+/// Guards: a reorder is proposed only for the one order with strictly the fewest contradicted
+///   computed languages: the reversed `ita, deu` file, whose ten German unmarked runs every
+///   order but `deu, ita` contradicts, is proposed `deu, ita` with ten judged; and in a
+///   `spa, cat, eng` file of English lines, the two English-first orders agree on every run, and
+///   the one bare `@s` word long enough to read (Catalan) decides between them: under
+///   `eng, cat, spa` it is Catalan, under `eng, spa, cat` Spanish, so the third code's place is
+///   decided by the word, and the codes not chosen keep the transcriber's relative order.
+/// Kind: policy
+/// Not a type: which order the words support is the detector's answers counted per order; the
+///   types make every order a permutation and the outcome an enum, the counting is the policy.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn the_one_order_with_fewest_contradictions_is_proposed() {
+    let reversed = orders_fixture("reversed-languages.cha");
+    let OrderProposal::Reorder {
+        order: proposed,
+        contradicted,
+        transcriber_contradicted,
+        judged,
+    } = &compared(&reversed).proposal
+    else {
+        panic!("expected a reorder, got {reversed:?}");
+    };
+    assert_eq!(codes_of(proposed), order(&["deu", "ita"]));
+    assert_eq!(
+        (*contradicted, *transcriber_contradicted, *judged),
+        (0, 10, 10)
+    );
+
+    let decided = orders_fixture("third-code-order-decided.cha");
+    let decided = compared(&decided);
+    assert_eq!(
+        codes_of(decided.transcriber.order()),
+        order(&["spa", "cat", "eng"])
+    );
+    let contradicted: Vec<_> = decided
+        .alternatives
+        .iter()
+        .map(|reading| (codes_of(reading.order()), reading.contradicted()))
+        .collect();
+    assert_eq!(
+        contradicted,
+        vec![
+            (order(&["spa", "eng", "cat"]), 10),
+            (order(&["cat", "spa", "eng"]), 10),
+            (order(&["cat", "eng", "spa"]), 10),
+            (order(&["eng", "spa", "cat"]), 1),
+            (order(&["eng", "cat", "spa"]), 0),
+        ]
+    );
+    assert_eq!(decided.transcriber.contradicted(), 9);
+    assert_eq!(decided.transcriber.shortcut_words().judgements.judged, 1);
+    assert!(matches!(
+        &decided.proposal,
+        OrderProposal::Reorder { order: proposed, .. }
+            if codes_of(proposed) == order(&["eng", "cat", "spa"])
+    ));
+}
+
+/// Guards: the transcriber's order stands when the evidence does not choose: on a tie below
+///   it (the `spa, cat, eng` English file whose only bare `@s` word, `gat`, is too short: both
+///   English-first orders contradict nothing, and the tied orders are named); when it is already
+///   fewest (the correctly ordered `eng, spa` file); and with too few judged items (one-word
+///   utterances). A too-short bare `@s` word is counted unjudged under every order, never as
+///   agreeing.
+/// Kind: policy
+/// Not a type: a tie or a shortage is a property of the counts over the detector's answers;
+///   the stand reasons are typed, deciding which applies is the policy.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn the_transcriber_order_stands_on_a_tie_or_without_evidence() {
+    let tied = orders_fixture("third-code-order-tied.cha");
+    let tied = compared(&tied);
+    let OrderProposal::Stands(StandReason::Tied {
+        contradicted,
+        transcriber_contradicted,
+        orders,
+    }) = &tied.proposal
+    else {
+        panic!("expected a tie, got {:?}", tied.proposal);
+    };
+    assert_eq!((*contradicted, *transcriber_contradicted), (0, 9));
+    assert_eq!(
+        orders.iter().map(codes_of).collect::<Vec<_>>(),
+        vec![order(&["eng", "spa", "cat"]), order(&["eng", "cat", "spa"])]
+    );
+    for reading in std::iter::once(&tied.transcriber).chain(&tied.alternatives) {
+        let words = reading.shortcut_words();
+        assert_eq!(
+            (words.judgements.judged, words.judgements.unjudged.too_short),
+            (0, 1),
+            "the bare gat@s word under {:?}",
+            reading.order()
+        );
+    }
+
+    let ordered = orders_fixture("ordered-bilingual.cha");
+    assert!(
+        matches!(
+            compared(&ordered).proposal,
+            OrderProposal::Stands(StandReason::Fewest { contradicted: 0 })
+        ),
+        "{ordered:?}"
+    );
+
+    let short = orders_fixture("short-utterances.cha");
+    assert!(
+        matches!(
+            compared(&short).proposal,
+            OrderProposal::Stands(StandReason::TooFewJudged { judged: 0, required })
+                if required == MIN_JUDGED_DEFAULT_RUNS
+        ),
+        "{short:?}"
+    );
+}
+
+/// Guards: an order whose first code the detector has no model for (`glg`) judges none of the
+///   unmarked runs, so its zero contradictions are not comparable: it stands `not_comparable`
+///   with every confidently read run blocked, and is never among the proposed or tied orders.
+/// Kind: policy
+/// Not a type: whether a label blocks a confident reading depends on the detector's answer for
+///   the text at run time; the standing is typed, comparing only like with like is the policy.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn an_order_that_judges_less_is_not_comparable() {
+    let assessment = orders_fixture("unmodelled-code-order.cha");
+    let assessment = compared(&assessment);
+    for reading in &assessment.alternatives {
+        let blocked = matches!(
+            reading.standing(),
+            Standing::NotComparable {
+                blocked_runs: 9,
+                blocked_words: 0
+            }
+        );
+        assert_eq!(
+            blocked,
+            reading.order().first() == &code("glg"),
+            "{:?}",
+            reading.order()
+        );
+    }
+    let OrderProposal::Stands(StandReason::Tied { orders, .. }) = &assessment.proposal else {
+        panic!(
+            "expected a tie of the two Spanish-first orders, got {:?}",
+            assessment.proposal
+        );
+    };
+    assert!(orders.iter().all(|order| order.first() == &code("spa")));
 }

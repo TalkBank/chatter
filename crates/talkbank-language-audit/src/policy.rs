@@ -92,7 +92,7 @@ struct Family {
 }
 
 /// One run, read by a detector.
-enum RunReading {
+pub(super) enum RunReading {
     /// The detector confidently placed the run.
     Read {
         detected: Detected,
@@ -102,16 +102,35 @@ enum RunReading {
     Abstained(RunAbstention),
 }
 
-/// Read one run with `detector`, requiring `threshold`.
-fn read_run(
+/// What the file's detector reads a text as, before any label is asked
+/// about: the half of a reading that does not depend on the language the
+/// text is labelled with, so a text compared against several labels (one
+/// per `@Languages` order, [`super::orders`]) is read once.
+pub(super) type Detection = Result<(Detected, Confidence), ReadingAbstention>;
+
+/// Read `text` with `detector`: the text admitted ([`admit_text`]), then
+/// read among the declared languages ([`read_among`]).
+pub(super) fn detect(
     plan: &FilePlan,
     detector: &dyn LanguageDetector,
-    run: &DetectionRun,
+    text: &RunText,
+) -> Detection {
+    let text = admit_text(plan, text)?;
+    read_among(plan, detector, &text)
+}
+
+/// Judge `detection` against the label `label`, requiring `threshold`: the
+/// label admitted ([`FilePlan::admit_label`]) before the detection is
+/// looked at, an undecidable reading refused ([`decidable`]), and a weak
+/// one not confident. The label's half of every run reading.
+pub(super) fn judge(
+    plan: &FilePlan,
+    label: &talkbank_model::model::LanguageCode,
+    detection: &Detection,
     threshold: Confidence,
 ) -> RunReading {
-    let label = &run.label().code;
-    let read = judgeable(plan, label, run.text()).and_then(|text| {
-        let (detected, confidence) = read_among(plan, detector, &text)?;
+    let read = plan.admit_label(label).and_then(|()| {
+        let (detected, confidence) = detection.clone()?;
         Ok((decidable(detected, label)?, confidence))
     });
     match read {
@@ -126,6 +145,23 @@ fn read_run(
     }
 }
 
+/// Read one run with `detector`, requiring `threshold`.
+///
+/// The label is admitted first, so a run whose label cannot be judged
+/// costs no detection.
+fn read_run(
+    plan: &FilePlan,
+    detector: &dyn LanguageDetector,
+    run: &DetectionRun,
+    threshold: Confidence,
+) -> RunReading {
+    let label = &run.label().code;
+    let detection = plan
+        .admit_label(label)
+        .and_then(|()| detect(plan, detector, run.text()));
+    judge(plan, label, &detection, threshold)
+}
+
 /// The text of a run or an utterance labelled `label`, if a detector can
 /// judge it in this file: the first steps of every reading, a run's
 /// ([`read_run`]) and an utterance's ([`super::readings`]).
@@ -135,6 +171,14 @@ pub(super) fn judgeable<'t>(
     text: &'t RunText,
 ) -> Result<JudgeableText<'t>, ReadingAbstention> {
     plan.admit_label(label)?;
+    admit_text(plan, text)
+}
+
+/// `text`, if it is long enough and in a script this file's models read.
+fn admit_text<'t>(
+    plan: &FilePlan,
+    text: &'t RunText,
+) -> Result<JudgeableText<'t>, ReadingAbstention> {
     match text.judgeable(MIN_RUN_LETTERS, plan.scripts()) {
         Ok(text) => Ok(text),
         Err(Refusal::TooShort(_)) => Err(ReadingAbstention::TooShort),

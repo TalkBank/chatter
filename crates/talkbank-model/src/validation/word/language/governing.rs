@@ -244,7 +244,40 @@ pub enum GoverningMarkKind {
     Utterance,
 }
 
+/// Where a bare `@s` (a shortcut with no code) that governs a word sits.
+///
+/// A bare shortcut means "the other of the first two declared languages",
+/// so what such a word resolves to depends on the `@Languages` order; a
+/// consumer comparing orders needs to find exactly these words, whichever
+/// language they resolve to and whether or not they resolve at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShortcutScope {
+    /// The word's own `word@s`.
+    Word,
+    /// An enclosing `<...> [@s]` span (the word has no mark of its own).
+    Span,
+}
+
 impl GoverningMark {
+    /// Whether a bare `@s` governs this word, and where it sits; `None` for
+    /// an explicit code, several codes, or no mark (the utterance governs).
+    #[must_use]
+    pub const fn shortcut(&self) -> Option<ShortcutScope> {
+        match &self.mark {
+            Mark::Own(WordLanguageMarker::Shortcut, _) => Some(ShortcutScope::Word),
+            Mark::Span(CodeSwitchSpan::Shortcut, _) => Some(ShortcutScope::Span),
+            Mark::Own(
+                WordLanguageMarker::Explicit(_)
+                | WordLanguageMarker::Multiple(_)
+                | WordLanguageMarker::Ambiguous(_),
+                _,
+            )
+            | Mark::Span(CodeSwitchSpan::Explicit(_), _)
+            | Mark::Utterance => None,
+        }
+    }
+
     /// The one precedence decision, capturing the word's span.
     #[must_use]
     pub fn of(word: &Word, enclosing: Option<&CodeSwitchSpan>) -> Self {

@@ -1,0 +1,17 @@
+@UTF8
+@Begin
+@Languages:	eng, glg, spa
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|test|CHI|3;00.00||||Target_Child|||
+@ID:	eng|test|MOT|||||Mother|||
+*MOT:	dame el coche rojo por favor .
+*CHI:	yo quiero ir al parque con mi hermano .
+*MOT:	mira la pelota que está en la mesa .
+*CHI:	el perro come en la cocina .
+*MOT:	que quieres comer con tu papá ?
+*CHI:	yo quiero el helado de fresa .
+*MOT:	la niña juega en el jardín .
+*CHI:	mi mamá trabaja por la tarde .
+*MOT:	vamos al parque con la abuela .
+*CHI:	[- eng] I want to play with the little dog .
+@End

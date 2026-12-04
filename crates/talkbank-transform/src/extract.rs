@@ -80,6 +80,13 @@ impl ExtractedWord {
         self.language.kind()
     }
 
+    /// Whether a bare `@s` governs this word (its own `word@s`, or an
+    /// enclosing `<...> [@s]` span), whatever it resolves to.
+    #[must_use]
+    pub fn shortcut(&self) -> Option<talkbank_model::ShortcutScope> {
+        self.language.shortcut()
+    }
+
     /// Resolve this word's language.
     ///
     /// The operation belongs on the word rather than on the mark, so that the

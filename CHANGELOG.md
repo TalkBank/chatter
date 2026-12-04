@@ -9,6 +9,15 @@ version and are listed under "Changed" / "Removed".
 
 ## [Unreleased]
 
+### Added
+
+- `chatter-languages --format orders` compares every choice of the first two
+  `@Languages` codes by literally reordering the header: for the
+  transcriber's order and each other order, how many unmarked runs and bare
+  `@s` words the detector contradicts, the unjudged ones by reason, and
+  whether the counts are comparable; then the order the words support, or
+  why the transcriber's order stands (fewest, tied, too few judged).
+
 ### Fixed
 
 - `chatter experimental transform tag-languages` with a decision naming a

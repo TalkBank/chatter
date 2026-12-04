@@ -350,11 +350,72 @@ single word to rewrite without restructuring the group, so an utterance
 holding one is left with `LeftReason::ShortcutSpanUnderFurther`; the person
 marks the span explicitly.
 
+## On request: comparing `@Languages` orders
+
+`--format orders` (`assess_orders`, `orders.rs`) asks which order of
+`@Languages` a transcript's words support, by literally changing the header
+and nothing else. Only two kinds of computed language move with the order:
+every unmarked run is in the order's first code, and every bare-`@s` word is
+in "the other of the first two". Precoded words and words with an explicit
+`@s:code` are the same under every order, so they cannot tell orders apart
+and are not read.
+
+```mermaid
+flowchart TD
+    S["ErrorFreeSourceChat"] -->|"OrderInputs::of (the one walk)"| I["unmarked runs (group: Default)<br/>+ bare-@s words (ExtractedWord::shortcut)"]
+    I -->|"ReadInputs::of: detect once per item"| D["(item, Detection)"]
+    O["Orders::of(Declared): transcriber + every (first, second)"] --> J
+    D --> J["OrderReading::of(order):<br/>judge(label under the order)"]
+    J --> ST["Standing: comparable / not_comparable / leaves_shortcuts_unresolved"]
+    J --> PR["OrderProposal::of: reorder, or stands with a StandReason"]
+```
+
+- **The orders.** `HeaderOrder` is made only from the file's own
+  `Declared` codes: the transcriber's, and for every first and second code
+  `HeaderOrder::choosing`, which keeps the codes not chosen in the
+  transcriber's relative order. So every order is a permutation of the
+  declared codes by construction; `n` codes give `n * (n - 1)` orders.
+- **One reading per item.** The policy's run reading is split in two:
+  `detect` (the text admitted, then read among the declared languages) does
+  not depend on the label, and `judge` (the label admitted, the reading made
+  decidable, the bar applied) does. `read_run` is their composition, so the
+  three checks are unchanged, and the order comparison reads each run and
+  word once and judges it under every order's label. Unmarked runs are
+  judged at check 1's `VOTE_CONFIDENCE`, bare-`@s` words at check 3's
+  `TAG_MISMATCH_CONFIDENCE`; a file whose declaration gives the detector
+  fewer than two languages abstains as check 1 does.
+- **Resolution is the model's.** A bare-`@s` word is kept with its
+  utterance (`ShortcutWord`), and `ShortcutWord::under(order)` asks
+  `Utterance::baseline_language` and `ExtractedWord::resolve_language`
+  under the order's declaration, so the audit never re-derives what a bare
+  `@s` means. `GoverningMark::shortcut` (new in the model) is how a bare
+  `@s` is found whatever it resolves to.
+- **Comparable orders.** An item the detector read confidently is judged
+  under every order unless the order's label blocks it (a code the detector
+  has no model for, one of codes it cannot tell apart). An order that
+  blocks none is `Standing::Comparable`, and all comparable orders judge
+  exactly the same items, so fewer contradicted means more agreed and an
+  abstention can never pass for agreement. An order that leaves a bare `@s`
+  with no language (E248) is `LeavesShortcutsUnresolved` and never proposed.
+- **The proposal.** `OrderProposal::Reorder` only for the one comparable
+  order with strictly the fewest contradicted computed languages, fewer than
+  the transcriber's. Otherwise `Stands` with a `StandReason`: `Fewest` (the
+  transcriber's is among the fewest), `Tied` (several orders share the
+  fewest below it, named), `TooFewJudged` (check 1's minimum of eight judged
+  items, runs and words together), or `TranscriberNotComparable`.
+
+A tie is common in a file with three or more codes: two orders with the same
+first code differ only in what bare `@s` words resolve to, and a single word
+is usually too short to judge. The tie is reported with its orders rather
+than broken by a rule the evidence does not support.
+
 ## Findings are typed, abstentions included
 
 `LanguageAudit` holds one finding per check, each an enum whose abstention
 variant carries a `FileAbstention` reason, and a `RunTally` that counts every
-run's outcome. `LanguageAudit::verdicts()` derives the flags by exhaustive
+run's outcome; its per-reason counts are one `Unjudged`, which the order
+comparison counts with too, filled only by an exhaustive match on
+`RunAbstention`. `LanguageAudit::verdicts()` derives the flags by exhaustive
 match, so a new finding variant must say whether it flags a file. The CLI
 serializes the same values to JSON and renders them to text; it adds only the
 per-file outcome (`audited`, `unreadable`, `parse_errors`, `parser_fault`,

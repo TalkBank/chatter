@@ -44,6 +44,10 @@
 //! - `plan`: each declared code is mapped once to the detector language it
 //!   is judged by (with the Sinitic and alias rules).
 //! - `policy`: the three checks, with their thresholds as named constants.
+//! - `orders`: on request, every choice of the first two `@Languages`
+//!   codes judged by how many computed languages (unmarked runs, bare-`@s`
+//!   words) the detector contradicts under it ([`assess_orders`]), with the
+//!   order the words support.
 //! - `readings`: check 4, on request: a reading of each `[- code]`
 //!   precoded utterance against its code ([`vet_precodes`], for the
 //!   redundant-precode repair) and of each unmarked utterance against the
@@ -58,6 +62,7 @@ mod detectable;
 mod detector;
 mod findings;
 mod lingua_adapter;
+mod orders;
 mod plan;
 mod policy;
 mod readings;
@@ -71,9 +76,13 @@ pub use detector::{
 };
 pub use findings::{
     DefaultLanguageFinding, FileAbstention, LanguageAudit, ReadingAbstention, RunAbstention,
-    RunExample, RunTally, TagFinding, TagMismatch, UndeclaredFinding, Verdict, Votes,
+    RunExample, RunTally, TagFinding, TagMismatch, UndeclaredFinding, Unjudged, Verdict, Votes,
 };
 pub use lingua_adapter::LinguaDetectors;
+pub use orders::{
+    HeaderOrder, Judgement, Judgements, OrderAssessment, OrderProposal, OrderReading, OrderVetting,
+    OrdersCompared, ShortcutJudgements, StandReason, Standing,
+};
 pub use plan::{Detected, InseparableLanguages};
 pub use policy::{
     MAX_EXAMPLES, MIN_JUDGED_DEFAULT_RUNS, MIN_OPEN_LETTERS, MIN_RUN_LETTERS, MISMATCH_SHARE,
@@ -84,8 +93,9 @@ pub use readings::{
     UnmarkedVetting,
 };
 pub use runs::{
-    DeclarationProblem, Declared, DetectionRun, PrecodedUtterance, PrecodedUtterances, Provenance,
-    RunLabel, RunsRefusal, TranscriptRuns, UnmarkedUtterance, UnmarkedUtterances,
+    DeclarationProblem, Declared, DetectionRun, OrderInputs, PrecodedUtterance, PrecodedUtterances,
+    Provenance, RunLabel, RunsRefusal, ShortcutWord, TranscriptRuns, UnmarkedUtterance,
+    UnmarkedUtterances,
 };
 pub use sinitic::CantoneseEvidence;
 pub use text::{JudgeableText, LetterCount, LetterMinimum, RunText, TooShort};
@@ -135,6 +145,24 @@ pub fn vet_unmarked(
 ) -> Result<UnmarkedVetting, RunsRefusal> {
     Ok(readings::vet_unmarked(
         runs::UnmarkedUtterances::of(file)?,
+        SourceDigest::of(file.source()),
+        detectors,
+    ))
+}
+
+/// Compare every choice of the first two `@Languages` codes of one
+/// transcript by how many of its computed languages (unmarked runs, bare-`@s`
+/// words) `detectors` contradict, and propose the order its words support,
+/// bound to the transcript's bytes by their digest.
+///
+/// # Errors
+/// As [`audit_transcript`].
+pub fn assess_orders(
+    file: &ErrorFreeSourceChat<'_>,
+    detectors: &dyn DetectorFamily,
+) -> Result<OrderVetting, RunsRefusal> {
+    Ok(orders::assess_orders(
+        runs::OrderInputs::of(file)?,
         SourceDigest::of(file.source()),
         detectors,
     ))

@@ -195,6 +195,62 @@ person and may be left out. `chatter experimental transform tag-languages --deci
 applies only the `tag` decisions and lists every other unmarked utterance
 with its reason.
 
+## Per `@Languages` order: `--format orders`
+
+A reversed `@Languages` order is repaired by reordering the header, and the
+question is which order. `--format orders` compares them the literal way:
+change the header and nothing else, and count how many of the transcript's
+computed languages the detector then contradicts.
+
+```text
+chatter-languages --format orders corpus/ > orders.jsonl
+```
+
+Only two kinds of label move with the order: every unmarked line is in the
+first code, and a bare `@s` (`word@s`, or `<...> [@s]`) means the other of
+the first two codes. So for the transcriber's order, and for every other
+choice of first and second code (the codes not chosen keep the transcriber's
+relative order), the record counts:
+
+- `unmarked_runs`: the unmarked runs judged, how many the detector reads as
+  another language than the order's first code (`contradicted`), and the
+  ones not judged, by reason (`unjudged`);
+- `shortcut_words`: the same for each bare `@s` word, labelled with what it
+  resolves to under that order, and `unresolved`, the words the order leaves
+  with no language at all (a bare `@s` in an utterance precoded with the
+  third or a later code, which validation rejects as E248).
+
+Each word is judged on its own, so most single words are too short and are
+counted under `unjudged`: an abstention, never agreement. Unmarked runs are
+judged at the default-language check's confidence (0.75), bare `@s` words at
+the marked-run check's (0.9).
+
+Each order has a `standing`. An order is `comparable` when it judges every
+item the detector read confidently; one whose first code the detector has no
+model for (or cannot tell from another declared code) judges fewer, so its
+small count is `not_comparable`; one that leaves bare `@s` words without a
+language is `leaves_shortcuts_unresolved`. Only comparable orders are
+compared.
+
+The `proposal` is `{"outcome": "reorder", "order": [...]}` only when one
+order alone has the fewest contradicted computed languages, fewer than the
+transcriber's. Otherwise the transcriber's order stands, with the `reason`:
+
+| `reason` | Means |
+| --- | --- |
+| `fewest` | No order has fewer contradictions than the transcriber's |
+| `tied` | Several orders share the fewest, fewer than the transcriber's; `orders` names them |
+| `too_few_judged` | Fewer than eight runs and words were judged |
+| `transcriber_not_comparable` | The transcriber's own order blocks items or leaves words without a language |
+
+A tie is common with three or more codes: orders with the same first code
+differ only in what bare `@s` words mean, and one word rarely says. Each file
+is one `"type": "orders"` object with `source` (the digest of the bytes
+read), `declared`, and `"status": "assessed"` with `transcriber`,
+`alternatives` and `proposal`, or `"status": "abstained"` with the
+`reason` (fewer than two declared languages the detector models). Like every
+reading here, it only proposes; a person decides.
+
 ## Exit status
 
 | Exit | Meaning |
