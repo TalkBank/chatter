@@ -79,8 +79,9 @@ pub use detector::{
     Candidates, Confidence, DetectorFamily, LanguageDetector, NotAProbability, Scored, Scores,
 };
 pub use findings::{
-    DefaultLanguageFinding, FileAbstention, LanguageAudit, ReadingAbstention, RunAbstention,
-    RunExample, RunTally, TagFinding, TagMismatch, UndeclaredFinding, Unjudged, Verdict, Votes,
+    DefaultLanguageFinding, FileAbstention, LanguageAudit, NotAMismatch, ReadingAbstention,
+    RunAbstention, RunExample, RunTally, TagFinding, TagMismatch, UndeclaredFinding, Unjudged,
+    Verdict, Votes,
 };
 pub use lingua_adapter::LinguaDetectors;
 pub use orders::{

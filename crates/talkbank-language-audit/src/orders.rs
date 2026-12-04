@@ -33,16 +33,21 @@
 //! all (a bare `@s` in an utterance precoded with its third or later code)
 //! would make the file invalid (E248) and is never proposed.
 //!
-//! # The proposal: the transcriber's order stands unless beaten
+//! # The proposal: the transcriber's order stands unless wrong and beaten
 //!
-//! [`OrderProposal::Reorder`] names an order only when the comparable
-//! orders with the fewest contradicted computed languages have strictly
-//! fewer than the transcriber's, and one of them is chosen: the only one,
+//! [`OrderProposal::Reorder`] names an order only when the transcriber's
+//! order is clearly wrong by check 1 (a default-language mismatch, the same
+//! finding `--format json` reports, made from the same readings by
+//! [`default_language`]), the comparable orders with the fewest
+//! contradicted computed languages have strictly fewer than the
+//! transcriber's, and one of them is chosen: the only one,
 //! or, among several sharing one first code, the one that promotes that
 //! code and keeps every other code in the transcriber's relative order (the
 //! model's [`DeclaredLanguage::promote`], the order that moves the least).
-//! Too few judged items, a transcriber's order that cannot be compared, or
-//! best orders that no such rule chooses between leave it standing
+//! Too few judged items, a transcriber's order that cannot be compared or
+//! that check 1 does not find clearly wrong (mixed unmarked lines are a
+//! tagging repair, not a reorder), or best orders that no such rule chooses
+//! between leave it standing
 //! ([`OrderProposal::Stands`], with the [`StandReason`]); the type says
 //! which, so no reader decides it from a flag.
 //!
@@ -54,11 +59,11 @@ use talkbank_model::model::{DeclaredLanguagesRef, LanguageCode, NonEmptyVec, Pro
 use talkbank_transform::language_vetting::SourceDigest;
 
 use super::detector::{Confidence, DetectorFamily};
-use super::findings::{FileAbstention, RunAbstention, Unjudged};
+use super::findings::{DefaultLanguageFinding, FileAbstention, NotAMismatch, RunAbstention, Unjudged};
 use super::plan::{Detected, FilePlan};
 use super::policy::{
     Detection, MIN_JUDGED_DEFAULT_RUNS, RunReading, TAG_MISMATCH_CONFIDENCE, VOTE_CONFIDENCE,
-    detect, judge,
+    default_language, detect, judge,
 };
 use super::runs::{Declared, DetectionRun, OrderInputs, ShortcutResolution, ShortcutWord};
 
@@ -414,7 +419,7 @@ impl OrderReading {
 }
 
 /// Why the transcriber's order stands.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum StandReason {
     /// The transcriber's order blocks items or leaves words unresolved, so
@@ -435,6 +440,14 @@ pub enum StandReason {
         /// Its contradicted computed languages.
         contradicted: usize,
     },
+    /// Another order has fewer contradicted computed languages, but check 1
+    /// does not find the transcriber's order clearly wrong: its unmarked
+    /// lines are consistent with the first code, mixed (a tagging repair,
+    /// not a reorder), or not judged.
+    NotClearlyWrong {
+        /// Check 1's finding, as `--format json` reports it.
+        default_language: NotAMismatch,
+    },
     /// Several orders share the fewest, all fewer than the transcriber's,
     /// and neither the evidence nor the least move chooses among them:
     /// their first codes differ, or none of them is the promotion of their
@@ -450,11 +463,12 @@ pub enum StandReason {
 }
 
 /// Which `@Languages` order a transcript's words support.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum OrderProposal {
-    /// The order with the fewest contradicted computed languages, fewer
-    /// than the transcriber's: the only one, or the one of several that
+    /// Check 1 finds the transcriber's order clearly wrong, and this is the
+    /// order with the fewest contradicted computed languages, fewer than
+    /// the transcriber's: the only one, or the one of several that
     /// promotes their shared first code ([`least_move`]).
     Reorder {
         /// The order.
@@ -471,8 +485,13 @@ pub enum OrderProposal {
 }
 
 impl OrderProposal {
-    /// The proposal from the transcriber's reading and the alternatives'.
-    fn of(transcriber: &OrderReading, alternatives: &[OrderReading]) -> Self {
+    /// The proposal from the transcriber's reading, check 1's finding on
+    /// it, and the alternatives' readings.
+    fn of(
+        transcriber: &OrderReading,
+        default_language: DefaultLanguageFinding,
+        alternatives: &[OrderReading],
+    ) -> Self {
         let transcriber_contradicted = match transcriber.standing {
             Standing::Comparable => transcriber.contradicted(),
             Standing::NotComparable { .. } | Standing::LeavesShortcutsUnresolved { .. } => {
@@ -508,6 +527,9 @@ impl OrderProposal {
         }
         match fewest {
             Some((contradicted, orders)) if contradicted < transcriber_contradicted => {
+                if let Err(default_language) = default_language.clearly_wrong() {
+                    return Self::Stands(StandReason::NotClearlyWrong { default_language });
+                }
                 match least_move(&transcriber.order, &orders) {
                     Some(order) => Self::Reorder {
                         order: order.clone(),
@@ -572,7 +594,7 @@ fn least_move<'o>(
 }
 
 /// Every order of one transcript, read and compared.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct OrdersCompared {
     /// Unmarked runs in the file.
     pub unmarked_runs: usize,
@@ -673,7 +695,11 @@ impl<'f> ReadInputs<'f> {
             .iter()
             .map(|order| OrderReading::of(order.clone(), self))
             .collect();
-        let proposal = OrderProposal::of(&transcriber, &alternatives);
+        let default_language = default_language(
+            &self.plan,
+            self.runs.iter().map(|(run, detection)| (run, detection)),
+        );
+        let proposal = OrderProposal::of(&transcriber, default_language, &alternatives);
         (transcriber, alternatives, proposal)
     }
 }

@@ -380,7 +380,12 @@ flowchart TD
   not depend on the label, and `judge` (the label admitted, the reading made
   decidable, the bar applied) does. `read_run` is their composition, so the
   three checks are unchanged, and the order comparison reads each run and
-  word once and judges it under every order's label. Unmarked runs are
+  word once and judges it under every order's label. Check 1 itself is
+  split the same way: `check_default` is its primary gate, its detector
+  gate and `vote` over `read_run`, and `default_language` is the primary
+  gate and the same `vote` over runs already detected, which is how the
+  comparison asks check 1 about the transcriber's order without reading a
+  run twice. Unmarked runs are
   judged at check 1's `VOTE_CONFIDENCE`, bare-`@s` words at check 3's
   `TAG_MISMATCH_CONFIDENCE`; a file whose declaration gives the detector
   fewer than two languages abstains as check 1 does.
@@ -397,14 +402,18 @@ flowchart TD
   exactly the same items, so fewer contradicted means more agreed and an
   abstention can never pass for agreement. An order that leaves a bare `@s`
   with no language (E248) is `LeavesShortcutsUnresolved` and never proposed.
-- **The proposal.** `OrderProposal::Reorder` when the comparable orders
-  with the fewest contradicted computed languages have strictly fewer than
-  the transcriber's and `least_move` chooses one: the only one, or, when
+- **The proposal.** `OrderProposal::Reorder` when check 1 finds the
+  transcriber's order clearly wrong (`DefaultLanguageFinding::clearly_wrong`:
+  a mismatch), the comparable orders with the fewest contradicted computed
+  languages have strictly fewer than the transcriber's, and `least_move`
+  chooses one: the only one, or, when
   several share one first code, the one that is the model's
   `DeclaredLanguage::promote` of that code over the transcriber's order
   (that code first, the former primary second, the rest in relative order).
   Otherwise `Stands` with a `StandReason`: `Fewest` (the transcriber's is
-  among the fewest), `Tied` (best orders `least_move` cannot choose
+  among the fewest), `NotClearlyWrong` (beaten, but check 1 is not a
+  mismatch; it carries a `NotAMismatch`, which only `clearly_wrong` makes,
+  so it never holds a mismatch), `Tied` (best orders `least_move` cannot choose
   between, named), `TooFewJudged` (check 1's minimum of eight judged items,
   runs and words together), or `TranscriberNotComparable`.
 

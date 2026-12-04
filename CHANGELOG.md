@@ -16,7 +16,12 @@ version and are listed under "Changed" / "Removed".
   transcriber's order and each other order, how many unmarked runs and bare
   `@s` words the detector contradicts, the unjudged ones by reason, and
   whether the counts are comparable; then the order the words support, or
-  why the transcriber's order stands (fewest, tied, too few judged). Best
+  why the transcriber's order stands (fewest, not clearly wrong, tied, too
+  few judged). A reorder is proposed only when the default-language check
+  of `--format json` finds the transcriber's order a mismatch; when it finds
+  the unmarked lines consistent or mixed, or cannot judge them, the order
+  stands as `not_clearly_wrong` with that finding, even if another order has
+  fewer contradictions. Best
   orders that share one first code are not a tie: the one that moves only
   that code to the front, keeping the transcriber's relative order of the
   rest, is proposed (`cat, spa, eng` read as Spanish becomes

@@ -265,22 +265,8 @@ fn check_default(
     defaults: &[&DetectionRun],
     tally: &mut RunTally,
 ) -> DefaultLanguageFinding {
-    let primary = plan.declared().primary();
-    match plan.primary() {
-        PrimaryReading::Judged => {}
-        PrimaryReading::Unsupported(code) => {
-            return DefaultLanguageFinding::Abstained(FileAbstention::Unsupported {
-                code: code.clone(),
-            });
-        }
-        // The Cantonese rule can only ever vote `yue`, never `zho`, so votes
-        // in a file whose primary is one of two Sinitic languages would be
-        // one-sided; the whole check abstains instead.
-        PrimaryReading::Inseparable(languages) => {
-            return DefaultLanguageFinding::Abstained(FileAbstention::Undecidable {
-                languages: languages.clone(),
-            });
-        }
+    if let Err(abstention) = primary_gate(plan) {
+        return DefaultLanguageFinding::Abstained(abstention);
     }
     // Only another declared language can win, so the detector needs a
     // second language to choose.
@@ -290,12 +276,72 @@ fn check_default(
             return DefaultLanguageFinding::Abstained(FileAbstention::OneDetectableLanguage);
         }
     };
+    vote(
+        plan,
+        defaults.iter().map(|run| {
+            let reading = read_run(plan, detector, run, VOTE_CONFIDENCE);
+            match &reading {
+                RunReading::Read { .. } => tally.judged += 1,
+                RunReading::Abstained(reason) => tally.abstained(*reason),
+            }
+            (*run, reading)
+        }),
+    )
+}
+
+/// Check 1 over default runs a detector has already read ([`detect`]):
+/// each judged against its own label at [`VOTE_CONFIDENCE`], exactly as
+/// [`read_run`] judges it, then voted as [`check_default`] votes. The order
+/// comparison ([`super::orders`]) asks this of the transcriber's order with
+/// the detections it holds, so a run is never read twice and the comparison
+/// and `--format json` apply one policy. The caller has made sure the
+/// detector chooses among at least two languages.
+pub(super) fn default_language<'r>(
+    plan: &FilePlan,
+    detected: impl IntoIterator<Item = (&'r DetectionRun, &'r Detection)>,
+) -> DefaultLanguageFinding {
+    if let Err(abstention) = primary_gate(plan) {
+        return DefaultLanguageFinding::Abstained(abstention);
+    }
+    vote(
+        plan,
+        detected.into_iter().map(|(run, detection)| {
+            (
+                run,
+                judge(plan, &run.label().code, detection, VOTE_CONFIDENCE),
+            )
+        }),
+    )
+}
+
+/// Whether check 1 can judge this file's primary language at all.
+fn primary_gate(plan: &FilePlan) -> Result<(), FileAbstention> {
+    match plan.primary() {
+        PrimaryReading::Judged => Ok(()),
+        PrimaryReading::Unsupported(code) => {
+            Err(FileAbstention::Unsupported { code: code.clone() })
+        }
+        // The Cantonese rule can only ever vote `yue`, never `zho`, so votes
+        // in a file whose primary is one of two Sinitic languages would be
+        // one-sided; the whole check abstains instead.
+        PrimaryReading::Inseparable(languages) => Err(FileAbstention::Undecidable {
+            languages: languages.clone(),
+        }),
+    }
+}
+
+/// Check 1's verdict from each default run's reading against the primary:
+/// the confident readings are the votes.
+fn vote<'r>(
+    plan: &FilePlan,
+    readings: impl IntoIterator<Item = (&'r DetectionRun, RunReading)>,
+) -> DefaultLanguageFinding {
+    let primary = plan.declared().primary();
     let mut votes: Vec<Votes> = Vec::new();
     let mut voters: Vec<(&DetectionRun, Detected)> = Vec::new();
-    for run in defaults {
-        match read_run(plan, detector, run, VOTE_CONFIDENCE) {
+    for (run, reading) in readings {
+        match reading {
             RunReading::Read { detected, .. } => {
-                tally.judged += 1;
                 match votes.iter_mut().find(|vote| vote.detected == detected) {
                     Some(vote) => vote.runs += 1,
                     None => votes.push(Votes {
@@ -305,7 +351,7 @@ fn check_default(
                 }
                 voters.push((run, detected));
             }
-            RunReading::Abstained(reason) => tally.abstained(reason),
+            RunReading::Abstained(_) => {}
         }
     }
     // Most votes first; a stable sort keeps first-seen order among ties.

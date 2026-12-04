@@ -155,6 +155,41 @@ pub enum DefaultLanguageFinding {
     Abstained(FileAbstention),
 }
 
+impl DefaultLanguageFinding {
+    /// Whether check 1 finds the primary language clearly wrong (a
+    /// mismatch): the evidence a reorder of `@Languages` needs, since a
+    /// file whose unmarked lines are mixed is repaired by tagging lines,
+    /// not by reordering. Any other finding is returned as the reason.
+    ///
+    /// # Errors
+    /// The finding, when it is not a mismatch.
+    pub(super) fn clearly_wrong(self) -> Result<(), NotAMismatch> {
+        match self {
+            Self::Mismatch { .. } => Ok(()),
+            Self::Consistent { .. } | Self::Mixed { .. } | Self::Abstained(_) => {
+                Err(NotAMismatch(self))
+            }
+        }
+    }
+}
+
+/// A check 1 finding that is not a mismatch: `consistent`, `mixed` or
+/// `abstained`, with its votes, as `--format json` writes it.
+///
+/// Made only by [`DefaultLanguageFinding::clearly_wrong`], so it never holds
+/// a mismatch.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct NotAMismatch(DefaultLanguageFinding);
+
+impl NotAMismatch {
+    /// The finding.
+    #[must_use]
+    pub const fn finding(&self) -> &DefaultLanguageFinding {
+        &self.0
+    }
+}
+
 /// Check 2: the default runs, read by the open detector over every enabled
 /// language.
 #[derive(Clone, Debug, PartialEq, Serialize)]

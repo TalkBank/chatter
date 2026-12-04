@@ -940,6 +940,50 @@ fn the_transcriber_order_stands_without_evidence_against_it() {
     );
 }
 
+/// Guards: a reorder needs the transcriber's order to be clearly wrong, not merely beaten: in
+///   the `ita, deu` file with seven German and four Italian unmarked lines, `deu, ita`
+///   contradicts four runs against the transcriber's seven, but check 1 finds the lines mixed
+///   (seven of eleven is under three quarters), so the order stands `not_clearly_wrong`,
+///   carrying the very finding `--format json` reports for the file, and the shortcuts view's
+///   `proposed` order is the transcriber's.
+/// Kind: policy
+/// Not a type: whether the unmarked lines are clearly in another language is check 1's share
+///   of the detector's answers; the finding that blocks a reorder is typed (`NotAMismatch` is
+///   never a mismatch), deciding it is the policy.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn a_reorder_needs_the_transcriber_order_clearly_wrong() {
+    let mixed = orders_fixture("mixed-default-order.cha");
+    let mixed = compared(&mixed);
+    assert_eq!(mixed.transcriber.contradicted(), 7);
+    let [alternative] = mixed.alternatives.as_slice() else {
+        panic!("expected one alternative, got {:?}", mixed.alternatives);
+    };
+    assert_eq!(
+        (codes_of(alternative.order()), alternative.contradicted()),
+        (order(&["deu", "ita"]), 4)
+    );
+    let OrderProposal::Stands(StandReason::NotClearlyWrong { default_language }) =
+        &mixed.proposal
+    else {
+        panic!("expected not_clearly_wrong, got {:?}", mixed.proposal);
+    };
+    let audit = audit_fixture("mixed-default-order.cha", &Doubles::open_says(&[]));
+    assert!(
+        matches!(audit.default_language, DefaultLanguageFinding::Mixed { .. }),
+        "{:?}",
+        audit.default_language
+    );
+    assert_eq!(*default_language.finding(), audit.default_language);
+
+    let vetting = shortcuts_fixture("mixed-default-order.cha");
+    let ShortcutReadings::Read(read) = &vetting.readings else {
+        panic!("expected readings, got {:?}", vetting.readings);
+    };
+    assert_eq!(codes_of(&read.proposed), order(&["ita", "deu"]));
+}
+
 /// Guards: an order whose first code the detector has no model for (`glg`) judges none of the
 ///   unmarked runs, so its zero contradictions are not comparable: it stands `not_comparable`
 ///   with every confidently read run blocked, and is never proposed; the two Spanish-first

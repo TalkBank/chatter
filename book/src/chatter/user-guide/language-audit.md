@@ -232,9 +232,11 @@ small count is `not_comparable`; one that leaves bare `@s` words without a
 language is `leaves_shortcuts_unresolved`. Only comparable orders are
 compared.
 
-The `proposal` is `{"outcome": "reorder", "order": [...]}` when the orders
-with the fewest contradicted computed languages have fewer than the
-transcriber's and one of them can be chosen: the only one, or, when several
+The `proposal` is `{"outcome": "reorder", "order": [...]}` when the
+transcriber's order is clearly wrong, that is the default-language check of
+`--format json` finds a `mismatch` (the unmarked lines clearly in another
+declared language), and the orders with the fewest contradicted computed
+languages have fewer than the transcriber's, and one of them can be chosen: the only one, or, when several
 share the same first code, the one that moves that code to the front and
 keeps every other code in the transcriber's relative order (`cat, spa, eng`
 read as Spanish becomes `spa, cat, eng`, not `spa, eng, cat`). Otherwise
@@ -243,6 +245,7 @@ the transcriber's order stands, with the `reason`:
 | `reason` | Means |
 | --- | --- |
 | `fewest` | No order has fewer contradictions than the transcriber's |
+| `not_clearly_wrong` | Another order has fewer, but the default-language check is not a `mismatch`; `default_language` is its finding (`consistent`, `mixed` or `abstained`, with the votes), exactly as `--format json` reports it. Mixed unmarked lines are repaired by tagging lines (`--format unmarked`), not by reordering |
 | `tied` | Several orders share the fewest, fewer than the transcriber's, and the rule above picks none (their first codes differ, or the order that only moves the first code is not among them); `orders` names them |
 | `too_few_judged` | Fewer than eight runs and words were judged |
 | `transcriber_not_comparable` | The transcriber's own order blocks items or leaves words without a language |
