@@ -526,7 +526,9 @@ lockfile-check:
 
 # THE SECONDS TIER: every check that compiles no Rust and runs in seconds, so
 # a formatting slip, a stale lockfile or generated file, a workflow or shell
-# lint or a doc date fails before the first compile. `check` and `gate` both
+# lint, a doc date or a pre-push hook that breaks its own protocol test
+# fails before the first compile (the hook test ran only in `gate` and CI
+# until candidate/0.37.0 went red on it, 2026-12-04). `check` and `gate` both
 # start here; CI runs each step in its own job.
 fast-checks:
     just lockfile-check
@@ -540,6 +542,7 @@ fast-checks:
     just test-rubric
     just shellcheck
     just node-types-check
+    just gate-receipts-test
 
 # THE EVERYDAY LOOP.
 #
@@ -660,7 +663,6 @@ gate:
     just fast-checks
     just breaking-changelog-test
     just evidence-gate-test
-    just gate-receipts-test
     just release-verifier-test
     just python-tools-check
     just verify-vendored-lexer

@@ -4,7 +4,9 @@
 #
 # 1. The pre-push hook: a branch push needs nothing; a push to `main` or a tag
 #    asks scripts/release/require-green-workflows.sh once per commit, with an
-#    annotated tag peeled to its commit, and a red verdict refuses.
+#    annotated tag peeled to its commit, and a red verdict refuses. A push to
+#    `main` of any commit but the one the local `main` holds is refused
+#    before GitHub is asked.
 # 2. The receipt (scripts/gate-receipt.sh): content changed during the checks
 #    earns none; committing the checked bytes keeps it; a later edit does not.
 # 3. The status: `gate_post_status` refuses a dirty tree, an unchecked HEAD
@@ -83,6 +85,8 @@ bash "$source_root/.githooks/pre-push" < "$fixture/refs" > "$fixture/output" 2>&
 [[ ! -s "$GREEN_TEST_LOG" ]]
 
 # `main` and a tag on the same commit: one question, about the peeled commit.
+# The local `main` holds that commit, as the hook requires of a push to `main`.
+git branch main "$fixed"
 git tag -a tested -m tested "$fixed"
 printf 'refs/heads/work %s refs/heads/main %s\nrefs/tags/tested %s refs/tags/tested %s\n' \
     "$fixed" "$old" "$(git rev-parse tested)" "$zero" > "$fixture/refs"
@@ -94,6 +98,16 @@ if bash "$source_root/.githooks/pre-push" < "$fixture/refs" > "$fixture/output" 
     exit 1
 fi
 GREEN_TEST_VERDICT=success
+# Sending `main` a commit other than the local `main`'s is refused, and the
+# refusal comes before any question to GitHub.
+printf 'refs/heads/work %s refs/heads/main %s\n' "$old" "$zero" > "$fixture/refs"
+: > "$GREEN_TEST_LOG"
+if bash "$source_root/.githooks/pre-push" < "$fixture/refs" > "$fixture/output" 2>&1; then
+    echo 'FAIL: main moved to a commit the local main does not hold' >&2
+    exit 1
+fi
+grep -q 'local main holds' "$fixture/output"
+[[ ! -s "$GREEN_TEST_LOG" ]]
 git restore source.txt
 
 # 2. The receipt. Content changed during the checks earns none, and the old
