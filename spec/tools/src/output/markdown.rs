@@ -153,10 +153,9 @@ fn published_links(page: &str) -> Cow<'_, str> {
     let mut rest = page;
     while let Some(at) = rest.find(OPEN) {
         let (before, after) = rest.split_at(at + OPEN.len());
-        let code = after
-            .find(CLOSE)
-            .map(|end| &after[..end])
-            .filter(|code| !code.is_empty() && code.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+        let code = after.find(CLOSE).map(|end| &after[..end]).filter(|code| {
+            !code.is_empty() && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        });
         match code {
             Some(code) => {
                 // `before` ends with `](../`; the sibling keeps only `](`.
