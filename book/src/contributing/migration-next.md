@@ -606,7 +606,7 @@ a bullet with `Bullet::from_timing`.
 ## Utterance languages: one baseline, one membership proof, one writer
 
 A `[- code]` precode naming the declaration's primary language is warned about
-(W780, an error W780 until 2026-12-04), and nothing in Chatter writes one.
+(W780, the error E780 until 2026-12-04), and nothing in Chatter writes one.
 
 - `DeclaredLanguagesRef::member(code)` returns `Option<DeclaredLanguage>`, a
   proof that the code is declared, with `role()` (`DeclaredRole::Primary`,

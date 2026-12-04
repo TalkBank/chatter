@@ -50,7 +50,7 @@ impl LanguageSwitchRewrite<'_> {
     /// back to the primary language under a precode naming another one) needs
     /// no precode: [`crate::model::TierContent::set_utterance_language`]
     /// removes the old one rather than writing `[- primary]`, which W780
-    /// refuses.
+    /// warns about.
     pub fn apply(self) {
         let main = &mut self.utterance.edit_tiers().main;
         walk_words_mut(

@@ -115,7 +115,7 @@ fn display_line_breaks<'text>(
 pub fn generate_rule_page(page: &RulePage) -> String {
     let status = PublishedStatus::of(page.status(), page.rules());
     let mut output = String::new();
-    output.push_str(page.page().trim_end());
+    output.push_str(&published_links(page.page().trim_end()));
     output.push_str(&format!("\n\n**Status**: {}\n\n", status.badge()));
     let files = match page.files() {
         RuleFiles::Examples(files) => files,
@@ -136,6 +136,43 @@ pub fn generate_rule_page(page: &RulePage) -> String {
         output.push_str("```\n\n");
     }
     output
+}
+
+/// A rule page links another rule's page by the path between two rule
+/// directories, `../<CODE>/README.md`, which resolves under `spec/rules/`.
+/// The published copy sits in `docs/errors/` beside the others as
+/// `<CODE>.md`, so each such link target is rewritten to that sibling; the
+/// rest of the page is copied as written.
+fn published_links(page: &str) -> Cow<'_, str> {
+    const OPEN: &str = "](../";
+    const CLOSE: &str = "/README.md)";
+    if !page.contains(OPEN) {
+        return Cow::Borrowed(page);
+    }
+    let mut output = String::with_capacity(page.len());
+    let mut rest = page;
+    while let Some(at) = rest.find(OPEN) {
+        let (before, after) = rest.split_at(at + OPEN.len());
+        let code = after
+            .find(CLOSE)
+            .map(|end| &after[..end])
+            .filter(|code| !code.is_empty() && code.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+        match code {
+            Some(code) => {
+                // `before` ends with `](../`; the sibling keeps only `](`.
+                output.push_str(&before[..before.len() - "../".len()]);
+                output.push_str(code);
+                output.push_str(".md)");
+                rest = &after[code.len() + CLOSE.len()..];
+            }
+            None => {
+                output.push_str(before);
+                rest = after;
+            }
+        }
+    }
+    output.push_str(rest);
+    Cow::Owned(output)
 }
 
 #[cfg(test)]
@@ -168,6 +205,34 @@ mod tests {
             "Markdown must use display line breaks"
         );
         assert!(rendered.contains("the file preserves the original bytes"));
+        Ok(())
+    }
+
+    /// Guards: a rule page's link to another rule's page, written as the path between two
+    ///   `spec/rules/` directories, resolves in the published `docs/errors/` copy (E529's link to
+    ///   E555 and W780's to W257 pointed above the directory there); other links are copied as
+    ///   written.
+    /// Kind: wire
+    /// Not a type: the link is prose an author writes in Markdown; the published page is text a
+    ///   reader's viewer resolves, and the rewrite acts on that text.
+    /// State: Reads the checked-in E529 spec and renders it in memory.
+    /// Concurrency: The checkout is immutable and each test owns its rendered page.
+    #[test]
+    fn rule_links_resolve_in_the_published_directory() -> Result<()> {
+        let registry = crate::test_registry::declaring(&[("E529", Status::Implemented)])?;
+        let root = talkbank_repo::root()?;
+        let page = crate::spec::rule_page::RulePage::load(
+            &root.as_path().join("spec/rules/E529"),
+            &registry,
+        )?;
+        assert!(page.page().contains("](../E555/README.md)"));
+        let rendered = generate_rule_page(&page);
+        assert!(rendered.contains("](E555.md)"), "{rendered}");
+        assert!(!rendered.contains("](../"), "{rendered}");
+        assert_eq!(
+            published_links("[a](../notes/guide.md) [b](https://example.org/README.md)"),
+            "[a](../notes/guide.md) [b](https://example.org/README.md)"
+        );
         Ok(())
     }
 

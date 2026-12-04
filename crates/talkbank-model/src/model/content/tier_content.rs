@@ -234,7 +234,7 @@ impl TierContent {
 
     /// Put the whole utterance in the language already in force: it needs
     /// no precode, so any precode is removed rather than written as one W780
-    /// refuses. The proof is what makes the removal lossless: the utterance
+    /// warns about. The proof is what makes the removal lossless: the utterance
     /// is in that language without it.
     pub fn write_in_force_language(&mut self, _language: crate::model::InForceLanguage<'_>) {
         self.language_code = None;
