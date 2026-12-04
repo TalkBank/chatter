@@ -59,7 +59,8 @@ struct Args {
     /// summary object per line; or, with `precodes` or `unmarked`, a reading
     /// of every `[- code]` precoded utterance, or of every utterance with no
     /// precode, or with `orders`, a comparison of every `@Languages` order,
-    /// instead of the file checks
+    /// or with `shortcuts`, every bare `@s` word under the transcriber's and
+    /// the proposed order, instead of the file checks
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 
@@ -114,6 +115,18 @@ pub(crate) enum Format {
     /// The file's record (`type: orders`) carries the digest of the bytes
     /// judged. It only proposes: a person decides
     Orders,
+    /// Per bare `@s` word, one JSON object per file and a summary, one per
+    /// line: in the file record's `items`, for each word governed by a bare
+    /// `@s` (its own `word@s`, or an enclosing `<...> [@s]` span), its main
+    /// tier's line, the word, the `scope` (`word` or `span`), what it is
+    /// under the transcriber's order and under the proposed one (the
+    /// utterance's language, the language the word resolves to or
+    /// `unresolved`, and how the detector's reading fares against it), and
+    /// what the detector read (`read` with the language and confidence, or
+    /// `not_judged` with the reason). The file's record (`type: shortcuts`)
+    /// carries the digest of the bytes judged, the `orders` proposal and the
+    /// proposed order
+    Shortcuts,
 }
 
 /// Why a run did not end cleanly, already reported on standard error.

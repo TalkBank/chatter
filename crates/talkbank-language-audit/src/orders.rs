@@ -43,6 +43,7 @@
 //! which, so no reader decides it from a flag.
 
 use serde::Serialize;
+use talkbank_model::UtteranceLanguage;
 use talkbank_model::model::{DeclaredLanguagesRef, LanguageCode, NonEmptyVec};
 use talkbank_transform::language_vetting::SourceDigest;
 
@@ -53,7 +54,7 @@ use super::policy::{
     Detection, MIN_JUDGED_DEFAULT_RUNS, RunReading, TAG_MISMATCH_CONFIDENCE, VOTE_CONFIDENCE,
     detect, judge,
 };
-use super::runs::{Declared, DetectionRun, OrderInputs, ShortcutWord};
+use super::runs::{Declared, DetectionRun, OrderInputs, ShortcutResolution, ShortcutWord};
 
 /// A permutation of a transcript's declared codes, each once, primary
 /// first.
@@ -253,6 +254,68 @@ impl Judgement {
     }
 }
 
+/// What one bare-`@s` word is under one order: the utterance's language,
+/// and the word's language with its judgement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WordUnderOrder {
+    /// The utterance's language under the order: its precode, or the
+    /// order's first code.
+    pub utterance: UtteranceLanguage,
+    /// What the word resolves to, and how the detector's reading of it
+    /// fares.
+    #[serde(flatten)]
+    pub word: WordResolution,
+}
+
+/// What a bare-`@s` word resolves to under one order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "resolution", rename_all = "snake_case")]
+pub enum WordResolution {
+    /// No single language: a bare `@s` in an utterance whose language is
+    /// the order's third or a later code (E248).
+    Unresolved,
+    /// One language.
+    Resolved(ResolvedWord),
+}
+
+/// A bare-`@s` word's language under one order, judged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ResolvedWord {
+    /// The language.
+    pub code: LanguageCode,
+    /// The detector's reading of the word, against it.
+    #[serde(flatten)]
+    pub judgement: Judgement,
+}
+
+impl WordUnderOrder {
+    /// Resolve `word` under `order` by the model, and judge its detection
+    /// against the language it resolves to at check 3's bar; with whether
+    /// the order blocked a confident reading.
+    pub(super) fn of(
+        plan: &FilePlan,
+        word: &ShortcutWord<'_>,
+        detection: &Detection,
+        order: &HeaderOrder,
+    ) -> (Self, Blocked) {
+        let ShortcutResolution { utterance, word } = word.under(order.declaration());
+        let (word, blocked) = match word {
+            Some(code) => {
+                let (judgement, blocked) =
+                    Judgement::of(plan, &code, detection, TAG_MISMATCH_CONFIDENCE);
+                (
+                    WordResolution::Resolved(ResolvedWord { code, judgement }),
+                    blocked,
+                )
+            }
+            // An unresolved word counts against the order on its own
+            // (`Standing::LeavesShortcutsUnresolved`), not as blocked.
+            None => (WordResolution::Unresolved, Blocked::No),
+        };
+        (Self { utterance, word }, blocked)
+    }
+}
+
 /// Whether a label kept an item the detector read confidently from being
 /// judged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,15 +352,14 @@ impl OrderReading {
         let mut shortcut_words = ShortcutJudgements::default();
         let mut blocked_words = 0;
         for (word, detection) in &read.words {
-            match word.under(order.declaration()).word {
-                Some(code) => {
-                    let (judgement, blocked) =
-                        Judgement::of(&read.plan, &code, detection, TAG_MISMATCH_CONFIDENCE);
+            let (under, blocked) = WordUnderOrder::of(&read.plan, word, detection, &order);
+            match under.word {
+                WordResolution::Resolved(ResolvedWord { judgement, .. }) => {
                     shortcut_words.judgements.count(judgement);
-                    blocked_words += usize::from(blocked == Blocked::Yes);
                 }
-                None => shortcut_words.unresolved += 1,
+                WordResolution::Unresolved => shortcut_words.unresolved += 1,
             }
+            blocked_words += usize::from(blocked == Blocked::Yes);
         }
         Self {
             standing: Standing::of(blocked_runs, blocked_words, shortcut_words.unresolved),

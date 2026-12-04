@@ -48,6 +48,9 @@
 //!   codes judged by how many computed languages (unmarked runs, bare-`@s`
 //!   words) the detector contradicts under it ([`assess_orders`]), with the
 //!   order the words support.
+//! - `shortcuts`: on request, every bare-`@s` word under the transcriber's
+//!   order and the order its words support, with the detector's reading
+//!   ([`read_shortcuts`]).
 //! - `readings`: check 4, on request: a reading of each `[- code]`
 //!   precoded utterance against its code ([`vet_precodes`], for the
 //!   redundant-precode repair) and of each unmarked utterance against the
@@ -67,6 +70,7 @@ mod plan;
 mod policy;
 mod readings;
 mod runs;
+mod shortcuts;
 mod sinitic;
 mod text;
 
@@ -81,7 +85,8 @@ pub use findings::{
 pub use lingua_adapter::LinguaDetectors;
 pub use orders::{
     HeaderOrder, Judgement, Judgements, OrderAssessment, OrderProposal, OrderReading, OrderVetting,
-    OrdersCompared, ShortcutJudgements, StandReason, Standing,
+    OrdersCompared, ResolvedWord, ShortcutJudgements, StandReason, Standing, WordResolution,
+    WordUnderOrder,
 };
 pub use plan::{Detected, InseparableLanguages};
 pub use policy::{
@@ -96,6 +101,9 @@ pub use runs::{
     DeclarationProblem, Declared, DetectionRun, OrderInputs, PrecodedUtterance, PrecodedUtterances,
     Provenance, RunLabel, RunsRefusal, ShortcutWord, TranscriptRuns, UnmarkedUtterance,
     UnmarkedUtterances,
+};
+pub use shortcuts::{
+    ShortcutReadings, ShortcutVerdict, ShortcutVetting, ShortcutsRead, WordDetection,
 };
 pub use sinitic::CantoneseEvidence;
 pub use text::{JudgeableText, LetterCount, LetterMinimum, RunText, TooShort};
@@ -162,6 +170,23 @@ pub fn assess_orders(
     detectors: &dyn DetectorFamily,
 ) -> Result<OrderVetting, RunsRefusal> {
     Ok(orders::assess_orders(
+        runs::OrderInputs::of(file)?,
+        SourceDigest::of(file.source()),
+        detectors,
+    ))
+}
+
+/// Read every bare-`@s` word of one transcript under the transcriber's
+/// `@Languages` order and under the order [`assess_orders`] proposes, with
+/// what `detectors` read, bound to the transcript's bytes by their digest.
+///
+/// # Errors
+/// As [`audit_transcript`].
+pub fn read_shortcuts(
+    file: &ErrorFreeSourceChat<'_>,
+    detectors: &dyn DetectorFamily,
+) -> Result<ShortcutVetting, RunsRefusal> {
+    Ok(shortcuts::read_shortcuts(
         runs::OrderInputs::of(file)?,
         SourceDigest::of(file.source()),
         detectors,

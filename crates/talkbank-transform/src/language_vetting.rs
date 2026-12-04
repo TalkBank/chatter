@@ -16,6 +16,7 @@
 //! | `chatter-languages --format unmarked` | `unmarked` | [`VettedUnmarked`] | a person, who records decisions |
 //! | a person reading each utterance in context | `read_decisions` | [`ReadDecision`] | [`crate::language_tagging`] |
 //! | `chatter-languages --format orders` | `orders` | one per file: every `@Languages` order compared | a person, who decides the order |
+//! | `chatter-languages --format shortcuts` | `shortcuts` | one per bare-`@s` word, under the transcriber's and the proposed order | a person, who decides the order |
 //!
 //! # Bound to bytes, keyed by utterance
 //!
@@ -197,7 +198,7 @@ pub struct UnmarkedFile<T> {
 /// the fields it acts on ([`ReadRecord`]), and serde passes over the rest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum EvidenceRecord<Precode, Unmarked, Orders, File, Summary> {
+pub enum EvidenceRecord<Precode, Unmarked, Orders, Shortcuts, File, Summary> {
     /// One file's vetted precodes (`--format precodes`).
     Precodes(FileVetting<Precode>),
     /// One file's readings of its unmarked utterances (`--format unmarked`).
@@ -205,6 +206,9 @@ pub enum EvidenceRecord<Precode, Unmarked, Orders, File, Summary> {
     /// One file's `@Languages` orders compared (`--format orders`); a whole
     /// record, as the writer defines it.
     Orders(Orders),
+    /// One file's bare-`@s` words under two orders (`--format shortcuts`);
+    /// a whole record, as the writer defines it.
+    Shortcuts(Shortcuts),
     /// One file's reading decisions, recorded by a person.
     ReadDecisions(FileVetting<ReadDecision>),
     /// A file the writer could not read, or a whole-file audit.
@@ -219,6 +223,7 @@ pub enum EvidenceRecord<Precode, Unmarked, Orders, File, Summary> {
 pub type ReadRecord = EvidenceRecord<
     VettedPrecode,
     VettedUnmarked,
+    serde::de::IgnoredAny,
     serde::de::IgnoredAny,
     serde::de::IgnoredAny,
     serde::de::IgnoredAny,
@@ -253,6 +258,7 @@ impl VettedItem for VettedPrecode {
             EvidenceRecord::Precodes(vetting) => Some(vetting),
             EvidenceRecord::Unmarked(_)
             | EvidenceRecord::Orders(_)
+            | EvidenceRecord::Shortcuts(_)
             | EvidenceRecord::ReadDecisions(_)
             | EvidenceRecord::File(_)
             | EvidenceRecord::Summary(_) => None,
@@ -273,6 +279,7 @@ impl VettedItem for ReadDecision {
             EvidenceRecord::Precodes(_)
             | EvidenceRecord::Unmarked(_)
             | EvidenceRecord::Orders(_)
+            | EvidenceRecord::Shortcuts(_)
             | EvidenceRecord::File(_)
             | EvidenceRecord::Summary(_) => None,
         }

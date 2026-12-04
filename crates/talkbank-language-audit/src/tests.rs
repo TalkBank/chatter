@@ -41,7 +41,19 @@ const LEXICON: &[(Language, &[&str])] = &[
     ),
     (
         Language::Spanish,
-        &["el", "por", "yo", "al", "mi", "que", "en", "la", "con"],
+        &[
+            "el",
+            "por",
+            "yo",
+            "al",
+            "mi",
+            "que",
+            "en",
+            "la",
+            "con",
+            // Long enough to be judged on its own, for a bare `@s` word.
+            "desafortunadamente",
+        ],
     ),
     (
         Language::Croatian,
@@ -177,6 +189,14 @@ fn orders_fixture(name: &str) -> OrderAssessment {
         assess_orders(file, &detectors).expect("fixture declares its languages")
     })
     .assessment
+}
+
+/// Read the bare-`@s` words of one fixture with the double.
+fn shortcuts_fixture(name: &str) -> ShortcutVetting {
+    let detectors = Doubles::open_says(&[]);
+    with_fixture(name, |file| {
+        read_shortcuts(file, &detectors).expect("fixture declares its languages")
+    })
 }
 
 /// The comparison of an assessed file.
@@ -921,4 +941,61 @@ fn an_order_that_judges_less_is_not_comparable() {
         );
     };
     assert!(orders.iter().all(|order| order.first() == &code("spa")));
+}
+
+/// Guards: a reorder changes what a bare `@s` word means, and both readings are shown: in the
+///   `spa, cat, eng` file of English lines, the Spanish word `desafortunadamente@s` in a
+///   `[- cat]` utterance is Spanish under the transcriber's order (agreeing with the detector)
+///   and English under the proposed `eng, cat, spa` (contradicted), with the utterance's
+///   language (the precode) and the detector's reading beside them; and `eng, spa, cat`, under
+///   which the `[- cat]` utterance is in the third code and the word has no language (E248),
+///   is never proposed.
+/// Kind: policy
+/// Not a type: what a bare `@s` means under each order is the model's resolution of this file's
+///   words; the views are typed, pairing each word with both orders is what is checked.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn bare_shortcut_words_are_read_under_both_orders() {
+    let vetting = shortcuts_fixture("shortcut-orders.cha");
+    let ShortcutReadings::Read(read) = &vetting.readings else {
+        panic!("expected readings, got {:?}", vetting.readings);
+    };
+    assert_eq!(codes_of(&read.proposed), order(&["eng", "cat", "spa"]));
+    let [item] = read.items.as_slice() else {
+        panic!("expected one bare @s word, got {:?}", read.items);
+    };
+    assert_eq!(
+        (item.line.get().get(), item.word.as_str(), item.scope),
+        (
+            16,
+            "desafortunadamente",
+            talkbank_model::ShortcutScope::Word
+        )
+    );
+    let precoded_cat = talkbank_model::UtteranceLanguage::ResolvedTierScoped { code: code("cat") };
+    let under = |code_text: &str, judgement: Judgement| WordUnderOrder {
+        utterance: precoded_cat.clone(),
+        word: WordResolution::Resolved(ResolvedWord {
+            code: code(code_text),
+            judgement,
+        }),
+    };
+    assert_eq!(item.transcriber, under("spa", Judgement::Agrees));
+    assert_eq!(item.proposed, under("eng", Judgement::Contradicted));
+    assert!(matches!(
+        &item.detector,
+        WordDetection::Read { detected: Detected::Language(spa), .. } if *spa == code("spa")
+    ));
+
+    let assessment = orders_fixture("shortcut-orders.cha");
+    let unresolving = compared(&assessment)
+        .alternatives
+        .iter()
+        .find(|reading| codes_of(reading.order()) == order(&["eng", "spa", "cat"]))
+        .expect("the eng, spa, cat order");
+    assert_eq!(
+        unresolving.standing(),
+        Standing::LeavesShortcutsUnresolved { words: 1 }
+    );
 }

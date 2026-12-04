@@ -409,6 +409,14 @@ first code differ only in what bare `@s` words resolve to, and a single word
 is usually too short to judge. The tie is reported with its orders rather
 than broken by a rule the evidence does not support.
 
+`--format shortcuts` (`read_shortcuts`, `shortcuts.rs`) lists the bare-`@s`
+words one by one for the person deciding. It reuses the comparison whole:
+`ReadInputs` (one detection per word), `ReadInputs::assess` (the proposal)
+and `WordUnderOrder::of`, the one word judgement that the order counts are
+also made of, under the transcriber's order and the proposed one. So the
+list and the counts cannot disagree: a word `agrees` under an order in the
+list exactly when the counts count it as agreeing.
+
 ## Findings are typed, abstentions included
 
 `LanguageAudit` holds one finding per check, each an enum whose abstention

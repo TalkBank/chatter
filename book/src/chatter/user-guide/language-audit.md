@@ -251,6 +251,45 @@ read), `declared`, and `"status": "assessed"` with `transcriber`,
 `reason` (fewer than two declared languages the detector models). Like every
 reading here, it only proposes; a person decides.
 
+## Per bare `@s` word: `--format shortcuts`
+
+A reorder changes what every bare `@s` means, so before deciding an order a
+person reads those words. `--format shortcuts` lists them:
+
+```text
+chatter-languages --format shortcuts corpus/ > shortcuts.jsonl
+```
+
+Each file is one `"type": "shortcuts"` object with `source` (the digest of
+the bytes read), `declared`, the `proposal` of `--format orders`, and
+`proposed`, the order that proposal leaves the file in (the transcriber's
+when it stands). Its `items` hold one entry per word governed by a bare
+`@s`, in file order:
+
+```json
+{"line":16,"word":"desafortunadamente","scope":"word",
+ "transcriber":{"utterance":{"status":"resolved_tier_scoped","code":"cat"},
+                "resolution":"resolved","code":"spa","judgement":"agrees"},
+ "proposed":{"utterance":{"status":"resolved_tier_scoped","code":"cat"},
+             "resolution":"resolved","code":"eng","judgement":"contradicted"},
+ "detector":{"reading":"read","detected":{"language":"spa"},"confidence":0.95}}
+```
+
+- `scope` is `word` for `word@s` and `span` for a word inside `<...> [@s]`.
+- `transcriber` and `proposed` give the utterance's language under that
+  order (`resolved_default` for the first code, `resolved_tier_scoped` for
+  a precode), then what the word resolves to: `"resolution": "resolved"`
+  with its `code` and the `judgement` of the detector's reading against it
+  (`agrees`, `contradicted`, or `unjudged` with the `reason`), or
+  `"resolution": "unresolved"` when that order leaves it no language
+  (E248).
+- `detector` is what the detector read, whatever the word is labelled
+  with: `read` with the language and confidence (a judgement needs 0.9),
+  or `not_judged` with the reason; most single words are `too_short`.
+
+A file whose declaration gives the detector fewer than two languages is
+`"status": "abstained"` with the `reason`, and no word is read.
+
 ## Exit status
 
 | Exit | Meaning |

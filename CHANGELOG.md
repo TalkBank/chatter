@@ -17,6 +17,11 @@ version and are listed under "Changed" / "Removed".
   `@s` words the detector contradicts, the unjudged ones by reason, and
   whether the counts are comparable; then the order the words support, or
   why the transcriber's order stands (fewest, tied, too few judged).
+- `chatter-languages --format shortcuts` lists every bare `@s` word (its
+  own `word@s`, or inside `<...> [@s]`) with its line, what the utterance
+  and the word resolve to under the transcriber's order and under the
+  proposed one, and the detector's reading or why it abstained, bound to the
+  digest of the bytes read.
 
 ### Fixed
 

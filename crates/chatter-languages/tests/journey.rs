@@ -266,3 +266,95 @@ fn orders_format_proposes_the_order_the_words_support() {
     assert!(matches!(record, EvidenceRecord::Orders(_)), "{stdout}");
     assert_eq!(records[1]["type"], "summary");
 }
+
+/// Guards: `--format shortcuts` writes one `type: shortcuts` record per file, bound to the exact
+///   bytes read, listing every bare `@s` word in file order with its line, the word, its scope
+///   (`word@s` on line 8, the two words of `<la pilota> [@s]` on line 9), the utterance's
+///   language and the word's under the transcriber's `spa, cat, eng` (Catalan) and under the
+///   proposed order (the same, since a file this short stands), and the detector's abstention
+///   on words too short to read.
+/// Kind: journey
+/// Not a type: the record shape on stdout is only observable by running the binary.
+/// State: [chatter-languages-journey-state]
+/// Concurrency: [chatter-languages-journey-isolation]
+#[test]
+fn shortcuts_format_lists_every_bare_shortcut_word() {
+    let fixture = talkbank_repo::root()
+        .expect("runtime chatter checkout")
+        .join("test-fixtures/tag-languages/third-code.cha");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chatter-languages"))
+        .args(["--format", "shortcuts"])
+        .arg(&fixture)
+        .output()
+        .expect("audit process");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    let records: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
+        .collect();
+    assert_eq!(records.len(), 2, "{stdout}");
+    let file = &records[0];
+    assert_eq!(file["type"], "shortcuts");
+    let source = std::fs::read_to_string(&fixture).expect("fixture readable");
+    assert_eq!(
+        file["source"],
+        talkbank_transform::language_vetting::SourceDigest::of(&source).to_string()
+    );
+    assert_eq!(file["status"], "read");
+    assert_eq!(file["proposal"]["outcome"], "stands", "{stdout}");
+    assert_eq!(file["proposed"], serde_json::json!(["spa", "cat", "eng"]));
+    let items = file["items"].as_array().expect("items");
+    let seen: Vec<_> = items
+        .iter()
+        .map(|item| {
+            (
+                item["line"].as_u64(),
+                item["word"].as_str(),
+                item["scope"].as_str(),
+                item["transcriber"]["code"].as_str(),
+                item["proposed"]["code"].as_str(),
+                item["detector"]["reason"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            (
+                Some(8),
+                Some("pilota"),
+                Some("word"),
+                Some("cat"),
+                Some("cat"),
+                Some("too_short")
+            ),
+            (
+                Some(9),
+                Some("la"),
+                Some("span"),
+                Some("cat"),
+                Some("cat"),
+                Some("too_short")
+            ),
+            (
+                Some(9),
+                Some("pilota"),
+                Some("span"),
+                Some("cat"),
+                Some("cat"),
+                Some("too_short")
+            ),
+        ],
+        "{stdout}"
+    );
+    assert_eq!(
+        items[0]["transcriber"]["utterance"],
+        serde_json::json!({"status": "resolved_default", "code": "spa"})
+    );
+    assert_eq!(records[1]["type"], "summary");
+}

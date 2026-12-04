@@ -23,7 +23,7 @@ use talkbank_model::model::{
     Utterance,
 };
 use talkbank_model::validation::LanguageResolution;
-use talkbank_model::{GoverningMarkKind, UtteranceLanguage};
+use talkbank_model::{GoverningMarkKind, ShortcutScope, UtteranceLanguage};
 
 use super::text::RunText;
 use talkbank_transform::ErrorFreeSourceChat;
@@ -381,6 +381,10 @@ impl UnmarkedUtterances {
 /// can be asked under any `@Languages` order ([`Self::under`]).
 #[derive(Clone, Debug)]
 pub struct ShortcutWord<'f> {
+    /// Its utterance's main-tier line.
+    pub(super) line: MainTierLine,
+    /// Where the bare `@s` sits.
+    pub(super) scope: ShortcutScope,
     /// The word's cleaned text: what the detector reads.
     pub(super) text: RunText,
     utterance: &'f Utterance,
@@ -452,8 +456,10 @@ impl<'f> OrderInputs<'f> {
                 Provenance::Precode | Provenance::WordMark | Provenance::Span => {}
             });
             for (_, word) in utterance.labelled {
-                if word.shortcut().is_some() {
+                if let Some(scope) = word.shortcut() {
                     shortcut_words.push(ShortcutWord {
+                        line: utterance.line,
+                        scope,
                         text: RunText::of_words(std::iter::once(word.text.as_str())),
                         utterance: utterance.utterance,
                         word: (*word).clone(),

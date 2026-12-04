@@ -1,0 +1,17 @@
+@UTF8
+@Begin
+@Languages:	spa, cat, eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	spa|test|CHI|3;00.00||||Target_Child|||
+@ID:	spa|test|MOT|||||Mother|||
+*MOT:	where did you put the red ball ?
+*CHI:	I left it under the kitchen table .
+*MOT:	can you go and get it for me please ?
+*CHI:	I want to play with the little dog first .
+*MOT:	the dog is sleeping in the garden now .
+*CHI:	then we should not wake him up .
+*MOT:	that is a very good idea sweetheart .
+*CHI:	can I have some juice with my cookies ?
+*MOT:	you can have water with your dinner .
+*CHI:	[- cat] el gos és desafortunadamente@s petit .
+@End
