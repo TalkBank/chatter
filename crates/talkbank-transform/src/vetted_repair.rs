@@ -67,7 +67,7 @@ pub enum Judgement<Licence, Left> {
 pub enum Unevidenced<R: VettedRepair + ?Sized> {
     /// Scope it; one this repair judges is reported left, with the reason
     /// this makes from what the scope found (not vetted, not read).
-    Left(for<'d> fn(R::Judged<'d>) -> R::Left),
+    Left(for<'d, 'u> fn(R::Judged<'d, 'u>) -> R::Left),
     /// Do not look at it: a repair that acts only where evidence names
     /// something reports nothing about an utterance without any.
     NotLookedAt,
@@ -77,8 +77,11 @@ pub enum Unevidenced<R: VettedRepair + ?Sized> {
 pub trait VettedRepair {
     /// The evidence item it reads, one per utterance.
     type Item: VettedItem;
-    /// What [`Self::scope`] found in an utterance it judges.
-    type Judged<'d>;
+    /// What [`Self::scope`] found in an utterance it judges: it may borrow
+    /// the declaration (`'d`) and the utterance (`'u`). The licence borrows
+    /// only the declaration, so the utterance is free to be changed once the
+    /// judge has decided.
+    type Judged<'d, 'u>;
     /// Permission to change one utterance, made only by [`Self::judge`].
     type Licence<'d>;
     /// What one change did, for the report.
@@ -88,11 +91,11 @@ pub trait VettedRepair {
 
     /// Whether `utterance`, which has an item at its line, is this
     /// repair's, under `declaration`.
-    fn scope<'d>(
+    fn scope<'d, 'u>(
         &self,
-        utterance: &Utterance,
+        utterance: &'u Utterance,
         declaration: DeclaredLanguagesRef<'d>,
-    ) -> Scope<Self::Judged<'d>>;
+    ) -> Scope<Self::Judged<'d, 'u>>;
 
     /// What the engine does with an utterance that has no item at its
     /// line. Every repair states it, so no step re-checks a missing item.
@@ -100,9 +103,9 @@ pub trait VettedRepair {
 
     /// Decide an utterance in scope from what the scope found and the item
     /// recorded at its line.
-    fn judge<'d>(
+    fn judge<'d, 'u>(
         &self,
-        judged: Self::Judged<'d>,
+        judged: Self::Judged<'d, 'u>,
         item: &Self::Item,
     ) -> Judgement<Self::Licence<'d>, Self::Left>;
 

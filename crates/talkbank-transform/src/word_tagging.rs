@@ -32,22 +32,29 @@
 //! ```mermaid
 //! flowchart TD
 //!     D["word_decisions, flat items"] -->|"select: grouped by line"| W["WordDecisions per line"]
-//!     U["utterance"] -->|"scope: every word, its occurrence, resolution, span, slot"| S["SeenWords"]
-//!     W --> J{"judge"}
+//!     U["utterance"] -->|"scope: its declared language, or left"| S["SeenUtterance"]
+//!     W --> J{"judge: one walk finds each decided word"}
 //!     S --> J
 //!     J -->|"any word refused"| L["left: every reason"]
 //!     J -->|"every word already right"| R["left: already right"]
 //!     J -->|"WordLicence: one WordLanguageMark per word"| A["apply: LanguageSlot::write_language"]
 //! ```
+//!
+//! Both walks, the judge's and the writer's, number a word's occurrence
+//! with the one [`WordOccurrences`] counter, so they cannot disagree about
+//! which word a decision names. The judge folds its admissions into a
+//! [`Verdict`] that starts from the first decision, so no line is ever
+//! judged with an empty list of words.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
 use talkbank_model::alignment::helpers::{LanguageScope, walk_words_mut, walk_words_scoped};
 use talkbank_model::model::{
-    DeclaredLanguage, DeclaredLanguagesRef, LanguageCode, LanguageSlotRefusal, Utterance, Word,
-    WordLanguageMark, WordLanguageMarker,
+    DeclaredLanguage, DeclaredLanguagesRef, LanguageCode, LanguageSlotRefusal, NonEmptyVec,
+    Utterance, Word, WordLanguageMark, WordLanguageMarker,
 };
 use talkbank_model::validation::{GoverningMark, LanguageResolution};
 
@@ -93,6 +100,59 @@ impl std::fmt::Display for WordKey {
     }
 }
 
+impl WordKey {
+    /// Whether this names the word a walk reached at `at`.
+    fn is(&self, at: WordAt<'_>) -> bool {
+        self.occurrence == at.occurrence && self.spelling.as_str() == at.spelling
+    }
+}
+
+/// A word a walk reached whose spelling a decision names: its text and
+/// which occurrence of that text it is. Made only by
+/// [`WordOccurrences::next`].
+#[derive(Clone, Copy)]
+struct WordAt<'w> {
+    spelling: &'w str,
+    occurrence: NonZeroUsize,
+}
+
+/// The one count of which occurrence of its spelling each word is, in the
+/// order the model walks an utterance's words. The judge's walk and the
+/// writer's walk both count with it, so they number every word alike.
+///
+/// Only the spellings the decisions name are counted, keyed by borrowing
+/// them, so no word's text is copied; a word whose spelling no decision
+/// names has no place to stand.
+struct WordOccurrences<'k> {
+    /// For each decided spelling, which occurrence the next word spelled so
+    /// will be.
+    next: HashMap<&'k str, NonZeroUsize>,
+}
+
+impl<'k> WordOccurrences<'k> {
+    /// A count over the spellings `keys` name, none seen yet.
+    fn of(keys: impl IntoIterator<Item = &'k WordKey>) -> Self {
+        Self {
+            next: keys
+                .into_iter()
+                .map(|key| (key.spelling.as_str(), NonZeroUsize::MIN))
+                .collect(),
+        }
+    }
+
+    /// Count the next word, spelled `text`: where it stands, when a
+    /// decision names its spelling.
+    fn next<'w>(&mut self, text: &'w str) -> Option<WordAt<'w>> {
+        let next = self.next.get_mut(text)?;
+        let occurrence = *next;
+        *next = next.saturating_add(1);
+        Some(WordAt {
+            spelling: text,
+            occurrence,
+        })
+    }
+}
+
 /// One person's decision about one word, as one item of a
 /// `word_decisions` record. An unknown field is refused, so a misspelled
 /// field cannot be passed over.
@@ -120,8 +180,27 @@ pub struct DecidedWord {
     pub reason: Reason,
 }
 
-/// Every word decision for one utterance, keyed by word: the item the
-/// engine reads, one per line.
+/// What a record decided for one word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Decided {
+    /// One decision, or the same decision more than once.
+    Once(DecidedWord),
+    /// Two different decisions: the word's line is left.
+    Conflicting,
+}
+
+impl Decided {
+    /// Add another decision about the same word.
+    fn and(&mut self, decided: DecidedWord) {
+        match self {
+            Self::Once(seen) if *seen == decided => {}
+            Self::Once(_) | Self::Conflicting => *self = Self::Conflicting,
+        }
+    }
+}
+
+/// Every word decision for one utterance, one per word in key order: the
+/// item the engine reads, one per line.
 ///
 /// Made only by [`VettedItem::select`] from the flat items of a record. A
 /// word decided twice the same way is one decision; decided two different
@@ -129,17 +208,13 @@ pub struct DecidedWord {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WordDecisions {
     line: MainTierLine,
-    words: BTreeMap<WordKey, Result<DecidedWord, ConflictingDecisions>>,
+    words: NonEmptyVec<(WordKey, Decided)>,
 }
-
-/// One word was decided two different ways in one record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ConflictingDecisions;
 
 impl WordDecisions {
     /// Group a record's flat items by line, in line order.
     fn grouped(items: Vec<WordDecision>) -> Vec<Self> {
-        let mut by_line: BTreeMap<MainTierLine, Self> = BTreeMap::new();
+        let mut by_line: BTreeMap<MainTierLine, NonEmptyVec<(WordKey, Decided)>> = BTreeMap::new();
         for item in items {
             let key = WordKey {
                 spelling: item.word,
@@ -149,24 +224,37 @@ impl WordDecisions {
                 language: item.language,
                 reason: item.reason,
             };
-            let words = &mut by_line
-                .entry(item.line)
-                .or_insert_with(|| Self {
-                    line: item.line,
-                    words: BTreeMap::new(),
-                })
-                .words;
-            match words.get(&key) {
-                None => {
-                    words.insert(key, Ok(decided));
+            match by_line.entry(item.line) {
+                Entry::Vacant(line) => {
+                    line.insert(NonEmptyVec::new((key, Decided::Once(decided)), []));
                 }
-                Some(Ok(seen)) if *seen == decided => {}
-                Some(Ok(_) | Err(ConflictingDecisions)) => {
-                    words.insert(key, Err(ConflictingDecisions));
+                Entry::Occupied(mut line) => {
+                    let words = line.get_mut();
+                    match words
+                        .as_mut_slice()
+                        .iter_mut()
+                        .find(|(seen, _)| *seen == key)
+                    {
+                        Some((_, seen)) => seen.and(decided),
+                        None => words.push((key, Decided::Once(decided))),
+                    }
                 }
             }
         }
-        by_line.into_values().collect()
+        by_line
+            .into_iter()
+            .map(|(line, mut words)| {
+                words
+                    .as_mut_slice()
+                    .sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+                Self { line, words }
+            })
+            .collect()
+    }
+
+    /// The decided word a walk reached at `at`, if any.
+    fn key_at(&self, at: WordAt<'_>) -> Option<&WordKey> {
+        self.words.iter().map(|(key, _)| key).find(|key| key.is(at))
     }
 }
 
@@ -200,27 +288,32 @@ impl VettedItem for WordDecisions {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TagWordLanguages;
 
-/// One word of an utterance as the scope saw it.
-#[derive(Clone, Debug)]
-pub struct SeenWord {
-    /// Its marker as written, for the report.
-    marker: Option<WordLanguageMarker>,
-    /// What the model resolves it to now.
-    resolved: LanguageResolution,
-    /// Whether a `<...> [@s]` span encloses it.
-    in_span: bool,
-    /// Whether it can take a marker.
-    slot: Result<(), LanguageSlotRefusal>,
+/// An utterance in scope whose language `@Languages` declares: what its
+/// decided words are judged against.
+pub struct SeenUtterance<'d, 'u> {
+    declaration: DeclaredLanguagesRef<'d>,
+    /// The language the utterance is in: its precode's, or the primary.
+    language: DeclaredLanguage<'d>,
+    utterance: &'u Utterance,
 }
 
-/// An utterance in scope: every word, keyed as decisions name them, and
-/// the language the utterance is in.
-pub struct SeenUtterance<'d> {
-    declaration: DeclaredLanguagesRef<'d>,
-    /// The utterance's language as a declared code; `None` when its
-    /// precode names an undeclared code.
-    language: Option<DeclaredLanguage<'d>>,
-    words: HashMap<WordKey, SeenWord>,
+/// The utterance's language is not one `@Languages` declares (its precode
+/// names an undeclared code), so no marker can be decided relative to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UndeclaredUtteranceLanguage;
+
+/// One decided word as the judge's walk found it.
+enum SeenWord<'u> {
+    /// Inside a `<...> [@s]` span, whose marker governs it.
+    InSpan,
+    /// It cannot take a marker.
+    NoSlot(LanguageSlotRefusal),
+    /// It can take a marker: the one it has, and what the model resolves it
+    /// to now.
+    Open {
+        marker: Option<&'u WordLanguageMarker>,
+        resolved: LanguageResolution,
+    },
 }
 
 /// Why one decided word kept its line from being changed.
@@ -251,32 +344,23 @@ impl std::fmt::Display for WordRefusal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LeftWords {
     /// Every decided word already resolves to its decided language.
-    AlreadyRight(Vec<WordKey>),
+    AlreadyRight(NonEmptyVec<WordKey>),
     /// At least one decided word was refused; nothing in the line changed.
-    Refused(Vec<(WordKey, WordRefusal)>),
+    Refused(NonEmptyVec<(WordKey, WordRefusal)>),
     /// The utterance's precode names an undeclared code, so no marker can
     /// be decided relative to it.
     UtteranceLanguageUndeclared,
 }
 
-/// One word the licence writes.
-#[derive(Clone, Debug)]
-struct Write {
-    key: WordKey,
-    before: Option<WordLanguageMarker>,
-    mark: WordLanguageMark,
-    language: LanguageCode,
-    reason: Reason,
-}
-
 /// Permission to write every decided word of one utterance, made only by
 /// [`TagWordLanguages::judge`] once every word was admitted.
 pub struct WordLicence {
-    writes: Vec<Write>,
+    writes: NonEmptyVec<WrittenWord>,
     already_right: Vec<WordKey>,
 }
 
-/// One word written.
+/// One word the licence writes, and, once written, what the report says
+/// about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WrittenWord {
     /// The word.
@@ -294,69 +378,42 @@ pub struct WrittenWord {
 /// What one changed line reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaggedWords {
-    /// The words written, in decision order.
+    /// The words written, in the order the write walk reached them.
     pub written: Vec<WrittenWord>,
     /// Decided words that already resolved to their language.
     pub already_right: Vec<WordKey>,
     /// Licensed words the write walk did not reach: a defect, never a
-    /// property of the file.
+    /// property of the file. The judge's proof that each word's slot takes
+    /// a marker cannot be carried across the engine's edit of the
+    /// utterance, so the writer asks again and reports what it could not
+    /// write rather than dropping it.
     pub missed: Vec<WordKey>,
 }
 
 impl VettedRepair for TagWordLanguages {
     type Item = WordDecisions;
-    type Judged<'d> = SeenUtterance<'d>;
+    type Judged<'d, 'u> = Result<SeenUtterance<'d, 'u>, UndeclaredUtteranceLanguage>;
     type Licence<'d> = WordLicence;
     type Changed = TaggedWords;
     type Left = LeftWords;
 
-    fn scope<'d>(
+    fn scope<'d, 'u>(
         &self,
-        utterance: &Utterance,
+        utterance: &'u Utterance,
         declaration: DeclaredLanguagesRef<'d>,
-    ) -> Scope<SeenUtterance<'d>> {
+    ) -> Scope<Self::Judged<'d, 'u>> {
         let baseline = utterance.baseline_language(Ok(declaration));
-        let baseline = baseline.code();
-        let mut counts: HashMap<&str, usize> = HashMap::new();
-        let mut words = HashMap::new();
-        walk_words_scoped(&utterance.main.content.content, None, &mut |item, scope| {
-            let span = match scope {
-                LanguageScope::Utterance => None,
-                LanguageScope::CodeSwitch(span) => Some(span),
-            };
-            item.for_each_word(|word| {
-                let text = word.cleaned_text();
-                let count = counts.entry(text).or_default();
-                *count += 1;
-                // A blank cleaned text names no word a decision can.
-                let (Ok(spelling), Some(occurrence)) = (
-                    DecidedSpelling::try_from(text.to_owned()),
-                    NonZeroUsize::new(*count),
-                ) else {
-                    return;
-                };
-                let resolved = GoverningMark::of(word, span)
-                    .resolve_with_declaration(baseline, Ok(declaration))
-                    .resolution;
-                words.insert(
-                    WordKey {
-                        spelling,
-                        occurrence,
-                    },
-                    SeenWord {
-                        marker: word.language_marker().cloned(),
-                        resolved,
-                        in_span: span.is_some(),
-                        slot: word.language_slot().map(|_| ()),
-                    },
-                );
-            });
-        });
-        Scope::Judged(SeenUtterance {
-            declaration,
-            language: baseline.and_then(|code| declaration.member(code)),
-            words,
-        })
+        Scope::Judged(
+            baseline
+                .code()
+                .and_then(|code| declaration.member(code))
+                .map(|language| SeenUtterance {
+                    declaration,
+                    language,
+                    utterance,
+                })
+                .ok_or(UndeclaredUtteranceLanguage),
+        )
     }
 
     /// An utterance no decision names is not looked at: it is never
@@ -365,32 +422,28 @@ impl VettedRepair for TagWordLanguages {
         Unevidenced::NotLookedAt
     }
 
-    fn judge<'d>(
+    fn judge<'d, 'u>(
         &self,
-        seen: Self::Judged<'d>,
+        seen: Self::Judged<'d, 'u>,
         decisions: &WordDecisions,
     ) -> Judgement<Self::Licence<'d>, LeftWords> {
-        let Some(utterance_language) = seen.language else {
-            return Judgement::Leave(LeftWords::UtteranceLanguageUndeclared);
-        };
-        let mut writes = Vec::new();
-        let mut already_right = Vec::new();
-        let mut refused = Vec::new();
-        for (key, decided) in &decisions.words {
-            match admit(&seen, utterance_language, key, decided) {
-                Ok(Admitted::AlreadyRight) => already_right.push(key.clone()),
-                Ok(Admitted::Write(write)) => writes.push(*write),
-                Err(refusal) => refused.push((key.clone(), refusal)),
+        let seen = match seen {
+            Ok(seen) => seen,
+            Err(UndeclaredUtteranceLanguage) => {
+                return Judgement::Leave(LeftWords::UtteranceLanguageUndeclared);
             }
-        }
-        match (refused.is_empty(), writes.is_empty()) {
-            (false, _) => Judgement::Leave(LeftWords::Refused(refused)),
-            (true, true) => Judgement::Leave(LeftWords::AlreadyRight(already_right)),
-            (true, false) => Judgement::Apply(WordLicence {
-                writes,
-                already_right,
-            }),
-        }
+        };
+        let found = seen.find(decisions);
+        let admit = |(key, decided): &(WordKey, Decided)| seen.admit(key, found.get(key), decided);
+        let first = decisions.words.first();
+        decisions
+            .words
+            .rest()
+            .iter()
+            .fold(Verdict::of(&first.0, admit(first)), |verdict, word| {
+                verdict.and(&word.0, admit(word))
+            })
+            .judgement()
     }
 
     fn apply(&self, licence: WordLicence, utterance: &mut Utterance) -> TaggedWords {
@@ -398,60 +451,127 @@ impl VettedRepair for TagWordLanguages {
             writes,
             already_right,
         } = licence;
-        let mut pending: HashMap<WordKey, Write> = writes
-            .into_iter()
-            .map(|write| (write.key.clone(), write))
-            .collect();
-        let mut written = Vec::new();
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        let mut visit = |word: &mut Word| {
-            let count = counts.entry(word.cleaned_text().to_owned()).or_default();
-            *count += 1;
-            let (Ok(spelling), Some(occurrence)) = (
-                DecidedSpelling::try_from(word.cleaned_text().to_owned()),
-                NonZeroUsize::new(*count),
-            ) else {
-                return;
-            };
-            let key = WordKey {
-                spelling,
-                occurrence,
-            };
-            // The judge admitted this word's slot on the same utterance,
-            // unchanged since; a refusal here leaves it pending, reported
-            // as missed.
-            if let Some(write) = pending.remove(&key) {
-                match word.language_slot_mut() {
-                    Ok(slot) => {
-                        slot.write_language(&write.mark);
-                        written.push(write);
-                    }
-                    Err(_) => {
-                        pending.insert(key, write);
-                    }
-                }
-            }
-        };
+        // Where each word written stands in `writes`, in walk order.
+        let mut reached = Vec::new();
+        let mut occurrences = WordOccurrences::of(writes.iter().map(|write| &write.key));
         walk_words_mut(
             utterance.edit_tiers().main.content.content.as_mut_slice(),
             None,
-            &mut |item| item.for_each_word(&mut visit),
+            &mut |item| {
+                item.for_each_word(|word| {
+                    let Some((index, write)) =
+                        occurrences.next(word.cleaned_text()).and_then(|at| {
+                            writes
+                                .iter()
+                                .enumerate()
+                                .find(|(_, write)| write.key.is(at))
+                        })
+                    else {
+                        return;
+                    };
+                    // The judge admitted this word's slot on the same
+                    // utterance, unchanged since; a refusal here leaves it
+                    // unwritten, reported as missed.
+                    match word.language_slot_mut() {
+                        Ok(slot) => {
+                            slot.write_language(&write.mark);
+                            reached.push(index);
+                        }
+                        Err(LanguageSlotRefusal::Phonetic | LanguageSlotRefusal::FormMarker) => {}
+                    }
+                });
+            },
         );
-        let mut missed: Vec<WordKey> = pending.into_keys().collect();
-        missed.sort();
+        let mut unwritten: Vec<Option<WrittenWord>> = writes.into_iter().map(Some).collect();
+        let written = reached
+            .into_iter()
+            .filter_map(|index| unwritten.get_mut(index).and_then(Option::take))
+            .collect();
         TaggedWords {
-            written: written
-                .into_iter()
-                .map(|write| WrittenWord {
-                    key: write.key,
-                    before: write.before,
-                    mark: write.mark,
-                    language: write.language,
-                    reason: write.reason,
-                })
-                .collect(),
+            written,
             already_right,
-            missed,
+            missed: unwritten
+                .into_iter()
+                .flatten()
+                .map(|write| write.key)
+                .collect(),
+        }
+    }
+}
+
+impl<'d, 'u> SeenUtterance<'d, 'u> {
+    /// Walk the utterance once and find each decided word, by the key its
+    /// decision names.
+    fn find<'k>(&self, decisions: &'k WordDecisions) -> BTreeMap<&'k WordKey, SeenWord<'u>> {
+        let utterance: &'u Utterance = self.utterance;
+        let mut occurrences = WordOccurrences::of(decisions.words.iter().map(|(key, _)| key));
+        let mut found = BTreeMap::new();
+        walk_words_scoped(&utterance.main.content.content, None, &mut |item, scope| {
+            item.for_each_word(|word| {
+                if let Some(key) = occurrences
+                    .next(word.cleaned_text())
+                    .and_then(|at| decisions.key_at(at))
+                {
+                    found.insert(key, self.see(word, scope));
+                }
+            });
+        });
+        found
+    }
+
+    /// Classify one decided word; only a word that can take a marker is
+    /// resolved.
+    fn see(&self, word: &'u Word, scope: LanguageScope<'u>) -> SeenWord<'u> {
+        match scope {
+            LanguageScope::CodeSwitch(_) => SeenWord::InSpan,
+            LanguageScope::Utterance => match word.language_slot() {
+                Err(refusal) => SeenWord::NoSlot(refusal),
+                Ok(marker) => SeenWord::Open {
+                    marker,
+                    // Outside any span, only the word's own marker and the
+                    // utterance's language govern it.
+                    resolved: GoverningMark::of(word, None)
+                        .resolve_with_declaration(Some(self.language.code()), Ok(self.declaration))
+                        .resolution,
+                },
+            },
+        }
+    }
+
+    /// Admit one decided word, or say why not.
+    fn admit(
+        &self,
+        key: &WordKey,
+        found: Option<&SeenWord<'u>>,
+        decided: &Decided,
+    ) -> Result<Admitted, WordRefusal> {
+        match decided {
+            Decided::Conflicting => Err(WordRefusal::Conflicting),
+            Decided::Once(decided) => match found {
+                None => Err(WordRefusal::NotFound),
+                Some(SeenWord::InSpan) => Err(WordRefusal::InSpan),
+                Some(SeenWord::NoSlot(refusal)) => Err(WordRefusal::Slot(*refusal)),
+                Some(SeenWord::Open {
+                    resolved: LanguageResolution::Single(code),
+                    ..
+                }) if *code == decided.language => Ok(Admitted::AlreadyRight),
+                Some(SeenWord::Open {
+                    marker,
+                    resolved:
+                        LanguageResolution::Single(_)
+                        | LanguageResolution::Multiple(_)
+                        | LanguageResolution::Ambiguous(_)
+                        | LanguageResolution::Unresolved,
+                }) => Ok(Admitted::Write(Box::new(WrittenWord {
+                    key: key.clone(),
+                    before: marker.cloned(),
+                    mark: self
+                        .declaration
+                        .word_mark_for(&decided.language, self.language),
+                    language: decided.language.clone(),
+                    reason: decided.reason.clone(),
+                }))),
+            },
         }
     }
 }
@@ -461,38 +581,100 @@ enum Admitted {
     /// The word already resolves to the decided language.
     AlreadyRight,
     /// The word gets a new marker (boxed: a write is much larger).
-    Write(Box<Write>),
+    Write(Box<WrittenWord>),
 }
 
-/// Admit one decided word of an utterance, or say why not.
-fn admit(
-    seen: &SeenUtterance<'_>,
-    utterance_language: DeclaredLanguage<'_>,
-    key: &WordKey,
-    decided: &Result<DecidedWord, ConflictingDecisions>,
-) -> Result<Admitted, WordRefusal> {
-    let decided = decided
-        .as_ref()
-        .map_err(|ConflictingDecisions| WordRefusal::Conflicting)?;
-    let word = seen.words.get(key).ok_or(WordRefusal::NotFound)?;
-    if word.in_span {
-        return Err(WordRefusal::InSpan);
+/// The judge's verdict on a line's decided words so far, in key order. It
+/// starts from the first decision ([`Verdict::of`]) and takes the rest one
+/// at a time ([`Verdict::and`]), so no state is ever empty.
+enum Verdict {
+    /// Every word so far already resolves to its language.
+    AlreadyRight(NonEmptyVec<WordKey>),
+    /// Some word gets a marker, and none was refused.
+    Writes {
+        writes: NonEmptyVec<WrittenWord>,
+        already_right: Vec<WordKey>,
+    },
+    /// Some word was refused: the line is left with every refusal.
+    Refused(NonEmptyVec<(WordKey, WordRefusal)>),
+}
+
+impl Verdict {
+    /// The verdict on the first decided word.
+    fn of(key: &WordKey, admitted: Result<Admitted, WordRefusal>) -> Self {
+        match admitted {
+            Ok(Admitted::AlreadyRight) => Self::AlreadyRight(NonEmptyVec::new(key.clone(), [])),
+            Ok(Admitted::Write(write)) => Self::Writes {
+                writes: NonEmptyVec::new(*write, []),
+                already_right: Vec::new(),
+            },
+            Err(refusal) => Self::Refused(NonEmptyVec::new((key.clone(), refusal), [])),
+        }
     }
-    word.slot.map_err(WordRefusal::Slot)?;
-    match &word.resolved {
-        LanguageResolution::Single(code) if *code == decided.language => Ok(Admitted::AlreadyRight),
-        LanguageResolution::Single(_)
-        | LanguageResolution::Multiple(_)
-        | LanguageResolution::Ambiguous(_)
-        | LanguageResolution::Unresolved => Ok(Admitted::Write(Box::new(Write {
-            key: key.clone(),
-            before: word.marker.clone(),
-            mark: seen
-                .declaration
-                .word_mark_for(&decided.language, utterance_language),
-            language: decided.language.clone(),
-            reason: decided.reason.clone(),
-        }))),
+
+    /// The verdict with one more decided word.
+    fn and(self, key: &WordKey, admitted: Result<Admitted, WordRefusal>) -> Self {
+        match (self, admitted) {
+            (Self::Refused(mut refused), Err(refusal)) => {
+                refused.push((key.clone(), refusal));
+                Self::Refused(refused)
+            }
+            (Self::Refused(refused), Ok(Admitted::AlreadyRight | Admitted::Write(_))) => {
+                Self::Refused(refused)
+            }
+            (Self::AlreadyRight(_) | Self::Writes { .. }, Err(refusal)) => {
+                Self::Refused(NonEmptyVec::new((key.clone(), refusal), []))
+            }
+            (Self::AlreadyRight(mut right), Ok(Admitted::AlreadyRight)) => {
+                right.push(key.clone());
+                Self::AlreadyRight(right)
+            }
+            (Self::AlreadyRight(right), Ok(Admitted::Write(write))) => Self::Writes {
+                writes: NonEmptyVec::new(*write, []),
+                already_right: right.into_vec(),
+            },
+            (
+                Self::Writes {
+                    writes,
+                    mut already_right,
+                },
+                Ok(Admitted::AlreadyRight),
+            ) => {
+                already_right.push(key.clone());
+                Self::Writes {
+                    writes,
+                    already_right,
+                }
+            }
+            (
+                Self::Writes {
+                    mut writes,
+                    already_right,
+                },
+                Ok(Admitted::Write(write)),
+            ) => {
+                writes.push(*write);
+                Self::Writes {
+                    writes,
+                    already_right,
+                }
+            }
+        }
+    }
+
+    /// What the engine does with the line.
+    fn judgement(self) -> Judgement<WordLicence, LeftWords> {
+        match self {
+            Self::AlreadyRight(words) => Judgement::Leave(LeftWords::AlreadyRight(words)),
+            Self::Refused(refused) => Judgement::Leave(LeftWords::Refused(refused)),
+            Self::Writes {
+                writes,
+                already_right,
+            } => Judgement::Apply(WordLicence {
+                writes,
+                already_right,
+            }),
+        }
     }
 }
 
@@ -605,12 +787,18 @@ mod tests {
             vec![
                 (
                     10,
-                    LeftWords::Refused(vec![(key("dag", 1), WordRefusal::InSpan)])
+                    LeftWords::Refused(NonEmptyVec::new((key("dag", 1), WordRefusal::InSpan), []))
                 ),
-                (11, LeftWords::AlreadyRight(vec![key("kitap", 1)])),
+                (
+                    11,
+                    LeftWords::AlreadyRight(NonEmptyVec::new(key("kitap", 1), []))
+                ),
                 (
                     12,
-                    LeftWords::Refused(vec![(key("yok", 2), WordRefusal::NotFound)])
+                    LeftWords::Refused(NonEmptyVec::new(
+                        (key("yok", 2), WordRefusal::NotFound),
+                        []
+                    ))
                 ),
             ]
         );
@@ -638,10 +826,10 @@ mod tests {
         assert_eq!(out, SOURCE.replace("gidiyor hus .", "gidiyor hus@s ."));
         assert_eq!(
             outcome.left.first().map(|spot| spot.what.clone()),
-            Some(LeftWords::Refused(vec![(
-                key("Haus", 1),
-                WordRefusal::Conflicting
-            )]))
+            Some(LeftWords::Refused(NonEmptyVec::new(
+                (key("Haus", 1), WordRefusal::Conflicting),
+                []
+            )))
         );
 
         let record = |item: String| {

@@ -139,7 +139,7 @@ pub struct RemovalLicence<'d> {
 
 impl VettedRepair for DropRedundantPrecodes {
     type Item = VettedPrecode;
-    type Judged<'d> = RedundantPrecode<'d>;
+    type Judged<'d, 'u> = RedundantPrecode<'d>;
     type Licence<'d> = RemovalLicence<'d>;
     type Changed = RemovedPrecode;
     type Left = KeptPrecode;
@@ -166,9 +166,9 @@ impl VettedRepair for DropRedundantPrecodes {
         Unevidenced::Left(|redundant| redundant.kept(KeptReason::NotVetted))
     }
 
-    fn judge<'d>(
+    fn judge<'d, 'u>(
         &self,
-        judged: Self::Judged<'d>,
+        judged: Self::Judged<'d, 'u>,
         item: &VettedPrecode,
     ) -> Judgement<Self::Licence<'d>, Self::Left> {
         if item.code != *judged.language.code() {

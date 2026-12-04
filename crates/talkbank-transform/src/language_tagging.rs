@@ -261,7 +261,7 @@ pub struct TagLicence<'d> {
 
 impl VettedRepair for TagLanguages {
     type Item = ReadDecision;
-    type Judged<'d> = UnmarkedUtterance<'d>;
+    type Judged<'d, 'u> = UnmarkedUtterance<'d>;
     type Licence<'d> = TagLicence<'d>;
     type Changed = TaggedUtterance;
     type Left = LeftReason;
@@ -289,9 +289,9 @@ impl VettedRepair for TagLanguages {
         Unevidenced::Left(|_| LeftReason::NotRead)
     }
 
-    fn judge<'d>(
+    fn judge<'d, 'u>(
         &self,
-        judged: Self::Judged<'d>,
+        judged: Self::Judged<'d, 'u>,
         item: &ReadDecision,
     ) -> Judgement<Self::Licence<'d>, Self::Left> {
         match &item.decision {

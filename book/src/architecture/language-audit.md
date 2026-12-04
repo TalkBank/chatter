@@ -299,10 +299,13 @@ flowchart LR
 
 Its word-level sibling, `talkbank_transform::word_tagging`, reads
 `word_decisions` items (line, spelling, occurrence, language, reason),
-grouped by line into one engine item. The scope records every word of the
-utterance with its occurrence, current resolution, enclosing span and
-whether its suffix slot can take a language marker; the judge admits all of
-a line's words or leaves the line. The marker is the `WordLanguageMark`
+grouped by line into one engine item. The scope takes the utterance's
+declared language (or leaves the line when its precode names an undeclared
+code); the judge walks the utterance once, finds each decided word by its
+spelling and occurrence (one `WordOccurrences` count, which the writer's
+walk shares, so the two cannot number a word differently), and resolves
+only a decided word outside any span whose suffix slot can take a marker.
+It admits all of a line's words or leaves the line. The marker is the `WordLanguageMark`
 `DeclaredLanguagesRef::word_mark_for` makes from the utterance language's
 role proof (none, bare `@s`, or `@s:code`, the last also for an undeclared
 code, which a word-level marker may name), and `LanguageSlot::write_language`
