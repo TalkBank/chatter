@@ -5,26 +5,35 @@
 //! the same walk: bind the evidence to the exact bytes, take the declaration,
 //! visit each utterance with its main-tier line, look up the item at that
 //! line, decide, and write through the language writer. That walk is here,
-//! once; a repair supplies only its per-utterance decision, as three steps of
+//! once; a repair supplies only its per-utterance decision, as four steps of
 //! a [`VettedRepair`]:
 //!
 //! ```mermaid
 //! flowchart TD
-//!     U["utterance, its MainTierLine"] --> S{"scope"}
-//!     S -->|"Outside: not this repair's"| O["item at the line, if any, stays unmatched"]
-//!     S -->|"Passed: this repair's, nothing to do"| P["item at the line taken, nothing reported"]
-//!     S -->|"Judged(J)"| J{"judge(J, item at the line)"}
+//!     U["utterance, its MainTierLine"] --> I{"item at the line?"}
+//!     I -->|"none"| E{"unevidenced: the repair's own policy"}
+//!     E -->|"Left: scope; if Judged, left with the policy's reason"| L
+//!     E -->|"NotLookedAt"| N["not walked, not reported"]
+//!     I -->|"item"| S{"scope"}
+//!     S -->|"Outside: not this repair's"| O["item stays unmatched"]
+//!     S -->|"Passed: this repair's, nothing to do"| P["item taken, nothing reported"]
+//!     S -->|"Judged(J)"| J{"judge(J, item)"}
 //!     J -->|"Leave(left)"| L["left, reported with its reason"]
-//!     J -->|"Untouched: no item, nothing to say"| N["not reported"]
 //!     J -->|"Apply(licence)"| A["apply(licence): the writer, consuming it"]
 //!     O --> M["after the walk: items no utterance took are reported unmatched"]
 //! ```
 //!
-//! Because the lookup is the [`ItemsByLine`] read once with the evidence,
-//! two different items for one utterance were refused there, and every item
-//! no utterance takes is reported, for every repair alike. Each repair's
-//! licence carries the role proof its writer takes, so no writer can
-//! disagree with the decision and nothing re-checks what it did.
+//! The item is looked up once, by the engine, so no repair sees a missing
+//! item: an utterance without one goes to the repair's
+//! [`VettedRepair::unevidenced`] policy, which every repair states (one in
+//! scope is reported left, unvetted or unread; or, for a repair that acts
+//! only where evidence names something, it is not looked at at all), and
+//! the judge always has an item. Because the lookup is the [`ItemsByLine`] read once
+//! with the evidence, two different items for one utterance were refused
+//! there, and every item no utterance takes is reported, for every repair
+//! alike. Each repair's licence carries the role proof its writer takes, so
+//! no writer can disagree with the decision and nothing re-checks what it
+//! did.
 
 use std::collections::BTreeSet;
 
@@ -51,10 +60,17 @@ pub enum Judgement<Licence, Left> {
     Apply(Licence),
     /// Leave it, with the reason reported.
     Leave(Left),
-    /// Nothing recorded for it and nothing to report: for a repair that
-    /// acts only where evidence names something (a word), an utterance
-    /// with no item is not an utterance left.
-    Untouched,
+}
+
+/// What the engine does with an utterance that has no evidence item at its
+/// line: each repair's own policy ([`VettedRepair::unevidenced`]).
+pub enum Unevidenced<R: VettedRepair + ?Sized> {
+    /// Scope it; one this repair judges is reported left, with the reason
+    /// this makes from what the scope found (not vetted, not read).
+    Left(for<'d> fn(R::Judged<'d>) -> R::Left),
+    /// Do not look at it: a repair that acts only where evidence names
+    /// something reports nothing about an utterance without any.
+    NotLookedAt,
 }
 
 /// One repair driven by per-utterance evidence.
@@ -70,19 +86,24 @@ pub trait VettedRepair {
     /// Why an utterance was left, for the report.
     type Left;
 
-    /// Whether `utterance` is this repair's, under `declaration`.
+    /// Whether `utterance`, which has an item at its line, is this
+    /// repair's, under `declaration`.
     fn scope<'d>(
         &self,
         utterance: &Utterance,
         declaration: DeclaredLanguagesRef<'d>,
     ) -> Scope<Self::Judged<'d>>;
 
+    /// What the engine does with an utterance that has no item at its
+    /// line. Every repair states it, so no step re-checks a missing item.
+    fn unevidenced(&self) -> Unevidenced<Self>;
+
     /// Decide an utterance in scope from what the scope found and the item
     /// recorded at its line.
     fn judge<'d>(
         &self,
         judged: Self::Judged<'d>,
-        item: Option<&Self::Item>,
+        item: &Self::Item,
     ) -> Judgement<Self::Licence<'d>, Self::Left>;
 
     /// Change the utterance the licence was made for, consuming it. The
@@ -136,6 +157,19 @@ pub fn run_vetted_repair<R: VettedRepair>(
     // `lines` was made from this document before any edit, one per
     // utterance in the same order.
     for (line, utterance) in lines.iter().zip(model.document_mut().utterances_mut()) {
+        let Some(item) = items.get(line) else {
+            match repair.unevidenced() {
+                Unevidenced::Left(reason) => match repair.scope(utterance, declaration) {
+                    Scope::Judged(judged) => outcome.left.push(Spot {
+                        line,
+                        what: reason(judged),
+                    }),
+                    Scope::Outside | Scope::Passed => {}
+                },
+                Unevidenced::NotLookedAt => {}
+            }
+            continue;
+        };
         let judged = match repair.scope(utterance, declaration) {
             Scope::Outside => continue,
             Scope::Passed => {
@@ -145,9 +179,8 @@ pub fn run_vetted_repair<R: VettedRepair>(
             Scope::Judged(judged) => judged,
         };
         taken.insert(line);
-        match repair.judge(judged, items.get(line)) {
+        match repair.judge(judged, item) {
             Judgement::Leave(what) => outcome.left.push(Spot { line, what }),
-            Judgement::Untouched => {}
             Judgement::Apply(licence) => outcome.changed.push(Spot {
                 line,
                 // `edit_tiers` is reached only here, so an utterance left

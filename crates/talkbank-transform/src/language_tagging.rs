@@ -98,7 +98,7 @@ use talkbank_model::validation::{GoverningMark, LanguageResolution};
 
 use crate::language_vetting::MainTierLine;
 use crate::retag_language::{for_each_word_mut, holds_bare_shortcut, holds_bare_shortcut_span};
-use crate::vetted_repair::{Judgement, Scope, VettedRepair};
+use crate::vetted_repair::{Judgement, Scope, Unevidenced, VettedRepair};
 
 /// What the detector's reading of an unmarked utterance means for it: the
 /// part of the reading a tag acts on.
@@ -307,14 +307,15 @@ impl VettedRepair for TagLanguages {
         }
     }
 
+    fn unevidenced(&self) -> Unevidenced<Self> {
+        Unevidenced::Left(|_| LeftReason::NotRead)
+    }
+
     fn judge<'d>(
         &self,
         judged: Self::Judged<'d>,
-        item: Option<&ReadDecision>,
+        item: &ReadDecision,
     ) -> Judgement<Self::Licence<'d>, Self::Left> {
-        let Some(item) = item else {
-            return Judgement::Leave(LeftReason::NotRead);
-        };
         match &item.decision {
             Reading::Keep => Judgement::Leave(LeftReason::Kept(item.reason.clone())),
             Reading::Unclear => Judgement::Leave(LeftReason::Unclear(item.reason.clone())),

@@ -323,15 +323,23 @@ repairs share:
 
 ```mermaid
 flowchart TD
-    U["utterance, its MainTierLine"] --> S{"VettedRepair::scope"}
-    S -->|Outside| O["an item at its line stays unmatched"]
+    U["utterance, its MainTierLine"] --> I{"item at its line?"}
+    I -->|none| E{"VettedRepair::unevidenced"}
+    E -->|"Left: scope; if Judged"| L
+    E -->|NotLookedAt| N["not walked, not reported"]
+    I -->|item| S{"VettedRepair::scope"}
+    S -->|Outside| O["the item stays unmatched"]
     S -->|Passed| P["item taken, nothing reported"]
-    S -->|"Judged"| J{"judge(item at the line)"}
+    S -->|"Judged"| J{"judge(item)"}
     J -->|Leave| L["left, with the reason"]
     J -->|"Apply(licence)"| A["apply: the writer consumes the licence"]
 ```
 
-A repair supplies only `scope`, `judge` and `apply`. In
+A repair supplies only `unevidenced`, `scope`, `judge` and `apply`. The
+engine looks up the item once: an utterance without one goes to the
+repair's `unevidenced` policy (a precode not vetted, an utterance not read,
+or, for word tagging, not looked at at all), so `judge` always has an
+item. In
 `language_tagging`, a `TagLicence` is made only from a `Reading::Tag` whose
 code the model's `DeclaredLanguagesRef::member` proves a switch
 (`DeclaredLanguage::Switch`), and the writer

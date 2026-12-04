@@ -54,7 +54,7 @@ use talkbank_model::validation::{GoverningMark, LanguageResolution};
 use crate::language_tagging::Reason;
 use crate::language_vetting::{EvidenceRecord, FileVetting, MainTierLine, ReadRecord, VettedItem};
 use crate::retag_language::{for_each_word, for_each_word_mut};
-use crate::vetted_repair::{Judgement, Scope, VettedRepair};
+use crate::vetted_repair::{Judgement, Scope, Unevidenced, VettedRepair};
 
 /// A word's spelling as a decision names it: the word's cleaned text
 /// ([`Word::cleaned_text`]), never blank.
@@ -376,14 +376,17 @@ impl VettedRepair for TagWordLanguages {
         })
     }
 
+    /// An utterance no decision names is not looked at: it is never
+    /// walked, and nothing is reported for it.
+    fn unevidenced(&self) -> Unevidenced<Self> {
+        Unevidenced::NotLookedAt
+    }
+
     fn judge<'d>(
         &self,
         seen: Self::Judged<'d>,
-        item: Option<&WordDecisions>,
+        decisions: &WordDecisions,
     ) -> Judgement<Self::Licence<'d>, LeftWords> {
-        let Some(decisions) = item else {
-            return Judgement::Untouched;
-        };
         let Some(utterance_language) = seen.language else {
             return Judgement::Leave(LeftWords::UtteranceLanguageUndeclared);
         };

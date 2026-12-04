@@ -52,7 +52,7 @@ use talkbank_model::model::{
 };
 
 use crate::language_vetting::MainTierLine;
-use crate::vetted_repair::{Judgement, Scope, VettedRepair};
+use crate::vetted_repair::{Judgement, Scope, Unevidenced, VettedRepair};
 
 /// What the detector's reading of a precoded utterance means for its
 /// precode: the part of the reading an edit acts on.
@@ -120,6 +120,16 @@ pub struct RedundantPrecode<'d> {
     language: InForceLanguage<'d>,
 }
 
+impl RedundantPrecode<'_> {
+    /// The precode kept, for `reason`.
+    fn kept(&self, reason: KeptReason) -> KeptPrecode {
+        KeptPrecode {
+            code: self.language.code().clone(),
+            reason,
+        }
+    }
+}
+
 /// Permission to remove one redundant precode, made only by
 /// [`DropRedundantPrecodes::judge`] from a confirming item. It carries the
 /// proof the writer takes.
@@ -152,28 +162,24 @@ impl VettedRepair for DropRedundantPrecodes {
         }
     }
 
+    fn unevidenced(&self) -> Unevidenced<Self> {
+        Unevidenced::Left(|redundant| redundant.kept(KeptReason::NotVetted))
+    }
+
     fn judge<'d>(
         &self,
         judged: Self::Judged<'d>,
-        item: Option<&VettedPrecode>,
+        item: &VettedPrecode,
     ) -> Judgement<Self::Licence<'d>, Self::Left> {
-        let language = judged.language;
-        let kept = |reason| {
-            Judgement::Leave(KeptPrecode {
-                code: language.code().clone(),
-                reason,
-            })
-        };
-        match item {
-            None => kept(KeptReason::NotVetted),
-            Some(item) if item.code != *language.code() => {
-                kept(KeptReason::OtherCode(item.code.clone()))
-            }
-            Some(item) => match item.evidence {
-                PrecodeEvidence::Confirmed => Judgement::Apply(RemovalLicence { language }),
-                PrecodeEvidence::Contradicted => kept(KeptReason::Contradicted),
-                PrecodeEvidence::Unjudged => kept(KeptReason::Unjudged),
-            },
+        if item.code != *judged.language.code() {
+            return Judgement::Leave(judged.kept(KeptReason::OtherCode(item.code.clone())));
+        }
+        match item.evidence {
+            PrecodeEvidence::Confirmed => Judgement::Apply(RemovalLicence {
+                language: judged.language,
+            }),
+            PrecodeEvidence::Contradicted => Judgement::Leave(judged.kept(KeptReason::Contradicted)),
+            PrecodeEvidence::Unjudged => Judgement::Leave(judged.kept(KeptReason::Unjudged)),
         }
     }
 
