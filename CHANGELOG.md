@@ -9,6 +9,22 @@ version and are listed under "Changed" / "Removed".
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-04
+
+This pre-1.0 minor release makes a redundant language marker a warning
+instead of an error, adds word-level and header-order language repairs, and
+removes one library method.
+
+**Who must act, and how**
+
+- **Everyone who validates transcripts.** A `[- code]` precode or an
+  `@s:code` marker naming the language already in force no longer makes a
+  file invalid; it is reported as W780 or W257. Files that failed 0.36 only
+  for E780 or E257 now pass.
+- **Library users.** `Word::language_marker_mut` is gone; write a word's
+  language through `Word::language_slot_mut()` and
+  `LanguageSlot::write_language` (see the migration guide).
+
 ### Added
 
 - `chatter experimental transform tag-word-languages --decisions FILE
@@ -62,6 +78,9 @@ version and are listed under "Changed" / "Removed".
   valid again, as CLAN CHECK also says; the warning still points at a
   marker that may be the trace of a header listed in the wrong order. E780
   and E257 are retired and will not be reused.
+- Dependencies updated: cc 1.13; for the desktop app, Vite 8.4,
+  `@vitejs/plugin-react` 6.3 and the Tauri CLI 2.13; for the grammar's Node
+  binding, node-addon-api 8.9.
 
 ### Removed
 
@@ -77,6 +96,8 @@ version and are listed under "Changed" / "Removed".
   `word@s:code`, with the code it resolved to before the tag, so every word
   keeps its language; an utterance holding a bare `<...> [@s]` span is left
   and listed with the reason.
+- The generated error-code pages in `docs/errors/` link to each other by
+  their published file names, so the links resolve.
 
 ## [0.36.1] - 2026-12-03
 
@@ -6574,7 +6595,8 @@ release because the book did not record one; dates are those the book gave.
   once file and fragment participant recovery agreed and both lexers preserved
   single logical line breaks.
 
-[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.36.1...HEAD
+[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/TalkBank/chatter/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/TalkBank/chatter/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/TalkBank/chatter/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/TalkBank/chatter/compare/v0.34.3...v0.35.0
