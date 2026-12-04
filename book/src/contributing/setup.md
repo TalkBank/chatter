@@ -126,7 +126,9 @@ Checks](dev-checks.md).
 CI on a `candidate/**` branch is the gate; `main` and tags are only
 fast-forwarded to a commit whose CI and Cross-platform runs are green and which
 carries the maintainer's `local-only` commit status. Any branch can be pushed
-freely; the pre-push hook checks only a push to `main` or a tag.
+freely; the pre-push hook checks only a push to `main` or a tag. A push to
+`main` sends the local `main` branch, fast-forwarded first: `git push origin
+main`.
 
 A maintainer prepares and reviews the candidate, obtains the required
 authorization, runs `just check`, commits, and runs `just push-candidate

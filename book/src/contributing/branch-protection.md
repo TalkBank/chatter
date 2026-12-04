@@ -20,7 +20,9 @@ a push to `main` or a tag unless `scripts/release/require-green-workflows.sh`
 finds every workflow in `scripts/gated-workflows.txt` green on the commit, with
 a successful run on a `candidate/` branch, and the `local-only` commit status
 `success`; the tag dispatcher applies the same script before any release
-build. GitHub's own settings below do not yet express it.
+build. GitHub's own settings below do not yet express it. The same hook
+refuses a push to `main` of any commit other than the one the local `main`
+branch holds, so after every push the local `main` equals GitHub's.
 
 A pull request from a `candidate/` branch runs no jobs: the push to that branch
 already ran both workflows on the same commit. Its jobs report as skipped.

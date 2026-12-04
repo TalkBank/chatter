@@ -230,7 +230,10 @@ refuses a dirty tree or one no unscoped `just check` covers, pushes HEAD to `can
 check-local-only` (the checks CI cannot run, needing `TSGU_DIR` and
 `CHATTER_CLAN_RUN`; it fails, never skips) unless its receipt already covers
 that tree, and posts the `local-only` status. Wait for CI and Cross-platform
-there; then fast-forward `main`, which the pre-push hook allows only for a
+there; then fast-forward the local `main` to that commit (`git merge
+--ff-only` where `main` is checked out) and push it with `git push origin
+main`. The pre-push hook allows a push to `main` only of the commit the local
+`main` holds, so the local `main` is never behind GitHub, and only for a
 commit that passed (`scripts/release/require-green-workflows.sh`). A branch
 push needs nothing. `just gate` is an optional full local run, never a
 requirement. Every check runs in candidate CI unless it is named in
@@ -242,7 +245,8 @@ run concurrent cargo-family commands in the same workspace.
 Release sequence: `just fmt`, `just check`, reviewed squash of unpublished
 work onto `origin/main`, then, with authorization, `just push-candidate
 X.Y.Z` (never first to `main`), wait for CI and Cross-platform green on that
-commit, fast-forward `main` to the same commit, and `just release-tag X.Y.Z`.
+commit, fast-forward the local `main` to the same commit and push it, and
+`just release-tag X.Y.Z`.
 
 ## Task references
 

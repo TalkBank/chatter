@@ -17,6 +17,11 @@
 # asks GitHub through `gh`, so it needs no local build, and a missing `gh` or
 # login refuses the push.
 #
+# A push to `refs/heads/main` must also send exactly the commit the local
+# `main` branch holds. Branch refs are shared by every worktree of a clone, so
+# this makes "the local main is behind GitHub" unrepresentable after any
+# accepted push, whichever worktree it ran from.
+#
 # A push to any other branch (a candidate, a topic branch, a contributor's
 # fork) needs nothing: pushing is how a commit reaches the gate, so the hook
 # must not stand in front of it. The local-only result is evidence attached to
@@ -83,7 +88,24 @@ while read -r local_ref local_oid remote_ref remote_oid extra || [[ -n "$local_r
         continue
     fi
     case "$remote_ref" in
-        refs/heads/main | refs/tags/*)
+        refs/heads/main)
+            # The remote `main` moves only to the commit the local `main`
+            # already holds, so after any accepted push the local `main` is
+            # never behind it. Pushing some other commit to `main` (from a
+            # worktree, by hash) would leave every checkout of `main`
+            # silently stale while it looks current.
+            if ! local_main="$(git rev-parse --verify --quiet refs/heads/main)"; then
+                echo "[pre-push] REFUSED: there is no local main branch to push to main." >&2
+                exit 1
+            fi
+            if [[ "$local_oid" != "$local_main" ]]; then
+                echo "[pre-push] REFUSED: main may move only to the commit local main holds ($local_main)." >&2
+                echo "[pre-push] Fast-forward local main first (git merge --ff-only <commit> where main is checked out), then git push origin main." >&2
+                exit 1
+            fi
+            require_green_candidate "$remote_ref" "$local_oid"
+            ;;
+        refs/tags/*)
             # Annotated tags are peeled: the runs are recorded against the commit.
             if ! commit="$(git rev-parse --verify --quiet "$local_oid^{commit}")"; then
                 echo "[pre-push] REFUSED: $local_ref does not resolve to a commit." >&2

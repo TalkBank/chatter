@@ -325,7 +325,8 @@ app-sync-check:
 # npm lockfile and Cargo.lock. The one remaining manual step (deliberately) is
 # writing the `## [X.Y.Z]` CHANGELOG section; the app-version check enforces
 # it. Then: commit, push to `candidate/X.Y.Z`, wait for CI and Cross-platform
-# there, fast-forward `main`, `just release-tag X.Y.Z`.
+# there, fast-forward the local `main` and `git push origin main`, then
+# `just release-tag X.Y.Z`.
 release-bump VERSION:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/sync-app-version.py --bump {{VERSION}}
     cargo update --workspace

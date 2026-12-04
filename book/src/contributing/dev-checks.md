@@ -67,7 +67,7 @@ and an untracked hook is a gate that exists on exactly one machine.
 |---|---|
 | `pre-commit` | only chains to an optional contributor-owned local hook |
 | `commit-msg` | only chains to an optional contributor-owned local hook, forwarding the message path |
-| `pre-push` | refuses a push to `main` or a tag whose commit has not passed the gate (the gated workflows green on a candidate branch, and the `local-only` commit status); any other branch push passes untouched |
+| `pre-push` | refuses a push to `main` of any commit other than the local `main`'s, and a push to `main` or a tag whose commit has not passed the gate (the gated workflows green on a candidate branch, and the `local-only` commit status); any other branch push passes untouched |
 
 There are no built-in date, evidence or changelog commit gates. Privacy,
 publication metadata, production-change evidence and breaking notes receive

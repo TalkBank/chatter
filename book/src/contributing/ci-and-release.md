@@ -42,7 +42,10 @@ flowchart LR
    `local-only` commit status (`just local-only-status`). CI on the candidate
    is the gate. A red run is fixed by a new commit on the same candidate
    branch; `main` has not moved, so nothing public is red.
-3. **Fast-forward `main`** to the same commit: `git push origin HEAD:main`.
+3. **Fast-forward `main`** to the same commit: `git merge --ff-only
+   <commit>` in the checkout that has `main`, then `git push origin main`.
+   The pre-push hook refuses a push to `main` of any commit other than the
+   one the local `main` holds, so the local `main` is never behind GitHub.
    No new commit is made, so the candidate's runs and the status apply to it
    unchanged. A push to `main` starts no CI run: it would only repeat the
    green one.
@@ -114,6 +117,10 @@ checks; it reads evidence that already exists, so it is fast and nothing
 tempts anyone to bypass it.
 
 - **A push to any branch other than `main`** needs nothing.
+- **A push to `main`** must send exactly the commit the local `main` branch
+  holds. Branch refs are shared by every worktree of a clone, so after any
+  accepted push the local `main` equals GitHub's, whichever worktree the push
+  ran from.
 - **A push to `main` or a tag** needs the pushed commit (an annotated tag is
   peeled to its commit) to have passed the gate, which
   `scripts/release/require-green-workflows.sh` decides, the same script
@@ -352,7 +359,8 @@ drift CI would have caught). The procedure:
    Wait until both workflows are green on that commit. A red run is fixed by a
    new squash pushed to the same candidate branch; `main` has not moved, so
    nothing public is red.
-5. Fast-forward `main` to the same commit: `git push origin HEAD:main`. No new
+5. Fast-forward the local `main` to the same commit (`git merge --ff-only
+   <commit>`) and push it: `git push origin main`. No new
    commit is made, so the candidate's runs and status apply to it unchanged;
    the pre-push hook refuses the push unless they passed.
 6. With release authorization, `just release-tag X.Y.Z` tags and pushes
