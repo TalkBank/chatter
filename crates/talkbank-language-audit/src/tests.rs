@@ -964,8 +964,7 @@ fn a_reorder_needs_the_transcriber_order_clearly_wrong() {
         (codes_of(alternative.order()), alternative.contradicted()),
         (order(&["deu", "ita"]), 4)
     );
-    let OrderProposal::Stands(StandReason::NotClearlyWrong { default_language }) =
-        &mixed.proposal
+    let OrderProposal::Stands(StandReason::NotClearlyWrong { default_language }) = &mixed.proposal
     else {
         panic!("expected not_clearly_wrong, got {:?}", mixed.proposal);
     };

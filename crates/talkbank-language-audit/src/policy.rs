@@ -129,14 +129,17 @@ pub(super) fn judge(
     detection: &Detection,
     threshold: Confidence,
 ) -> RunReading {
+    // Borrowed throughout: one detection is judged under many labels (one
+    // per order), and only a reading that is kept is copied.
     let read = plan.admit_label(label).and_then(|()| {
-        let (detected, confidence) = detection.clone()?;
-        Ok((decidable(detected, label)?, confidence))
+        let (detected, confidence) = detection.as_ref().map_err(|reason| *reason)?;
+        decidable(detected, label)?;
+        Ok((detected, *confidence))
     });
     match read {
         Ok((detected, confidence)) => match confidence.reaches(threshold) {
             true => RunReading::Read {
-                detected,
+                detected: detected.clone(),
                 confidence,
             },
             false => RunReading::Abstained(RunAbstention::NotConfident),
@@ -207,17 +210,17 @@ pub(super) fn read_among(
     }
 }
 
-/// `detected`, unless it is several languages the detector cannot separate
-/// with `label` among them, which no reading can decide.
+/// Refuse `detected` when it is several languages the detector cannot
+/// separate with `label` among them, which no reading can decide.
 pub(super) fn decidable(
-    detected: Detected,
+    detected: &Detected,
     label: &talkbank_model::model::LanguageCode,
-) -> Result<Detected, ReadingAbstention> {
-    match &detected {
+) -> Result<(), ReadingAbstention> {
+    match detected {
         Detected::OneOf(languages) if languages.contains(label) => {
             Err(ReadingAbstention::Undecidable)
         }
-        Detected::OneOf(_) | Detected::Language(_) | Detected::Outside(_) => Ok(detected),
+        Detected::OneOf(_) | Detected::Language(_) | Detected::Outside(_) => Ok(()),
     }
 }
 
@@ -282,7 +285,7 @@ fn check_default(
             let reading = read_run(plan, detector, run, VOTE_CONFIDENCE);
             match &reading {
                 RunReading::Read { .. } => tally.judged += 1,
-                RunReading::Abstained(reason) => tally.abstained(*reason),
+                RunReading::Abstained(reason) => tally.unjudged.count(*reason),
             }
             (*run, reading)
         }),
@@ -565,7 +568,7 @@ fn check_tags(
                     });
                 }
             }
-            RunReading::Abstained(reason) => tally.abstained(reason),
+            RunReading::Abstained(reason) => tally.unjudged.count(reason),
         }
     }
     match talkbank_model::model::NonEmptyVec::try_from(mismatches) {

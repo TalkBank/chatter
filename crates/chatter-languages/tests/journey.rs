@@ -20,6 +20,44 @@
 // and reads only that child's stdout and exit status; no file, environment variable or other
 // process-wide state is shared or mutated.
 
+/// What one run of the shipped binary printed over one committed fixture.
+struct Printed {
+    /// The fixture's bytes, for the digest a record is bound to.
+    source: String,
+    /// Stdout, for failure messages.
+    stdout: String,
+    /// Each line of stdout, parsed as one JSON object.
+    records: Vec<serde_json::Value>,
+}
+
+/// Run `chatter-languages --format FORMAT` over the committed fixture at
+/// `fixture` (relative to the checkout), requiring a successful exit.
+fn run_format(format: &str, fixture: &str) -> Printed {
+    let fixture = talkbank_repo::root()
+        .expect("runtime chatter checkout")
+        .join(fixture);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chatter-languages"))
+        .args(["--format", format])
+        .arg(&fixture)
+        .output()
+        .expect("audit process");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    let records = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
+        .collect();
+    Printed {
+        source: std::fs::read_to_string(&fixture).expect("fixture readable"),
+        stdout,
+        records,
+    }
+}
+
 /// Guards: the shipped command, with the real lingua detector, reports the authored reversed
 ///   `@Languages: ita, deu` transcript as `default-language-mismatch` naming German, as one
 ///   `type: file` JSON line followed by a `type: summary` line, and exits 0 because a finding is
@@ -31,24 +69,12 @@
 /// Concurrency: [chatter-languages-journey-isolation]
 #[test]
 fn reversed_languages_fixture_reports_a_default_language_mismatch_as_json() {
-    let fixture = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("test-fixtures/language-audit/reversed-languages.cha");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chatter-languages"))
-        .args(["--format", "json"])
-        .arg(&fixture)
-        .output()
-        .expect("audit process");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    let Printed {
+        stdout, records, ..
+    } = run_format(
+        "json",
+        "test-fixtures/language-audit/reversed-languages.cha",
     );
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
-    let records: Vec<serde_json::Value> = stdout
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
-        .collect();
     assert_eq!(records.len(), 2, "{stdout}");
     let file = &records[0];
     assert_eq!(file["type"], "file");
@@ -82,28 +108,17 @@ fn reversed_languages_fixture_reports_a_default_language_mismatch_as_json() {
 /// Concurrency: [chatter-languages-journey-isolation]
 #[test]
 fn precodes_format_reports_each_precode_with_the_bytes_digest() {
-    let fixture = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("test-fixtures/language-audit/reversed-languages.cha");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chatter-languages"))
-        .args(["--format", "precodes"])
-        .arg(&fixture)
-        .output()
-        .expect("audit process");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    let Printed {
+        source,
+        stdout,
+        records,
+    } = run_format(
+        "precodes",
+        "test-fixtures/language-audit/reversed-languages.cha",
     );
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
-    let records: Vec<serde_json::Value> = stdout
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
-        .collect();
     assert_eq!(records.len(), 2, "{stdout}");
     let file = &records[0];
     assert_eq!(file["type"], "precodes");
-    let source = std::fs::read_to_string(&fixture).expect("fixture readable");
     assert_eq!(
         file["source"],
         talkbank_transform::language_vetting::SourceDigest::of(&source).to_string()
@@ -146,24 +161,14 @@ fn unmarked_format_reads_every_unmarked_utterance() {
     use talkbank_transform::language_tagging::UnmarkedEvidence;
     use talkbank_transform::language_vetting::{EvidenceRecord, ReadRecord};
 
-    let fixture = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("test-fixtures/language-audit/reversed-languages.cha");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chatter-languages"))
-        .args(["--format", "unmarked"])
-        .arg(&fixture)
-        .output()
-        .expect("audit process");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    let Printed {
+        source,
+        stdout,
+        records,
+    } = run_format(
+        "unmarked",
+        "test-fixtures/language-audit/reversed-languages.cha",
     );
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
-    let records: Vec<serde_json::Value> = stdout
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
-        .collect();
     assert_eq!(records.len(), 2, "{stdout}");
     assert_eq!(records[0]["type"], "unmarked");
     assert_eq!(records[0]["primary"], "ita");
@@ -173,7 +178,6 @@ fn unmarked_format_reads_every_unmarked_utterance() {
         panic!("an unmarked record: {stdout}");
     };
     let vetting = unmarked.vetting;
-    let source = std::fs::read_to_string(&fixture).expect("fixture readable");
     assert_eq!(
         vetting.source,
         talkbank_transform::language_vetting::SourceDigest::of(&source)
@@ -218,28 +222,17 @@ fn unmarked_format_reads_every_unmarked_utterance() {
 fn orders_format_proposes_the_order_the_words_support() {
     use talkbank_transform::language_vetting::{EvidenceRecord, ReadRecord};
 
-    let fixture = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("test-fixtures/language-audit/reversed-languages.cha");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chatter-languages"))
-        .args(["--format", "orders"])
-        .arg(&fixture)
-        .output()
-        .expect("audit process");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    let Printed {
+        source,
+        stdout,
+        records,
+    } = run_format(
+        "orders",
+        "test-fixtures/language-audit/reversed-languages.cha",
     );
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
-    let records: Vec<serde_json::Value> = stdout
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
-        .collect();
     assert_eq!(records.len(), 2, "{stdout}");
     let file = &records[0];
     assert_eq!(file["type"], "orders");
-    let source = std::fs::read_to_string(&fixture).expect("fixture readable");
     assert_eq!(
         file["source"],
         talkbank_transform::language_vetting::SourceDigest::of(&source).to_string()
@@ -279,28 +272,14 @@ fn orders_format_proposes_the_order_the_words_support() {
 /// Concurrency: [chatter-languages-journey-isolation]
 #[test]
 fn shortcuts_format_lists_every_bare_shortcut_word() {
-    let fixture = talkbank_repo::root()
-        .expect("runtime chatter checkout")
-        .join("test-fixtures/tag-languages/third-code.cha");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_chatter-languages"))
-        .args(["--format", "shortcuts"])
-        .arg(&fixture)
-        .output()
-        .expect("audit process");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
-    let records: Vec<serde_json::Value> = stdout
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
-        .collect();
+    let Printed {
+        source,
+        stdout,
+        records,
+    } = run_format("shortcuts", "test-fixtures/tag-languages/third-code.cha");
     assert_eq!(records.len(), 2, "{stdout}");
     let file = &records[0];
     assert_eq!(file["type"], "shortcuts");
-    let source = std::fs::read_to_string(&fixture).expect("fixture readable");
     assert_eq!(
         file["source"],
         talkbank_transform::language_vetting::SourceDigest::of(&source).to_string()

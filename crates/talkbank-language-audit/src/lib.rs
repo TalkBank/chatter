@@ -99,9 +99,8 @@ pub use readings::{
     UnmarkedVetting,
 };
 pub use runs::{
-    DeclarationProblem, Declared, DetectionRun, OrderInputs, PrecodedUtterance, PrecodedUtterances,
-    Provenance, RunLabel, RunsRefusal, ShortcutWord, TranscriptRuns, UnmarkedUtterance,
-    UnmarkedUtterances,
+    DeclarationProblem, Declared, DetectionRun, PrecodedUtterance, PrecodedUtterances, Provenance,
+    RunLabel, RunsRefusal, TranscriptRuns, UnmarkedUtterance, UnmarkedUtterances,
 };
 pub use shortcuts::{
     ShortcutReadings, ShortcutVerdict, ShortcutVetting, ShortcutsRead, WordDetection,

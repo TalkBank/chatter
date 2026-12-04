@@ -12,6 +12,7 @@ mod retag_language;
 mod sanitize;
 mod tag_languages;
 mod vetted_repair;
+mod whole_file;
 
 pub(super) use drop_redundant_precodes::run_drop_redundant_precodes;
 pub(super) use fix_s::run_fix_s;

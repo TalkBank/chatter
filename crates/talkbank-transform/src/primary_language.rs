@@ -41,7 +41,7 @@ use talkbank_model::model::{
     PromotedLanguages, Promotion,
 };
 
-use crate::retag_language::holds_bare_shortcut;
+use crate::retag_language::shortcut_readings;
 
 /// What a promotion did to one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,11 +149,7 @@ pub fn promote_primary_language(
 
 /// Words whose language comes from a bare shortcut (`word@s` or a
 /// `<...> [@s]` span) under either declaration and resolves differently
-/// under `after` than under `before`.
-///
-/// Both resolutions are the model's own, per word in canonical order, so
-/// each utterance's baseline (its precode, or the declaration's primary) and
-/// every span scope are decided exactly as validation decides them. A precode
+/// under `after` than under `before` ([`shortcut_readings`]). A precode
 /// naming the new primary resolves to the same language whether or not it is
 /// later removed, so resolving before the removal is exact.
 fn reinterpreted_shortcut_words(
@@ -161,15 +157,8 @@ fn reinterpreted_shortcut_words(
     before: DeclaredLanguagesRef<'_>,
     after: DeclaredLanguagesRef<'_>,
 ) -> usize {
-    chat_file
-        .utterances()
-        // Only a word under a bare shortcut can resolve differently.
-        .filter(|utterance| holds_bare_shortcut(&utterance.main.content.content))
-        .map(|utterance| {
-            let (_, old) = utterance.resolve_languages(Ok(before)).into_parts();
-            let (_, new) = utterance.resolve_languages(Ok(after)).into_parts();
-            old.shortcut_words_changed(&new)
-        })
+    shortcut_readings(chat_file, before, after)
+        .map(|(old, new)| old.shortcut_words_changed(&new))
         .sum()
 }
 

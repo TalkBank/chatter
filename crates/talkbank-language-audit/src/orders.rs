@@ -59,7 +59,9 @@ use talkbank_model::model::{DeclaredLanguagesRef, LanguageCode, NonEmptyVec, Pro
 use talkbank_transform::language_vetting::SourceDigest;
 
 use super::detector::{Confidence, DetectorFamily};
-use super::findings::{DefaultLanguageFinding, FileAbstention, NotAMismatch, RunAbstention, Unjudged};
+use super::findings::{
+    DefaultLanguageFinding, FileAbstention, NotAMismatch, RunAbstention, Unjudged,
+};
 use super::plan::{Detected, FilePlan};
 use super::policy::{
     Detection, MIN_JUDGED_DEFAULT_RUNS, RunReading, TAG_MISMATCH_CONFIDENCE, VOTE_CONFIDENCE,

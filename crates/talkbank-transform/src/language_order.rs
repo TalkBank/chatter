@@ -57,13 +57,13 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use talkbank_model::ChatFileEdit;
 use talkbank_model::model::{
-    ChatFile, DeclaredLanguages, DeclaredLanguagesRef, LanguageCode, LanguageDeclarationError,
-    NonEmptyVec, UtteranceLanguage,
+    ChatFile, DeclaredLanguage, DeclaredLanguages, DeclaredLanguagesRef, LanguageCode,
+    LanguageDeclarationError, NonEmptyVec, UtteranceLanguage,
 };
 
 use crate::language_tagging::Reason;
 use crate::language_vetting::{EvidenceRecord, SourceDigest, VettingReadError, read_by_digest};
-use crate::retag_language::holds_bare_shortcut;
+use crate::retag_language::shortcut_readings;
 
 /// One person's decision about one transcript's `@Languages` order: the
 /// `order_decision` evidence record.
@@ -320,19 +320,25 @@ impl Effect {
             shortcut_words_reinterpreted: 0,
             shortcut_words_lost: 0,
         };
+        // An utterance's own language needs only its baseline; its words
+        // are resolved only where a bare shortcut can move them.
         for utterance in chat_file.utterances() {
-            let (old_language, old_words) = utterance.resolve_languages(Ok(before)).into_parts();
-            let (new_language, new_words) = utterance.resolve_languages(Ok(after)).into_parts();
+            let old_language = utterance.baseline_language(Ok(before));
+            let new_language = utterance.baseline_language(Ok(after));
             effect.utterances_relabelled += usize::from(old_language.code() != new_language.code());
-            effect.precodes_now_redundant += usize::from(matches!(
-                &new_language,
-                UtteranceLanguage::ResolvedTierScoped { code } if code == after.primary()
-            ));
-            // Only a word under a bare shortcut can resolve differently.
-            if holds_bare_shortcut(&utterance.main.content.content) {
-                effect.shortcut_words_reinterpreted += old_words.shortcut_words_changed(&new_words);
-                effect.shortcut_words_lost += old_words.shortcut_words_lost(&new_words);
-            }
+            // A precode is redundant when the declaration puts its code in
+            // force (E780): the model's role decision, not a code comparison.
+            let redundant = match &new_language {
+                UtteranceLanguage::ResolvedTierScoped { code } => {
+                    matches!(after.member(code), Some(DeclaredLanguage::InForce(_)))
+                }
+                UtteranceLanguage::ResolvedDefault { .. } | UtteranceLanguage::Unresolved => false,
+            };
+            effect.precodes_now_redundant += usize::from(redundant);
+        }
+        for (old_words, new_words) in shortcut_readings(chat_file, before, after) {
+            effect.shortcut_words_reinterpreted += old_words.shortcut_words_changed(&new_words);
+            effect.shortcut_words_lost += old_words.shortcut_words_lost(&new_words);
         }
         effect
     }

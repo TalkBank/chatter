@@ -43,8 +43,9 @@ use talkbank_model::alignment::helpers::{
     WordItem, WordItemMut, walk_code_switch_spans, walk_words, walk_words_mut,
 };
 use talkbank_model::model::{
-    ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, LanguageCode, Line, PrecodeReexpression,
-    Relabel, RelabelledHeaders, TierContent, UtteranceContent, Word, WordLanguageMarker,
+    ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, LanguageCode, LanguageMetadata, Line,
+    PrecodeReexpression, Relabel, RelabelledHeaders, TierContent, UtteranceContent, Word,
+    WordLanguageMarker,
 };
 
 /// What a retag changed, per notation, so a caller can report the work done
@@ -256,16 +257,47 @@ fn holds_shortcut(chat_file: &ChatFile) -> bool {
 /// changes, so a caller counting reinterpreted words resolves an utterance
 /// only when this holds.
 pub(crate) fn holds_bare_shortcut(content: &[UtteranceContent]) -> bool {
-    let mut found = false;
-    walk_code_switch_spans(content, &mut |span| {
-        found |= matches!(span, CodeSwitchSpan::Shortcut);
-    });
+    let mut found = holds_bare_shortcut_span(content);
     walk_words(content, None, &mut |item| {
         for_each_word(item, |word| {
             found |= matches!(word.language_marker(), Some(WordLanguageMarker::Shortcut));
         });
     });
     found
+}
+
+/// Whether a `<...> [@s]` span of one main tier carries a bare `@s`: the
+/// span half of [`holds_bare_shortcut`].
+pub(crate) fn holds_bare_shortcut_span(content: &[UtteranceContent]) -> bool {
+    let mut found = false;
+    walk_code_switch_spans(content, &mut |span| {
+        found |= matches!(span, CodeSwitchSpan::Shortcut);
+    });
+    found
+}
+
+/// The words of every utterance holding a bare shortcut
+/// ([`holds_bare_shortcut`]), resolved by the model under `before` and under
+/// `after`, per word in canonical order: the only words a change of
+/// declaration can resolve differently, so a repair that reorders or
+/// promotes counts its reinterpreted (and lost) shortcut words from these.
+///
+/// Both resolutions are the model's own, so each utterance's baseline (its
+/// precode, or the declaration's primary) and every span scope are decided
+/// exactly as validation decides them.
+pub(crate) fn shortcut_readings<'a>(
+    chat_file: &'a ChatFile,
+    before: DeclaredLanguagesRef<'a>,
+    after: DeclaredLanguagesRef<'a>,
+) -> impl Iterator<Item = (LanguageMetadata, LanguageMetadata)> + 'a {
+    chat_file
+        .utterances()
+        .filter(|utterance| holds_bare_shortcut(&utterance.main.content.content))
+        .map(move |utterance| {
+            let (_, old) = utterance.resolve_languages(Ok(before)).into_parts();
+            let (_, new) = utterance.resolve_languages(Ok(after)).into_parts();
+            (old, new)
+        })
 }
 
 /// Whether any mixed or ambiguous word marker names `from`.
@@ -321,6 +353,21 @@ fn for_each_word<'a>(item: WordItem<'a>, mut visit: impl FnMut(&'a Word)) {
     }
 }
 
+/// Visit, mutably, the word of a word item and every word of a
+/// replacement: the twin of [`for_each_word`] for a writer.
+pub(crate) fn for_each_word_mut(item: WordItemMut<'_>, mut visit: impl FnMut(&mut Word)) {
+    match item {
+        WordItemMut::Word(word) => visit(word),
+        WordItemMut::ReplacedWord(replaced) => {
+            visit(&mut replaced.word);
+            for word in &mut replaced.replacement.words {
+                visit(word);
+            }
+        }
+        WordItemMut::Separator(_) => {}
+    }
+}
+
 /// Whether any `<...> [@s:code]` span names `from`.
 fn names_code_in_span(chat_file: &ChatFile, from: &LanguageCode) -> bool {
     let mut found = false;
@@ -341,17 +388,11 @@ fn names_code_in_span(chat_file: &ChatFile, from: &LanguageCode) -> bool {
 
 /// Retag one word's own `@s:code` marker.
 fn retag_word_item(item: WordItemMut<'_>, from: &LanguageCode, to: &LanguageCode) -> usize {
-    match item {
-        WordItemMut::Word(word) => usize::from(retag_marker(word.language_marker_mut(), from, to)),
-        WordItemMut::ReplacedWord(replaced) => {
-            let mut n = usize::from(retag_marker(replaced.word.language_marker_mut(), from, to));
-            for word in &mut replaced.replacement.words {
-                n += usize::from(retag_marker(word.language_marker_mut(), from, to));
-            }
-            n
-        }
-        WordItemMut::Separator(_) => 0,
-    }
+    let mut retagged = 0;
+    for_each_word_mut(item, |word| {
+        retagged += usize::from(retag_marker(word.language_marker_mut(), from, to));
+    });
+    retagged
 }
 
 /// Retag a borrowed language payload, reporting whether it moved.

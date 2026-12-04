@@ -380,7 +380,7 @@ impl UnmarkedUtterances {
 /// `<...> [@s]` span), kept with its utterance so that what it resolves to
 /// can be asked under any `@Languages` order ([`Self::under`]).
 #[derive(Clone, Debug)]
-pub struct ShortcutWord<'f> {
+pub(crate) struct ShortcutWord<'f> {
     /// Its utterance's main-tier line.
     pub(super) line: MainTierLine,
     /// Where the bare `@s` sits.
@@ -432,7 +432,7 @@ impl ShortcutWord<'_> {
 /// words with an explicit `@s:code` are in the same language under every
 /// order, so they cannot tell orders apart and are not collected.
 #[derive(Clone, Debug)]
-pub struct OrderInputs<'f> {
+pub(crate) struct OrderInputs<'f> {
     pub(super) declared: Declared,
     /// The runs the one run grouping labels `Default`: whatever the order,
     /// the same words group the same way, since a `Default` run ends at
@@ -447,7 +447,7 @@ impl<'f> OrderInputs<'f> {
     ///
     /// # Errors
     /// The declaration cannot be used, or an utterance has no line.
-    pub fn of(file: &'f ErrorFreeSourceChat<'_>) -> Result<Self, RunsRefusal> {
+    pub(crate) fn of(file: &'f ErrorFreeSourceChat<'_>) -> Result<Self, RunsRefusal> {
         let mut unmarked_runs = Vec::new();
         let mut shortcut_words = Vec::new();
         let declared = walk(file, |utterance| {

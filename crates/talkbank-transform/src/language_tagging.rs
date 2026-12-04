@@ -89,15 +89,15 @@
 //! changed and should be regenerated.
 
 use serde::{Deserialize, Serialize};
-use talkbank_model::alignment::helpers::{WordItemMut, walk_code_switch_spans, walk_words_mut};
+use talkbank_model::alignment::helpers::walk_words_mut;
 use talkbank_model::model::{
-    CodeSwitchSpan, DeclaredLanguage, DeclaredLanguagesRef, LanguageCode, SwitchLanguage,
-    Utterance, Word, WordLanguageMarker,
+    DeclaredLanguage, DeclaredLanguagesRef, LanguageCode, SwitchLanguage, Utterance, Word,
+    WordLanguageMarker,
 };
 use talkbank_model::validation::{GoverningMark, LanguageResolution};
 
 use crate::language_vetting::MainTierLine;
-use crate::retag_language::holds_bare_shortcut;
+use crate::retag_language::{for_each_word_mut, holds_bare_shortcut, holds_bare_shortcut_span};
 use crate::vetted_repair::{Judgement, Scope, VettedRepair};
 
 /// What the detector's reading of an unmarked utterance means for it: the
@@ -253,7 +253,7 @@ enum ShortcutSpans {
 /// [`TagLanguages::judge`] from what a bare `@s` switches to from the tag's
 /// language ([`DeclaredLanguage::shortcut_alternate`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShortcutPlan {
+enum ShortcutPlan {
     /// The tag names the secondary: a bare `@s` now switches back to the
     /// primary, the intended restoration, and changed words are counted.
     Reinterpret,
@@ -299,7 +299,10 @@ impl VettedRepair for TagLanguages {
             Some(_) => Scope::Outside,
             None => Scope::Judged(UnmarkedUtterance {
                 declaration,
-                spans: shortcut_spans(&utterance.main.content.content),
+                spans: match holds_bare_shortcut_span(&utterance.main.content.content) {
+                    true => ShortcutSpans::Present,
+                    false => ShortcutSpans::Absent,
+                },
             }),
         }
     }
@@ -383,16 +386,6 @@ impl VettedRepair for TagLanguages {
     }
 }
 
-/// Whether `content` holds a bare `<...> [@s]` span.
-fn shortcut_spans(content: &[talkbank_model::model::UtteranceContent]) -> ShortcutSpans {
-    let mut spans = ShortcutSpans::Absent;
-    walk_code_switch_spans(content, &mut |span| match span {
-        CodeSwitchSpan::Shortcut => spans = ShortcutSpans::Present,
-        CodeSwitchSpan::Explicit(_) => {}
-    });
-    spans
-}
-
 /// Write each bare `word@s` of `utterance` as `word@s:code`, with the code
 /// the model resolves it to now, under `declaration` and the utterance's
 /// current baseline; return how many were written.
@@ -432,16 +425,7 @@ fn make_shortcuts_explicit(
     walk_words_mut(
         utterance.edit_tiers().main.content.content.as_mut_slice(),
         None,
-        &mut |item| match item {
-            WordItemMut::Word(word) => explicit(word),
-            WordItemMut::ReplacedWord(replaced) => {
-                explicit(&mut replaced.word);
-                for word in &mut replaced.replacement.words {
-                    explicit(word);
-                }
-            }
-            WordItemMut::Separator(_) => {}
-        },
+        &mut |item| for_each_word_mut(item, &mut explicit),
     );
     written
 }

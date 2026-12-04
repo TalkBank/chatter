@@ -461,12 +461,21 @@ flowchart LR
   codes with the declared ones as multisets (`LanguageCode` has no order,
   so by counts) and is the only source of the declaration written. A code
   added, dropped or repeated is a relabel, not a reorder, and is refused.
-- **Effects counted by the model's resolver.** Each utterance is resolved
-  under the declaration before and after (`Utterance::resolve_languages`):
-  utterances whose language changes (those without a precode, when the first
-  code moves), precodes that now name the first language (E780, kept), and
-  bare-`@s` words that resolve differently
+- **Effects counted by the model's resolver.** Each utterance's language
+  is its baseline under the declaration before and after
+  (`Utterance::baseline_language`): utterances whose language changes (those
+  without a precode, when the first code moves), and precodes whose code the
+  new declaration puts in force (`DeclaredLanguagesRef::member` is
+  `InForce`: E780, kept). Words are resolved (`Utterance::resolve_languages`)
+  only in utterances holding a bare shortcut, the only words a new order can
+  move, by `retag_language::shortcut_readings`, which `primary-language`
+  shares: bare-`@s` words that resolve differently
   (`LanguageMetadata::shortcut_words_changed`).
+- **One driver for whole-file repairs.** `reorder-languages` and
+  `primary-language` run on `chatter/src/commands/debug/whole_file.rs`
+  (`WholeFileRun`): opening, committing, the shared refusals, the REFUSED
+  report and the exit code; each command supplies only its edit and its
+  report lines.
 - **Refused, not repaired.** A word whose bare `@s` resolved before and
   resolves to nothing after (`LanguageMetadata::shortcut_words_lost`: its
   utterance's language is now third or later, E248) would lose its

@@ -423,7 +423,7 @@ fn read(
         },
         Reader::Among(among) => read_among(plan, among.as_ref(), &text)?,
     };
-    let detected = decidable(detected, label)?;
+    decidable(&detected, label)?;
     let named = match &detected {
         Detected::Language(code) => code == label,
         Detected::OneOf(_) | Detected::Outside(_) => false,

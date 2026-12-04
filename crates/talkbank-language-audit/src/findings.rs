@@ -414,10 +414,3 @@ pub struct RunTally {
     /// which end a run and are not judged.
     pub unlabelled_words: usize,
 }
-
-impl RunTally {
-    /// Count one run's abstention.
-    pub(super) fn abstained(&mut self, reason: RunAbstention) {
-        self.unjudged.count(reason);
-    }
-}
