@@ -397,17 +397,26 @@ flowchart TD
   exactly the same items, so fewer contradicted means more agreed and an
   abstention can never pass for agreement. An order that leaves a bare `@s`
   with no language (E248) is `LeavesShortcutsUnresolved` and never proposed.
-- **The proposal.** `OrderProposal::Reorder` only for the one comparable
-  order with strictly the fewest contradicted computed languages, fewer than
-  the transcriber's. Otherwise `Stands` with a `StandReason`: `Fewest` (the
-  transcriber's is among the fewest), `Tied` (several orders share the
-  fewest below it, named), `TooFewJudged` (check 1's minimum of eight judged
-  items, runs and words together), or `TranscriberNotComparable`.
+- **The proposal.** `OrderProposal::Reorder` when the comparable orders
+  with the fewest contradicted computed languages have strictly fewer than
+  the transcriber's and `least_move` chooses one: the only one, or, when
+  several share one first code, the one that is the model's
+  `DeclaredLanguage::promote` of that code over the transcriber's order
+  (that code first, the former primary second, the rest in relative order).
+  Otherwise `Stands` with a `StandReason`: `Fewest` (the transcriber's is
+  among the fewest), `Tied` (best orders `least_move` cannot choose
+  between, named), `TooFewJudged` (check 1's minimum of eight judged items,
+  runs and words together), or `TranscriberNotComparable`.
 
 A tie is common in a file with three or more codes: two orders with the same
 first code differ only in what bare `@s` words resolve to, and a single word
-is usually too short to judge. The tie is reported with its orders rather
-than broken by a rule the evidence does not support.
+is usually too short to judge. Those orders relabel exactly the same
+unmarked runs, so the evidence has already chosen the first code, and the
+tie is broken by moving nothing else: the promotion. A tie remains, and is
+reported with its orders, only when the best orders differ in their first
+code (they disagree about every unmarked run) or when the promotion is not
+among them (a tie decided by bare `@s` words alone, possible with four or
+more codes).
 
 `--format shortcuts` (`read_shortcuts`, `shortcuts.rs`) lists the bare-`@s`
 words one by one for the person deciding. It reuses the comparison whole:

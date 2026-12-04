@@ -35,16 +35,22 @@
 //!
 //! # The proposal: the transcriber's order stands unless beaten
 //!
-//! [`OrderProposal::Reorder`] names an order only when it alone has the
-//! fewest contradicted computed languages among the comparable orders,
-//! strictly fewer than the transcriber's. A tie, too few judged items, or a
-//! transcriber's order that cannot be compared leaves it standing
+//! [`OrderProposal::Reorder`] names an order only when the comparable
+//! orders with the fewest contradicted computed languages have strictly
+//! fewer than the transcriber's, and one of them is chosen: the only one,
+//! or, among several sharing one first code, the one that promotes that
+//! code and keeps every other code in the transcriber's relative order (the
+//! model's [`DeclaredLanguage::promote`], the order that moves the least).
+//! Too few judged items, a transcriber's order that cannot be compared, or
+//! best orders that no such rule chooses between leave it standing
 //! ([`OrderProposal::Stands`], with the [`StandReason`]); the type says
 //! which, so no reader decides it from a flag.
+//!
+//! [`DeclaredLanguage::promote`]: talkbank_model::model::DeclaredLanguage::promote
 
 use serde::Serialize;
 use talkbank_model::UtteranceLanguage;
-use talkbank_model::model::{DeclaredLanguagesRef, LanguageCode, NonEmptyVec};
+use talkbank_model::model::{DeclaredLanguagesRef, LanguageCode, NonEmptyVec, Promotion};
 use talkbank_transform::language_vetting::SourceDigest;
 
 use super::detector::{Confidence, DetectorFamily};
@@ -429,8 +435,10 @@ pub enum StandReason {
         /// Its contradicted computed languages.
         contradicted: usize,
     },
-    /// Several orders share the fewest, all fewer than the transcriber's:
-    /// the evidence does not choose among them.
+    /// Several orders share the fewest, all fewer than the transcriber's,
+    /// and neither the evidence nor the least move chooses among them:
+    /// their first codes differ, or none of them is the promotion of their
+    /// shared first code.
     Tied {
         /// Their contradicted computed languages.
         contradicted: usize,
@@ -445,8 +453,9 @@ pub enum StandReason {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum OrderProposal {
-    /// One order alone has the fewest contradicted computed languages,
-    /// fewer than the transcriber's.
+    /// The order with the fewest contradicted computed languages, fewer
+    /// than the transcriber's: the only one, or the one of several that
+    /// promotes their shared first code ([`least_move`]).
     Reorder {
         /// The order.
         order: HeaderOrder,
@@ -499,14 +508,14 @@ impl OrderProposal {
         }
         match fewest {
             Some((contradicted, orders)) if contradicted < transcriber_contradicted => {
-                match orders.rest().is_empty() {
-                    true => Self::Reorder {
-                        order: orders.first().clone(),
+                match least_move(&transcriber.order, &orders) {
+                    Some(order) => Self::Reorder {
+                        order: order.clone(),
                         contradicted,
                         transcriber_contradicted,
                         judged,
                     },
-                    false => Self::Stands(StandReason::Tied {
+                    None => Self::Stands(StandReason::Tied {
                         contradicted,
                         transcriber_contradicted,
                         orders,
@@ -527,6 +536,38 @@ impl OrderProposal {
             Self::Reorder { order, .. } => order,
             Self::Stands(_) => transcriber,
         }
+    }
+}
+
+/// The one of the `best` orders to propose: the only one, or, when several
+/// share one first code, the one that promotes that code over the
+/// `transcriber`'s and keeps every other code in its relative order (the
+/// model's [`DeclaredLanguage::promote`]): the least move that relabels the
+/// same unmarked runs. `None` when that rule chooses nothing: the best
+/// orders differ in their first code (they disagree about every unmarked
+/// run), or the promotion is not among them (a tie on bare-`@s` words alone,
+/// possible with four or more codes).
+///
+/// [`DeclaredLanguage::promote`]: talkbank_model::model::DeclaredLanguage::promote
+fn least_move<'o>(
+    transcriber: &HeaderOrder,
+    best: &'o NonEmptyVec<HeaderOrder>,
+) -> Option<&'o HeaderOrder> {
+    let first = best.first().first();
+    if best.rest().is_empty() {
+        return Some(best.first());
+    }
+    if best.iter().any(|order| order.first() != first) {
+        return None;
+    }
+    // Every order holds the transcriber's codes, so `first` is a member; a
+    // promotion of the transcriber's own first code is the transcriber's
+    // order, which is not among the alternatives.
+    match transcriber.declaration().member(first)?.promote() {
+        Promotion::Promoted(promoted) => best
+            .iter()
+            .find(|order| order.iter().eq(promoted.as_ref().iter())),
+        Promotion::AlreadyPrimary => None,
     }
 }
 

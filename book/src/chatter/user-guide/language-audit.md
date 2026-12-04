@@ -232,19 +232,25 @@ small count is `not_comparable`; one that leaves bare `@s` words without a
 language is `leaves_shortcuts_unresolved`. Only comparable orders are
 compared.
 
-The `proposal` is `{"outcome": "reorder", "order": [...]}` only when one
-order alone has the fewest contradicted computed languages, fewer than the
-transcriber's. Otherwise the transcriber's order stands, with the `reason`:
+The `proposal` is `{"outcome": "reorder", "order": [...]}` when the orders
+with the fewest contradicted computed languages have fewer than the
+transcriber's and one of them can be chosen: the only one, or, when several
+share the same first code, the one that moves that code to the front and
+keeps every other code in the transcriber's relative order (`cat, spa, eng`
+read as Spanish becomes `spa, cat, eng`, not `spa, eng, cat`). Otherwise
+the transcriber's order stands, with the `reason`:
 
 | `reason` | Means |
 | --- | --- |
 | `fewest` | No order has fewer contradictions than the transcriber's |
-| `tied` | Several orders share the fewest, fewer than the transcriber's; `orders` names them |
+| `tied` | Several orders share the fewest, fewer than the transcriber's, and the rule above picks none (their first codes differ, or the order that only moves the first code is not among them); `orders` names them |
 | `too_few_judged` | Fewer than eight runs and words were judged |
 | `transcriber_not_comparable` | The transcriber's own order blocks items or leaves words without a language |
 
 A tie is common with three or more codes: orders with the same first code
-differ only in what bare `@s` words mean, and one word rarely says. Each file
+differ only in what bare `@s` words mean, and one word rarely says. Such a
+tie relabels the same unmarked lines whichever order wins, so it is broken
+by moving the least, as above. Each file
 is one `"type": "orders"` object with `source` (the digest of the bytes
 read), `declared`, and `"status": "assessed"` with `transcriber`,
 `alternatives` and `proposal`, or `"status": "abstained"` with the

@@ -849,34 +849,38 @@ fn the_one_order_with_fewest_contradictions_is_proposed() {
     ));
 }
 
-/// Guards: the transcriber's order stands when the evidence does not choose: on a tie below
-///   it (the `spa, cat, eng` English file whose only bare `@s` word, `gat`, is too short: both
-///   English-first orders contradict nothing, and the tied orders are named); when it is already
-///   fewest (the correctly ordered `eng, spa` file); and with too few judged items (one-word
-///   utterances). A too-short bare `@s` word is counted unjudged under every order, never as
-///   agreeing.
+/// Guards: best orders that share one first code are not a reason to stand: the one that
+///   promotes that code and keeps the transcriber's relative order of the others is proposed.
+///   In the `spa, cat, eng` English file whose only bare `@s` word, `gat`, is too short, both
+///   English-first orders contradict nothing (the word is unjudged under every order, never
+///   agreeing), and `eng, spa, cat`, the promotion of `eng`, is proposed over `eng, cat, spa`.
+///   A tie the rule cannot break stands and is named: in the `deu, spa, cat, eng` English file,
+///   a Spanish and a Catalan bare `@s` word leave `eng, spa, deu, cat` and `eng, cat, deu, spa`
+///   at one contradiction each, and the promotion `eng, deu, spa, cat` (both words German) is
+///   not among them.
 /// Kind: policy
-/// Not a type: a tie or a shortage is a property of the counts over the detector's answers;
-///   the stand reasons are typed, deciding which applies is the policy.
+/// Not a type: which orders tie is a property of the counts over the detector's answers; the
+///   orders are permutations and the outcome an enum, choosing among the tied is the policy.
 /// State: [language-audit-fixture-state]
 /// Concurrency: none
 #[test]
-fn the_transcriber_order_stands_on_a_tie_or_without_evidence() {
+fn a_tie_on_one_first_code_proposes_its_promotion() {
     let tied = orders_fixture("third-code-order-tied.cha");
     let tied = compared(&tied);
-    let OrderProposal::Stands(StandReason::Tied {
+    let OrderProposal::Reorder {
+        order: proposed,
         contradicted,
         transcriber_contradicted,
-        orders,
-    }) = &tied.proposal
+        ..
+    } = &tied.proposal
     else {
-        panic!("expected a tie, got {:?}", tied.proposal);
+        panic!("expected a reorder, got {:?}", tied.proposal);
     };
+    assert_eq!(codes_of(proposed), order(&["eng", "spa", "cat"]));
     assert_eq!((*contradicted, *transcriber_contradicted), (0, 9));
-    assert_eq!(
-        orders.iter().map(codes_of).collect::<Vec<_>>(),
-        vec![order(&["eng", "spa", "cat"]), order(&["eng", "cat", "spa"])]
-    );
+    assert!(tied.alternatives.iter().any(|reading| {
+        codes_of(reading.order()) == order(&["eng", "cat", "spa"]) && reading.contradicted() == 0
+    }));
     for reading in std::iter::once(&tied.transcriber).chain(&tied.alternatives) {
         let words = reading.shortcut_words();
         assert_eq!(
@@ -887,6 +891,35 @@ fn the_transcriber_order_stands_on_a_tie_or_without_evidence() {
         );
     }
 
+    let unbroken = orders_fixture("unbroken-order-tie.cha");
+    let unbroken = compared(&unbroken);
+    let OrderProposal::Stands(StandReason::Tied {
+        contradicted,
+        transcriber_contradicted,
+        orders,
+    }) = &unbroken.proposal
+    else {
+        panic!("expected a tie, got {:?}", unbroken.proposal);
+    };
+    assert_eq!((*contradicted, *transcriber_contradicted), (1, 10));
+    assert_eq!(
+        orders.iter().map(codes_of).collect::<Vec<_>>(),
+        vec![
+            order(&["eng", "spa", "deu", "cat"]),
+            order(&["eng", "cat", "deu", "spa"])
+        ]
+    );
+}
+
+/// Guards: the transcriber's order stands when nothing beats it: when it is already fewest (the
+///   correctly ordered `eng, spa` file), and with too few judged items (one-word utterances).
+/// Kind: policy
+/// Not a type: a shortage or a lead is a property of the counts over the detector's answers;
+///   the stand reasons are typed, deciding which applies is the policy.
+/// State: [language-audit-fixture-state]
+/// Concurrency: none
+#[test]
+fn the_transcriber_order_stands_without_evidence_against_it() {
     let ordered = orders_fixture("ordered-bilingual.cha");
     assert!(
         matches!(
@@ -909,7 +942,8 @@ fn the_transcriber_order_stands_on_a_tie_or_without_evidence() {
 
 /// Guards: an order whose first code the detector has no model for (`glg`) judges none of the
 ///   unmarked runs, so its zero contradictions are not comparable: it stands `not_comparable`
-///   with every confidently read run blocked, and is never among the proposed or tied orders.
+///   with every confidently read run blocked, and is never proposed; the two Spanish-first
+///   orders tie, and the promotion of `spa`, `spa, eng, glg`, is proposed.
 /// Kind: policy
 /// Not a type: whether a label blocks a confident reading depends on the detector's answer for
 ///   the text at run time; the standing is typed, comparing only like with like is the policy.
@@ -934,13 +968,15 @@ fn an_order_that_judges_less_is_not_comparable() {
             reading.order()
         );
     }
-    let OrderProposal::Stands(StandReason::Tied { orders, .. }) = &assessment.proposal else {
-        panic!(
-            "expected a tie of the two Spanish-first orders, got {:?}",
-            assessment.proposal
-        );
-    };
-    assert!(orders.iter().all(|order| order.first() == &code("spa")));
+    assert!(
+        matches!(
+            &assessment.proposal,
+            OrderProposal::Reorder { order: proposed, .. }
+                if codes_of(proposed) == order(&["spa", "eng", "glg"])
+        ),
+        "{:?}",
+        assessment.proposal
+    );
 }
 
 /// Guards: a reorder changes what a bare `@s` word means, and both readings are shown: in the

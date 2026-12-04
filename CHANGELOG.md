@@ -16,7 +16,11 @@ version and are listed under "Changed" / "Removed".
   transcriber's order and each other order, how many unmarked runs and bare
   `@s` words the detector contradicts, the unjudged ones by reason, and
   whether the counts are comparable; then the order the words support, or
-  why the transcriber's order stands (fewest, tied, too few judged).
+  why the transcriber's order stands (fewest, tied, too few judged). Best
+  orders that share one first code are not a tie: the one that moves only
+  that code to the front, keeping the transcriber's relative order of the
+  rest, is proposed (`cat, spa, eng` read as Spanish becomes
+  `spa, cat, eng`).
 - `chatter-languages --format shortcuts` lists every bare `@s` word (its
   own `word@s`, or inside `<...> [@s]`) with its line, what the utterance
   and the word resolve to under the transcriber's order and under the

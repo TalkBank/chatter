@@ -109,9 +109,11 @@ pub(crate) enum Format {
     /// relative order), each with the unmarked runs and bare `@s` words the
     /// detector judged under it, how many it contradicts, the unjudged ones
     /// by reason, and whether its counts are comparable; then the proposal:
-    /// `reorder` when one order alone has the fewest contradicted computed
-    /// languages, fewer than the transcriber's, or `stands` with the reason
-    /// (`fewest`, `tied`, `too_few_judged`, `transcriber_not_comparable`).
+    /// `reorder` when the orders with the fewest contradicted computed
+    /// languages have fewer than the transcriber's and one is chosen (the
+    /// only one, or among several with one first code the one that moves
+    /// only that code to the front), or `stands` with the reason (`fewest`,
+    /// `tied`, `too_few_judged`, `transcriber_not_comparable`).
     /// The file's record (`type: orders`) carries the digest of the bytes
     /// judged. It only proposes: a person decides
     Orders,
