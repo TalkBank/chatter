@@ -232,7 +232,7 @@ tower-service = "0.3"
 tree-sitter-highlight = "0.27.2"
 
 # C compiler driver for send2clan
-cc = "1.12"
+cc = "1.13"
 
 # Logging
 tracing = "0.1"
