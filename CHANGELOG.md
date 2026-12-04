@@ -9,6 +9,15 @@ version and are listed under "Changed" / "Removed".
 
 ## [Unreleased]
 
+### Fixed
+
+- `chatter experimental transform tag-languages` with a decision naming a
+  third or later `@Languages` code no longer leaves bare `@s` words behind
+  (E248). Each bare `word@s` in the tagged utterance is written as
+  `word@s:code`, with the code it resolved to before the tag, so every word
+  keeps its language; an utterance holding a bare `<...> [@s]` span is left
+  and listed with the reason.
+
 ## [0.36.1] - 2026-12-03
 
 A patch release: the language-audit program reports its build, and

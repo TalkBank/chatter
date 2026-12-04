@@ -46,8 +46,12 @@ impl ReportedRepair for TagLanguages {
             0 => String::new(),
             words => format!("; {words} bare @s word(s) now resolve differently"),
         };
+        let explicit = match tagged.shortcut_words_made_explicit {
+            0 => String::new(),
+            words => format!("; {words} bare @s word(s) made explicit to keep their language"),
+        };
         format!(
-            "tagged [- {}] (detector: {}): {}{shortcut}",
+            "tagged [- {}] (detector: {}): {}{shortcut}{explicit}",
             tagged.code,
             detector_text(tagged.detector.as_ref()),
             tagged.reason
@@ -61,6 +65,10 @@ impl ReportedRepair for TagLanguages {
             LeftReason::NotRead => "not read".to_owned(),
             LeftReason::NotASwitch(code) => format!(
                 "the decision names {code}, which is not a switch from the primary language"
+            ),
+            LeftReason::ShortcutSpanUnderFurther(code) => format!(
+                "the decision names {code}, a third or later language, and a bare <...> [@s] \
+                 span here would then mean nothing (E248); mark the span's language explicitly"
             ),
         };
         format!("left: {why}")

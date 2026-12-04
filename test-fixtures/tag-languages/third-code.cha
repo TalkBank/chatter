@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	spa, cat, eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	spa|test|CHI|3;00.00||||Target_Child|||
+@ID:	spa|test|MOT|||||Mother|||
+*MOT:	quieres la pelota roja ?
+*CHI:	I want the pilota@s now .
+*CHI:	look at <la pilota> [@s] there .
+@End

@@ -319,7 +319,11 @@ unmarked utterance is reported as not applied. A file whose bytes do not
 match a record's digest is refused unchanged and the command exits 1, so a
 second run after `--apply` refuses every file it edited. Tagging an
 utterance that holds a bare `@s` word changes what that word resolves to;
-the report counts those words.
+the report counts those words. A bare `@s` has a meaning only between the
+first two `@Languages` codes, so a tag naming a third or later code first
+writes each bare `word@s` as `word@s:code`, with the code it resolved to
+before, and the report counts those too; an utterance holding a bare
+`<...> [@s]` span is left, with the reason, for a person to mark.
 The vetting is bound to the bytes it judged by a digest: a file changed
 since, or never vetted, is refused by name and the command exits 1. Every
 removal and every kept precode is printed with its line, so the preview is

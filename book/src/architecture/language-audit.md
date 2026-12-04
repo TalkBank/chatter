@@ -335,6 +335,21 @@ with `primary-language`): after a reversed declaration is repaired,
 tagging an Italian utterance is exactly what restores its `Pferd@s` to
 German.
 
+A bare shortcut has a meaning only between the first two declared codes
+(`DeclaredLanguage::shortcut_alternate`): under a third or later code it
+means nothing, and validation rejects it (E248). So `judge` picks a
+`ShortcutPlan` for every licence. A tag naming the secondary is
+`Reinterpret`: each bare `word@s` now resolves to the primary, which is a
+change the report counts. A tag naming a further code is `MakeExplicit`:
+before the precode is written, `make_shortcuts_explicit` resolves each bare
+`word@s` under the utterance's old language, through the same
+`GoverningMark::resolve_with_declaration` validation uses, and writes the
+code it resolved to as `word@s:code`, so the word keeps its language and
+the file stays valid. A bare `<...> [@s]` span under a further code has no
+single word to rewrite without restructuring the group, so an utterance
+holding one is left with `LeftReason::ShortcutSpanUnderFurther`; the person
+marks the span explicitly.
+
 ## Findings are typed, abstentions included
 
 `LanguageAudit` holds one finding per check, each an enum whose abstention

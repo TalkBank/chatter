@@ -63,7 +63,7 @@
 //! proof, [`talkbank_model::model::TierContent::write_switch_language`], so
 //! it cannot disagree with the decision.
 //!
-//! # Bare shortcuts change meaning, and are counted
+//! # Bare shortcuts: reinterpreted under the secondary, made explicit under a further code
 //!
 //! A bare `@s` switches between the primary and the secondary language, so
 //! in an utterance newly tagged with the secondary a bare `@s` word now
@@ -74,13 +74,27 @@
 //! before and after
 //! ([`talkbank_model::model::LanguageMetadata::shortcut_words_changed`]).
 //!
+//! From a third or later declared language a bare `@s` switches to nothing
+//! (E248: it cannot say which of the first two it means). So a tag naming a
+//! further code first makes every bare `word@s` of the utterance explicit,
+//! `word@s:code`, with the code the model resolved it to before the tag
+//! (the secondary, since the utterance was in the primary), and every word
+//! keeps its language. The model's own answer to "what does a bare `@s`
+//! switch to from this language" ([`DeclaredLanguage::shortcut_alternate`])
+//! chooses the plan, once, in the licence ([`ShortcutPlan`]). A bare
+//! `<...> [@s]` span has no mutable walk to rewrite it, so an utterance
+//! holding one is left, with that reason, rather than tagged into E248.
+//!
 //! Dependent tiers generated from the old labels, such as `%mor`, are not
 //! changed and should be regenerated.
 
 use serde::{Deserialize, Serialize};
+use talkbank_model::alignment::helpers::{WordItemMut, walk_code_switch_spans, walk_words_mut};
 use talkbank_model::model::{
-    DeclaredLanguage, DeclaredLanguagesRef, LanguageCode, SwitchLanguage, Utterance,
+    CodeSwitchSpan, DeclaredLanguage, DeclaredLanguagesRef, LanguageCode, SwitchLanguage,
+    Utterance, Word, WordLanguageMarker,
 };
+use talkbank_model::validation::{GoverningMark, LanguageResolution};
 
 use crate::language_vetting::MainTierLine;
 use crate::retag_language::holds_bare_shortcut;
@@ -189,6 +203,10 @@ pub enum LeftReason {
     /// The decision names a code that is not a switch away from the primary
     /// in this declaration: the primary itself, or an undeclared code.
     NotASwitch(LanguageCode),
+    /// The decision names a third or later declared code, and the utterance
+    /// holds a bare `<...> [@s]` span, which would then switch to nothing
+    /// (E248) and which this repair cannot rewrite as explicit.
+    ShortcutSpanUnderFurther(LanguageCode),
 }
 
 /// An unmarked utterance given a `[- code]` precode.
@@ -202,6 +220,10 @@ pub struct TaggedUtterance {
     pub detector: Option<UnmarkedEvidence>,
     /// Words marked by a bare shortcut whose language the tag changed.
     pub shortcut_words_reinterpreted: usize,
+    /// Bare `word@s` markers written as `word@s:code`, with the language
+    /// they had, because the tag names a further code from which a bare
+    /// `@s` switches to nothing.
+    pub shortcut_words_made_explicit: usize,
 }
 
 /// The repair: tag each unmarked utterance a reader decided is in another
@@ -213,6 +235,32 @@ pub struct TagLanguages;
 /// declaration its decision is checked against.
 pub struct UnmarkedUtterance<'d> {
     declaration: DeclaredLanguagesRef<'d>,
+    /// Whether it holds a bare `<...> [@s]` span, found while scoping.
+    spans: ShortcutSpans,
+}
+
+/// Whether an utterance holds a bare `<...> [@s]` span, whose meaning a tag
+/// can change and which this repair has no writer for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShortcutSpans {
+    /// None.
+    Absent,
+    /// At least one.
+    Present,
+}
+
+/// What a tag does to the utterance's bare shortcuts, chosen in
+/// [`TagLanguages::judge`] from what a bare `@s` switches to from the tag's
+/// language ([`DeclaredLanguage::shortcut_alternate`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShortcutPlan {
+    /// The tag names the secondary: a bare `@s` now switches back to the
+    /// primary, the intended restoration, and changed words are counted.
+    Reinterpret,
+    /// The tag names a further code: a bare `@s` would switch to nothing
+    /// (E248), so each bare `word@s` is first made `word@s:code` with the
+    /// language it had.
+    MakeExplicit,
 }
 
 /// Permission to tag one utterance, made only by [`TagLanguages::judge`].
@@ -223,6 +271,8 @@ pub struct UnmarkedUtterance<'d> {
 pub struct TagLicence<'d> {
     /// The proof the code is declared and switches, which the writer takes.
     language: SwitchLanguage<'d>,
+    /// What happens to the utterance's bare shortcuts.
+    shortcuts: ShortcutPlan,
     /// The declaration, to resolve the utterance's words before and after.
     declaration: DeclaredLanguagesRef<'d>,
     /// The reader's reason.
@@ -247,7 +297,10 @@ impl VettedRepair for TagLanguages {
             // A precoded utterance is not this repair's: a decision at its
             // line is reported as not applied.
             Some(_) => Scope::Outside,
-            None => Scope::Judged(UnmarkedUtterance { declaration }),
+            None => Scope::Judged(UnmarkedUtterance {
+                declaration,
+                spans: shortcut_spans(&utterance.main.content.content),
+            }),
         }
     }
 
@@ -263,12 +316,30 @@ impl VettedRepair for TagLanguages {
             Reading::Keep => Judgement::Leave(LeftReason::Kept(item.reason.clone())),
             Reading::Unclear => Judgement::Leave(LeftReason::Unclear(item.reason.clone())),
             Reading::Tag(code) => match judged.declaration.member(code) {
-                Some(DeclaredLanguage::Switch(language)) => Judgement::Apply(TagLicence {
-                    language,
-                    declaration: judged.declaration,
-                    reason: item.reason.clone(),
-                    detector: item.detector.clone(),
-                }),
+                Some(DeclaredLanguage::Switch(language)) => {
+                    // What a bare `@s` switches to from the tag's language:
+                    // the primary from the secondary, nothing from a further
+                    // code.
+                    let shortcuts = match (
+                        DeclaredLanguage::Switch(language).shortcut_alternate(),
+                        judged.spans,
+                    ) {
+                        (Some(_), _) => ShortcutPlan::Reinterpret,
+                        (None, ShortcutSpans::Absent) => ShortcutPlan::MakeExplicit,
+                        (None, ShortcutSpans::Present) => {
+                            return Judgement::Leave(LeftReason::ShortcutSpanUnderFurther(
+                                code.clone(),
+                            ));
+                        }
+                    };
+                    Judgement::Apply(TagLicence {
+                        language,
+                        shortcuts,
+                        declaration: judged.declaration,
+                        reason: item.reason.clone(),
+                        detector: item.detector.clone(),
+                    })
+                }
                 Some(DeclaredLanguage::InForce(_)) | None => {
                     Judgement::Leave(LeftReason::NotASwitch(code.clone()))
                 }
@@ -278,6 +349,14 @@ impl VettedRepair for TagLanguages {
 
     fn apply(&self, licence: TagLicence<'_>, utterance: &mut Utterance) -> TaggedUtterance {
         let code = licence.language.code().clone();
+        // Under a further code, each bare `word@s` keeps its language by
+        // becoming explicit before the tag moves the baseline it switched
+        // from; the judge left an utterance with a bare span it cannot
+        // rewrite.
+        let shortcut_words_made_explicit = match licence.shortcuts {
+            ShortcutPlan::Reinterpret => 0,
+            ShortcutPlan::MakeExplicit => make_shortcuts_explicit(utterance, licence.declaration),
+        };
         // Only a word under a bare shortcut can resolve differently, so the
         // words are resolved before and after only when there is one.
         let shortcut_words_reinterpreted =
@@ -299,8 +378,72 @@ impl VettedRepair for TagLanguages {
             reason: licence.reason,
             detector: licence.detector,
             shortcut_words_reinterpreted,
+            shortcut_words_made_explicit,
         }
     }
+}
+
+/// Whether `content` holds a bare `<...> [@s]` span.
+fn shortcut_spans(content: &[talkbank_model::model::UtteranceContent]) -> ShortcutSpans {
+    let mut spans = ShortcutSpans::Absent;
+    walk_code_switch_spans(content, &mut |span| match span {
+        CodeSwitchSpan::Shortcut => spans = ShortcutSpans::Present,
+        CodeSwitchSpan::Explicit(_) => {}
+    });
+    spans
+}
+
+/// Write each bare `word@s` of `utterance` as `word@s:code`, with the code
+/// the model resolves it to now, under `declaration` and the utterance's
+/// current baseline; return how many were written.
+///
+/// A word's own marker governs it whatever span encloses it, so it is
+/// resolved as its own mark ([`GoverningMark::of`] with no span). A bare
+/// shortcut that resolves to no single language now is left as it is: it
+/// had none to keep.
+fn make_shortcuts_explicit(
+    utterance: &mut Utterance,
+    declaration: DeclaredLanguagesRef<'_>,
+) -> usize {
+    let baseline = utterance.baseline_language(Ok(declaration));
+    let baseline = baseline.code();
+    let mut written = 0;
+    let mut explicit = |word: &mut Word| {
+        if !matches!(word.language_marker(), Some(WordLanguageMarker::Shortcut)) {
+            return;
+        }
+        let resolved = GoverningMark::of(word, None)
+            .resolve_with_declaration(baseline, Ok(declaration))
+            .resolution;
+        match (resolved, word.language_marker_mut()) {
+            (LanguageResolution::Single(code), Some(marker)) => {
+                *marker = WordLanguageMarker::Explicit(code);
+                written += 1;
+            }
+            (
+                LanguageResolution::Single(_)
+                | LanguageResolution::Multiple(_)
+                | LanguageResolution::Ambiguous(_)
+                | LanguageResolution::Unresolved,
+                _,
+            ) => {}
+        }
+    };
+    walk_words_mut(
+        utterance.edit_tiers().main.content.content.as_mut_slice(),
+        None,
+        &mut |item| match item {
+            WordItemMut::Word(word) => explicit(word),
+            WordItemMut::ReplacedWord(replaced) => {
+                explicit(&mut replaced.word);
+                for word in &mut replaced.replacement.words {
+                    explicit(word);
+                }
+            }
+            WordItemMut::Separator(_) => {}
+        },
+    );
+    written
 }
 
 /// Write the tag the licence proves a switch.
@@ -418,5 +561,64 @@ mod tests {
         );
         assert!(out.contains("*CHI:\t[- eng] I want the ball .\n"), "{out}");
         assert!(out.contains("*CHI:\tguarda la palla .\n"), "{out}");
+    }
+    /// Guards: tagging an utterance with a THIRD declared code (`spa, cat, eng`, `[- eng]`)
+    ///   writes its bare `pilota@s` as `pilota@s:cat`, the language it had, so the result is
+    ///   the authored expected transcript and has no error; before this, the bare `@s` stayed
+    ///   and switched to nothing (E248). An utterance holding a bare `<...> [@s]` span, which
+    ///   has no writer, is left with that reason rather than tagged into E248.
+    /// Kind: transcript
+    /// Not a type: the licence's shortcut plan is chosen by type from the model's own
+    ///   "what a bare @s switches to" answer; what remains is the rendered transcript and its
+    ///   validity, which only the authored bytes and the validator witness.
+    /// State: [language-tagging-embedded-bytes]
+    /// Concurrency: [immutable-input-owned-models]
+    #[test]
+    fn a_further_code_tag_makes_bare_shortcuts_explicit() {
+        let source = include_str!("../../../test-fixtures/tag-languages/third-code.cha");
+        let eng = r#"{"tag":"eng"}"#;
+        let decisions = [decision(8, eng, "null"), decision(9, eng, "null")];
+        let (outcome, out) = run_repair(&TagLanguages, source, "read_decisions", &decisions);
+        let tagged: Vec<_> = outcome
+            .changed
+            .iter()
+            .map(|tag| {
+                (
+                    tag.line.get().get(),
+                    tag.what.shortcut_words_made_explicit,
+                    tag.what.shortcut_words_reinterpreted,
+                )
+            })
+            .collect();
+        assert_eq!(tagged, vec![(8, 1, 0)]);
+        let left: Vec<_> = outcome
+            .left
+            .iter()
+            .map(|left| (left.line.get().get(), left.what.clone()))
+            .collect();
+        assert_eq!(
+            left,
+            vec![
+                (7, LeftReason::NotRead),
+                (9, LeftReason::ShortcutSpanUnderFurther(code("eng")))
+            ]
+        );
+        assert_eq!(
+            out,
+            include_str!("../../../test-fixtures/tag-languages/third-code-expected.cha")
+        );
+        let mut written = crate::test_support::parse(&out);
+        let errors = talkbank_model::ErrorCollector::new();
+        written.document_mut().report(
+            talkbank_model::validation::ReportCoverage::complete(),
+            &errors,
+            talkbank_model::model::TranscriptName::Anonymous,
+        );
+        let errors: Vec<_> = errors
+            .into_vec()
+            .into_iter()
+            .filter(|error| error.is_error())
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}");
     }
 }
