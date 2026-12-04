@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use talkbank_model::model::WordLanguageMarker;
+use talkbank_model::model::WriteChat;
 use talkbank_transform::word_tagging::{LeftWords, TagWordLanguages, TaggedWords, WordKey};
 
 use super::vetted_repair::{ReportedRepair, Tally};
@@ -44,7 +44,10 @@ impl ReportedRepair for TagWordLanguages {
                 format!(
                     "{}: {} -> {} ({}): {}",
                     word.key,
-                    marker_text(word.before.as_ref()),
+                    // As CHAT writes it, or `no marker`.
+                    word.before
+                        .as_ref()
+                        .map_or_else(|| "no marker".to_owned(), WriteChat::to_chat_string),
                     word.mark,
                     word.language,
                     word.reason
@@ -84,30 +87,6 @@ impl ReportedRepair for TagWordLanguages {
             }
         }
     }
-}
-
-/// A word's marker before the write, for a person.
-fn marker_text(marker: Option<&WordLanguageMarker>) -> String {
-    match marker {
-        None => "no marker".to_owned(),
-        Some(WordLanguageMarker::Shortcut) => "@s".to_owned(),
-        Some(WordLanguageMarker::Explicit(code)) => format!("@s:{code}"),
-        Some(WordLanguageMarker::Multiple(codes)) => {
-            format!("@s:{}", joined(codes.as_slice(), "+"))
-        }
-        Some(WordLanguageMarker::Ambiguous(codes)) => {
-            format!("@s:{}", joined(codes.as_slice(), "&"))
-        }
-    }
-}
-
-/// Codes joined by a marker's separator.
-fn joined(codes: &[talkbank_model::model::LanguageCode], separator: &str) -> String {
-    codes
-        .iter()
-        .map(talkbank_model::model::LanguageCode::as_str)
-        .collect::<Vec<_>>()
-        .join(separator)
 }
 
 /// Words, for a person.

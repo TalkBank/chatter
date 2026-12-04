@@ -4,7 +4,7 @@
 //! - [Languages header](https://talkbank.org/0info/manuals/CHAT.html#Languages_Header)
 //! - [Language switching](https://talkbank.org/0info/manuals/CHAT.html#Language_Switching)
 
-use crate::model::{LanguageCode, LanguageCodeError, MultipleLanguageCodes};
+use crate::model::{ChatWriter, LanguageCode, LanguageCodeError, MultipleLanguageCodes, WriteChat};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +70,41 @@ impl WordLanguageMarker {
             LanguageCode::new(payload).map(Self::Explicit)
         }
     }
+}
+
+/// THE ONE RENDERING of a word-level language marker: `@s`, `@s:code`,
+/// `@s:code+code` or `@s:code&code`. A word's suffix
+/// ([`super::WordSuffix`]) and every report of a marker write it through
+/// here.
+impl WriteChat for WordLanguageMarker {
+    fn write_chat<W: ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {
+        w.write_str("@s")?;
+        match self {
+            Self::Shortcut => Ok(()),
+            Self::Explicit(code) => {
+                w.write_char(':')?;
+                code.write_chat(w)
+            }
+            Self::Multiple(codes) => write_codes(w, codes, '+'),
+            Self::Ambiguous(codes) => write_codes(w, codes, '&'),
+        }
+    }
+}
+
+/// `:` and the codes of a several-language marker, joined by `separator`.
+fn write_codes<W: ChatWriter>(
+    w: &mut W,
+    codes: &MultipleLanguageCodes,
+    separator: char,
+) -> Result<(), W::Error> {
+    w.write_char(':')?;
+    for (index, code) in codes.as_slice().iter().enumerate() {
+        if index > 0 {
+            w.write_char(separator)?;
+        }
+        code.write_chat(w)?;
+    }
+    Ok(())
 }
 
 /// Why a word cannot take a word-level language marker.

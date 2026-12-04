@@ -451,12 +451,12 @@ impl WordLanguageMark {
     }
 }
 
+/// For a person: the marker as CHAT writes it, or `no marker`.
 impl std::fmt::Display for WordLanguageMark {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.0 {
-            WordMark::Unmarked => f.write_str("no marker"),
-            WordMark::Shortcut => f.write_str("@s"),
-            WordMark::Explicit(code) => write!(f, "@s:{code}"),
+        match self.marker() {
+            None => f.write_str("no marker"),
+            Some(marker) => crate::model::WriteChat::write_chat(&marker, f),
         }
     }
 }

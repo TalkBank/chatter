@@ -1,7 +1,7 @@
 //! One owner for a word's optional `@` suffix.
 
 use super::{FormType, WordLanguageMarker};
-use crate::model::{ChatWriter, MultipleLanguageCodes, WriteChat};
+use crate::model::{ChatWriter, WriteChat};
 use talkbank_derive::{SemanticEq, SpanShift};
 
 /// Two independently supplied `@` markers cannot occupy one word suffix.
@@ -90,33 +90,8 @@ impl WriteChat for WordSuffix {
                 w.write_char('@')?;
                 form.write_chat(w)
             }
-            Self::Language(marker) => {
-                w.write_str("@s")?;
-                match marker {
-                    WordLanguageMarker::Shortcut => Ok(()),
-                    WordLanguageMarker::Explicit(code) => {
-                        w.write_char(':')?;
-                        code.write_chat(w)
-                    }
-                    WordLanguageMarker::Multiple(codes) => write_codes(w, codes, '+'),
-                    WordLanguageMarker::Ambiguous(codes) => write_codes(w, codes, '&'),
-                }
-            }
+            Self::Language(marker) => marker.write_chat(w),
         }
     }
 }
 
-fn write_codes<W: ChatWriter>(
-    w: &mut W,
-    codes: &MultipleLanguageCodes,
-    separator: char,
-) -> Result<(), W::Error> {
-    w.write_char(':')?;
-    for (index, code) in codes.as_slice().iter().enumerate() {
-        if index > 0 {
-            w.write_char(separator)?;
-        }
-        code.write_chat(w)?;
-    }
-    Ok(())
-}
