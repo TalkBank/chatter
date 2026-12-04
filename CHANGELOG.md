@@ -63,6 +63,12 @@ version and are listed under "Changed" / "Removed".
   marker that may be the trace of a header listed in the wrong order. E780
   and E257 are retired and will not be reused.
 
+### Removed
+
+- Library: `Word::language_marker_mut`. A word's language marker has one
+  writer, `Word::language_slot_mut()` then `LanguageSlot::write_language`,
+  which takes a `WordLanguageMark`; see the migration guide.
+
 ### Fixed
 
 - `chatter experimental transform tag-languages` with a decision naming a

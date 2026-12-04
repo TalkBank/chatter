@@ -232,23 +232,16 @@ impl WordBody {
         self.spelling.suffix()
     }
 
-    pub(super) fn language_marker_mut(&mut self) -> Option<&mut WordLanguageMarker> {
-        self.spelling.language_marker_mut()
-    }
-
-    pub(super) fn clear_language_marker(&mut self) {
-        self.spelling.clear_language_marker();
-    }
-
-    pub(super) const fn language_slot(&self) -> Result<(), super::LanguageSlotRefusal> {
+    pub(super) fn language_slot(
+        &self,
+    ) -> Result<Option<&WordLanguageMarker>, super::LanguageSlotRefusal> {
         self.spelling.language_slot()
     }
 
-    pub(super) fn write_language_marker(
+    pub(super) fn language_slot_mut(
         &mut self,
-        marker: Option<WordLanguageMarker>,
-    ) -> Result<(), super::LanguageSlotRefusal> {
-        self.spelling.write_language_marker(marker)
+    ) -> Result<super::LanguageSlot<'_>, super::LanguageSlotRefusal> {
+        self.spelling.language_slot_mut()
     }
 
     pub(super) const fn phonetic_leaf(&self) -> Option<&WordContent> {

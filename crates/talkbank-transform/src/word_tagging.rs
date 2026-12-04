@@ -6,7 +6,7 @@
 //! that spelling in the utterance, the language, and why). This repair
 //! writes the smallest marker that makes the model resolve the word to
 //! that language, through the model's one word-language writer
-//! ([`talkbank_model::model::Word::write_language`]):
+//! ([`talkbank_model::model::LanguageSlot::write_language`]):
 //!
 //! | The decided language, beside the utterance's | Marker written |
 //! | --- | --- |
@@ -37,7 +37,7 @@
 //!     S --> J
 //!     J -->|"any word refused"| L["left: every reason"]
 //!     J -->|"every word already right"| R["left: already right"]
-//!     J -->|"WordLicence: one WordLanguageMark per word"| A["apply: Word::write_language"]
+//!     J -->|"WordLicence: one WordLanguageMark per word"| A["apply: LanguageSlot::write_language"]
 //! ```
 
 use std::collections::{BTreeMap, HashMap};
@@ -364,7 +364,7 @@ impl VettedRepair for TagWordLanguages {
                         marker: word.language_marker().cloned(),
                         resolved,
                         in_span: span.is_some(),
-                        slot: word.language_slot(),
+                        slot: word.language_slot().map(|_| ()),
                     },
                 );
             });
@@ -435,8 +435,11 @@ impl VettedRepair for TagWordLanguages {
             // unchanged since; a refusal here leaves it pending, reported
             // as missed.
             if let Some(write) = pending.remove(&key) {
-                match word.write_language(&write.mark) {
-                    Ok(()) => written.push(write),
+                match word.language_slot_mut() {
+                    Ok(slot) => {
+                        slot.write_language(&write.mark);
+                        written.push(write);
+                    }
                     Err(_) => {
                         pending.insert(key, write);
                     }

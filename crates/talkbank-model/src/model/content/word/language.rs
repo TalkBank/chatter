@@ -118,6 +118,44 @@ pub enum LanguageSlotRefusal {
     FormMarker,
 }
 
+/// Proof that a word's one suffix slot can take a word-level language
+/// marker: it is empty or already holds one, and the word is not a phonetic
+/// form.
+///
+/// Made only by [`super::Word::language_slot_mut`], the one classifier, so
+/// holding one is the admission; writing through it cannot fail and needs
+/// no second check.
+pub struct LanguageSlot<'w>(&'w mut Option<super::WordSuffix>);
+
+impl<'w> LanguageSlot<'w> {
+    /// The slot, after the classifier admitted it.
+    pub(super) const fn admitted(suffix: &'w mut Option<super::WordSuffix>) -> Self {
+        Self(suffix)
+    }
+
+    /// The marker the slot holds now, if any.
+    #[must_use]
+    pub fn marker(&self) -> Option<&WordLanguageMarker> {
+        self.0.as_ref().and_then(super::WordSuffix::language_marker)
+    }
+
+    /// Write the marker `mark` stands for, or remove the marker when it
+    /// stands for none.
+    ///
+    /// THE ONE WRITER of a word's language for transforms. It takes a
+    /// [`crate::model::WordLanguageMark`]: the smallest marker for a decided
+    /// language, made from the declaration the word is read under, or an
+    /// explicit `@s:code` ([`crate::model::WordLanguageMark::explicit`]).
+    pub fn write_language(self, mark: &crate::model::WordLanguageMark) {
+        self.write(mark.marker());
+    }
+
+    /// Put `marker`, or no marker, in the slot.
+    pub(crate) fn write(self, marker: Option<WordLanguageMarker>) {
+        *self.0 = marker.map(super::WordSuffix::Language);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::WordLanguageMarker;

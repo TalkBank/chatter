@@ -280,6 +280,7 @@ pub use content::{
     InvalidTimedPauseSpelling,
     InvalidWordPosTag,
     LanguagePrecode,
+    LanguageSlot,
     LanguageSlotRefusal,
     LeadingText,
     LeafRun,

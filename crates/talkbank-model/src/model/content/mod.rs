@@ -99,7 +99,7 @@ pub use word::{
     AdjacentRunLeaves, AuthoredWordRole, CADelimiter, CADelimiterType, CAElement, CAElementType,
     CaOmissionNotOneSpan, ConflictingWordSuffixes, CountingPolicy, FormLabel, FormMarkerPayload,
     FormType, GlueFreeContents, IndexDigitAfterPoint, InvalidFormLabel, InvalidWordPosTag,
-    LanguageSlotRefusal, LeadingText, LeafRun, LexicalKey, LexicalSpelling, NoLexicalKey,
+    LanguageSlot, LanguageSlotRefusal, LeadingText, LeafRun, LexicalKey, LexicalSpelling, NoLexicalKey,
     OmissionKind, PrefixCategory, RecoveredWordRole, ReplacementCounting, RetraceCounting,
     ShorteningItem, ShorteningMarker, UndeclaredFormMarker, UnderlineMarker, UntranscribedStatus,
     UntranscribedStretch, VocalizationKind, Word, WordCategory, WordCliticBoundary,

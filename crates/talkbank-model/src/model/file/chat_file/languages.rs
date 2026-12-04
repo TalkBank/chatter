@@ -209,7 +209,7 @@ impl<'a> DeclaredLanguagesRef<'a> {
     ) -> WordLanguageMark {
         match self.member(target) {
             Some(target) => target.word_mark_in(utterance),
-            None => WordLanguageMark(WordMark::Explicit(target.clone())),
+            None => WordLanguageMark::explicit(target.clone()),
         }
     }
 
@@ -419,13 +419,17 @@ impl<'a> DeclaredLanguage<'a> {
 /// The word-level language marker a writer puts on one word: none, a bare
 /// `@s`, or `@s:code`.
 ///
-/// Made only by [`DeclaredLanguage::word_mark_in`] and
+/// The smallest marker for a decided language is made only by
+/// [`DeclaredLanguage::word_mark_in`] and
 /// [`DeclaredLanguagesRef::word_mark_for`], from the declaration the word is
-/// read under, and written only by [`crate::model::Word::write_language`].
+/// read under; [`Self::explicit`] makes `@s:code`, which names its language
+/// outright under any declaration. A mark is written only by
+/// [`crate::model::LanguageSlot::write_language`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WordLanguageMark(WordMark);
 
-/// The three markers, private so no caller can name one without a proof.
+/// The three markers, private so a caller names one only through the
+/// constructors above: a role proof, or an explicit code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum WordMark {
     /// The utterance's own language: no marker.
@@ -437,6 +441,16 @@ enum WordMark {
 }
 
 impl WordLanguageMark {
+    /// `@s:code`: the word is in `code`, whatever the utterance's language
+    /// and the declaration. A word-level explicit marker may name a code
+    /// the declaration does not list, so this needs no role proof; it is
+    /// not always the smallest marker (see
+    /// [`DeclaredLanguagesRef::word_mark_for`]).
+    #[must_use]
+    pub const fn explicit(code: LanguageCode) -> Self {
+        Self(WordMark::Explicit(code))
+    }
+
     /// The marker as the model stores it in a word's suffix slot; `None`
     /// is no marker.
     #[must_use]

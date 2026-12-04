@@ -76,6 +76,23 @@ struct ConflictingSpelling {
     reason: SpellingConflict,
 }
 
+/// THE ONE CLASSIFIER of where a word-level language marker goes: the
+/// suffix slot of a structured or conflicting spelling; a phonetic form has
+/// none. Written once for both borrows (`&` for reading, `&mut` and `mut`
+/// for the writer's proof), so the reading and the writer cannot disagree about
+/// which spellings have a slot.
+macro_rules! language_suffix {
+    ($spelling:expr $(, $mutability:tt)?) => {
+        match $spelling {
+            Spelling::Structured { suffix, .. } => Ok(&$($mutability)? suffix.0),
+            Spelling::Conflicting(raw) => Ok(&$($mutability)? raw.suffix),
+            Spelling::Phonetic(_) | Spelling::EmptyPhonetic(_) => {
+                Err(super::LanguageSlotRefusal::Phonetic)
+            }
+        }
+    };
+}
+
 #[derive(Clone, Debug, PartialEq, SemanticEq, SpanShift)]
 pub(super) struct WordSpelling(Spelling);
 
@@ -303,50 +320,25 @@ impl WordSpelling {
         }
     }
 
-    fn suffix_for_language_edit(&mut self) -> Option<&mut Option<WordSuffix>> {
-        match &mut self.0 {
-            Spelling::Structured { suffix, .. } => Some(&mut suffix.0),
-            Spelling::Conflicting(raw) => Some(&mut raw.suffix),
-            Spelling::Phonetic(_) | Spelling::EmptyPhonetic(_) => None,
-        }
+    /// The marker this spelling's suffix slot holds, if any, or why the
+    /// spelling cannot hold one: the read-only view of
+    /// [`Self::language_slot_mut`], from the same classifier.
+    pub(super) fn language_slot(
+        &self,
+    ) -> Result<Option<&super::WordLanguageMarker>, super::LanguageSlotRefusal> {
+        let suffix = language_suffix!(&self.0)?;
+        slot_admits_language(suffix.as_ref())?;
+        Ok(suffix.as_ref().and_then(WordSuffix::language_marker))
     }
 
-    pub(super) fn language_marker_mut(&mut self) -> Option<&mut super::WordLanguageMarker> {
-        self.suffix_for_language_edit()?
-            .as_mut()?
-            .language_marker_mut()
-    }
-
-    pub(super) fn clear_language_marker(&mut self) {
-        if let Some(slot @ Some(WordSuffix::Language(_))) = self.suffix_for_language_edit() {
-            *slot = None;
-        }
-    }
-
-    /// Whether a word-level language marker can be written here: only a
-    /// spelling whose single suffix slot is empty or holds a language
-    /// marker can take one.
-    pub(super) const fn language_slot(&self) -> Result<(), super::LanguageSlotRefusal> {
-        match &self.0 {
-            Spelling::Structured { suffix, .. } => slot_admits_language(suffix.0.as_ref()),
-            Spelling::Conflicting(raw) => slot_admits_language(raw.suffix.as_ref()),
-            Spelling::Phonetic(_) | Spelling::EmptyPhonetic(_) => {
-                Err(super::LanguageSlotRefusal::Phonetic)
-            }
-        }
-    }
-
-    /// Put `marker` (or no marker) in the suffix slot, after
-    /// [`Self::language_slot`] admits it.
-    pub(super) fn write_language_marker(
+    /// The suffix slot as a proof that a language marker can be written
+    /// there, or why it cannot.
+    pub(super) fn language_slot_mut(
         &mut self,
-        marker: Option<super::WordLanguageMarker>,
-    ) -> Result<(), super::LanguageSlotRefusal> {
-        self.language_slot()?;
-        if let Some(slot) = self.suffix_for_language_edit() {
-            *slot = marker.map(WordSuffix::Language);
-        }
-        Ok(())
+    ) -> Result<super::LanguageSlot<'_>, super::LanguageSlotRefusal> {
+        let suffix = language_suffix!(&mut self.0, mut)?;
+        slot_admits_language(suffix.as_ref())?;
+        Ok(super::LanguageSlot::admitted(suffix))
     }
 
     pub(super) const fn conflict(&self) -> Option<SpellingConflict> {

@@ -91,8 +91,8 @@
 use serde::{Deserialize, Serialize};
 use talkbank_model::alignment::helpers::walk_words_mut;
 use talkbank_model::model::{
-    DeclaredLanguage, DeclaredLanguagesRef, LanguageCode, SwitchLanguage, Utterance, Word,
-    WordLanguageMarker,
+    DeclaredLanguage, DeclaredLanguagesRef, LanguageCode, LanguageSlotRefusal, SwitchLanguage,
+    Utterance, Word, WordLanguageMark, WordLanguageMarker,
 };
 use talkbank_model::validation::{GoverningMark, LanguageResolution};
 
@@ -408,17 +408,19 @@ fn make_shortcuts_explicit(
         let resolved = GoverningMark::of(word, None)
             .resolve_with_declaration(baseline, Ok(declaration))
             .resolution;
-        match (resolved, word.language_marker_mut()) {
-            (LanguageResolution::Single(code), Some(marker)) => {
-                *marker = WordLanguageMarker::Explicit(code);
+        match (resolved, word.language_slot_mut()) {
+            (LanguageResolution::Single(code), Ok(slot)) => {
+                slot.write_language(&WordLanguageMark::explicit(code));
                 written += 1;
             }
+            // A word holding a bare `@s` has a language slot, so only the
+            // resolution decides.
             (
                 LanguageResolution::Single(_)
                 | LanguageResolution::Multiple(_)
                 | LanguageResolution::Ambiguous(_)
                 | LanguageResolution::Unresolved,
-                _,
+                Ok(_) | Err(LanguageSlotRefusal::Phonetic | LanguageSlotRefusal::FormMarker),
             ) => {}
         }
     };

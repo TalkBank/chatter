@@ -653,6 +653,18 @@ A `[- code]` precode naming the declaration's primary language is warned about
 - `Utterance::language_switch_rewrite` returns `None` for a target that the
   declaration does not list, rather than a rewrite that writes an undeclared
   precode.
+- `Word::language_marker_mut` is removed: a word's language marker has one
+  writer. `Word::language_slot_mut()` returns a `LanguageSlot`, the proof
+  that the word can take a marker, or a `LanguageSlotRefusal` (a phonetic
+  form, or a form marker in the one suffix slot); `LanguageSlot::marker()`
+  reads what it holds and `LanguageSlot::write_language(&mark)` writes a
+  `WordLanguageMark` and cannot fail. A mark is the smallest marker for a
+  decided language (`DeclaredLanguagesRef::word_mark_for`,
+  `DeclaredLanguage::word_mark_in`) or `WordLanguageMark::explicit(code)`
+  for `@s:code`; to relabel `@s:old` as `@s:new`, write
+  `WordLanguageMark::explicit(new)` where `marker()` is `Explicit(old)`.
+  `Word::language_slot()` reads the marker held, or the refusal.
+  `WordLanguageMarker` implements `WriteChat`, the one spelling of a marker.
 
 ## A merge donor's primary language is the reference's
 

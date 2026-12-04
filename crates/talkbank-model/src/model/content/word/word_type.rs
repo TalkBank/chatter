@@ -22,7 +22,7 @@ use super::body::WordBody;
 use super::category::{PrefixCategory, TextWriting, WordCategory};
 use super::content::{WordContent, WordText};
 use super::form::FormType;
-use super::language::{LanguageSlotRefusal, WordLanguageMarker};
+use super::language::{LanguageSlot, LanguageSlotRefusal, WordLanguageMarker};
 use super::pos_tag::WordPosTag;
 use super::spelling::{SpellingConflict, WordSpelling};
 use super::suffix::WordSuffix;
@@ -377,37 +377,35 @@ impl Word {
         Ok(())
     }
 
-    /// Remove an existing word-level language marker during a tier rewrite.
+    /// Remove an existing word-level language marker during a tier rewrite,
+    /// through the one writer.
     pub(crate) fn clear_language_marker(&mut self) {
-        self.body.clear_language_marker();
+        match self.language_slot_mut() {
+            Ok(slot) => slot.write(None),
+            // No language slot holds no language marker to remove.
+            Err(LanguageSlotRefusal::Phonetic | LanguageSlotRefusal::FormMarker) => {}
+        }
     }
 
-    /// Whether this word can take a word-level language marker: a phonetic
-    /// form has no language slot, and a form marker (`@b`, `@c`, ...)
-    /// occupies the one suffix slot a language marker would need.
+    /// The word-level language marker this word holds, if any, or why it
+    /// cannot hold one: a phonetic form has no language slot, and a form
+    /// marker (`@b`, `@c`, ...) occupies the one suffix slot a language
+    /// marker would need. The read-only view of [`Self::language_slot_mut`].
     ///
     /// # Errors
     /// The [`LanguageSlotRefusal`] that keeps a marker off this word.
-    pub const fn language_slot(&self) -> Result<(), LanguageSlotRefusal> {
+    pub fn language_slot(&self) -> Result<Option<&WordLanguageMarker>, LanguageSlotRefusal> {
         self.body.language_slot()
     }
 
-    /// Write the word-level language marker `mark` stands for (or remove
-    /// the marker, when it stands for none).
-    ///
-    /// THE ONE WRITER of a word's language for transforms. It takes a
-    /// [`WordLanguageMark`](crate::model::WordLanguageMark), made only from
-    /// the declaration the word is read under, so the marker written is
-    /// the smallest one that resolves to the language decided.
+    /// This word's language slot, as the proof the one writer of a word's
+    /// language ([`LanguageSlot::write_language`]) takes, or why it has
+    /// none (see [`Self::language_slot`]).
     ///
     /// # Errors
-    /// [`LanguageSlotRefusal`] when the word cannot take a marker
-    /// ([`Self::language_slot`]); nothing is changed.
-    pub fn write_language(
-        &mut self,
-        mark: &crate::model::WordLanguageMark,
-    ) -> Result<(), LanguageSlotRefusal> {
-        self.body.write_language_marker(mark.marker())
+    /// The [`LanguageSlotRefusal`] that keeps a marker off this word.
+    pub fn language_slot_mut(&mut self) -> Result<LanguageSlot<'_>, LanguageSlotRefusal> {
+        self.body.language_slot_mut()
     }
 
     pub(super) fn normalize_structured_ca_omission(&mut self) {
@@ -432,11 +430,6 @@ impl Word {
     /// Borrow a language marker from the single suffix slot.
     pub fn language_marker(&self) -> Option<&WordLanguageMarker> {
         self.suffix().and_then(WordSuffix::language_marker)
-    }
-
-    /// Mutate only an existing language payload, preserving suffix exclusivity.
-    pub fn language_marker_mut(&mut self) -> Option<&mut WordLanguageMarker> {
-        self.body.language_marker_mut()
     }
 
     /// Sets an optional part-of-speech tag (`$...`).

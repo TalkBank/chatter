@@ -44,8 +44,8 @@ use talkbank_model::alignment::helpers::{
 };
 use talkbank_model::model::{
     ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, LanguageCode, LanguageMetadata, Line,
-    PrecodeReexpression, Relabel, RelabelledHeaders, TierContent, UtteranceContent, Word,
-    WordLanguageMarker,
+    LanguageSlotRefusal, PrecodeReexpression, Relabel, RelabelledHeaders, TierContent,
+    UtteranceContent, Word, WordLanguageMark, WordLanguageMarker,
 };
 
 /// What a retag changed, per notation, so a caller can report the work done
@@ -386,29 +386,25 @@ fn names_code_in_span(chat_file: &ChatFile, from: &LanguageCode) -> bool {
     found
 }
 
-/// Retag one word's own `@s:code` marker.
+/// Retag one word's own `@s:code` marker, through the one writer of a
+/// word's language: `@s:from` becomes `@s:to`, still explicit.
 fn retag_word_item(item: WordItemMut<'_>, from: &LanguageCode, to: &LanguageCode) -> usize {
     let mut retagged = 0;
-    for_each_word_mut(item, |word| {
-        retagged += usize::from(retag_marker(word.language_marker_mut(), from, to));
+    for_each_word_mut(item, |word| match word.language_slot_mut() {
+        Ok(slot) => {
+            let names_from = matches!(
+                slot.marker(),
+                Some(WordLanguageMarker::Explicit(code)) if code == from
+            );
+            if names_from {
+                slot.write_language(&WordLanguageMark::explicit(to.clone()));
+                retagged += 1;
+            }
+        }
+        // A word with no language slot holds no `@s:from`.
+        Err(LanguageSlotRefusal::Phonetic | LanguageSlotRefusal::FormMarker) => {}
     });
     retagged
-}
-
-/// Retag a borrowed language payload, reporting whether it moved.
-fn retag_marker(
-    marker: Option<&mut WordLanguageMarker>,
-    from: &LanguageCode,
-    to: &LanguageCode,
-) -> bool {
-    let Some(WordLanguageMarker::Explicit(code)) = marker else {
-        return false;
-    };
-    if code != from {
-        return false;
-    }
-    *code = to.clone();
-    true
 }
 
 #[cfg(test)]

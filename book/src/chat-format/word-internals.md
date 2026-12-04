@@ -179,8 +179,10 @@ Key fields:
   `Nonword`, `PhonologicalFragment`).
 - **`suffix`**: `Option<WordSuffix>`, the single owner of either a form marker
   (`WordSuffix::Form`) or a language marker (`WordSuffix::Language`). Use
-  `form_type()` and `language_marker()` to inspect it, `language_marker_mut()`
-  to edit an existing language payload, and `with_suffix` to select a suffix.
+  `form_type()` and `language_marker()` to inspect it, `language_slot_mut()`
+  and `LanguageSlot::write_language` to write a language marker (the one
+  writer; it takes a `WordLanguageMark`), and `with_suffix` to select a
+  suffix.
   Both markers cannot coexist in one Rust word. Form markers include `@c`
   (child-invented), `@d` (dialect) and `@z:label` (user-defined); the latter
   requires a colon and checked label. Undeclared recovery such as `@zzz`

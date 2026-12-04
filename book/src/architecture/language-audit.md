@@ -302,11 +302,14 @@ Its word-level sibling, `talkbank_transform::word_tagging`, reads
 grouped by line into one engine item. The scope records every word of the
 utterance with its occurrence, current resolution, enclosing span and
 whether its suffix slot can take a language marker; the judge admits all of
-a line's words or leaves the line. The marker is a `WordLanguageMark` made
-only by `DeclaredLanguagesRef::word_mark_for` from the utterance language's
+a line's words or leaves the line. The marker is the `WordLanguageMark`
+`DeclaredLanguagesRef::word_mark_for` makes from the utterance language's
 role proof (none, bare `@s`, or `@s:code`, the last also for an undeclared
-code, which a word-level marker may name), and `Word::write_language` is the
-one writer that takes it. `@Languages` is never touched.
+code, which a word-level marker may name), and `LanguageSlot::write_language`
+is the one writer that takes it. The slot is the proof
+`Word::language_slot_mut` returns when the word can take a marker (not a
+phonetic form, no form marker in its one suffix slot), so the write itself
+cannot fail. `@Languages` is never touched.
 
 `talkbank_transform::language_vetting` holds what both repairs share: the
 `SourceDigest`, the `MainTierLine` key, the `EvidenceRecord` that tells the

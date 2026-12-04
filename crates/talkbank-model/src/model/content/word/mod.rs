@@ -65,7 +65,7 @@ pub use content::{
 pub use counting::{CountingPolicy, ReplacementCounting, RetraceCounting, WordInclusion};
 pub use form::{FormMarkerPayload, FormType, UndeclaredFormMarker};
 pub use form_label::{FormLabel, InvalidFormLabel};
-pub use language::{LanguageSlotRefusal, WordLanguageMarker};
+pub use language::{LanguageSlot, LanguageSlotRefusal, WordLanguageMarker};
 pub use lexical::{LexicalContribution, WordLeaf, WordLexicalPart, WordLexicalParts};
 pub use lexical_key::{LexicalKey, NoLexicalKey};
 pub use parts::{
