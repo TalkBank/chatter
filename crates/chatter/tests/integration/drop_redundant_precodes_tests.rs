@@ -39,7 +39,7 @@ fn workspace(vetted: &str) -> Result<Workspace, TestError> {
 ///   authored expected transcript: only the confirmed precode is gone, the unjudged redundant
 ///   one and the switching `[- spa]` stay.
 /// Kind: journey
-/// Not a type: which E780 precodes a person confirmed lives in a vetting file outside the
+/// Not a type: which W780 precodes a person confirmed lives in a vetting file outside the
 ///   program; the claim is that the command removes exactly those on disk and reports the rest.
 /// State: [chatter-drop-precodes-tests-state]
 /// Concurrency: [chatter-primary-language-tests-isolation]

@@ -44,6 +44,8 @@
 // E346: UnmatchedContentAnnotationEnd. Retired 2026-12-02 by maintainer ruling: a bare quoted line (`+"` with no `+"/.` before it and no `+".` after it) is legal, as the manual's Quoted Line section allows and CLAN CHECK accepts. Its examples are legal controls on the E344 and E341 pages.
 // E354: OtherCompletionWithoutTrailingOff. Retired 2026-12-02 by maintainer ruling: an other-completion (`++`) may follow a turn that did not trail off, since the manual's `++` also marks latching, and CLAN CHECK accepts it. Its examples are legal controls on the E353 page.
 // E372: NestedQuotation. Retired 2026-12-02 by maintainer ruling: a quotation inside a quotation is reported speech inside reported speech, the directional marks pair unambiguously, the manual states no nesting rule, and CLAN CHECK accepts it. Its examples are legal controls on the E242 page.
+// E257: RedundantExplicitWordLanguage. RENUMBERED to W257 on 2026-12-04 by maintainer ruling ("Redundant precodes is not an error should be a warning", and E257 with it): a word language marker repeating the language in force changes no word's language, so it is a warning and the file stays valid.
+// E780: RedundantUtteranceLanguage. RENUMBERED to W780 on 2026-12-04 by maintainer ruling ("Redundant precodes is not an error should be a warning"): a precode naming the language already in force changes no utterance's language, so it is a warning and the file stays valid.
 
 /// Standard error codes for CHAT parsing and validation.
 ///
@@ -145,9 +147,6 @@ pub enum ErrorCode {
     /// character; CHAT requires the ASCII apostrophe. CLAN CHECK 138/139.
     #[code("E256")]
     IllegalCurlyQuote,
-    /// An explicit word language marker repeats the language already in force.
-    #[code("E257")]
-    RedundantExplicitWordLanguage,
     /// Consecutive commas (`,,`), should use single comma or `‚` (CLAN CHECK 107)
     #[code("E258")]
     ConsecutiveCommas,
@@ -1061,17 +1060,6 @@ pub enum ErrorCode {
     /// on `%flo`.
     #[code("E779")]
     FlowTierTerminatorNotAtEnd,
-    /// A `[- CODE]` utterance precode names the language already in force for
-    /// the utterance: the primary (first) language of `@Languages`, which every
-    /// utterance without a precode is in (`[- eng] hello .` in a file declaring
-    /// `eng, spa`).
-    ///
-    /// The utterance-level case of
-    /// [`RedundantExplicitWordLanguage`](Self::RedundantExplicitWordLanguage)
-    /// (E257): a language marker that repeats the language in force is removed.
-    /// Stricter than CLAN CHECK by maintainer ruling (2026-12-02).
-    #[code("E780")]
-    RedundantUtteranceLanguage,
     /// Unknown or unrecognized error code: the fallback the model gives a
     /// diagnostic built without a specific code. A fault in Chatter, never a
     /// finding about a transcript; no production site reports it.
@@ -1106,6 +1094,14 @@ pub enum ErrorCode {
     /// label when the annotation is intended to receive that tier's validation.
     #[code("W111")]
     CommentedStandardTier,
+    /// An explicit word language marker repeats the language already in force
+    /// (`hola@s:spa` in an utterance that is already Spanish). It changes no
+    /// word's language, so the file stays valid; the warning asks whether the
+    /// marker was meant. The word-level case of
+    /// [`RedundantUtteranceLanguage`](Self::RedundantUtteranceLanguage) (W780).
+    /// Formerly the error E257; a warning by maintainer ruling (2026-12-04).
+    #[code("W257")]
+    RedundantExplicitWordLanguage,
     /// An unindexed CA overlap opening (`⌈` or `⌊`) that the file's overlap
     /// relation leaves unresolved: no partner, a repeated floor mark, only the
     /// same speaker in reach, the partner out of reach, or several possible
@@ -1125,4 +1121,17 @@ pub enum ErrorCode {
     /// check never looks like one that passed.
     #[code("W600")]
     AlignmentNotChecked,
+    /// A `[- CODE]` utterance precode names the language already in force for
+    /// the utterance: the primary (first) language of `@Languages`, which every
+    /// utterance without a precode is in (`[- eng] hello .` in a file declaring
+    /// `eng, spa`). It changes no utterance's language, so the file stays valid;
+    /// the warning asks whether it was meant, since it can be the trace of a
+    /// header listed in the wrong order.
+    ///
+    /// The utterance-level case of
+    /// [`RedundantExplicitWordLanguage`](Self::RedundantExplicitWordLanguage)
+    /// (W257). Formerly the error E780; a warning by maintainer ruling
+    /// (2026-12-04: "Redundant precodes is not an error should be a warning").
+    #[code("W780")]
+    RedundantUtteranceLanguage,
 }

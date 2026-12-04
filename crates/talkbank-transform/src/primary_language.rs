@@ -16,7 +16,7 @@
 //! - Every `[- code]` precode is re-expressed under the new declaration
 //!   ([`talkbank_model::model::TierContent::reexpress_utterance_language`]): one naming the promoted
 //!   language now names the language in force and is REMOVED (it would
-//!   otherwise be E780); `[- former-primary]` and the rest still switch and
+//!   otherwise be W780); `[- former-primary]` and the rest still switch and
 //!   stay.
 //! - Explicit `word@s:code` markers, `<...> [@s:code]` spans and `@ID` lines
 //!   are left as they are: they name their language outright.

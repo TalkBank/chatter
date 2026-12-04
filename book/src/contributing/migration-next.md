@@ -605,8 +605,8 @@ a bullet with `Bullet::from_timing`.
 
 ## Utterance languages: one baseline, one membership proof, one writer
 
-A `[- code]` precode naming the declaration's primary language is now E780,
-and nothing in Chatter writes one.
+A `[- code]` precode naming the declaration's primary language is warned about
+(W780, an error W780 until 2026-12-04), and nothing in Chatter writes one.
 
 - `DeclaredLanguagesRef::member(code)` returns `Option<DeclaredLanguage>`, a
   proof that the code is declared, with `role()` (`DeclaredRole::Primary`,
@@ -621,7 +621,7 @@ and nothing in Chatter writes one.
   `TierContent::set_utterance_language(declared.member(&code)?)`. It writes
   `[- code]` for a switch and removes the precode for the primary language,
   and returns which (`UtteranceLanguageWrite::Precode` or `InForce`). Writing
-  `language_code` directly can produce E755 or E780. `build_chat` writes
+  `language_code` directly can produce E755 or W780. `build_chat` writes
   through it too. A `NonEmptyVec<LanguageCode>` borrows as a declaration with
   `DeclaredLanguagesRef::from_non_empty`, which cannot refuse.
 - `SharedValidationData::default_language()` is removed. A built

@@ -209,7 +209,7 @@ precoded utterance. `PrecodedUtterances::of` collects them with the same
 walk that builds the runs (`runs::walk`, one walk per mode, each collecting
 only what its mode reads): the utterance's `MainTierLine`, the precode's
 code, its role as `Option<DeclaredRole>` (the model's
-`DeclaredLanguagesRef::member` decides it; `Primary` is E780, `None` an
+`DeclaredLanguagesRef::member` decides it; `Primary` is W780, `None` an
 undeclared code), and the governed words, those whose run label has
 `Precode` provenance. Every utterance's line comes from the one function
 `UtteranceLines::of`; an utterance the parse left without a position is a
@@ -466,7 +466,7 @@ flowchart LR
   (`Utterance::baseline_language`): utterances whose language changes (those
   without a precode, when the first code moves), and precodes whose code the
   new declaration puts in force (`DeclaredLanguagesRef::member` is
-  `InForce`: E780, kept). Words are resolved (`Utterance::resolve_languages`)
+  `InForce`: W780, kept). Words are resolved (`Utterance::resolve_languages`)
   only in utterances holding a bare shortcut, the only words a new order can
   move, by `retag_language::shortcut_readings`, which `primary-language`
   shares: bare-`@s` words that resolve differently

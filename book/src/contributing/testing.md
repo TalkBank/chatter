@@ -3109,7 +3109,7 @@ nested and replacement word markers, and unchanged ordinary words. The
 `retag-primary-source.cha` and `retag-primary-expected.cha` pair retags the
 primary language into a declared code: the merged code keeps the primary
 position, and the scope that would name the new primary is removed rather than
-written as a precode E780 refuses. All four files must pass required
+written as a precode W780 warns about. All four files must pass required
 validation. Direct transformed-model equality is inappropriate
 here because words retain original `raw_text` provenance; semantic comparison
 is made after reparsing the serialized result at the wire boundary.

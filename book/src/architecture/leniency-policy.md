@@ -120,7 +120,7 @@ log, archived, holds the full record).
   (`WholeUtteranceLanguageSwitchShouldUsePrecode`) covers whole-utterance
   `@s` runs that should use `[- lang]` precodes, a `[- lang]` utterance
   precode whose language is absent from `@Languages` is `E755`, and one
-  naming the first language of `@Languages`, already in force, is `E780`.
+  naming the first language of `@Languages`, already in force, is the warning `W780`.
 - **Revisit**: The number is retired and not reused.
 
 ### Decision 4: Mixed-language digit legality, permissive-any rule

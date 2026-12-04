@@ -4,7 +4,7 @@
 //! # The defect, and why it is not removed blindly
 //!
 //! A precode naming the primary `@Languages` code repeats the language every
-//! unmarked utterance is already in (E780). Removing it changes no word's
+//! unmarked utterance is already in (W780). Removing it changes no word's
 //! language, so for a CORRECT header the removal is lossless. But a redundant
 //! precode is often the trace of a header listed in the wrong order: a file
 //! declaring `nld, fra` that marks its Dutch lines `[- nld]` while its

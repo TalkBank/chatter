@@ -284,7 +284,7 @@ pub enum MergeError {
     /// (the reference). The primary is the language every utterance without
     /// a `[- code]` precode is in, so merging would silently move each
     /// unmarked donor utterance into the reference's primary language (and a
-    /// donor `[- reference primary]` precode would be E780). A primary
+    /// donor `[- reference primary]` precode would be W780). A primary
     /// mismatch is always a defect, a mispaired recording or an ASR run in
     /// the wrong language, so the merge refuses rather than re-expressing the
     /// donor. Checked after the subset rule, so the donor's primary is

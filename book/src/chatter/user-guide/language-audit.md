@@ -119,7 +119,7 @@ last digits vary from run to run.
 ## Per precode: `--format precodes`
 
 The file checks say whether a file's labels hold overall. A repair of a
-redundant precode (`[- code]` naming the first `@Languages` code, E780) needs
+redundant precode (`[- code]` naming the first `@Languages` code, W780) needs
 an answer per precode: such a precode is lossless to remove only when its
 utterance really is in the named language, and it is often the one correct
 label in a file whose `@Languages` order is reversed. `--format precodes`
@@ -132,7 +132,7 @@ chatter-languages --format precodes corpus/ > vetting.jsonl
 Each file is one `"type": "precodes"` object: `source`, the BLAKE3 digest
 of the exact bytes read, and `items`, one entry per precoded utterance in
 file order with its `line` (the utterance's main-tier line), `code`, `role`
-in `@Languages` (`primary` is the redundant E780 case; `secondary`,
+in `@Languages` (`primary` is the redundant W780 case; `secondary`,
 `further`; `null` for a code the header does not declare), the `text` of the
 words it governs (not those under their own
 `@s` or a span), the `reading` and the `evidence` it gives:

@@ -49,7 +49,7 @@ impl LanguageSwitchRewrite<'_> {
     /// A target that is the language already in force (every word switched
     /// back to the primary language under a precode naming another one) needs
     /// no precode: [`crate::model::TierContent::set_utterance_language`]
-    /// removes the old one rather than writing `[- primary]`, which E780
+    /// removes the old one rather than writing `[- primary]`, which W780
     /// refuses.
     pub fn apply(self) {
         let main = &mut self.utterance.edit_tiers().main;

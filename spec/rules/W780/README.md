@@ -1,11 +1,11 @@
-# E780: Redundant utterance language
+# W780: Redundant utterance language
 
-**Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/rules/E780/README.md)
+**Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/rules/W780/README.md)
 
 A `[- CODE]` precode puts one utterance in a language other than the one it
 would otherwise be in. Every utterance without a precode is in the primary
-language of the transcript, the first code of `@Languages`. Chatter reports
-E780 at the precode when it names that primary language, since the utterance
+language of the transcript, the first code of `@Languages`. Chatter warns
+with W780 at the precode when it names that primary language, since the utterance
 is already in it.
 
 ## The rule
@@ -21,12 +21,14 @@ is already in it.
 
 ## Why
 
-A precode marks a switch. Writing one that switches nowhere makes the
-utterance look like a code switch and hides the transcriber's intent, so
-check that the precode was meant and remove the repetition. This is the
-utterance-level case of [E257](../E257/README.md), where a word language
-marker repeating the language in force is removed. Chatter enforces it more
-strictly than CLAN CHECK, which accepts the repetition.
+A precode marks a switch. One that switches nowhere changes no word's
+language, so the file stays valid, but it can be the trace of a header
+listed in the wrong order, so check that the precode was meant. W780 is a
+warning: it does not make the file invalid, and CLAN CHECK accepts these
+files too (maintainer ruling 2026-12-04: "Redundant precodes is not an
+error should be a warning"; it was the error E780 until then). This is the
+utterance-level case of [W257](../W257/README.md), a word language marker
+repeating the language in force.
 
 E755 covers a precode naming a language `@Languages` does not declare; a
 precode naming the primary language is always declared, so the two never
@@ -40,9 +42,9 @@ CHAT manual:
 
 | File | What it shows | Must report |
 | --- | --- | --- |
-| `precode-names-the-file-language.cha` | `[- eng]` where `eng` is the first of two declared languages | E780 line 6 |
-| `precode-names-the-file-language-in-a-monolingual-file.cha` | `[- eng]` where `eng` is the only declared language | E780 line 6 |
-| `speaker-language-does-not-change-the-language-in-force.cha` | `[- eng]` from a speaker whose `@ID` language is `spa`: the file's primary language is still in force | E780 line 6 |
+| `precode-names-the-file-language.cha` | `[- eng]` where `eng` is the first of two declared languages | W780 line 6 |
+| `precode-names-the-file-language-in-a-monolingual-file.cha` | `[- eng]` where `eng` is the only declared language | W780 line 6 |
+| `speaker-language-does-not-change-the-language-in-force.cha` | `[- eng]` from a speaker whose `@ID` language is `spa`: the file's primary language is still in force | W780 line 6 |
 | `precode-names-a-second-declared-language.cha` | `[- spa]` switches to the second declared language | nothing |
 | `precode-names-english-in-a-spanish-file.cha` | `[- eng]` where `spa` is the primary language | nothing |
 | `speaker-language-is-not-in-force.cha` | `[- spa]` from a speaker whose `@ID` language is `spa` is still a switch | nothing |

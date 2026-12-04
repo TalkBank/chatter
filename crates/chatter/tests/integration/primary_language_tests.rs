@@ -74,7 +74,7 @@ impl Workspace {
 /// Guards: the preview reports the promotion, the removed precode and the
 ///   reinterpreted shortcut word without touching the file; `--apply` then writes
 ///   exactly the authored expected transcript, which `chatter validate`
-///   accepts although the source failed E780.
+///   accepts without the W780 warnings the source carried.
 /// Kind: journey
 /// Not a type: The claim spans argument parsing, in-place publication on a
 ///   real filesystem and a second process validating the published bytes; the

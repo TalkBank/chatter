@@ -2332,11 +2332,6 @@
           "type": "string"
         },
         {
-          "const": "E257",
-          "description": "An explicit word language marker repeats the language already in force.",
-          "type": "string"
-        },
-        {
           "const": "E258",
           "description": "Consecutive commas (`,,`), should use single comma or `‚` (CLAN CHECK 107)",
           "type": "string"
@@ -3267,11 +3262,6 @@
           "type": "string"
         },
         {
-          "const": "E780",
-          "description": "A `[- CODE]` utterance precode names the language already in force for\nthe utterance: the primary (first) language of `@Languages`, which every\nutterance without a precode is in (`[- eng] hello .` in a file declaring\n`eng, spa`).\n\nThe utterance-level case of\n[`RedundantExplicitWordLanguage`](Self::RedundantExplicitWordLanguage)\n(E257): a language marker that repeats the language in force is removed.\nStricter than CLAN CHECK by maintainer ruling (2026-12-02).",
-          "type": "string"
-        },
-        {
           "const": "E999",
           "description": "Unknown or unrecognized error code: the fallback the model gives a\ndiagnostic built without a specific code. A fault in Chatter, never a\nfinding about a transcript; no production site reports it.",
           "type": "string"
@@ -3292,6 +3282,11 @@
           "type": "string"
         },
         {
+          "const": "W257",
+          "description": "An explicit word language marker repeats the language already in force\n(`hola@s:spa` in an utterance that is already Spanish). It changes no\nword's language, so the file stays valid; the warning asks whether the\nmarker was meant. The word-level case of\n[`RedundantUtteranceLanguage`](Self::RedundantUtteranceLanguage) (W780).\nFormerly the error E257; a warning by maintainer ruling (2026-12-04).",
+          "type": "string"
+        },
+        {
           "const": "W347",
           "description": "An unindexed CA overlap opening (`⌈` or `⌊`) that the file's overlap\nrelation leaves unresolved: no partner, a repeated floor mark, only the\nsame speaker in reach, the partner out of reach, or several possible\npartners. The reason is in the message; an overlap index settles the\npairing. The indexed counterpart is the error E347.\n\nUnmodeled, not an invalidity: without an index the pairing is Chatter's\ninference within a bounded reach, and a file's validity must not depend\non that bound. The index is how a transcript asserts a pairing, and E347\nenforces it.",
           "type": "string"
@@ -3299,6 +3294,11 @@
         {
           "const": "W600",
           "description": "An utterance's dependent-tier alignment (`%mor` with the words, `%gra`\nwith `%mor`) was not checked, because a tier it needs could not be parsed\nor its parse provenance is unknown. Unmodeled: the check did not run, and\nthe tier's own error is what makes the file invalid. Said so that a skipped\ncheck never looks like one that passed.",
+          "type": "string"
+        },
+        {
+          "const": "W780",
+          "description": "A `[- CODE]` utterance precode names the language already in force for\nthe utterance: the primary (first) language of `@Languages`, which every\nutterance without a precode is in (`[- eng] hello .` in a file declaring\n`eng, spa`). It changes no utterance's language, so the file stays valid;\nthe warning asks whether it was meant, since it can be the trace of a\nheader listed in the wrong order.\n\nThe utterance-level case of\n[`RedundantExplicitWordLanguage`](Self::RedundantExplicitWordLanguage)\n(W257). Formerly the error E780; a warning by maintainer ruling\n(2026-12-04: \"Redundant precodes is not an error should be a warning\").",
           "type": "string"
         }
       ]

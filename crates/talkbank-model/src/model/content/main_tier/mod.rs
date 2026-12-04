@@ -484,8 +484,8 @@ impl crate::validation::Validate for MainTier {
         // The utterance's baseline language, decided once: its `[- code]`
         // precode, else the declaration's primary language. Words validate
         // against it, and the same decision says whether the precode names
-        // the language already in force (E780, stricter than CLAN CHECK by
-        // maintainer ruling; spec/rules/E780/).
+        // the language already in force (W780, a warning by maintainer ruling
+        // 2026-12-04; spec/rules/W780/).
         let baseline = crate::model::UtteranceBaseline::of(
             tier_content.language_code.as_ref(),
             context.shared().language_declaration(),

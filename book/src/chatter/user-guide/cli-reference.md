@@ -263,7 +263,7 @@ under an explicit namespace, with a separate input shape for each mode.
 | `chatter experimental transform language-runs` | Previews whole-utterance language-marker rewrites |
 | `chatter experimental transform retag-language` | Previews explicit `--from` / `--to` substitutions |
 | `chatter experimental transform primary-language` | Previews making a declared `--to` code the primary language |
-| `chatter experimental transform drop-redundant-precodes` | Previews removing redundant precodes (E780) a `--vetting` file confirms |
+| `chatter experimental transform drop-redundant-precodes` | Previews removing redundant precodes (W780) a `--vetting` file confirms |
 | `chatter experimental transform tag-languages` | Previews the `[- code]` precodes a person's `--decisions` file records |
 | `chatter experimental transform reorder-languages` | Previews the `@Languages` order a person's `--decisions` file records, rewriting only that line |
 | `chatter experimental transform join-retrace` | Previews joins under `--scope repetition|corrections|all` |
@@ -289,7 +289,7 @@ loss of dependent tiers that need regeneration.
 wrong order (`ita, deu` where the lines without a precode are German): X
 moves to first place, the former primary becomes second, the other codes keep
 their order, and `[- X]` precodes, which would now name the language already
-in force (E780), are removed. `[- former-primary]` precodes stay. Because the
+in force (W780), are removed. `[- former-primary]` precodes stay. Because the
 first two declared languages are what a bare `@s` (or `<...> [@s]`) switches
 between, a bare shortcut can now resolve to a different language; that is the
 intended repair, unlike `retag-language`, which refuses meaning changes, and
@@ -299,7 +299,7 @@ left unchanged and reported as such; a file not declaring X, or with no
 usable `@Languages`, is refused by name and the command exits 1. Dependent
 tiers generated from the old labels, such as %mor, are not changed and should
 be regenerated. `drop-redundant-precodes --vetting FILE` removes `[- code]` precodes naming
-the primary language (E780), but only those a language detector confirmed:
+the primary language (W780), but only those a language detector confirmed:
 FILE is the output of `chatter-languages --format precodes` for the same
 files (see [Language Audit](language-audit.md)). A redundant precode is often
 the trace of a reversed `@Languages` order, where it is the one correct
@@ -334,7 +334,7 @@ rewritten, so every utterance keeps its bytes while what the file claims
 changes: utterances without a precode are now in the new first language,
 and a bare `@s` switches between the new first two codes. The report counts
 those utterances, the bare `@s` words that now resolve differently, and the
-`[- code]` precodes that now name the first language; those are kept (E780)
+`[- code]` precodes that now name the first language; those are kept (W780)
 for `drop-redundant-precodes`, which removes only the ones a detector
 confirms. `@ID` lines and explicit `@s:code` markers are untouched. A file
 already in its decided order is left unchanged; a file whose decided order

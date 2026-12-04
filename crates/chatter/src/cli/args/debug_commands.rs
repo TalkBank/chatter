@@ -102,7 +102,7 @@ pub enum DebugCommands {
         commit: super::Flag<crate::commands::debug::Commit>,
     } => Shape::Leaf(Contract::PrimaryLanguage),
 
-    /// Preview removing vetted redundant precodes (E780); --apply publishes.
+    /// Preview removing vetted redundant precodes (W780); --apply publishes.
     ///
     /// A `[- code]` precode naming the primary `@Languages` code repeats the
     /// language already in force, but it is often the trace of a header
@@ -167,7 +167,7 @@ pub enum DebugCommands {
     /// BLAKE3 digest), one `order_decision` record: the declared codes in
     /// the decided order and a non-blank reason. Only the `@Languages` line
     /// is rewritten: no precode is removed (one now naming the first
-    /// language is counted, E780), and `@ID` lines and explicit `@s:code`
+    /// language is counted, W780), and `@ID` lines and explicit `@s:code`
     /// markers are untouched. An order that is not the declared codes
     /// reordered, or under which a word marked by a bare `@s` would resolve
     /// to no language (E248), is refused, as is a file changed since it was

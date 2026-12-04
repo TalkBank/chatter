@@ -233,7 +233,7 @@ impl TierContent {
     }
 
     /// Put the whole utterance in the language already in force: it needs
-    /// no precode, so any precode is removed rather than written as one E780
+    /// no precode, so any precode is removed rather than written as one W780
     /// refuses. The proof is what makes the removal lossless: the utterance
     /// is in that language without it.
     pub fn write_in_force_language(&mut self, _language: crate::model::InForceLanguage<'_>) {
@@ -245,7 +245,7 @@ impl TierContent {
     /// For a transform that reorders or relabels `@Languages`: the precode's
     /// language is unchanged, but whether it still needs writing is decided
     /// again through [`Self::set_utterance_language`], so a precode now naming
-    /// the primary language is removed rather than left for E780.
+    /// the primary language is removed rather than left for W780.
     pub fn reexpress_utterance_language(
         &mut self,
         declaration: crate::model::DeclaredLanguagesRef<'_>,

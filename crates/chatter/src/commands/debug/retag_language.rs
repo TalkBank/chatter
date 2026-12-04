@@ -20,7 +20,7 @@ use super::*;
 /// declares merges the two entries at the earlier position, so the primary
 /// language keeps its place. A `[- code]` scope that the retag leaves naming
 /// the primary language is removed, since the utterance is in that language
-/// without it (E780). A file where the merge would change what a bare `@s`
+/// without it (W780). A file where the merge would change what a bare `@s`
 /// switches to is refused, as is a scope naming an undeclared `--from`.
 ///
 /// A file that cannot be opened for in-place editing is reported and

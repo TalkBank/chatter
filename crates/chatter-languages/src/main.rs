@@ -81,7 +81,7 @@ pub(crate) enum Format {
     /// Per precode, one JSON object per file and a summary, one per line:
     /// in the file record's `items`, for each `[- code]` precoded utterance,
     /// its main tier's line, the precode's code and its role in `@Languages`
-    /// (`primary` is a redundant precode, E780; `null` for a code the header
+    /// (`primary` is a redundant precode, W780; `null` for a code the header
     /// does not declare), the words it governs, what the detectors read them as (`named`,
     /// `other_declared`, `undeclared`, `not_confident` or `not_judged` with
     /// the reason) and the evidence that gives (`confirmed`, `contradicted`,

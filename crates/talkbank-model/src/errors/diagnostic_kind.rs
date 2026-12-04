@@ -120,6 +120,11 @@ mod tests {
             (ErrorCode::CommentedStandardTier, DiagnosticKind::Style), // W111: naming suspicion leaves custom payloads valid and opaque.
             (ErrorCode::AlignmentNotChecked, DiagnosticKind::Unmodeled), // W600: a check that did not run, not a file fault (2026-11-25).
             (ErrorCode::UnresolvedOverlapStart, DiagnosticKind::Unmodeled), // W347: an unindexed pairing is Chatter's inference, not the file's claim (2026-11-25).
+            (
+                ErrorCode::RedundantExplicitWordLanguage,
+                DiagnosticKind::Style,
+            ), // W257: a word marker repeating the language in force changes no language (2026-12-04, formerly E257).
+            (ErrorCode::RedundantUtteranceLanguage, DiagnosticKind::Style), // W780: a precode naming the language in force changes no language (2026-12-04, formerly E780).
         ];
 
         for code in ErrorCode::iter() {

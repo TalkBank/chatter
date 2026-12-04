@@ -181,7 +181,6 @@ These are unmapped codes, not automatically enhancements. Enforcement is read fr
 | `E249` | `MissingLanguageContext` | Active |
 | `E251` | `EmptyWordContentText` | Active |
 | `E255` | `WholeUtteranceLanguageSwitchShouldUsePrecode` | Active |
-| `E257` | `RedundantExplicitWordLanguage` | Active |
 | `E259` | `CommaAfterNonSpokenContent` | Active |
 | `E301` | `MissingMainTier` | Active |
 | `E302` | `MissingNode` | Active |
@@ -286,10 +285,11 @@ These are unmapped codes, not automatically enhancements. Enforcement is read fr
 | `E775` | `PhonologyPauseMisplaced` | Active |
 | `E776` | `PlusTerminatorGluedToWord` | Active |
 | `E777` | `ParticipantGluedToHeaderLabel` | Active |
-| `E780` | `RedundantUtteranceLanguage` | Active |
 | `E999` | `UnknownError` | Active |
 | `W109` | `MediaFilenameNonCanonicalUnicode` | Active |
 | `W110` | `MediaFilenameCaseDiffers` | Active |
 | `W111` | `CommentedStandardTier` | Active |
+| `W257` | `RedundantExplicitWordLanguage` | Active |
 | `W347` | `UnresolvedOverlapStart` | Active |
 | `W600` | `AlignmentNotChecked` | Active |
+| `W780` | `RedundantUtteranceLanguage` | Active |

@@ -8,7 +8,7 @@
 //!
 //! - per precode (`--format precodes`, [`vet_precodes`]): each `[- code]`
 //!   precoded utterance against the code it names. A precode naming the
-//!   primary language (E780) is removable only where its utterance really
+//!   primary language (W780) is removable only where its utterance really
 //!   is in that language, and is often the one correct label in a file whose
 //!   `@Languages` order is reversed.
 //! - per unmarked utterance (`--format unmarked`, [`vet_unmarked`]): each
@@ -128,7 +128,7 @@ pub struct PrecodeVerdict {
     /// Line, code and evidence: the fields the repair reads back.
     #[serde(flatten)]
     vetted: VettedPrecode,
-    /// The code's role in `@Languages`; `primary` is E780, `null` an
+    /// The code's role in `@Languages`; `primary` is W780, `null` an
     /// undeclared code (E755).
     role: Option<DeclaredRole>,
     /// The governed words as the detector read them.

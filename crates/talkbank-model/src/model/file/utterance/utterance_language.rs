@@ -87,7 +87,7 @@ impl UtteranceLanguage {
 /// part); without an admitted declaration no language is in force, so nothing
 /// can repeat it. The role itself is decided once, by
 /// [`DeclaredLanguagesRef::member`]; [`crate::model::DeclaredLanguage`] maps
-/// it to this effect. Validation (E780), the baseline and every transform
+/// it to this effect. Validation (W780), the baseline and every transform
 /// writer ask this same question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrecodeEffect {
@@ -119,7 +119,7 @@ impl PrecodeEffect {
 /// context's `tier_language`) and the whole-utterance switch observation
 /// (E255) each derived it by hand before; they now read one value. The
 /// precode cases are split by [`PrecodeEffect`], so a redundant precode
-/// (E780) is a state the decision produces, not a second comparison a
+/// (W780) is a state the decision produces, not a second comparison a
 /// validator re-derives.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum UtteranceBaseline<'a> {
@@ -127,7 +127,7 @@ pub(crate) enum UtteranceBaseline<'a> {
     Default(&'a LanguageCode),
     /// A precode switches the utterance away from the language in force.
     Switched(&'a LanguagePrecode),
-    /// A precode names the language already in force (E780).
+    /// A precode names the language already in force (W780).
     Redundant(&'a LanguagePrecode),
     /// Neither a precode nor an admitted declaration: no language is in force.
     Unresolved,

@@ -1057,7 +1057,7 @@ fn reference_language_retagging_is_reversible_or_refuses_atomically() {
 /// Guards: Language retagging rewrites the declaration, utterance scopes and
 ///   explicit word markers to produce the independently validated bytes, and a
 ///   retag of the primary language keeps its position and removes the scope that
-///   would name the new primary (E780).
+///   would name the new primary (W780).
 /// Kind: policy
 /// Not a type: Consuming validation permits editing only the admitted source.
 ///   The authored scopes and replacement code still determine the exact

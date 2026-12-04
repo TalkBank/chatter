@@ -132,6 +132,14 @@ reason = "OtherCompletionWithoutTrailingOff. Retired 2026-12-02 by maintainer ru
 code = "E372"
 reason = "NestedQuotation. Retired 2026-12-02 by maintainer ruling: a quotation inside a quotation is reported speech inside reported speech, the directional marks pair unambiguously, the manual states no nesting rule, and CLAN CHECK accepts it. Its examples are legal controls on the E242 page."
 
+[[retired]]
+code = "E257"
+reason = "RedundantExplicitWordLanguage. RENUMBERED to W257 on 2026-12-04 by maintainer ruling (\"Redundant precodes is not an error should be a warning\", and E257 with it): a word language marker repeating the language in force changes no word's language, so it is a warning and the file stays valid."
+
+[[retired]]
+code = "E780"
+reason = "RedundantUtteranceLanguage. RENUMBERED to W780 on 2026-12-04 by maintainer ruling (\"Redundant precodes is not an error should be a warning\"): a precode naming the language already in force changes no utterance's language, so it is a warning and the file stays valid."
+
 # ---------------------------------------------------------------------
 # Generic/Internal Errors (E0xx, E1xx)
 # ---------------------------------------------------------------------
@@ -358,13 +366,6 @@ status = "implemented"
 code = "E256"
 variant = "IllegalCurlyQuote"
 summary = "Curly single quotation mark (U+2018 or U+2019) used as a word\ncharacter; CHAT requires the ASCII apostrophe. CLAN CHECK 138/139."
-kind = "Invalidity"
-status = "implemented"
-
-[[code]]
-code = "E257"
-variant = "RedundantExplicitWordLanguage"
-summary = "An explicit word language marker repeats the language already in force."
 kind = "Invalidity"
 status = "implemented"
 
@@ -1775,13 +1776,6 @@ summary = "A `%flo` tier holds a terminator character (`.`, `?` or `!`) before i
 kind = "Invalidity"
 status = "implemented"
 
-[[code]]
-code = "E780"
-variant = "RedundantUtteranceLanguage"
-summary = "A `[- CODE]` utterance precode names the language already in force for\nthe utterance: the primary (first) language of `@Languages`, which every\nutterance without a precode is in (`[- eng] hello .` in a file declaring\n`eng, spa`).\n\nThe utterance-level case of\n[`RedundantExplicitWordLanguage`](Self::RedundantExplicitWordLanguage)\n(E257): a language marker that repeats the language in force is removed.\nStricter than CLAN CHECK by maintainer ruling (2026-12-02)."
-kind = "Invalidity"
-status = "implemented"
-
 # Generic/Unknown. The macro REQUIRES a variant named `UnknownError` and
 # refuses to expand without one; it no longer generates a fallback arm,
 # so nothing resolves a code string to it. Position is NOT irrelevant:
@@ -1823,6 +1817,13 @@ kind = "Style"
 status = "implemented"
 
 [[code]]
+code = "W257"
+variant = "RedundantExplicitWordLanguage"
+summary = "An explicit word language marker repeats the language already in force\n(`hola@s:spa` in an utterance that is already Spanish). It changes no\nword's language, so the file stays valid; the warning asks whether the\nmarker was meant. The word-level case of\n[`RedundantUtteranceLanguage`](Self::RedundantUtteranceLanguage) (W780).\nFormerly the error E257; a warning by maintainer ruling (2026-12-04)."
+kind = "Style"
+status = "implemented"
+
+[[code]]
 code = "W347"
 variant = "UnresolvedOverlapStart"
 summary = "An unindexed CA overlap opening (`⌈` or `⌊`) that the file's overlap\nrelation leaves unresolved: no partner, a repeated floor mark, only the\nsame speaker in reach, the partner out of reach, or several possible\npartners. The reason is in the message; an overlap index settles the\npairing. The indexed counterpart is the error E347.\n\nUnmodeled, not an invalidity: without an index the pairing is Chatter's\ninference within a bounded reach, and a file's validity must not depend\non that bound. The index is how a transcript asserts a pairing, and E347\nenforces it."
@@ -1834,4 +1835,11 @@ code = "W600"
 variant = "AlignmentNotChecked"
 summary = "An utterance's dependent-tier alignment (`%mor` with the words, `%gra`\nwith `%mor`) was not checked, because a tier it needs could not be parsed\nor its parse provenance is unknown. Unmodeled: the check did not run, and\nthe tier's own error is what makes the file invalid. Said so that a skipped\ncheck never looks like one that passed."
 kind = "Unmodeled"
+status = "implemented"
+
+[[code]]
+code = "W780"
+variant = "RedundantUtteranceLanguage"
+summary = "A `[- CODE]` utterance precode names the language already in force for\nthe utterance: the primary (first) language of `@Languages`, which every\nutterance without a precode is in (`[- eng] hello .` in a file declaring\n`eng, spa`). It changes no utterance's language, so the file stays valid;\nthe warning asks whether it was meant, since it can be the trace of a\nheader listed in the wrong order.\n\nThe utterance-level case of\n[`RedundantExplicitWordLanguage`](Self::RedundantExplicitWordLanguage)\n(W257). Formerly the error E780; a warning by maintainer ruling\n(2026-12-04: \"Redundant precodes is not an error should be a warning\")."
+kind = "Style"
 status = "implemented"

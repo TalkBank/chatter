@@ -90,7 +90,7 @@ pub struct PrecodedUtterance {
     pub(super) code: LanguageCode,
     /// The code's role in the declaration, from the model's one role owner
     /// ([`DeclaredLanguagesRef::member`]); `None` for a code `@Languages`
-    /// does not declare (E755). `Primary` is the redundant precode (E780).
+    /// does not declare (E755). `Primary` is the redundant precode (W780).
     pub(super) role: Option<DeclaredRole>,
     /// The words the precode governs (not those under their own `@s` or a
     /// span), joined in order: what the detector reads.

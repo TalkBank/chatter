@@ -55,7 +55,7 @@ fn preview_then_apply_rewrites_only_the_languages_line() -> Result<(), TestError
         report.contains(
             "@Languages spa, eng -> eng, spa (the lines without a precode are English): \
              2 utterance(s) without a precode now claim eng; 1 [- eng] precode(s) now repeat \
-             the first language (E780, kept); 1 word(s) marked by a bare @s now resolve \
+             the first language (W780, kept); 1 word(s) marked by a bare @s now resolve \
              differently"
         ),
         "{report}"

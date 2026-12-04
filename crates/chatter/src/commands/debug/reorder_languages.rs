@@ -92,7 +92,7 @@ fn report(
         let primary = stats.decided.order().first();
         outln!(
             "  {}: @Languages {} -> {} ({}): {} utterance(s) without a precode now claim {primary}; \
-             {} [- {primary}] precode(s) now repeat the first language (E780, kept); \
+             {} [- {primary}] precode(s) now repeat the first language (W780, kept); \
              {} word(s) marked by a bare @s now resolve differently",
             path.display(),
             listed(stats.before.iter()),

@@ -35,7 +35,6 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E253](E253.md) | Word with no content | Invalidity | ✅ |
 | [E255](E255.md) | Whole-utterance language switch written word by word | Invalidity | ✅ |
 | [E256](E256.md) | Curly single quote in a word | Invalidity | ✅ |
-| [E257](E257.md) | Redundant explicit word language | Invalidity | ✅ |
 | [E258](E258.md) | Consecutive commas | Invalidity | ✅ |
 | [E259](E259.md) | Comma with no spoken word before it | Invalidity | ✅ |
 | [E301](E301.md) | Main tier with no speaker code | Invalidity | ✅ |
@@ -222,11 +221,12 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E776](E776.md) | Plus terminator glued to the word before | Invalidity | ✅ |
 | [E777](E777.md) | Participant code glued to its header label | Invalidity | ✅ |
 | [E779](E779.md) | Flow tier terminator before the end | Invalidity | ✅ |
-| [E780](E780.md) | Redundant utterance language | Invalidity | ✅ |
 | [E999](E999.md) | Unknown error | InternalFailure | ✅ |
 | [W109](W109.md) | Media filename not in canonical Unicode form | Style | ✅ |
 | [W110](W110.md) | Media filename differs from the file name only in letter case | Style | ✅ |
 | [W111](W111.md) | Standard tier commented out with x | Style | ✅ |
+| [W257](W257.md) | Redundant explicit word language | Style | ✅ |
 | [W347](W347.md) | Unresolved unindexed overlap opening | Unmodeled | ✅ |
 | [W600](W600.md) | Alignment not checked | Unmodeled | ✅ |
+| [W780](W780.md) | Redundant utterance language | Style | ✅ |
 

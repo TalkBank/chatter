@@ -36,10 +36,22 @@ version and are listed under "Changed" / "Removed".
   record bound to the digest of the bytes assessed, with a reason) and
   rewrites nothing but that line: no precode is removed and no `@ID` line or
   `@s:code` marker changes. The report counts the utterances now claimed in
-  another language, the precodes now repeating the first language (E780,
+  another language, the precodes now repeating the first language (W780,
   kept for `drop-redundant-precodes`) and the bare `@s` words that resolve
   differently. An order that is not the declared codes reordered, or that
   would leave a bare `@s` word with no language (E248), is refused.
+
+### Changed
+
+- A `[- code]` precode naming the language already in force, the first
+  `@Languages` code, is now the warning W780 instead of the error E780, and
+  an explicit word marker such as `hello@s:eng` repeating the language in
+  force is now the warning W257 instead of the error E257 (maintainer
+  ruling, 2026-12-04: "Redundant precodes is not an error should be a
+  warning"). Neither changes any word's language, so a file with them is
+  valid again, as CLAN CHECK also says; the warning still points at a
+  marker that may be the trace of a header listed in the wrong order. E780
+  and E257 are retired and will not be reused.
 
 ### Fixed
 

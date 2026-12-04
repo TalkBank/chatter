@@ -705,8 +705,8 @@ The baseline itself is one decision, `UtteranceBaseline::of(precode,
 declaration)`: no precode and an admitted declaration is `Default(primary)`,
 no precode and no admitted declaration is `Unresolved`, and a precode is
 `Switched` or `Redundant` by `PrecodeEffect::of`. Language analysis, word
-validation and switch detection read its code; main-tier validation reports
-E780 on `Redundant` without comparing codes again. A code's role in a
+validation and switch detection read its code; main-tier validation warns with
+W780 on `Redundant` without comparing codes again. A code's role in a
 declaration is decided once, by `DeclaredLanguagesRef::member(code)`, whose
 `DeclaredLanguage` proof knows whether the code is the primary, the secondary
 or a further language; `PrecodeEffect` and the bare-`@s` alternate are both
@@ -720,7 +720,7 @@ retag-language and primary-language reach it through
 decides an existing precode again under a changed declaration (kept, removed
 as naming the language in force, or left alone as undeclared): retag-language
 for each scope naming the retagged or target code, primary-language for every
-scope. None of them can write a precode E755 or E780 refuses. All three
+scope. None of them can write a precode E755 refuses or W780 warns about. All three
 write the header through one owner, `ChatFile::replace_language_declaration`.
 
 primary-language reorders rather than relabels. `DeclaredLanguage::promote`
@@ -732,7 +732,7 @@ differently. It counts those words with the model's own resolver,
 `Utterance::resolve_languages`, run under the declaration before and after,
 instead of refusing as retag-language does.
 
-For E257, the borrowed governing marker retains the enclosing span with the
+For W257, the borrowed governing marker retains the enclosing span with the
 word. The existing word-validation pass first resolves and checks the word's
 explicit code. It then compares that code with the language the same word
 would inherit from its nearest span or utterance. The equality finding uses
@@ -763,7 +763,7 @@ flowchart TD
     baseline --> inherited[Resolve the language inherited at this word]
     precode --> inherited
     markedWord --> inherited
-    inherited -->|Equal registered language| repeated[E257 reports the repeated marker]
+    inherited -->|Equal registered language| repeated[W257 warns about the repeated marker]
 ```
 
 Source fixtures keep the parsed document while borrowing the main tier and

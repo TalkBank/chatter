@@ -98,7 +98,7 @@ fn reversed_languages_fixture_reports_a_default_language_mismatch_as_json() {
 /// Guards: `--format precodes` writes one `type: precodes` record per file, carrying the digest
 ///   of the exact bytes read and, for each `[- ita]` precode of the reversed fixture, its
 ///   utterance's main-tier line,
-///   its role (`primary`: redundant, E780) and the real detector's confirmation that the Italian
+///   its role (`primary`: redundant, W780) and the real detector's confirmation that the Italian
 ///   utterance is Italian; then the summary. This record is what `chatter experimental transform
 ///   drop-redundant-precodes --vetting` reads back.
 /// Kind: journey

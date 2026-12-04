@@ -571,30 +571,6 @@ example = "rules/E255/uniform-explicit-markers-require-the-same-rewrite-as-short
 reason = "maintainer ruling 2026-12-02 (\"Reject\"): a whole-utterance language switch written word by word; the manual gives switched utterances a precode"
 
 [[stricter]]
-example = "rules/E257/all-markers-repeat-the-file-language.cha"
-reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
-
-[[stricter]]
-example = "rules/E257/all-markers-repeat-the-utterance-language.cha"
-reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
-
-[[stricter]]
-example = "rules/E257/word-repeats-enclosing-shortcut.cha"
-reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
-
-[[stricter]]
-example = "rules/E257/word-repeats-enclosing-span.cha"
-reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
-
-[[stricter]]
-example = "rules/E257/word-repeats-file-language.cha"
-reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
-
-[[stricter]]
-example = "rules/E257/word-repeats-utterance-language.cha"
-reason = "maintainer ruling 2026-12-02 (\"Reject\"): a word language marker repeating the language already in force (an earlier answer of 2026-11-30 agrees)"
-
-[[stricter]]
 example = "rules/E259/mark-the-original-replacement-form-as-omitted.cha"
 reason = "maintainer ruling 2026-12-02 (\"Right\"; the CHAT manual is to be corrected to match): a comma with no spoken word before it"
 
@@ -2120,18 +2096,6 @@ reason = "maintainer ruling 2026-12-02: U+2365 is the yawn delimiter, paired lik
 [[divergence]]
 example = "notation/ca-word-marks/greek-capitals-are-letters.cha"
 reason = "maintainer ruling 2026-12-02: U+03AB and U+1F29 are Greek letters with no notation meaning (the marks are now U+2365 and U+2368); CHECK 117 still reads U+03AB as an unpaired yawn delimiter"
-
-[[stricter]]
-example = "rules/E780/precode-names-the-file-language-in-a-monolingual-file.cha"
-reason = "maintainer ruling 2026-12-02 (\"Definitely flag precode.\"): an utterance precode naming the language already in force, the utterance-level case of the word-marker ruling that E257 enforces"
-
-[[stricter]]
-example = "rules/E780/precode-names-the-file-language.cha"
-reason = "maintainer ruling 2026-12-02 (\"Definitely flag precode.\"): an utterance precode naming the language already in force, the utterance-level case of the word-marker ruling that E257 enforces"
-
-[[stricter]]
-example = "rules/E780/speaker-language-does-not-change-the-language-in-force.cha"
-reason = "maintainer ruling 2026-12-02 (\"Definitely flag precode.\"): an utterance precode naming the language already in force, the utterance-level case of the word-marker ruling that E257 enforces"
 
 [[stricter]]
 example = "rules/E517/month-twelve.cha"

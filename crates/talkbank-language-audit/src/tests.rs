@@ -242,7 +242,7 @@ fn code(text: &str) -> talkbank_model::model::LanguageCode {
 
 /// Guards: a transcript whose `@Languages` order is reversed (`ita, deu` with untagged German
 ///   lines and `[- ita]` Italian lines) is reported as `default-language-mismatch` naming German,
-///   with line-numbered examples; this is the case E780 surfaced only where Italian was tagged.
+///   with line-numbered examples; this is the case W780 surfaced only where Italian was tagged.
 /// Kind: policy
 /// Not a type: which declared language wins a vote is a decision over the detector's answers
 ///   for many runs; the types admit any vote count, and the threshold is the policy under test.
@@ -567,7 +567,7 @@ fn letters_are_weighed_by_script() {
 }
 
 /// Guards: in the reversed `ita, deu` fixture every `[- ita]` precode is redundant (role
-///   `primary`, E780) and its Italian utterance is confirmed as the named language, by the line of
+///   `primary`, W780) and its Italian utterance is confirmed as the named language, by the line of
 ///   the precode token; the vetting carries the digest of the exact bytes read.
 /// Kind: policy
 /// Not a type: whether an utterance is in the language its precode names is the detector's

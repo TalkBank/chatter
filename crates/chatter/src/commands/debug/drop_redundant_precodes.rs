@@ -1,5 +1,5 @@
 //! `chatter experimental transform drop-redundant-precodes`: remove the
-//! redundant `[- code]` precodes (E780) a language detector has vetted.
+//! redundant `[- code]` precodes (W780) a language detector has vetted.
 //!
 //! The detector is not in this binary (see
 //! [`talkbank_transform::redundant_precode`]); its verdicts arrive as the

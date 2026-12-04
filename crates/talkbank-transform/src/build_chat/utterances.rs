@@ -174,7 +174,7 @@ fn state_facts(
         };
         let switch = match member {
             // The utterance is in the primary language already; a marker
-            // repeating the language in force is not written (E780).
+            // repeating the language in force is not written (W780).
             DeclaredLanguage::InForce(_) => {
                 return Err(UtteranceBuildError::PrimaryLanguage { language });
             }

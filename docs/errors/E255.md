@@ -12,12 +12,12 @@ Chatter reports E255 at an utterance whose every word carries an `@s` marker res
 
 The precode states the utterance's language once, where every program looks for it; marking each word hides that the whole utterance switched. A precode with an invalid language code cannot be the rewrite (E519). CLAN CHECK accepts the word-by-word form; Chatter is stricter.
 
-E257 reports a word marker that repeats a governing language. Its correction
+W257 warns about a word marker that repeats a governing language. Its correction
 is to remove the marker and keep the governing declaration, precode, or span.
 
 When every word switches back to the file's primary language under a precode
 naming another language, the correction is to remove the precode and the
-markers: a precode naming the primary language is itself redundant (E780).
+markers: a precode naming the primary language is itself redundant (W780).
 
 CHAT manual:
 [Language Precode](https://talkbank.org/0info/manuals/CHAT.html#Language_Precode).

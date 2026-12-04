@@ -57,8 +57,8 @@ Each diagnostic contains:
 | E4xx | Dependent tier structure | E401: Duplicate dependent tier |
 | E5xx | Headers | E501: Duplicate header, E504: Missing @Participants, E505: Invalid @ID format, E553: Header with nothing after its colon |
 | E6xx | Dependent tier validation | E601: Invalid dependent tier, E604: %gra without %mor |
-| E7xx | Alignment, Phon tiers, structure | E705: Main/%mor count mismatch, E721: %gra index error, E747: Blank line, E748: Leading zero in bullet time, E749: Comma glued to next word, E751: Pause glued to word, E752: Timing bullets without @Media, E753: Word only repetition segments, E755: Undeclared utterance language, E756: Empty dependent tier, E757: Bracketed code glued to following word, E759: Annotation at utterance start, E761: %gra relation head not a UD relation, E762: Prefix marker `#` standalone or word-initial, E763: Prefix marker `#` in a language that does not use it, E764: Prefixed form glued to the preceding word, E765: Separator glued to following content, E766: Linker not utterance-initial, E768: @Media filename not representable, E776: `+` terminator glued to the word before it, E777: Participant code glued to its header label, E780: Precode naming the language already in force |
-| W1xx-W6xx | Warnings | W109: @Media filename spelled in a non-canonical Unicode form |
+| E7xx | Alignment, Phon tiers, structure | E705: Main/%mor count mismatch, E721: %gra index error, E747: Blank line, E748: Leading zero in bullet time, E749: Comma glued to next word, E751: Pause glued to word, E752: Timing bullets without @Media, E753: Word only repetition segments, E755: Undeclared utterance language, E756: Empty dependent tier, E757: Bracketed code glued to following word, E759: Annotation at utterance start, E761: %gra relation head not a UD relation, E762: Prefix marker `#` standalone or word-initial, E763: Prefix marker `#` in a language that does not use it, E764: Prefixed form glued to the preceding word, E765: Separator glued to following content, E766: Linker not utterance-initial, E768: @Media filename not representable, E776: `+` terminator glued to the word before it, E777: Participant code glued to its header label |
+| W1xx-W7xx | Warnings | W109: @Media filename spelled in a non-canonical Unicode form, W257: Word marker repeating the language in force, W780: Precode naming the language already in force |
 
 ## Common Errors and Fixes
 
@@ -322,16 +322,19 @@ as-is), because `@Languages` lists the transcript's substantial
 languages, not every language that appears. Mirrors CLAN CHECK error
 152.
 
-### E780: Precode naming the language already in force
+### W780 and W257: a language marker repeating the language in force
 
 Every utterance without a precode is in the first language of
 `@Languages`, so a `[- CODE]` precode naming that language switches
-nowhere: in a file declaring `eng, spa`, `[- eng] hello there .` is E780
-and `[- spa] hola amigo .` is legal. Remove the precode. A speaker's
-`@ID` language does not change the language in force, and a precode does
-not carry over to the next utterance. This is the utterance-level case
-of E257, which removes a word marker repeating the language in force.
-CLAN CHECK accepts the repetition; Chatter is stricter.
+nowhere: in a file declaring `eng, spa`, `[- eng] hello there .` gets the
+warning W780 and `[- spa] hola amigo .` gets nothing. A speaker's `@ID`
+language does not change the language in force, and a precode does not
+carry over to the next utterance. W257 is the same case for one word: an
+explicit marker such as `hello@s:eng` where the word is already English.
+Neither changes any word's language, so the file stays valid, as CLAN
+CHECK also says; check that the marker was meant, because a redundant
+precode can be the trace of a header listed in the wrong order. Both were
+errors (E780, E257) until 2026-12-04.
 
 ### E756: Empty dependent tier
 

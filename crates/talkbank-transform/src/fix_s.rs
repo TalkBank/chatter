@@ -256,7 +256,7 @@ mod tests {
     }
 
     /// Guards: shortcuts resolving back to the primary language under an existing precode
-    ///   remove that precode rather than writing one naming the language already in force (E780).
+    ///   remove that precode rather than writing one naming the language already in force (W780).
     /// Kind: policy
     /// Not a type: An existing typed precode can disagree with the shortcut's resolved language, which the rewrite must evaluate from the actual declaration and marker values; whether the target needs a precode at all is the declaration's primary, read at application.
     /// State: [native-parser-embedded-bytes]

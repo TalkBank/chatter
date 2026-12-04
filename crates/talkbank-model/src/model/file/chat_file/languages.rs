@@ -236,7 +236,7 @@ pub enum DeclaredRole {
 /// undeclared code or guess a role. Writers of an utterance language take
 /// one of the two proofs rather than a bare code, which is what keeps them
 /// from writing an undeclared precode (E755) or one naming the language in
-/// force (E780).
+/// force (W780).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclaredLanguage<'a> {
     /// The primary language: already in force without a precode.

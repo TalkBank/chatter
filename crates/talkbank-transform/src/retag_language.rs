@@ -60,7 +60,7 @@ pub struct RetagStats {
     pub utterance_scopes: usize,
     /// `[- code]` utterance scopes removed because, after the retag, they
     /// name the file's primary language, which the utterance is in without
-    /// them (E780).
+    /// them (W780).
     pub utterance_scopes_removed: usize,
     /// `word@s:code` markers rewritten.
     pub word_markers: usize,
@@ -129,7 +129,7 @@ pub enum RetagRefusal {
 /// language (`[- sun]` retagged to the primary `fin`, or `[- fin]` when the
 /// primary `sun` becomes `fin`) is REMOVED rather than written: the utterance
 /// is in that language without it, so removal changes no utterance's
-/// language, and keeping it would write the precode E780 refuses. The
+/// language, and keeping it would write the precode W780 warns about. The
 /// primary itself always keeps its place, so precode removal never needs a
 /// refusal; a change to what a bare `@s` means does (see the module notes).
 ///
@@ -200,7 +200,7 @@ pub fn retag_language(
 /// `to` becomes the primary language when `from` was. Either is then
 /// re-expressed under the retagged declaration
 /// ([`TierContent::reexpress_utterance_language`]), which removes a precode
-/// naming the language already in force rather than writing one E780 refuses.
+/// naming the language already in force rather than writing one W780 warns about.
 /// The removal keeps the utterance's language: the retag relabels, so the
 /// utterance is in the relabelled primary language with or without the
 /// precode. A scope naming an undeclared `from` was refused before mutation.
@@ -502,7 +502,7 @@ mod tests {
 
     /// A scope retagged to the primary language is removed, not written.
     /// Guards: retagging `[- from]` to the primary language removes the scope
-    ///   rather than writing the redundant precode E780 refuses.
+    ///   rather than writing the redundant precode W780 warns about.
     /// Kind: policy
     /// Not a type: Which scope names the language in force depends on the concrete declaration
     ///   order after the retag; the writer decides through validation's own comparison, and these

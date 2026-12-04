@@ -351,7 +351,7 @@ The context's `tier_language` is the language in force, from one decision,
 the baseline of an utterance without a precode (the declaration's primary), and
 the main tier replaces it with its own baseline (its precode, else that
 primary). Word validation reads that field and nothing else, so it cannot
-disagree with E780 or language analysis about which language is in force.
+disagree with W780 or language analysis about which language is in force.
 Whole-utterance switch detection reads the same baseline. See the
 [language-switch dependency graph](../memory-and-ownership.md#one-declaration-through-switch-detection).
 

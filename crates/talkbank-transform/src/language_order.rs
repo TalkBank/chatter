@@ -14,7 +14,7 @@
 //! have decided: the header line, and only the header line.
 //!
 //! So unlike `primary_language` it removes no precode (one naming the new
-//! primary is now redundant, E780, and is counted for
+//! primary is now redundant, W780, and is counted for
 //! `drop-redundant-precodes`, which removes only those a detector
 //! confirmed), and it touches no `@ID` line or explicit `@s:code` marker.
 //!
@@ -49,7 +49,7 @@
 //! reorder. An order under which a word marked by a bare `@s` would resolve
 //! to no language (its utterance is in a code that is now third or later,
 //! E248) is refused too: the word would lose its language, which only a
-//! person writing `@s:code` can settle. A redundant precode (E780) is not a
+//! person writing `@s:code` can settle. A redundant precode (W780) is not a
 //! refusal: the precode still names its utterance's language.
 
 use std::collections::HashMap;
@@ -218,7 +218,7 @@ pub struct ReorderStats {
     /// Utterances now claimed to be in another language: those without a
     /// precode, when the first code changed.
     pub utterances_relabelled: usize,
-    /// `[- code]` precodes that now name the first language (E780), kept.
+    /// `[- code]` precodes that now name the first language (W780), kept.
     pub precodes_now_redundant: usize,
     /// Words marked by a bare `@s` or inside a `<...> [@s]` span that now
     /// resolve to a different language.
@@ -327,7 +327,7 @@ impl Effect {
             let new_language = utterance.baseline_language(Ok(after));
             effect.utterances_relabelled += usize::from(old_language.code() != new_language.code());
             // A precode is redundant when the declaration puts its code in
-            // force (E780): the model's role decision, not a code comparison.
+            // force (W780): the model's role decision, not a code comparison.
             let redundant = match &new_language {
                 UtteranceLanguage::ResolvedTierScoped { code } => {
                     matches!(after.member(code), Some(DeclaredLanguage::InForce(_)))
