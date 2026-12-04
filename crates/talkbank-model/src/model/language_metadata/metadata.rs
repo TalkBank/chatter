@@ -220,6 +220,29 @@ impl LanguageMetadata {
             .count()
     }
 
+    /// Of this utterance's words, resolved in canonical order, how many
+    /// take a language from a bare shortcut in this reading and resolve to
+    /// no language at all in `new` (E248).
+    ///
+    /// For a repair that reorders the declaration: a bare `@s` has a
+    /// meaning only between the first two declared codes, so a word whose
+    /// shortcut resolved before can switch to nothing after (its utterance
+    /// is now in a third or later language). Such a word loses its language
+    /// rather than changing it; [`Self::shortcut_words_changed`] counts it
+    /// among the changes, this counts only the losses.
+    #[must_use]
+    pub fn shortcut_words_lost(&self, new: &Self) -> usize {
+        self.word_languages
+            .iter()
+            .zip(new.word_languages.iter())
+            .filter(|(old, new)| {
+                old.source.is_shortcut()
+                    && !matches!(old.languages, WordLanguages::Unresolved)
+                    && matches!(new.languages, WordLanguages::Unresolved)
+            })
+            .count()
+    }
+
     /// Return whether this utterance should be treated as code-switching.
     ///
     /// This returns `true` when at least two distinct languages appear across

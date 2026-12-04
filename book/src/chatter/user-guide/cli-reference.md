@@ -265,6 +265,7 @@ under an explicit namespace, with a separate input shape for each mode.
 | `chatter experimental transform primary-language` | Previews making a declared `--to` code the primary language |
 | `chatter experimental transform drop-redundant-precodes` | Previews removing redundant precodes (E780) a `--vetting` file confirms |
 | `chatter experimental transform tag-languages` | Previews the `[- code]` precodes a person's `--decisions` file records |
+| `chatter experimental transform reorder-languages` | Previews the `@Languages` order a person's `--decisions` file records, rewriting only that line |
 | `chatter experimental transform join-retrace` | Previews joins under `--scope repetition|corrections|all` |
 | `chatter experimental transform redact` | Emits structurally preserved redacted CHAT; no anonymity guarantee |
 | `chatter experimental update` | Contacts GitHub Releases and replaces a supported installer-managed executable |
@@ -274,7 +275,7 @@ refuses a file whose parse reports an error (`it has parse errors and must
 be fixed first`, or for `redact` `the source has parse errors and must be
 fixed first`), leaving it untouched; the in-place transforms go on to the
 next file and exit 1. The in-place repairs (`language-runs`,
-`retag-language`, `primary-language`, `drop-redundant-precodes`, `tag-languages`, `join-retrace`) write the original bytes plus their edit:
+`retag-language`, `primary-language`, `drop-redundant-precodes`, `tag-languages`, `reorder-languages`, `join-retrace`) write the original bytes plus their edit:
 every untouched line is copied verbatim, and a repaired file is written even
 when it still has other errors, which are reported as a warning. The
 commands that produce a new transcript (`speakers map|match|replay`,
@@ -324,6 +325,24 @@ first two `@Languages` codes, so a tag naming a third or later code first
 writes each bare `word@s` as `word@s:code`, with the code it resolved to
 before, and the report counts those too; an utterance holding a bare
 `<...> [@s]` span is left, with the reason, for a person to mark.
+`reorder-languages --decisions FILE` sets `@Languages` to the order a
+person decided after reading `chatter-languages --format orders` and
+`--format shortcuts`, and changes nothing else. FILE holds one
+`order_decision` record per transcript (see [Language Audit](language-audit.md)),
+bound to the digest of the bytes assessed. Only the `@Languages` line is
+rewritten, so every utterance keeps its bytes while what the file claims
+changes: utterances without a precode are now in the new first language,
+and a bare `@s` switches between the new first two codes. The report counts
+those utterances, the bare `@s` words that now resolve differently, and the
+`[- code]` precodes that now name the first language; those are kept (E780)
+for `drop-redundant-precodes`, which removes only the ones a detector
+confirms. `@ID` lines and explicit `@s:code` markers are untouched. A file
+already in its decided order is left unchanged; a file whose decided order
+is not exactly its declared codes in another order, whose order would leave
+a word marked by a bare `@s` with no language (its utterance's language is
+not among the first two, E248), or whose bytes match no record is refused
+by name and the command exits 1. Dependent tiers such as %mor should be
+regenerated.
 The vetting is bound to the bytes it judged by a digest: a file changed
 since, or never vetted, is refused by name and the command exits 1. Every
 removal and every kept precode is printed with its line, so the preview is

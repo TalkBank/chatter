@@ -66,6 +66,7 @@ pub(crate) enum Contract {
     PrimaryLanguage,
     DropRedundantPrecodes,
     TagLanguages,
+    ReorderLanguages,
     JoinRetrace,
     Redact,
     Update,
@@ -151,6 +152,7 @@ impl Contract {
             | PrimaryLanguage
             | DropRedundantPrecodes
             | TagLanguages
+            | ReorderLanguages
             | JoinRetrace => (
                 E::PreviewOrApply,
                 S::HumanReport,
@@ -241,6 +243,7 @@ impl Contract {
             | PrimaryLanguage
             | DropRedundantPrecodes
             | TagLanguages
+            | ReorderLanguages
             | JoinRetrace
             | Redact
             | Update => Maturity::Experimental,

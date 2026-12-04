@@ -417,6 +417,45 @@ also made of, under the transcriber's order and the proposed one. So the
 list and the counts cannot disagree: a word `agrees` under an order in the
 list exactly when the counts count it as agreeing.
 
+### Applying a decided order: `reorder-languages`
+
+The assessment proposes; a person decides and records an `order_decision`
+(`talkbank_transform::language_order::OrderDecision`: digest, order,
+non-blank reason), and `chatter experimental transform reorder-languages`
+applies it. It is the literal edit the comparison assessed: the header line
+and nothing else, so unlike `primary-language` it removes no precode.
+
+```mermaid
+flowchart LR
+    O["--format orders / shortcuts"] -->|"a person decides"| D["order_decision line"]
+    D -->|"OrderDecisions::read: by digest, conflicts refused"| K["OrderDecisions"]
+    K -->|"SourceBoundEdit::bind_order"| E["DecidedEdit"]
+    E -->|"reorder_languages"| P["Permutation::of the declared codes"]
+    P -->|"replace_language_declaration"| H["@Languages line rewritten"]
+```
+
+- **Bound to bytes.** `OrderDecisions::read` shares the one evidence reader
+  (`language_vetting::read_by_digest`) with the per-utterance vettings, so
+  the same digest, conflict and no-records rules hold. `DecidedEdit` is made
+  only by `SourceBoundEdit::bind_order`, so a decision never reaches bytes
+  it was not made on.
+- **A permutation, proved once.** `Permutation::of` compares the decided
+  codes with the declared ones as multisets (`LanguageCode` has no order,
+  so by counts) and is the only source of the declaration written. A code
+  added, dropped or repeated is a relabel, not a reorder, and is refused.
+- **Effects counted by the model's resolver.** Each utterance is resolved
+  under the declaration before and after (`Utterance::resolve_languages`):
+  utterances whose language changes (those without a precode, when the first
+  code moves), precodes that now name the first language (E780, kept), and
+  bare-`@s` words that resolve differently
+  (`LanguageMetadata::shortcut_words_changed`).
+- **Refused, not repaired.** A word whose bare `@s` resolved before and
+  resolves to nothing after (`LanguageMetadata::shortcut_words_lost`: its
+  utterance's language is now third or later, E248) would lose its
+  language, which only a person writing `@s:code` can settle, so that order
+  is refused. A redundant precode still names its utterance's language and is
+  left for `drop-redundant-precodes`.
+
 ## Findings are typed, abstentions included
 
 `LanguageAudit` holds one finding per check, each an enum whose abstention

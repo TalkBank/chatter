@@ -371,6 +371,13 @@ fn run_debug(command: crate::cli::DebugCommands) -> crate::exit_codes::CommandRe
         } => {
             super::debug::run_tag_languages(&path, &decisions, commit)?;
         }
+        DebugCommands::ReorderLanguages {
+            decisions,
+            path,
+            commit: Flag(commit),
+        } => {
+            super::debug::run_reorder_languages(&path, &decisions, commit)?;
+        }
         DebugCommands::LanguageRuns {
             path,
             commit: Flag(commit),

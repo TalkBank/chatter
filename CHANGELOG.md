@@ -22,6 +22,15 @@ version and are listed under "Changed" / "Removed".
   and the word resolve to under the transcriber's order and under the
   proposed one, and the detector's reading or why it abstained, bound to the
   digest of the bytes read.
+- `chatter experimental transform reorder-languages --decisions FILE` sets
+  each file's `@Languages` to the order a person decided (an `order_decision`
+  record bound to the digest of the bytes assessed, with a reason) and
+  rewrites nothing but that line: no precode is removed and no `@ID` line or
+  `@s:code` marker changes. The report counts the utterances now claimed in
+  another language, the precodes now repeating the first language (E780,
+  kept for `drop-redundant-precodes`) and the bare `@s` words that resolve
+  differently. An order that is not the declared codes reordered, or that
+  would leave a bare `@s` word with no language (E248), is refused.
 
 ### Fixed
 

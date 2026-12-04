@@ -6,6 +6,7 @@ mod join_retrace;
 mod linker;
 mod overlap;
 mod primary_language;
+mod reorder_languages;
 mod report;
 mod retag_language;
 mod sanitize;
@@ -18,6 +19,7 @@ pub(super) use join_retrace::run_join_retrace;
 pub(super) use linker::run_linker_audit;
 pub(super) use overlap::run_overlap_audit;
 pub(super) use primary_language::run_primary_language;
+pub(super) use reorder_languages::run_reorder_languages;
 pub use report::AuditError;
 pub(super) use retag_language::run_retag_language;
 pub(super) use sanitize::run_sanitize;
@@ -197,6 +199,18 @@ impl InPlace {
                     .map(|_published| Committed::Wrote)
             }
         })
+    }
+
+    /// The model paired with the `@Languages` order decided on its exact
+    /// bytes, for `reorder-languages`.
+    pub(super) fn bind_order<'e>(
+        &'e mut self,
+        decisions: &'e talkbank_transform::language_order::OrderDecisions,
+    ) -> Result<
+        talkbank_transform::language_order::DecidedEdit<'e>,
+        talkbank_transform::language_order::Undecided,
+    > {
+        self.file.bind_order(decisions)
     }
 
     /// The path being edited, for a caller's own reporting.

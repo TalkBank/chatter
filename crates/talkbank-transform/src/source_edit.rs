@@ -36,6 +36,7 @@ use std::ops::Range;
 use talkbank_model::model::{ChatFile, ChatString, ChatWriter, Line};
 use talkbank_model::{ChatFileEdit, ErrorFreeChatFile, RefusedChatEdit};
 
+use crate::language_order::{DecidedEdit, OrderDecisions, Undecided};
 use crate::language_vetting::{Unbound, UtteranceLines, VettedEdit, VettedItem, Vettings};
 
 /// The parse did not reproduce its source, so no line owns a source slice
@@ -194,6 +195,19 @@ impl<'source, Origin> SourceBoundEdit<'source, Origin> {
         let items = vettings.of(&self.source).ok_or(Unbound::NotVetted)?;
         let lines = UtteranceLines::of(self.edit.document(), &self.source)?;
         Ok(VettedEdit::new(&mut self.edit, lines, items))
+    }
+
+    /// Pair the model with the `@Languages` order decided on its exact
+    /// bytes, for [`crate::language_order::reorder_languages`].
+    ///
+    /// # Errors
+    /// [`Undecided`] when the decisions hold none for these bytes.
+    pub fn bind_order<'e>(
+        &'e mut self,
+        decisions: &'e OrderDecisions,
+    ) -> Result<DecidedEdit<'e>, Undecided> {
+        let decided = decisions.of(&self.source).ok_or(Undecided)?;
+        Ok(DecidedEdit::new(&mut self.edit, decided))
     }
 
     /// The origin carried with the exact source bytes.

@@ -290,6 +290,22 @@ when it stands). Its `items` hold one entry per word governed by a bare
 A file whose declaration gives the detector fewer than two languages is
 `"status": "abstained"` with the `reason`, and no word is read.
 
+## Recording an order decision
+
+Once a person has decided a file's order, they record it as one
+`order_decision` line per transcript, copying `source` from the file's
+`orders` or `shortcuts` record:
+
+```json
+{"type":"order_decision","file":"a.cha","source":"<digest>",
+ "order":["eng","cat","spa"],"reason":"the untagged lines are English"}
+```
+
+`order` is the declared codes in the decided order and `reason` must not be
+blank. `chatter experimental transform reorder-languages --decisions FILE`
+then rewrites each file's `@Languages` line, and nothing else; a file
+changed since it was assessed matches no record and is refused.
+
 ## Exit status
 
 | Exit | Meaning |
@@ -320,6 +336,7 @@ A file whose declaration gives the detector fewer than two languages is
 - A verdict is a reason to look at a transcript, never a repair. Fixing a
   reversed `@Languages` or a wrong precode is a separate, reviewed edit
   (`chatter experimental transform primary-language`, or
+  `reorder-languages` with a person's order decisions, or
   `drop-redundant-precodes` with a precode vetting, or `tag-languages`
   with a person's reading decisions).
 - The command is experimental: its thresholds, verdict names and JSON shape

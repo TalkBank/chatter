@@ -1,0 +1,10 @@
+@UTF8
+@Begin
+@Languages:	spa, eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	spa|test|CHI|||||Target_Child|||
+@ID:	spa|test|MOT|||||Mother|||
+*MOT:	where is the ball ?
+*CHI:	I want the pelota@s .
+*MOT:	[- eng] look at the dog .
+@End

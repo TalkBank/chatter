@@ -1,7 +1,8 @@
-//! The workspace every vetted-repair command test runs in
-//! (`drop-redundant-precodes --vetting`, `tag-languages --decisions`): a copy
-//! of one authored fixture and an evidence file the test writes, in a
-//! directory the test owns, and the command run over them.
+//! The workspace every evidence-driven command test runs in
+//! (`drop-redundant-precodes --vetting`, `tag-languages --decisions`,
+//! `reorder-languages --decisions`): a copy of one authored fixture and an
+//! evidence file the test writes, in a directory the test owns, and the
+//! command run over them.
 //!
 //! The evidence is written with the transform's own digest, standing in for
 //! the process that writes it (`chatter-languages`, or a reader): what is
@@ -56,17 +57,32 @@ impl Workspace {
         judged: &str,
         items: &serde_json::Value,
     ) -> Result<Self, TestError> {
+        let mut fields = serde_json::Map::new();
+        fields.insert("items".to_owned(), items.clone());
+        Self::with_record(command, judged, fields)
+    }
+
+    /// Copy the fixture and write one evidence record judged on the bytes
+    /// `judged`, whose own fields are `fields`, then a summary record.
+    pub fn with_record(
+        command: Command,
+        judged: &str,
+        fields: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self, TestError> {
         let directory = tempfile::tempdir()?;
         fs::copy(
             command.authored(command.fixture),
             directory.path().join(command.fixture),
         )?;
-        let record = serde_json::json!({
-            "type": command.record,
-            "file": command.fixture,
-            "source": SourceDigest::of(judged).to_string(),
-            "items": items,
-        });
+        let mut record = serde_json::Map::new();
+        record.insert("type".to_owned(), command.record.into());
+        record.insert("file".to_owned(), command.fixture.into());
+        record.insert(
+            "source".to_owned(),
+            SourceDigest::of(judged).to_string().into(),
+        );
+        record.extend(fields);
+        let record = serde_json::Value::Object(record);
         let summary = serde_json::json!({"type": "summary", "total_files": 1});
         fs::write(
             directory.path().join("evidence.jsonl"),

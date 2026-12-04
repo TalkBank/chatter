@@ -77,6 +77,7 @@ pub mod file_replacement;
 pub mod fix_s;
 pub mod join_retrace;
 pub mod json_lines;
+pub mod language_order;
 pub mod language_tagging;
 pub mod language_vetting;
 pub mod media_timing;

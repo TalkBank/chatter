@@ -156,6 +156,36 @@ pub enum DebugCommands {
         commit: super::Flag<crate::commands::debug::Commit>,
     } => Shape::Leaf(Contract::TagLanguages),
 
+    /// Preview setting @Languages to a decided order; --apply publishes.
+    ///
+    /// The first `@Languages` code is the language of every utterance
+    /// without a precode, and a bare `@s` switches between the first two, so
+    /// a header listed in the wrong order misstates the whole file. Which
+    /// order is right is decided by a person (`chatter-languages --format
+    /// orders` and `--format shortcuts` assess each order); the
+    /// `--decisions` file holds, per transcript (bound to its bytes by a
+    /// BLAKE3 digest), one `order_decision` record: the declared codes in
+    /// the decided order and a non-blank reason. Only the `@Languages` line
+    /// is rewritten: no precode is removed (one now naming the first
+    /// language is counted, E780), and `@ID` lines and explicit `@s:code`
+    /// markers are untouched. An order that is not the declared codes
+    /// reordered, or under which a word marked by a bare `@s` would resolve
+    /// to no language (E248), is refused, as is a file changed since it was
+    /// decided. Dependent tiers such as `%mor` should be regenerated.
+    ReorderLanguages {
+        /// The order decisions for these files (`type: order_decision` JSON
+        /// lines).
+        #[arg(long)]
+        decisions: PathBuf,
+
+        /// Path to CHAT file(s) or directory trees to rewrite in place.
+        #[arg(required = true)]
+        path: Vec<PathBuf>,
+        /// Publish the proposed edits; without this flag only preview.
+        #[command(flatten)]
+        commit: super::Flag<crate::commands::debug::Commit>,
+    } => Shape::Leaf(Contract::ReorderLanguages),
+
     /// Join dangling-retrace utterances (E370) with their successor.
     ///
     /// Repairs the unambiguous subset of E370 ("dangling retrace"): an

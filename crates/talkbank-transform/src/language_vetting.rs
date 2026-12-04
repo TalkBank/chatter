@@ -17,6 +17,7 @@
 //! | a person reading each utterance in context | `read_decisions` | [`ReadDecision`] | [`crate::language_tagging`] |
 //! | `chatter-languages --format orders` | `orders` | one per file: every `@Languages` order compared | a person, who decides the order |
 //! | `chatter-languages --format shortcuts` | `shortcuts` | one per bare-`@s` word, under the transcriber's and the proposed order | a person, who decides the order |
+//! | a person deciding a file's `@Languages` order | `order_decision` | one per file: [`OrderDecision`] | [`crate::language_order`] |
 //!
 //! # Bound to bytes, keyed by utterance
 //!
@@ -54,6 +55,7 @@ use serde::{Deserialize, Serialize};
 use talkbank_model::model::{ChatFile, LanguageCode};
 use talkbank_model::{ChatFileEdit, SourceIndex};
 
+use crate::language_order::OrderDecision;
 use crate::language_tagging::{ReadDecision, VettedUnmarked};
 use crate::redundant_precode::VettedPrecode;
 
@@ -211,6 +213,8 @@ pub enum EvidenceRecord<Precode, Unmarked, Orders, Shortcuts, File, Summary> {
     Shortcuts(Shortcuts),
     /// One file's reading decisions, recorded by a person.
     ReadDecisions(FileVetting<ReadDecision>),
+    /// One file's `@Languages` order, decided by a person.
+    OrderDecision(OrderDecision),
     /// A file the writer could not read, or a whole-file audit.
     File(File),
     /// The run's totals.
@@ -260,6 +264,7 @@ impl VettedItem for VettedPrecode {
             | EvidenceRecord::Orders(_)
             | EvidenceRecord::Shortcuts(_)
             | EvidenceRecord::ReadDecisions(_)
+            | EvidenceRecord::OrderDecision(_)
             | EvidenceRecord::File(_)
             | EvidenceRecord::Summary(_) => None,
         }
@@ -280,6 +285,7 @@ impl VettedItem for ReadDecision {
             | EvidenceRecord::Unmarked(_)
             | EvidenceRecord::Orders(_)
             | EvidenceRecord::Shortcuts(_)
+            | EvidenceRecord::OrderDecision(_)
             | EvidenceRecord::File(_)
             | EvidenceRecord::Summary(_) => None,
         }
@@ -380,40 +386,64 @@ impl<T: VettedItem> Vettings<T> {
     /// one utterance, a second record for the same bytes that disagrees with
     /// the first, or a text with no record of kind `T` at all.
     pub fn read(text: &str) -> Result<Self, VettingReadError> {
-        let mut vettings = HashMap::new();
-        for (at, json) in text.lines().enumerate() {
-            let line = at + 1;
-            let record = serde_json::from_str::<ReadRecord>(json)
-                .map_err(|error| VettingReadError::Record { line, error })?;
-            let Some(vetting) = T::select(record) else {
-                continue;
-            };
-            let items = ItemsByLine::of(vetting.items)
-                .map_err(|utterance| VettingReadError::ItemConflict { line, utterance })?;
-            match vettings.entry(vetting.source) {
-                hash_map::Entry::Vacant(slot) => {
-                    slot.insert(items);
-                }
-                hash_map::Entry::Occupied(seen) => {
-                    if *seen.get() != items {
-                        return Err(VettingReadError::Conflict {
-                            line,
-                            digest: seen.key().clone(),
-                        });
-                    }
-                }
-            }
-        }
-        match vettings.is_empty() {
-            true => Err(VettingReadError::NoVettings { format: T::FORMAT }),
-            false => Ok(Self(vettings)),
-        }
+        read_by_digest(text, T::FORMAT, |record, line| {
+            T::select(record)
+                .map(|vetting| {
+                    ItemsByLine::of(vetting.items)
+                        .map(|items| (vetting.source, items))
+                        .map_err(|utterance| VettingReadError::ItemConflict { line, utterance })
+                })
+                .transpose()
+        })
+        .map(Self)
     }
 
     /// The items judged on the bytes `source`, if this evidence covers them.
     #[must_use]
     pub fn of(&self, source: &str) -> Option<&ItemsByLine<T>> {
         self.0.get(&SourceDigest::of(source))
+    }
+}
+
+/// THE ONE reader of an evidence file: every line is a record
+/// ([`ReadRecord`]), `select` keeps those of one kind (given the record and
+/// its 1-based line) as the digest of the bytes judged and what was judged,
+/// and a second record for the same bytes must say the same.
+///
+/// # Errors
+/// The first line that is not a record or that `select` refuses, a second
+/// record for the same bytes that disagrees with the first, or a text with
+/// no record of the kind (`format`) at all.
+pub(crate) fn read_by_digest<V: PartialEq>(
+    text: &str,
+    format: &'static str,
+    mut select: impl FnMut(ReadRecord, usize) -> Result<Option<(SourceDigest, V)>, VettingReadError>,
+) -> Result<HashMap<SourceDigest, V>, VettingReadError> {
+    let mut by_digest = HashMap::new();
+    for (at, json) in text.lines().enumerate() {
+        let line = at + 1;
+        let record = serde_json::from_str::<ReadRecord>(json)
+            .map_err(|error| VettingReadError::Record { line, error })?;
+        let Some((digest, judged)) = select(record, line)? else {
+            continue;
+        };
+        match by_digest.entry(digest) {
+            hash_map::Entry::Vacant(slot) => {
+                slot.insert(judged);
+            }
+            hash_map::Entry::Occupied(seen) => {
+                if *seen.get() != judged {
+                    return Err(VettingReadError::Conflict {
+                        line,
+                        digest: seen.key().clone(),
+                    });
+                }
+            }
+        }
+    }
+    match by_digest.is_empty() {
+        true => Err(VettingReadError::NoVettings { format }),
+        false => Ok(by_digest),
     }
 }
 
