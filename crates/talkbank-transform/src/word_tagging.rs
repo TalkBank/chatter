@@ -52,41 +52,25 @@ use talkbank_model::model::{
 use talkbank_model::validation::{GoverningMark, LanguageResolution};
 
 use crate::language_tagging::Reason;
-use crate::language_vetting::{EvidenceRecord, FileVetting, MainTierLine, ReadRecord, VettedItem};
+use crate::language_vetting::{
+    BlankText, EvidenceRecord, FileVetting, MainTierLine, NonBlankText, ReadRecord, TextKind,
+    VettedItem,
+};
 use crate::vetted_repair::{Judgement, Scope, Unevidenced, VettedRepair};
 
 /// A word's spelling as a decision names it: the word's cleaned text
 /// ([`Word::cleaned_text`]), never blank.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct DecidedSpelling(String);
+pub type DecidedSpelling = NonBlankText<SpellingText>;
 
 /// A decision named a blank word.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("a word decision needs the word's spelling")]
-pub struct BlankSpelling;
+pub type BlankSpelling = BlankText<SpellingText>;
 
-impl TryFrom<String> for DecidedSpelling {
-    type Error = BlankSpelling;
+/// The kind of a [`DecidedSpelling`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpellingText {}
 
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        match text.trim().is_empty() {
-            true => Err(BlankSpelling),
-            false => Ok(Self(text)),
-        }
-    }
-}
-
-impl From<DecidedSpelling> for String {
-    fn from(spelling: DecidedSpelling) -> Self {
-        spelling.0
-    }
-}
-
-impl std::fmt::Display for DecidedSpelling {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
+impl TextKind for SpellingText {
+    const BLANK: &'static str = "a word decision needs the word's spelling";
 }
 
 /// Which word of an utterance a decision is about: its spelling and which

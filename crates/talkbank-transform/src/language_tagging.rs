@@ -96,7 +96,7 @@ use talkbank_model::model::{
 };
 use talkbank_model::validation::{GoverningMark, LanguageResolution};
 
-use crate::language_vetting::MainTierLine;
+use crate::language_vetting::{BlankText, MainTierLine, NonBlankText, TextKind};
 use crate::retag_language::{holds_bare_shortcut, holds_bare_shortcut_span};
 use crate::vetted_repair::{Judgement, Scope, Unevidenced, VettedRepair};
 
@@ -130,39 +130,17 @@ pub struct VettedUnmarked {
 }
 
 /// A reader's reason for a decision: text that is not blank.
-///
-/// Made only by [`TryFrom<String>`], which refuses blank text, so a decision
-/// can never be recorded without one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct Reason(String);
+pub type Reason = NonBlankText<ReasonText>;
 
 /// A decision's reason was blank.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("a reading decision needs a reason")]
-pub struct BlankReason;
+pub type BlankReason = BlankText<ReasonText>;
 
-impl TryFrom<String> for Reason {
-    type Error = BlankReason;
+/// The kind of a [`Reason`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReasonText {}
 
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        match text.trim().is_empty() {
-            true => Err(BlankReason),
-            false => Ok(Self(text)),
-        }
-    }
-}
-
-impl From<Reason> for String {
-    fn from(reason: Reason) -> Self {
-        reason.0
-    }
-}
-
-impl std::fmt::Display for Reason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
+impl TextKind for ReasonText {
+    const BLANK: &'static str = "a reading decision needs a reason";
 }
 
 /// What a reader decided about one unmarked utterance.

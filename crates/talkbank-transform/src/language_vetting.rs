@@ -50,6 +50,7 @@
 
 use std::collections::btree_map::{self, BTreeMap};
 use std::collections::hash_map::{self, HashMap};
+use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
@@ -110,6 +111,77 @@ impl From<SourceDigest> for String {
 impl std::fmt::Display for SourceDigest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// Text a person wrote in a decision that is not blank: a reason, or the
+/// spelling of the word decided. `K` says which, and so what a blank one is
+/// refused with.
+///
+/// Made only by [`TryFrom<String>`], which refuses blank text (also when it
+/// is read from a decisions file), so a decision can never be recorded
+/// without one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NonBlankText<K>(String, PhantomData<K>);
+
+/// Which text a [`NonBlankText`] holds.
+pub trait TextKind {
+    /// Why a blank one is refused, for a person.
+    const BLANK: &'static str;
+}
+
+/// A [`NonBlankText`] of kind `K` was blank.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlankText<K>(PhantomData<K>);
+
+impl<K: TextKind> std::fmt::Display for BlankText<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(K::BLANK)
+    }
+}
+
+impl<K: TextKind + std::fmt::Debug> std::error::Error for BlankText<K> {}
+
+impl<K> NonBlankText<K> {
+    /// The text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<K> TryFrom<String> for NonBlankText<K> {
+    type Error = BlankText<K>;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        match text.trim().is_empty() {
+            true => Err(BlankText(PhantomData)),
+            false => Ok(Self(text, PhantomData)),
+        }
+    }
+}
+
+impl<K> From<NonBlankText<K>> for String {
+    fn from(text: NonBlankText<K>) -> Self {
+        text.0
+    }
+}
+
+impl<K> std::fmt::Display for NonBlankText<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl<K> Serialize for NonBlankText<K> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de, K: TextKind> Deserialize<'de> for NonBlankText<K> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::try_from(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 
