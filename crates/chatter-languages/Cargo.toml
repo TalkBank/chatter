@@ -10,8 +10,8 @@ description = "chatter-languages: audit CHAT transcripts' language labels agains
 readme = "README.md"
 publish = false
 
-# Its own release binary, beside `chatter` (Franklin, 2026-12-03): the
-# detector's compiled-in language models make it about 210 MB larger than
+# The detector ships in its own release binary. Its compiled-in language
+# models make it about 210 MB larger than
 # `chatter`, which stays small for everyone who does not audit languages.
 [package.metadata.dist]
 dist = true

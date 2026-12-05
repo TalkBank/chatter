@@ -159,10 +159,10 @@ runs step 4 alone. It is one of the three local-only checks in
 `just check-local-only` (hosted CI has no TSGU checkout), which a branch push
 requires.
 
-The recipe uses `views --stock-files` on the files `just grammar-gen` wrote.
-The producer's `views --stock <grammar>` form runs upstream Tree-sitter
-itself, but at this pin it removes the grammar's generated files before that
-run and leaves them removed if it fails.
+The recipe uses `views --stock-files` on the committed files
+`just grammar-gen` wrote, so the consumer and the generator use the same
+grammar inputs. The producer's `views --stock <grammar>` form runs upstream
+Tree-sitter separately with its output in a scratch directory.
 
 Regeneration and the gate's verify step need the producer tool, which is not
 yet public; building Chatter needs only this repository and crates.io.
@@ -172,10 +172,11 @@ generator-only change, update `tsgu-revision` and regenerate against the same
 grammar files. Adapt handwritten readers when the generated API changes. Fix
 generated code in TSGU and regenerate from its reviewed commit.
 
-The usual producer is TSGU's current `main`. `just check-tsgu-current` compares
-the pin with the selected checkout's `origin/main`. A maintainer can select a
-qualified local candidate by exact commit. Contributors currently need a
-maintainer-provided checkout to regenerate.
+The usual producer is TSGU's current `main`. Before preparing a release
+candidate, run `just check-tsgu-current` to compare the pin with the selected
+checkout's `origin/main`. `just traversal-verify` checks that the artifacts
+match their pin. A maintainer can select a qualified local candidate by exact
+commit. Contributors currently need a maintainer-provided checkout to regenerate.
 
 The integration suite checks, without the producer tool, that the module and
 both vendored stamps name the commit in `tsgu-revision`, then compares

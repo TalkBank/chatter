@@ -1855,10 +1855,6 @@ example = "rules/E330/an-empty-user-defined-tier-keeps-its-label-until-validatio
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty user-defined tier"
 
 [[stricter]]
-example = "rules/W111/an-empty-commented-out-tier-retains-both-independent-finding.cha"
-reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an empty user-defined tier"
-
-[[stricter]]
 example = "rules/E761/iob.cha"
 reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): a %gra relation that is not a UD relation"
 

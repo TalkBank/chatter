@@ -30,7 +30,7 @@ const _: () = assert!(
 /// the vendored `tsgu-runtime` and `tsgu-kernel` to be of the same
 /// commit.
 pub const PRODUCER_REVISION: Option<&str> = Some(
-    "ff7c72597c035b8b2f06be4c4577bb67a64481b4",
+    "e8d6ddd2f3eb41aec839c6da4848f49557247967",
 );
 /// The generating grammar, as a type: the runtime's types below are
 /// instantiated at it, so a value of one grammar's types is never

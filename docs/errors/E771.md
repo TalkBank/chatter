@@ -2,7 +2,7 @@
 
 **Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/rules/E771/README.md)
 
-`%modsyl` needs `%mod`, `%phosyl` and `%phoint` need `%pho`, and `%phoaln` needs both. Chatter reports E771 on the Phon tier when its source tier is missing, before checking the tier itself. The same names with an `x` (`%xmodsyl`) are user-defined tiers, not Phon tiers, and are flagged only as looking like commented-out standard tiers (W111).
+`%modsyl` needs `%mod`, `%phosyl` and `%phoint` need `%pho`, and `%phoaln` needs both. Chatter reports E771 on the Phon tier when its source tier is missing, before checking the tier itself. The same names with an `x` (`%xmodsyl`) are user-defined tiers and their content stays uninterpreted.
 
 ## The rule
 
@@ -23,7 +23,7 @@ Specification:
 | `canonical-alignment-requires-its-sources.cha` | Canonical alignment requires its sources | E771 line 7 |
 | `canonical-intervals-require-their-source.cha` | Canonical intervals require their source | E771 line 8 |
 | `canonical-model-syllables-require-their-source.cha` | Canonical model syllables require their source | E771 line 7 |
-| `former-x-prefixed-forms-remain-uninterpreted-custom-tiers.cha` | Former x-prefixed forms remain uninterpreted custom tiers | W111 line 7; W111 line 8; W111 line 9; W111 line 10 |
+| `former-x-prefixed-forms-remain-uninterpreted-custom-tiers.cha` | Former x-prefixed forms remain uninterpreted custom tiers | nothing |
 | `missing-alignment-sources-precede-an-empty-pair-side.cha` | Missing alignment sources precede an empty pair side | E771 line 7 |
 | `missing-interval-source-precedes-a-missing-bullet.cha` | Missing interval source precedes a missing bullet | E771 line 7 |
 | `missing-syllabification-source-precedes-malformed-units.cha` | Missing syllabification source precedes malformed units | E771 line 7 |

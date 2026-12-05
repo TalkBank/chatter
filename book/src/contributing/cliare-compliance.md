@@ -12,20 +12,19 @@ evidence, not certification of correctness or complete surface coverage.
 
 ## Compliance ledger
 
-The latest measurement below covers one development build on native macOS
-ARM64. Packaged release artifacts, other platforms, terminal and fixture
-contexts, and later executable changes remain open; no measurement here
-qualifies a context it did not run in. The linked tests identify contract
-owners; their presence alone is not a passing result for a candidate.
+The latest measurement covers the native macOS ARM64 archive built locally
+for 0.38.0. The matching release artifacts, other platforms, terminal
+contexts and file effects need their own evidence. The linked tests identify
+each contract's owner.
 
 | Obligation | Contract evidence | Current assessment status |
 | --- | --- | --- |
-| Discover executable commands, arguments and maturity through help and structured discovery | `command_surface_manifest.rs`: independent command-leaf oracle, real help and JSON catalog | Development build measured 2026-11-30; packaged artifacts and other platforms pending |
-| Publish process outcomes consistently in help, discovery and execution | `ExitStatus`; discovery oracle checks success, failure, usage, internal failure, review and interruption | Development build measured 2026-11-30; packaged artifacts and other platforms pending |
-| Keep structured results parseable and logging on stderr | `command_execution_tests.rs`, conversion and validation subprocess contracts | Direct JSON probes verified E555 locations and the linked-omission rule. Both parsers returned exit 0 for an admitted linkage and exit 1 with E209 for an entirely unspoken ordinary linkage. Both emitted a file record and summary with empty stderr. |
-| Make mutations and preconditions explicit; preserve preview/apply boundaries | Discovery effect metadata; fixture-backed `fix_tests.rs`, `cache_identity_recovery.rs` and review contracts | Isolated probes show no file effects; data-operation contexts pending |
-| Reject invalid invocations and handle output/terminal failure without fabricated success | CLI argument, `closed_stdout_tests.rs` and PTY contracts | Development build measured; packaged artifacts pending |
-| Review every finding, coverage gap, timeout and blocked probe against actual evidence | Measurement artifacts plus finding dispositions and independent tests | Both findings of the latest measurement adjudicated below |
+| Discover executable commands, arguments and maturity through help and structured discovery | `command_surface_manifest.rs`: independent command-leaf oracle, real help and JSON catalog | CLIARE confirmed 55 paths. Direct root and validation help also passed. |
+| Publish process outcomes consistently in help, discovery and execution | `ExitStatus`; discovery oracle checks success, failure, usage, internal failure, review and interruption | Packaged controls on both parsers returned 0 for valid files, 1 for E756 and 2 for retired W111 passed to `--suppress`. |
+| Keep structured results parseable and logging on stderr | `command_execution_tests.rs`, conversion and validation subprocess contracts | With either parser, direct packaged probes decoded file and summary records and distinguished clean custom tiers, E756 and W257. With `--log-format json` the result stream remained parseable. |
+| Make mutations and preconditions explicit; preserve preview/apply boundaries | Discovery effect metadata; fixture-backed `fix_tests.rs`, `cache_identity_recovery.rs` and review contracts | Isolated CLIARE probes observed no file effects. Data-operation contexts remain open. |
+| Reject invalid invocations and handle output/terminal failure without fabricated success | CLI argument, `closed_stdout_tests.rs` and PTY contracts | Packaged argument refusal passed. Packaged terminal checks remain open. |
+| Review each finding, coverage gap, timeout and blocked probe against actual evidence | Measurement and independent subprocess probes | Three issues reconciled below. No timeouts, spawn failures or remaining traversal frontier. |
 
 The [CLI integration tests](https://github.com/TalkBank/chatter/tree/main/crates/chatter/tests/integration)
 own these real-process contracts. Tests must use isolated caches and canonical
@@ -72,65 +71,60 @@ beside it; none adds a command.
 | Diagnostic links and help | Each diagnostic links to its code's page at the release tag; root help describes `--log-format` and links to the published book | Discovery |
 | `inspect overlaps` | Reports the file-level overlap relation; the summary columns and `--database` records changed shape | Structured results parseable |
 
-A fresh CLIARE measurement was not rerun for the 0.35.0 release. The latest
-measurement below is of a development build; these changes are covered by
-the subprocess contracts linked in the ledger, and the packaged 0.35.0
+The subprocess contracts cover these changes. The packaged 0.35.0
 executables remain unmeasured.
 
-## Unreleased output review
+## 0.38.0 output review
 
-These unreleased changes add observable outputs. Each belongs to the
-obligation named beside it.
-
-| Surface | Change | Obligation |
-| --- | --- | --- |
-| `chatter-languages` | New experimental, read-only program, released beside `chatter` (not a `chatter` subcommand: its detector makes it about 216 MB). Text report, or with `--format json` one `type: file` object per input (`status` `audited`, `unreadable`, `parse_errors`, `parser_fault` or `no_declaration`) and a final `type: summary`. Exits 0 when every file was audited whatever it found, 1 when a file could not be audited, 3 on a parser fault. Discovery declares it read-only and experimental | Discovery; process outcomes; structured results parseable |
-
-`crates/chatter-languages/tests/journey.rs` holds the JSON record shape and
-exit status on an authored reversed-`@Languages` transcript. `chatter`'s own
-command surface is unchanged by it. No CLIARE measurement of
-`chatter-languages` has been taken.
+Custom tier names such as `%xpho` and `%xmor` retain their spelling and
+uninterpreted text without W111. Empty custom tiers still produce E756.
+Remove `--suppress W111` from invocations that upgrade to 0.38.0. The current
+diagnostic vocabulary rejects that retired code with exit 2. The authored
+custom-tier and empty-tier examples, plus a W257 control, exercise diagnostic
+reporting, process outcomes and argument admission.
 
 ## Latest measurement
 
-Taken 2026-11-30 on a native development build.
+Measured 2026-12-05 against the local, unsigned cargo-dist 0.34.0 ARM64 packet
+for 0.38.0. The executable was produced by the `dist` profile with Rust
+1.100.1 and run on macOS 27.2.1.
 
-- **Executable:** `chatter 0.35.0`, development profile, built from source
-  identical to commit `32703fdb9`, SHA-256
-  `f4c3e239a4f5fd93d7884c2c4e3c909842bb19da4e47f3051b6983c5b5153938`, on
-  macOS 27.2.1 ARM64 with Rust 1.100.1.
-- **Tool and budget:** CLIARE 0.1.9, isolated execution, deep profile, depth
-  4, at most 200 probes, concurrency 4, 3,000 ms per probe. Tool SHA-256
+- **Build:** `0.38.0-source-c49c246e94684946`
+- **Executable SHA-256:** `281a5f27daa93e2302dc661ef64ba4e719ab646fe2b7f3e8d213ad1bf06ef94a`
+- **Archive SHA-256:** `6016958cce96928746b41035386514b2557b445b646f4bc65d77bba8fd787788`
+- **CLIARE:** 0.1.9, SHA-256
   `8e3f5e3d842e3effd031e2e521916db980767292266a911057004218eda84406`.
-- **Result:** traversal converged after 166 probes with all 50 discovered
-  commands confirmed at runtime and no observed file effects. CLIARE
-  reported experimental readiness 92/100 and shape confidence 77/100.
-  It scheduled zero output contract probes.
+  Isolated deep profile, network denied, depth 4, at most 200 probes, concurrency
+  4 and 3,000 ms per probe.
+- **Result:** traversal converged after 183 probes. CLIARE reported 89/100
+  experimental readiness and 67/100 shape confidence. It observed zero file
+  changes. Its single output contract probe omitted the required subcommand.
 
 | Finding | Disposition | Independent evidence |
 | --- | --- | --- |
-| No discoverable machine-readable output mode | Tool extraction gap | `validate --help` advertises `--format json`. Both backends emitted E555 as JSON, and CLI export/import preserved all six `xxx` timing cases authored at that commit. Eleven are authored now; the example harness holds each to both parsers and to the JSON round trip. |
-| No `help <path> --help` form | Intentional | `<command> --help` is the canonical help for every command. |
+| Root output probe blocked | Tool extraction gap | `chatter --log-format json` exits 2 and asks for a subcommand. Supplying `validate --format json` and an authored input produces valid file and summary records. |
+| Root command not confirmed | Tool extraction gap | Root `--help` and `--version` succeeded. The probe that lacked a subcommand reached the CLI's argument admission. |
+| `help --help` refused | Intentional | `chatter help validate` and `chatter validate --help` return identical help. |
 
-The November 24 report's two root findings did not recur in this traversal.
-A direct replay of `chatter --log-format json` still exits 2 and requests a
-subcommand. The current independent E555 checks exercise the nonzero invalid
-status, both related locations in text, and the primary line in JSON. The
-timing checks compare exported placement outcomes and numeric intervals after
-a real JSON-to-CHAT round trip.
+On this archive the manual probes checked both parsers against authored inputs.
+They verified the text and JSON diagnostics for custom tiers, E756 and W257,
+and the exit-2 refusal for `--suppress W111`. Signed release executables, native
+Linux and Windows, terminal behavior and data-operation contexts remain open.
 
 ### Earlier measurements
 
 | Date | Executable | CLIARE | Probes | Readiness | Findings |
 | --- | --- | --- | ---: | ---: | --- |
+| 2026-11-30 | native ARM64 development build | 0.1.9 | 166 | 92 | Incorrect machine-readable mode finding and optional help form |
 | 2026-11-24 | development build, release profile | 0.1.9 | 170 | 89 | Two reports for the expected root usage refusal and the optional help form |
 | 2026-10-28 | development build | 0.1.9 | 166 | 92 | No machine-readable mode found (extraction error); `help --help` (intentional) |
 | Recorded 2026-11-11 | local cargo-dist 0.34.0 candidates, ARM64 and Intel under Rosetta | 0.1.9 | 170 each | 89 | Three misreadings of the root output options (extraction errors); `help --help` (intentional) |
 
-The raw measurement artifacts are kept by the maintainers. A shareable,
-privacy-reviewed evidence packet, other platforms, signed published
-artifacts, terminal behavior and data-operation contexts remain release
-obligations.
+Qualification records carry the artifact digests, probe scope and issue
+dispositions. The released `chatter-languages` binary has a separate command
+surface. Its authored subprocess contracts live in
+`crates/chatter-languages/tests/journey.rs`; CLIARE measurement there remains
+open.
 
 ## Required development review
 

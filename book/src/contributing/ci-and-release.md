@@ -154,8 +154,11 @@ commit that candidate CI has not passed.
 
 Three checks need an input a hosted runner does not have. They are the only
 entries in `LOCAL_ONLY` in `scripts/check_ci_gate_sync.py`, each with its
-reason (the checker has no other exceptions table), and `just
-check-local-only` runs them:
+reason, and `just check-local-only` runs them. (The checker's other tables
+are `PREVIEWS`, local previews of what CI checks natively, and `CI_ONLY`,
+the checks CI runs that `just check` does not, each with the reason it is
+kept out of the everyday loop; a check of a few seconds that needs nothing
+CI provisions goes in `fast-checks` instead.)
 
 | Recipe | Needs | Why not in CI |
 |--------|-------|---------------|
@@ -306,7 +309,36 @@ source-of-truth guidance.
 the desktop installers first. Signing differs by platform as described below.
 The full publication order is in `docs/strategy/coordinated-release.md`.
 
-### Cutting a release: the two-command procedure
+### Cutting a release: one command
+
+With release authorization, on the local `main`:
+
+1. Write the `## [X.Y.Z]` CHANGELOG section and its comparison link, and
+   squash unpublished work if you want it as one commit (the command never
+   rewrites history).
+2. Run `just release X.Y.Z`.
+
+It runs steps 1 and 3 to 6 below in order and does the waiting itself:
+it bumps every version copy and commits `Release X.Y.Z`; runs the
+app-version check and `dist plan` (the Release workflow's first step,
+about a second here, so a plan error cannot strand a tag); runs `just
+check` unless its receipt already covers the tree; pushes the candidate;
+polls GitHub until the gated workflows finish, stopping at the first red
+one rather than waiting for the slowest; requires them green with
+`require-green-workflows.sh`; pushes `main`; and tags. If it stops (a red
+run, a closed terminal), fix what it names and run it again: it reads back
+from git and GitHub which phase the release is in (not bumped, committed,
+on `main`, tagged) and continues from there. It refuses rather than guesses
+when the repository fits no phase, for instance an edit other than the
+CHANGELOG before the bump, or a tag already on another commit.
+`scripts/release.py` holds the phases as types, one transition per step;
+every rule stays with the check that owns it.
+
+Before 2026-12-04 the steps were run by hand, and each gap between a step
+finishing and someone noticing went onto the wall clock: 0.37.0 took about
+50 minutes from authorization to tag, much of it waiting to be looked at.
+
+### The steps, one at a time
 
 The version literal lives in many places (the workspace version, every
 internal path-dep pin, the desktop `package.json`, the CHANGELOG section),
@@ -314,7 +346,8 @@ and the tag is the release trigger, so both steps are mechanized and
 fail-closed. Hand-editing version fields or tagging with raw `git tag` is
 how releases break (v0.1.1 shipped a desktop version mismatch; v0.5.0
 tagged a bump commit before its CI reported and the desktop build died on
-drift CI would have caught). The procedure:
+drift CI would have caught). `just release` runs these; run them yourself
+only to do one step by hand:
 
 1. `just release-bump X.Y.Z` rewrites the canonical
    `[workspace.package] version`, every `path = "crates/…"` pin, and

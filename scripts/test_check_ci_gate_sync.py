@@ -262,7 +262,9 @@ class CheckTests(unittest.TestCase):
                 job("all", "just lint", "just only-here", "just local", "just ci-extra")
             )
         }
-        findings = sync.check(graph, ["ci.yml"], ci, ["local", "ci-extra"])
+        findings = sync.check(
+            graph, ["ci.yml"], ci, ["local", "ci-extra"], ci_only=["ci-extra"]
+        )
         (local,) = names(graph, "local")
         (extra,) = names(graph, "ci-extra")
         self.assertEqual(
@@ -275,6 +277,39 @@ class CheckTests(unittest.TestCase):
                 ],
                 key=repr,
             ),
+        )
+
+    def test_a_ci_check_the_everyday_loop_never_runs_is_reported(self) -> None:
+        """
+        Guards: A recipe a gated workflow calls that `check` does not reach is one finding
+          unless CI_ONLY names it; a CI_ONLY entry that `check` now reaches, and one no gated
+          workflow calls, are each one finding naming why it is stale.
+          candidate/0.37.0 went red on 2026-12-04 on a one-second hook test that only `gate`
+          and CI ran, so the first `just check` after the hook change could not see it.
+        Kind: policy
+        Not a type: Which recipes a workflow calls is external YAML and which `check` reaches
+          is external justfile text; their relation exists only once both are read.
+        State: [just-dump]
+        Concurrency: [just-dump]
+        """
+        graph = graph_of(self.JUSTFILE)
+        ci = {"ci.yml": workflow(job("all", "just lint", "just ci-extra"))}
+        (extra,) = names(graph, "ci-extra")
+        (lint,) = names(graph, "lint")
+        (private,) = names(graph, "_private")
+        self.assertIn(
+            sync.CiNotInCheck(extra), sync.check(graph, ["ci.yml"], ci, ["local"])
+        )
+        listed = sync.check(graph, ["ci.yml"], ci, ["local"], ci_only=["ci-extra"])
+        self.assertNotIn(sync.CiNotInCheck(extra), listed)
+        stale = sync.check(
+            graph, ["ci.yml"], ci, ["local"], ci_only=["ci-extra", "lint", "_private"]
+        )
+        self.assertIn(
+            sync.CiOnlyEntryStale(lint, sync.CiOnlyStale.REACHED_BY_CHECK), stale
+        )
+        self.assertIn(
+            sync.CiOnlyEntryStale(private, sync.CiOnlyStale.NOT_RUN_BY_CI), stale
         )
 
     def test_raw_commands_and_undefined_names_fail(self) -> None:

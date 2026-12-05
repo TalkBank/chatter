@@ -30,6 +30,7 @@ is written back as it was.
 
 | File | What it shows | Must report |
 | --- | --- | --- |
+| `main-source-slots-without-word-timing.cha` | Four lexical slots without a `%wor` tier. The identical retraced words share a root, `wanna` supplies the replacement's original, `ice+cream` occupies one slot and `xxx` occupies none. | nothing |
 | `word-timing-through-retrace-and-replacement.cha` | Six timing slots, including a filler inside a retrace and the original word of a replacement | nothing |
 | `word-timing-sidecar-with-fewer-words.cha` | Three eligible main-tier words and two recorded timing words | nothing |
 | `word-timing-sidecar-with-extra-words.cha` | One eligible main-tier word and two recorded timing words | nothing |

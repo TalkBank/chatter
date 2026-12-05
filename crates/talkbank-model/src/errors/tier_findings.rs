@@ -1083,7 +1083,7 @@ mod tests {
     fn warnings_never_refuse_a_fragment_and_reach_the_caller() {
         let warning = || {
             ParseError::at_location(
-                ErrorCode::CommentedStandardTier,
+                ErrorCode::RedundantExplicitWordLanguage,
                 crate::Location::Unlocated,
                 "a warning",
             )
@@ -1095,7 +1095,7 @@ mod tests {
         });
         assert!(matches!(outcome, crate::ParseOutcome::Parsed(())));
         let reported: Vec<_> = errors.into_vec().into_iter().map(|e| e.code).collect();
-        assert_eq!(reported, [ErrorCode::CommentedStandardTier]);
+        assert_eq!(reported, [ErrorCode::RedundantExplicitWordLanguage]);
 
         let errors = crate::ErrorCollector::new();
         let outcome = super::FragmentFindings::admit(&errors, |findings| {

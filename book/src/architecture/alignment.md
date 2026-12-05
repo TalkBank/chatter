@@ -1832,9 +1832,22 @@ targets against this window and the donor block. Resolving them visits every
 admitted old item and sizes the redirect table from the same window.
 The finished splice derives its write range from the retained items.
 Raw wire indices are produced when preparing result relations.
-Preparation can only read the tiers. The resulting `SplicePlan`
-owns the exclusive borrows of those same two destinations. Its infallible
-`write` consumes the plan and has no destination parameters.
+Preparation reads the tiers through shared reborrows. A
+`CoordinatedSplicePlan` owns the exclusive borrows of those two
+destinations and the complete replacement. Callers that need a check
+before writing use `MorTier::prepare_range_coordinated` and read
+`proposed_relations()`. They can also inspect `original_relations()`
+for a refusal report. `commit(self)` writes the exact prepared edit.
+Dropping the plan leaves both tiers unchanged. The immediate splice
+uses the same prepare and commit path.
+
+`prepare_range_coordinated_with_root_fallback` lets the caller choose
+one alternate `SpanRoot` on a typed `RootPlacementRefusal`. The root
+check runs against the admitted host window while the original block
+and redirects are still intact. Both root choices use the same window.
+The prepared result records `SpliceAttachment::Requested` or
+`SpliceAttachment::Fallback` with the first refusal. A caller can keep
+its own attachment policy and check the proposed GRA before publishing.
 
 ```mermaid
 flowchart TD
@@ -1842,13 +1855,22 @@ flowchart TD
     host["Host GRA relations"] --> numbered["Check dense host numbering"]
     items --> window["HostWindow retains replaced items and kept GRA slices"]
     numbered --> window
-    window --> redirects["Match the proposed targets to the admitted items"]
+    window --> attachment{"Place the requested root"}
+    attachment -->|"Root refused"| fallback{"Caller offers an alternate?"}
+    fallback -->|"Yes"| alternate{"Place alternate in the same window"}
+    fallback -->|"Decline"| unchanged["Return the exact refusal"]
+    alternate -->|"Refused"| unchanged
+    alternate -->|"Placed"| redirects["Match the proposed targets to the admitted items"]
+    attachment -->|"Placed"| redirects
     donor["Admitted SplicedBlock"] --> redirects
     targets["Proposed host redirects"] --> redirects
     redirects --> prepare["Resolve every replaced chunk and assemble relations"]
-    prepare -->|"Refused"| unchanged["Return the exact refusal"]
-    prepare -->|"Complete"| plan["SplicePlan holds both checked destinations"]
-    plan -->|"Consume"| write["Write MOR and GRA"]
+    prepare -->|"Refused"| unchanged
+    prepare -->|"Complete"| plan["CoordinatedSplicePlan borrows both destinations"]
+    plan --> view["Inspect original and proposed relations"]
+    view -->|"Commit"| write["Write MOR and GRA"]
+    plan -->|"Commit immediately"| write
+    view -->|"Drop"| retained["Keep both tiers unchanged"]
 ```
 
 Four kinds of `%gra` head are rewritten, each by its own rule:

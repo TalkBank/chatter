@@ -9,6 +9,44 @@ version and are listed under "Changed" / "Removed".
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-05
+
+This release adds source-preserving Rust APIs for word timing, main-tier
+rewrites, and coordinated morphology edits. It also removes the warning
+on custom tier names that resemble standard tiers.
+
+**Who must act, and how**
+
+- **Validation scripts.** Remove `--suppress W111` when upgrading.
+  Chatter now rejects W111 as an unknown diagnostic code. Custom tiers such
+  as `%xpho` and `%xmor` retain their labels and text without a naming
+  warning. Empty custom tiers still report E756.
+- **Library users.** Remove references to
+  `ErrorCode::CommentedStandardTier` and the retired standard-label shadow
+  lookup. The new editing APIs are additive.
+
+### Added
+
+- `WorMainTierProjection::source_slots` yields the exact borrowed main-tier
+  word, enclosing item, and typed zero-based projection index, even when
+  the utterance has no `%wor` tier.
+- `MainTier::clone_with_content` moves an owned replacement body into a
+  candidate while preserving the tier metadata and recovery evidence.
+- `MorTier::prepare_range_coordinated` lends the original and proposed
+  `%gra` relations before a consuming commit. The root-fallback entry
+  accepts one caller-selected alternate and records which attachment won.
+
+### Removed
+
+- Retired W111 and its Rust variant `ErrorCode::CommentedStandardTier`.
+
+### Development
+
+- Updated the TSGU pin. The generated views and vendored runtime changed
+  only their producer revision stamps.
+- Added a resumable release command and extended the local gate-sync
+  check to account for checks owned by candidate CI.
+
 ## [0.37.0] - 2026-12-04
 
 This pre-1.0 minor release makes a redundant language marker a warning
@@ -6595,7 +6633,8 @@ release because the book did not record one; dates are those the book gave.
   once file and fragment participant recovery agreed and both lexers preserved
   single logical line breaks.
 
-[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/TalkBank/chatter/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/TalkBank/chatter/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/TalkBank/chatter/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/TalkBank/chatter/compare/v0.35.0...v0.36.0

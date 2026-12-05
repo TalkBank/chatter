@@ -20,9 +20,9 @@ flowchart LR
     C["chatter<br/>(binary, 33 MB)"] --> T
 ```
 
-Why a separate binary (Franklin, 2026-12-03): lingua compiles each enabled
-language's model into whatever links it, about 210 MB for the languages
-TalkBank declares. Only `talkbank-language-audit` depends on lingua, and only
+`lingua` compiles each enabled language's model into whatever links it,
+about 210 MB for the languages TalkBank declares. Only
+`talkbank-language-audit` depends on lingua, and only
 `chatter-languages` depends on that, so `chatter`, `chatter-desktop` and every
 other crate build and link none of it.
 

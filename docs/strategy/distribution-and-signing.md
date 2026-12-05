@@ -30,7 +30,7 @@ exercised across multiple releases (v0.1.0, v0.1.1, v0.2.0, v0.2.1):
   `talkbank-chatter-languages`) ships the same way, with its own installers
   and archives, from the first release after 2026-12-03: a separate program
   because its detector's compiled-in models make it about 216 MB, against
-  `chatter`'s 33 MB (Franklin's decision, 2026-12-03).
+  `chatter`'s 33 MB.
 - **Windows ships unsigned, and signing is DEPRIORITIZED** (decision
   2026-07-07): every current chatter user is on macOS, so the
   Authenticode/EV procurement analyzed below is parked indefinitely, not

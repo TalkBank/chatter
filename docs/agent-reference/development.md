@@ -59,14 +59,13 @@ Commit hooks do not substitute for either.
    `just gate` is an optional full local run, not a pre-push step.
 6. **No push without the maintainer's word, ever.** No hook can know this; it
    is the standing rule and has no exception.
-7. **Release: `just fmt`, `just check`, then apply the
-   unpublished-history squash rule in the architecture reference, with the
-   CHANGELOG section as the release commit message.** The full local run
-   (`just gate`) is optional. On the maintainer's word run `just
-   push-candidate X.Y.Z` (never push first to main); its local-only receipt
-   survives a squash that keeps the bytes. When CI and Cross-platform are
-   green on that commit, fast-forward main to it, then
-   `just release-tag X.Y.Z`.
+7. **Release: write the CHANGELOG section, apply the unpublished-history
+   squash rule in the architecture reference if wanted, then on the
+   maintainer's word run `just release X.Y.Z` on the local main.** It bumps,
+   commits, runs `dist plan` and `just check` (unless a receipt covers the
+   tree), pushes `candidate/X.Y.Z` (never first to main), waits for CI and
+   Cross-platform itself, pushes main and tags. Run it in the background and
+   read its last line; after any stop, run it again and it resumes.
 
 **The spec system owns authored construct/error examples.** The checked-in
 reference corpus and boundary tests have complementary obligations. A construct
@@ -84,7 +83,8 @@ alone do not establish clean-machine or public-bootstrap readiness.
    that every recipe `check`, `check-local-only` or `gate` reaches runs in a
    gated workflow (`scripts/gated-workflows.txt`) or is named in `LOCAL_ONLY`
    or `PREVIEWS`, that every gated workflow command is a recipe or
-   provisioning, and that `gate` reaches every recipe CI runs. It does not
+   provisioning, that `gate` reaches every recipe CI runs, and that `check`
+   reaches every recipe CI runs unless `CI_ONLY` names it with its reason. It does not
    prove that every hosted workflow or native platform is covered locally. Keep the recipe/synchronizer owners authoritative rather than
    mirroring their command lists here.
 2. **Never run two cargo-family commands concurrently against the workspace**
@@ -171,9 +171,9 @@ alone do not establish clean-machine or public-bootstrap readiness.
   Snapshot changes are adjudicated in the commit, never regenerated blindly.
   A diagnostic-set baseline cannot exempt silent acceptance from the 1.0
   contract. Fragment coverage and isolated-fault controls remain separate.
-- Releases: cargo-dist on `vX.Y.Z` tags, via two commands and never a hand
-  bump or raw `git tag`: `just release-bump X.Y.Z`; the squash goes to
-  `candidate/X.Y.Z` and main is fast-forwarded to it only when CI and
+- Releases: cargo-dist on `vX.Y.Z` tags, via `just release X.Y.Z` and never a
+  hand bump or raw `git tag`. Its steps: `just release-bump X.Y.Z`; the commit
+  goes to `candidate/X.Y.Z` and main moves to it only when CI and
   Cross-platform are green there; then `just release-tag X.Y.Z` (fail-closed
   on drift, a missing CHANGELOG section, a gated workflow not green on the
   exact commit or with no green run on a candidate branch, or no `local-only`

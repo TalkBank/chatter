@@ -50,6 +50,127 @@ use talkbank_model::model::{Utterance, UtteranceContent};
 use talkbank_parser_tests::from_source::{Media, SingleSpeaker};
 use talkbank_parser_tests::test_error::TestError;
 
+/// Guards: Replacing the owned main-tier body preserves the tier metadata,
+///   parser recovery record, and canonical projection of clone-and-replace.
+/// Kind: transcript
+/// Not a type: An owned replacement cannot borrow the old body, but a
+///   constructor could drop a parsed precode, ending, or recovery record.
+///   This authored source supplies the metadata and a different body. A
+///   typed recovery finding makes a missing copy of the private record visible.
+/// State: Compiled authored CHAT and deliberately recorded fixture recovery.
+/// Concurrency: none. Both parsers and their model observations are local.
+#[test]
+fn clone_with_content_preserves_main_tier_and_wor_projection() -> Result<(), TestError> {
+    use talkbank_model::{ChatParser, ParseProduct};
+    use talkbank_parser_tests::test_error::{ParseProductTestExt, simulated_recovery};
+
+    const CONTROLS: &str =
+        include_str!("../../../../corpus/reference/content/prelude-controls.cha");
+
+    fn qualify(parser: &impl ChatParser) {
+        let clean = ParseProduct::parse(parser, CONTROLS).expect_valid();
+        let mut turns = clean.document().utterances();
+        let replacement = turns
+            .next()
+            .expect("opening line")
+            .main
+            .content
+            .content
+            .clone();
+        let mut turn = turns.next().expect("line with tier metadata").clone();
+        turn.record_main_recovery(simulated_recovery());
+        let source = &turn.main;
+        let recovery = source.recovery().expect("fixture recovery");
+        let mut legacy = source.clone();
+        legacy.content.content = replacement.clone();
+        let candidate = source.clone_with_content(replacement);
+        assert_eq!(candidate, legacy);
+        assert_eq!(candidate.recovery(), Some(recovery));
+        assert_eq!(candidate.generate_wor_tier(), legacy.generate_wor_tier());
+    }
+
+    qualify(&talkbank_parser::TreeSitterParser::new()?);
+    qualify(&talkbank_parser_re2c::Re2cParser::new());
+    Ok(())
+}
+
+/// Guards: Without a timing tier, canonical slots carry the source leaves for
+///   both identical retraced words, the replacement original and the compound,
+///   with no slot for the intervening unintelligible word.
+/// Kind: transcript
+/// Not a type: The projection binds each selected word to its original root
+///   and gives it a distinct index type. Only parsing these bytes shows that
+///   both backends lower two same-spelling leaves at separate source offsets,
+///   preserve the original at a replacement site and keep a compound whole.
+/// State: Compiled authored CHAT. Each parser supplies its validated model.
+/// Concurrency: none. All sources and model observations are local to the test.
+#[test]
+fn untimed_wor_source_slots_join_to_exact_word_leaves() -> Result<(), TestError> {
+    use talkbank_model::alignment::helpers::{WordItem, walk_words};
+    use talkbank_model::model::TranscriptName;
+    use talkbank_model::{DocumentParser, NullErrorSink, RuleSelection, SourceParseAttempt};
+
+    const SOURCE: &str = include_str!(
+        "../../../../spec/notation/word-timing/main-source-slots-without-word-timing.cha"
+    );
+
+    fn qualify(parser: &impl DocumentParser) {
+        let file = SourceParseAttempt::parse(parser, SOURCE)
+            .admit()
+            .expect("authored file parses")
+            .align()
+            .validated(
+                RuleSelection::new(),
+                &NullErrorSink,
+                TranscriptName::Anonymous,
+            )
+            .expect("authored file validates");
+        let main = &file
+            .document()
+            .utterances()
+            .next()
+            .expect("authored turn")
+            .main;
+        let mut all_words = Vec::new();
+        walk_words(&main.content.content, None, &mut |item| match item {
+            WordItem::Word(word) => all_words.push(word),
+            WordItem::ReplacedWord(replaced) => all_words.push(&replaced.word),
+            WordItem::Separator(_) => {}
+        });
+
+        let projection = main.wor_projection();
+        let slots = projection.source_slots().collect::<Vec<_>>();
+        // (All-word position, authored leaf bytes, enclosing item position).
+        let expected = [
+            (0, "I", 0),
+            (1, "I", 0),
+            (3, "wanna", 2),
+            (4, "ice+cream", 3),
+        ];
+        assert_eq!(slots.len(), expected.len());
+        for (ordinal, (slot, (word_index, text, root_index))) in
+            slots.into_iter().zip(expected).enumerate()
+        {
+            assert_eq!(slot.index().get(), ordinal);
+            let leaf = slot.main_word();
+            assert!(std::ptr::eq(leaf, all_words[word_index]), "slot {ordinal}");
+            let span = leaf.location.span().expect("parsed word location");
+            assert_eq!(SOURCE.get(span.start()..span.end()), Some(text));
+            assert!(std::ptr::eq(
+                slot.source_content().content(),
+                &main.content.content[root_index]
+            ));
+        }
+        let first = all_words[0].location.span().expect("first retrace word");
+        let second = all_words[1].location.span().expect("second retrace word");
+        assert!(first.end() <= second.start(), "separate authored I tokens");
+    }
+
+    qualify(&talkbank_parser::TreeSitterParser::new()?);
+    qualify(&talkbank_parser_re2c::Re2cParser::new());
+    Ok(())
+}
+
 /// A `%wor` word bullet, as the transcript writes it.
 fn bullet(start: u64, end: u64) -> String {
     format!("\u{15}{start}_{end}\u{15}")

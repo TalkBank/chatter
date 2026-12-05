@@ -31,7 +31,8 @@ pub use analysis::{
 pub use chunk::{MorChunk, MorChunkKind, MorChunkPosition};
 pub use item::Mor;
 pub use tier::{
-    AttachmentRelation, BlockChunk, CoordinatedMutationError, HostRedirects, ItemTarget, MorTier,
-    MorTierType, RootRelationUnderHost, SpanRoot, SplicedBlock, SplicedBlockError,
+    AttachmentRelation, BlockChunk, CoordinatedMutationError, CoordinatedSplicePlan, HostRedirects,
+    ItemTarget, MorTier, MorTierType, RootPlacementRefusal, RootRelationUnderHost, SpanRoot,
+    SpliceAttachment, SplicedBlock, SplicedBlockError,
 };
 pub use word::{MorAnalysis, MorWord};

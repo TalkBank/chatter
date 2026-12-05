@@ -132,7 +132,7 @@ CHAT manual:
 | `malformed-first-final-postcode.cha` | Malformed first final postcode | E316 line 18 |
 | `malformed-media-syntax-in-com-text-is-marked-unreadable.cha` | Malformed media syntax in com text is marked unreadable | E316 line 7 |
 | `malformed-media-syntax-in-com-text-leaves-morphology-alignme.cha` | Malformed media syntax in com text leaves morphology alignment judged | E316 line 8; E705 line 6 |
-| `malformed-media-syntax-in-xmod-text-is-not-damage-to-model-p.cha` | Malformed media syntax in xmod text is not damage to model phonology | E316 line 8; E733 line 6; W111 line 8 |
+| `malformed-media-syntax-in-xmod-text-is-not-damage-to-model-p.cha` | Malformed media syntax in xmod text is not damage to model phonology | E316 line 8; E733 line 6 |
 | `malformed-media-syntax-in-xnote-text-is-marked-unreadable.cha` | Malformed media syntax in xnote text is marked unreadable | E316 line 7 |
 | `malformed-terminal-bullet-syntax.cha` | Malformed terminal bullet syntax | E316 line 18 |
 | `maple-replace-one-word-with-a-bare-marker.cha` | maple: replace one word with a bare marker | E316 line 12 |

@@ -90,8 +90,8 @@ enum WorMainSlot<'main> {
 ///
 /// This capability is the single owner of current `%wor` selection. Both
 /// [`MainTier::generate_wor_tier`] and [`super::bind_wor_timing`] travel through
-/// it, so generation and timing recovery cannot silently use different
-/// walkers. Construction is available only from a typed [`MainTier`].
+/// it, so inspection, generation and timing recovery share the same selection.
+/// Construction is available only from a typed [`MainTier`].
 #[derive(Debug)]
 #[must_use = "a `%wor` projection must be generated, inspected, or bound"]
 pub struct WorMainTierProjection<'main> {
@@ -99,6 +99,52 @@ pub struct WorMainTierProjection<'main> {
     policy: WorSlotMembershipPolicy,
     items: Vec<WorMainTierProjectionItem<'main>>,
     slot_count: MainWorSlotCount,
+}
+
+/// Zero-based lexical position in a main-tier `%wor` projection.
+///
+/// This counts selected word slots. A recorded [`super::WorSlotIndex`] is
+/// issued by timing assessment, and an all-word walk includes extra leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MainWorSlotIndex(usize);
+
+impl MainWorSlotIndex {
+    /// Return the position within the producing projection.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// One canonical lexical slot and its source within a borrowed main tier.
+///
+/// Only the projection can issue this association. It carries no evidence
+/// about any recorded timing tier.
+#[derive(Clone, Copy, Debug)]
+pub struct WorMainSourceSlot<'main> {
+    index: MainWorSlotIndex,
+    projected: ProjectedWorWord<'main>,
+}
+
+impl<'main> WorMainSourceSlot<'main> {
+    /// The slot's position in this main-tier projection.
+    #[must_use]
+    pub const fn index(self) -> MainWorSlotIndex {
+        self.index
+    }
+
+    /// The original word, with its source location when parsed from CHAT.
+    /// A replacement exposes its original word and a compound its whole word.
+    #[must_use]
+    pub const fn main_word(self) -> &'main Word {
+        self.projected.word()
+    }
+
+    /// The enclosing main-tier item. Multiple words can share this root.
+    #[must_use]
+    pub const fn source_content(self) -> WorSourceContent<'main> {
+        self.projected.source_content()
+    }
 }
 
 /// The producing top-level content of one canonical `%wor` word slot.
@@ -320,18 +366,29 @@ impl<'main> WorMainTierProjection<'main> {
         self.policy
     }
 
-    /// Producing root content for every selected word, in canonical slot order.
+    /// Borrow the selected words and their roots in canonical `%wor` slot order.
     ///
-    /// This exposes content locations, not uncorroborated timing or an
-    /// independently pairable lexical word sequence. No second traversal is
-    /// needed to assign the selected words to structural groups.
+    /// Reads the retained projection entries without walking the AST or
+    /// accessing a `%wor` tier. Optional stretches and separators do not
+    /// occupy lexical slots.
+    pub fn source_slots(&self) -> impl Iterator<Item = WorMainSourceSlot<'main>> + '_ {
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                WorMainTierProjectionItem::Slot(word) => Some(*word),
+                WorMainTierProjectionItem::Stretch(_)
+                | WorMainTierProjectionItem::Separator(..) => None,
+            })
+            .enumerate()
+            .map(|(index, projected)| WorMainSourceSlot {
+                index: MainWorSlotIndex(index),
+                projected,
+            })
+    }
+
+    /// Producing root content for every selected word, in canonical slot order.
     pub fn source_content(&self) -> impl Iterator<Item = WorSourceContent<'main>> + '_ {
-        self.items.iter().filter_map(|item| match item {
-            WorMainTierProjectionItem::Slot(word) => Some(word.source_content()),
-            WorMainTierProjectionItem::Stretch(_) | WorMainTierProjectionItem::Separator(..) => {
-                None
-            }
-        })
+        self.source_slots().map(WorMainSourceSlot::source_content)
     }
 
     /// Number of selected main-tier word slots.

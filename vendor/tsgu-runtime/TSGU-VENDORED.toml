@@ -5,7 +5,7 @@
 # Edit nothing; vendor again instead.
 producer = "tree-sitter-grammar-utils"
 crate = "tsgu-runtime"
-revision = "ff7c72597c035b8b2f06be4c4577bb67a64481b4"
+revision = "e8d6ddd2f3eb41aec839c6da4848f49557247967"
 
 [files]
 "Cargo.toml" = "0bdda3767ad38b24cc3b1ab7afa2c8587ee6df60"

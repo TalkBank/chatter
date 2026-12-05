@@ -3277,11 +3277,6 @@
           "type": "string"
         },
         {
-          "const": "W111",
-          "description": "A custom x-prefixed label resembles a standard tier commented out with x.\n\nThe label and payload remain custom, uninterpreted text. Restore the standard\nlabel when the annotation is intended to receive that tier's validation.",
-          "type": "string"
-        },
-        {
           "const": "W257",
           "description": "An explicit word language marker repeats the language already in force\n(`hola@s:spa` in an utterance that is already Spanish). It changes no\nword's language, so the file stays valid; the warning asks whether the\nmarker was meant. The word-level case of\n[`RedundantUtteranceLanguage`](Self::RedundantUtteranceLanguage) (W780).\nFormerly the error E257; a warning by maintainer ruling (2026-12-04).",
           "type": "string"

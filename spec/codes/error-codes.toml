@@ -21,6 +21,10 @@
 # ---------------------------------------------------------------------
 
 [[retired]]
+code = "W111"
+reason = "Standard-looking custom tier name. Retired 2026-12-04 by maintainer ruling: %x labels are intentional user-defined names and resemblance to a standard tier is valid."
+
+[[retired]]
 code = "W210"
 reason = "Missing whitespace before content (a glued terminator `hello.`). Retired 2026-07-16 by maintainer ruling: no production code ever emitted it, and real CLAN CHECK accepts the construct."
 
@@ -1808,13 +1812,6 @@ summary = "`@Media` filename and the file being parsed are the same name except\
 kind = "Style"
 status = "implemented"
 
-
-[[code]]
-code = "W111"
-variant = "CommentedStandardTier"
-summary = "A custom x-prefixed label resembles a standard tier commented out with x.\n\nThe label and payload remain custom, uninterpreted text. Restore the standard\nlabel when the annotation is intended to receive that tier's validation."
-kind = "Style"
-status = "implemented"
 
 [[code]]
 code = "W257"

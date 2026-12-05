@@ -239,14 +239,18 @@ push needs nothing. `just gate` is an optional full local run, never a
 requirement. Every check runs in candidate CI unless it is named in
 `LOCAL_ONLY` (or, for a preview of a check CI runs natively, `PREVIEWS`) in
 `scripts/check_ci_gate_sync.py`, which `just ci-gate-sync` enforces, along
-with every workflow command being a recipe or provisioning. The compiled-test
+with every workflow command being a recipe or provisioning. In the other
+direction, every check candidate CI runs is reached by `just check` or named
+in `CI_ONLY` with the reason it is kept out of the everyday loop, so a check
+is never first met on a candidate push. The compiled-test
 command and its tier are spelled only in the private `_test` recipe. Never
 run concurrent cargo-family commands in the same workspace.
-Release sequence: `just fmt`, `just check`, reviewed squash of unpublished
-work onto `origin/main`, then, with authorization, `just push-candidate
-X.Y.Z` (never first to `main`), wait for CI and Cross-platform green on that
-commit, fast-forward the local `main` to the same commit and push it, and
-`just release-tag X.Y.Z`.
+Release: write the CHANGELOG section (and squash unpublished work if wanted),
+then, with authorization, `just release X.Y.Z` on the local `main`. It bumps,
+commits, checks, pushes `candidate/X.Y.Z`, waits for CI and Cross-platform
+itself, pushes `main` and tags; rerun it after any stop and it resumes. The
+single steps (`just release-bump`, `just push-candidate`, `just release-tag`)
+remain for doing one by hand.
 
 ## Task references
 

@@ -8,6 +8,61 @@ use super::BlockChunk;
 use super::{HostRedirects, ItemTarget, SpanRoot};
 use crate::alignment::indices::SemanticWordIndex1;
 
+/// A requested attachment that cannot be placed in the admitted host range.
+///
+/// These are the refusals for which preparation can ask the caller to choose
+/// one alternate root while it still owns the original block and redirects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootPlacementRefusal {
+    /// The utterance root survives outside the replaced range.
+    UtteranceRootTaken {
+        /// The host chunk whose head is `0` before the splice.
+        host_root: SemanticWordIndex1,
+    },
+    /// The named host anchor is among the replaced chunks.
+    SpanRootInReplacedRange {
+        /// The requested host anchor.
+        chunk: SemanticWordIndex1,
+        /// The first replaced chunk.
+        first: SemanticWordIndex1,
+        /// The last replaced chunk.
+        last: SemanticWordIndex1,
+    },
+    /// The host anchor depends on the range it would govern.
+    SpanRootDependsOnSpan {
+        /// The requested host anchor.
+        chunk: SemanticWordIndex1,
+        /// The replaced chunk reached by the anchor's head chain.
+        through: SemanticWordIndex1,
+    },
+    /// The named host anchor is outside the host tier.
+    SpanRootOutOfHost {
+        /// The requested host anchor.
+        chunk: SemanticWordIndex1,
+        /// The number of relations before the splice.
+        host_chunks: usize,
+    },
+}
+
+impl From<RootPlacementRefusal> for CoordinatedMutationError {
+    fn from(refused: RootPlacementRefusal) -> Self {
+        match refused {
+            RootPlacementRefusal::UtteranceRootTaken { host_root } => {
+                Self::UtteranceRootTaken { host_root }
+            }
+            RootPlacementRefusal::SpanRootInReplacedRange { chunk, first, last } => {
+                Self::SpanRootInReplacedRange { chunk, first, last }
+            }
+            RootPlacementRefusal::SpanRootDependsOnSpan { chunk, through } => {
+                Self::SpanRootDependsOnSpan { chunk, through }
+            }
+            RootPlacementRefusal::SpanRootOutOfHost { chunk, host_chunks } => {
+                Self::SpanRootOutOfHost { chunk, host_chunks }
+            }
+        }
+    }
+}
+
 /// Errors returned by coordinated Mor-Gra mutations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CoordinatedMutationError {

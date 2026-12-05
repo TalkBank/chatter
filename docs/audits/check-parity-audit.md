@@ -7,7 +7,7 @@ This is a curated mapping inventory, not a runtime parity report. A mapping does
 - Emitted CHECK codes in the committed reference: 143
 - CHECK codes with curated mappings: 86
 - CHECK codes without curated mappings: 57
-- Compiled Chatter error codes (from the spec registry): 222
+- Compiled Chatter error codes (from the spec registry): 221
 
 ## Evidence and reproduction
 
@@ -288,7 +288,6 @@ These are unmapped codes, not automatically enhancements. Enforcement is read fr
 | `E999` | `UnknownError` | Active |
 | `W109` | `MediaFilenameNonCanonicalUnicode` | Active |
 | `W110` | `MediaFilenameCaseDiffers` | Active |
-| `W111` | `CommentedStandardTier` | Active |
 | `W257` | `RedundantExplicitWordLanguage` | Active |
 | `W347` | `UnresolvedOverlapStart` | Active |
 | `W600` | `AlignmentNotChecked` | Active |

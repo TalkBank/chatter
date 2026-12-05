@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use smallvec::SmallVec;
 
 use crate::model::dependent_tier::{
-    DependentTier, DependentTierKey, DependentTierLabelKind, GraStructure, GraTier,
-    UnsupportedDependentTier, UnsupportedTim, WorTier,
+    DependentTier, DependentTierKey, GraStructure, GraTier, UnsupportedDependentTier,
+    UnsupportedTim, WorTier,
 };
 use crate::model::{ParseHealthTier, Utterance};
 use crate::validation::{Validate, ValidationContext};
@@ -272,21 +272,6 @@ impl DependentTierContents<'_> {
             }
             if let DependentTier::Wor(tier) = &entry.tier {
                 check_wor_terminator(tier, &self.0.main.content, errors);
-            }
-            // W111 reads the label alone, so a user-defined line whose body
-            // could not be read is asked the same question as a parsed one.
-            if let DependentTier::UserDefined(tier) = &entry.tier {
-                crate::validation::check_commented_standard_tier(
-                    &tier.label,
-                    tier.location,
-                    errors,
-                );
-            }
-            if let DependentTier::UnreadableText(text) = &entry.tier
-                && let DependentTierLabelKind::UserDefined(label) =
-                    DependentTierLabelKind::of(text.label())
-            {
-                crate::validation::check_commented_standard_tier(&label, text.location(), errors);
             }
             if let Some(location) = entry.tier.empty_content_location() {
                 crate::validation::check_dependent_tier_content(entry.kind(), location, errors);

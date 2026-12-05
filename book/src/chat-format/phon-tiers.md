@@ -520,9 +520,7 @@ with no other bullet on it. E728 is retired: E727 reports the single D5
 slot-count obligation where two codes once reported the model side and the
 actual side separately.
 
-Two other diagnostics can appear beside these on a file that uses the former
-tier names or omits a pause from the main line: W111
-([Former x-prefixed names](#former-x-prefixed-names)) and E734 or E715
+E734 or E715 can appear when a file omits a pause from the main line
 ([A pause on every tier, or on none](#a-pause-on-every-tier-or-on-none)).
 
 ## Known differences from the specification
@@ -569,9 +567,8 @@ reader may treat the x forms as aliases. Chatter does not:
 - A tier with one of the four x-prefixed labels is an ordinary custom tier.
   Its label and text are preserved as written, and no Phon parsing,
   validation or alignment applies to it.
-- Each such tier gets warning **W111**: the label looks like a standard tier
-  commented out with `x`. W111 is a warning, so the file still validates. The
-  same warning covers other standard names, such as `%xmor` and `%xgra`.
+- Custom labels, including `%xpho`, `%xmor` and the former Phon spellings,
+  are valid names in their own right.
 - Nothing converts the labels. To have the content checked, rename the four
   labels in the file: `%xmodsyl` to `%modsyl`, `%xphosyl` to `%phosyl`,
   `%xphoaln` to `%phoaln` and `%xphoint` to `%phoint`. Then validate: the

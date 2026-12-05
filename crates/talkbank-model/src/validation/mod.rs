@@ -124,7 +124,7 @@ pub use speaker::{
     InvalidMainTierSpeaker, MAX_MAIN_TIER_SPEAKER_LEN, MainTierSpeaker, ReservedSpeakerCharacter,
     SpeakerSpelling, SpeakerTooLongForAMainTier, UnspellableSpeaker, report_invalid_speaker,
 };
-pub(crate) use unparsed_tier::{check_commented_standard_tier, check_dependent_tier_content};
+pub(crate) use unparsed_tier::check_dependent_tier_content;
 
 // Re-export tests if they exist
 #[cfg(test)]

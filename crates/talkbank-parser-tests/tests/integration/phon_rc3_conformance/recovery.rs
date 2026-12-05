@@ -280,12 +280,12 @@ fn d8_unlisted_character_cannot_become_a_successful_prefix() -> Result<(), TestE
     Ok(())
 }
 
-/// Guards: retired x-prefixed Phon names stay uninterpreted with four commented-tier warnings
+/// Guards: former Phon labels and payloads stay custom through both parsers, validation and JSON import.
 /// Kind: wire
 /// Not a type: ObservedFile now owns an immutable ModelReview through ReviewedFile, lends its
 ///   completed diagnostics directly, and only consuming into_uncomputed withdraws computations
-///   before raw mutation. Actual raw labels/payloads and JSON must not acquire structured
-///   interpretation or silently evade suspicious-tier warnings.
+///   before raw mutation. Both native grammars lower external authored bytes. JSON import must
+///   preserve the same custom labels and payloads, and validation must accept the specimen silently.
 /// State: Compiled-in authored E771 source; each backend owns its immutable review and
 ///   independently decoded JSON model.
 /// Concurrency: Local parser/model/wire observations; no filesystem effects or mutable sharing.
@@ -300,14 +300,7 @@ fn former_phon_names_remain_uninterpreted_through_parse_wire_and_validation()
         .observe(SOURCE, TranscriptName::Anonymous)
         .into_array()
     {
-        assert!(observed.parsed.diagnostics().is_empty());
-        assert_eq!(observed.codes(), vec![ErrorCode::CommentedStandardTier; 4]);
-        assert!(
-            observed
-                .validation_diagnostics()
-                .iter()
-                .all(|warning| warning.severity() == talkbank_model::Severity::Warning)
-        );
+        assert!(observed.codes().is_empty());
         let utterance = observed
             .file
             .utterances()
@@ -328,11 +321,6 @@ fn former_phon_names_remain_uninterpreted_through_parse_wire_and_validation()
             };
             assert_eq!(custom.label.as_str(), label);
             assert_eq!(custom.content.as_deref(), Some(payload));
-            assert_eq!(entry.kind(), label);
-            assert!(
-                talkbank_model::generated::phon_tier_labels::PhonTierKind::from_label(label)
-                    .is_none()
-            );
         }
         assert!(utterance.modsyl_tier().is_none());
         assert!(utterance.phosyl_tier().is_none());
@@ -344,13 +332,6 @@ fn former_phon_names_remain_uninterpreted_through_parse_wire_and_validation()
         assert!(alignments.phon.modsyl.is_none());
         assert!(alignments.phon.phosyl.is_none());
         assert!(alignments.phon.phoaln.is_none());
-        for (warning, entry) in observed
-            .validation_diagnostics()
-            .iter()
-            .zip(&utterance.dependent_tiers)
-        {
-            assert_eq!(warning.location.span(), entry.tier.location().span());
-        }
         assert_eq!(
             observed.file.unvalidated_text().into_unvalidated_string(),
             SOURCE
@@ -371,13 +352,7 @@ fn former_phon_names_remain_uninterpreted_through_parse_wire_and_validation()
                 .flat_map(|u| &u.dependent_tiers)
                 .all(|entry| matches!(entry.tier, DependentTier::UserDefined(_)))
         );
-        let warnings = restored.diagnostics();
-        assert_eq!(warnings.len(), 4);
-        assert!(
-            warnings
-                .iter()
-                .all(|warning| warning.code == ErrorCode::CommentedStandardTier)
-        );
+        assert!(restored.diagnostics().is_empty());
     }
     Ok(())
 }

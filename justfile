@@ -324,9 +324,8 @@ app-sync-check:
 # [workspace.package] version, all internal path-dep pins, npm manifests, the
 # npm lockfile and Cargo.lock. The one remaining manual step (deliberately) is
 # writing the `## [X.Y.Z]` CHANGELOG section; the app-version check enforces
-# it. Then: commit, push to `candidate/X.Y.Z`, wait for CI and Cross-platform
-# there, fast-forward the local `main` and `git push origin main`, then
-# `just release-tag X.Y.Z`.
+# it. `just release X.Y.Z` runs this and every later step; call it alone only
+# to do the bump by hand.
 release-bump VERSION:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/sync-app-version.py --bump {{VERSION}}
     cargo update --workspace
@@ -337,6 +336,17 @@ release-bump VERSION:
 # (v0.5.0, 2026-07-30).
 release-tag VERSION:
     bash scripts/release-tag.sh {{VERSION}}
+
+# THE RELEASE, in one command: write the `## [X.Y.Z]` CHANGELOG section, then
+# run this on the local `main`. It bumps and commits, runs `just check` unless
+# a receipt covers the tree, runs `dist plan`, pushes the candidate, waits for
+# the gated workflows itself (stopping at the first red one), pushes `main`
+# and tags. Interrupted, run it again: it resumes at the phase git and GitHub
+# show. Each step's rule stays with the check that owns it; see
+# scripts/release.py. The steps above it remain for doing one step by hand.
+[doc("Cut release X.Y.Z end to end: bump, check, candidate, wait for CI, push main, tag. Resumable.")]
+release VERSION:
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/release.py {{ quote(VERSION) }}
 
 # Lint GitHub Actions workflows locally (catches expression/action-input/shell
 # errors WITHOUT pushing). Config in .github/actionlint.yaml. The default run
@@ -526,9 +536,10 @@ lockfile-check:
 
 # THE SECONDS TIER: every check that compiles no Rust and runs in seconds, so
 # a formatting slip, a stale lockfile or generated file, a workflow or shell
-# lint, a doc date or a pre-push hook that breaks its own protocol test
-# fails before the first compile (the hook test ran only in `gate` and CI
-# until candidate/0.37.0 went red on it, 2026-12-04). `check` and `gate` both
+# lint, a doc date, or a hook, release or changelog script that breaks its own
+# test fails before the first compile. Those script tests ran only in `gate`
+# and CI until candidate/0.37.0 went red on one, 2026-12-04; `ci-gate-sync`
+# now refuses a CI check that `check` does not reach unless CI_ONLY says why. `check` and `gate` both
 # start here; CI runs each step in its own job.
 fast-checks:
     just lockfile-check
@@ -543,6 +554,10 @@ fast-checks:
     just shellcheck
     just node-types-check
     just gate-receipts-test
+    just evidence-gate-test
+    just release-verifier-test
+    just breaking-changelog-test
+    just verify-vendored-lexer
 
 # THE EVERYDAY LOOP.
 #
@@ -661,11 +676,7 @@ push-candidate name:
 # then the compiling steps, with the test run and the CHECK comparisons last.
 gate:
     just fast-checks
-    just breaking-changelog-test
-    just evidence-gate-test
-    just release-verifier-test
     just python-tools-check
-    just verify-vendored-lexer
     just grammar-generate-check
     just book
     just clippy
@@ -751,8 +762,8 @@ schema-gen:
 # tool, vendors `vendor/tsgu-kernel` and `vendor/tsgu-runtime`, writes the
 # module from the committed upstream Tree-sitter files with
 # `views --stock-files`, and verifies all three against one producer commit.
-# `views --stock` is avoided at this pin: it removes the grammar's generated
-# files before running upstream Tree-sitter and leaves them removed on failure.
+# `views --stock-files` keeps the committed grammar documents as the input.
+# `views --stock` instead runs upstream Tree-sitter with its output in scratch.
 traversal-gen:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/regenerate_traversal.py
 

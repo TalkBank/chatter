@@ -434,16 +434,32 @@ private construction binds the root index to the immutable producing main tier;
 by producing main-tier identity and position, not semantic equality of copied
 models; comparison and debug formatting do not traverse that main tier.
 These stronger source comparisons also apply to timing-binding equality.
-Locations can be inspected without claiming timing. The lexical slot carries the same
-location through count matching, corroboration and complete timing rather than
-asking a downstream consumer to reconstruct it. Ordinary and speaker splits
-use these positions to travel their source-bound content groups, retaining
-indivisible roots and the spoken originals of replacements. This main-tier
-association does not establish a legacy `%wor` tier's immutable common origin.
+`main.wor_projection().source_slots()` exposes the borrowed main-tier word,
+its root and its zero-based `MainWorSlotIndex` even when `%wor` is absent.
+Read the word's byte offsets from `Word::location` when it came from CHAT.
+Repeated words inside a retrace share a root but have distinct leaf identities.
+The original word of a replacement remains the source, and a compound
+occupies one slot. An all-word walk includes excluded leaves such as `xxx`,
+so its ordinal can differ from `MainWorSlotIndex`. A consumer can join the
+two views by comparing borrowed word identity within the same main tier.
+`WorSlotIndex` belongs to the separate recorded timing assessment.
+
+A content rewrite can call `MainTier::clone_with_content` with its owned
+`TierContentItems`. The candidate carries the original tier metadata and
+recovery evidence without copying the old body. Project the candidate while
+deciding what to keep from its dependent tiers, then move that same candidate
+into the rewrite. Validate the edited document before publication.
+
+Timing binding carries the same borrowed word and root through count matching,
+corroboration and complete timing. Ordinary and speaker splits use the root to
+keep each enclosing item intact. Source-slot inspection establishes main-tier
+membership only.
 
 ```mermaid
 flowchart LR
-    Main[Typed MainTier] --> Projection[WorMainTierProjection]
+    Edit[Source tier and owned replacement items] -->|clone_with_content| Main[Typed MainTier]
+    Main --> Projection[WorMainTierProjection]
+    Projection --> Sources[MainWorSlotIndex, borrowed Word and root]
     Projection --> Generated[Derived WorTier]
     Projection --> Binding{Timing binding}
     Parsed[Parsed legacy WorTier] --> Binding

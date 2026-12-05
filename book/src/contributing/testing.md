@@ -585,7 +585,7 @@ phonetic-word consumers borrow that carried result. They cannot inspect its JSON
 before status and decoding admission, and no longer clone captured stdout.
 Conversion journeys inspect saved output bytes, including exact CHAT roundtrip
 fidelity. The previously ignored warning-headline contract now uses a canonical
-W111-only fixture and executes normally. Real permissions, links, broken pipes,
+W257-only fixture and executes normally. Real permissions, links, broken pipes,
 mtime reuse and publication continue to require focused process/OS contracts.
 
 ```mermaid

@@ -62,10 +62,8 @@ const CHAT_WITH_ALIGNMENT_ERROR: &str = r#"@UTF8
 @End
 "#;
 
-// Canonical custom-tier source emits W111 without a hard error.
-const WARNINGS_ONLY_CHAT: &str = include_str!(
-    "../../../../spec/rules/E771/former-x-prefixed-forms-remain-uninterpreted-custom-tiers.cha"
-);
+const WARNINGS_ONLY_CHAT: &str =
+    include_str!("../../../../spec/rules/W257/word-repeats-file-language.cha");
 
 // ============================================================================
 // Validate Command Tests
@@ -180,13 +178,12 @@ fn test_validate_invalid_file_text_mode_uses_stderr_for_diagnostics() -> Result<
     Ok(())
 }
 
-/// A canonical W111-only file retains warning presentation and successful validity.
-/// Guards: A W111-only source remains valid with warning presentation.
+/// Guards: A redundant word-language marker is printed as a warning and the process succeeds.
 /// Kind: boundary
 /// Not a type: CliHarness/TestProgram retain admitted program identity and cache isolation.
 ///   SuccessfulJson carries completed status and decoded output where JSON consumers need it.
 ///   Filesystem discovery, selected command wiring and process descriptors remain external
-///   observations. The canonical former-Phon-name bytes must succeed and show warnings without an
+///   observations. The authored W257 bytes must succeed and show a warning without an
 ///   error headline or structural hint.
 /// State: [cli-owned-tempdir]
 /// Concurrency: [cli-shared-test-cache]
@@ -206,6 +203,7 @@ fn test_validate_warnings_only_file_not_headlined_as_error() -> Result<(), TestE
         // The warning itself must still be shown to the user.
         .stderr(predicate::str::contains("⚠ Warnings in"))
         .stderr(predicate::str::contains("warnings_only.cha"))
+        .stderr(predicate::str::contains("warning[W257]"))
         // But it must NOT be framed as an error, nor pointed at nonexistent
         // structural errors.
         .stderr(predicate::str::contains("✗ Errors found in").not())

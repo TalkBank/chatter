@@ -6,4 +6,6 @@
 @ID:	eng|sample|MOT|||||Mother|||
 *CHI:	that one .
 %xgco:	gesture coded outcome
+%xpho:	pronunciation notes
+%xmor:	morphology notes
 @End

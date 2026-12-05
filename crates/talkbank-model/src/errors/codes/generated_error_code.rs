@@ -16,6 +16,7 @@
 
 // RETIRED numbers, never reused. Enforced by the registry, which refuses
 // to register one; listed here for a reader who reaches the enum first.
+// W111: Standard-looking custom tier name. Retired 2026-12-04 by maintainer ruling: %x labels are intentional user-defined names and resemblance to a standard tier is valid.
 // W210: Missing whitespace before content (a glued terminator `hello.`). Retired 2026-07-16 by maintainer ruling: no production code ever emitted it, and real CLAN CHECK accepts the construct.
 // W211: Missing whitespace after an overlap marker. Retired 2026-07-16 by maintainer ruling: never emitted, and overlap markers hug their content by design, so the shape is valid CA notation.
 // W601: Empty user-defined tier. RENUMBERED to E756 on 2026-07-16: it always fired as a hard error, so the warning prefix was the bug.
@@ -1088,12 +1089,6 @@ pub enum ErrorCode {
     /// [`MediaFilenameMismatch`]: Self::MediaFilenameMismatch
     #[code("W110")]
     MediaFilenameCaseDiffers,
-    /// A custom x-prefixed label resembles a standard tier commented out with x.
-    ///
-    /// The label and payload remain custom, uninterpreted text. Restore the standard
-    /// label when the annotation is intended to receive that tier's validation.
-    #[code("W111")]
-    CommentedStandardTier,
     /// An explicit word language marker repeats the language already in force
     /// (`hola@s:spa` in an utterance that is already Spanish). It changes no
     /// word's language, so the file stays valid; the warning asks whether the

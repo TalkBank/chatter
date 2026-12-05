@@ -38,10 +38,6 @@ impl StandardDependentTierKind {
     }
     /// The current standard population, generated from the owning registries.
     pub const ALL: &'static [Self] = &[${all}];
-    /// Recognize a label shadow for a warning, never for structured parsing.
-    pub(crate) fn shadowed_by(suffix: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|kind| kind.key().eq_ignore_ascii_case(suffix))
-    }
 }
 `);
 

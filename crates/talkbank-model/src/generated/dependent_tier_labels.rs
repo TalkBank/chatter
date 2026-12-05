@@ -126,11 +126,4 @@ impl StandardDependentTierKind {
         Self::Phon(PhonTierKind::Phoaln),
         Self::Phon(PhonTierKind::Phoint),
     ];
-    /// Recognize a label shadow for a warning, never for structured parsing.
-    pub(crate) fn shadowed_by(suffix: &str) -> Option<Self> {
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|kind| kind.key().eq_ignore_ascii_case(suffix))
-    }
 }

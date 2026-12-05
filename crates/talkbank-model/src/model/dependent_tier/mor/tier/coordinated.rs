@@ -34,7 +34,7 @@ mod error;
 mod host_chunks;
 
 pub use block::{BlockChunk, SplicedBlock, SplicedBlockError};
-pub use error::CoordinatedMutationError;
+pub use error::{CoordinatedMutationError, RootPlacementRefusal};
 
 use block::{BlockHead, BlockRelation};
 use host_chunks::{
@@ -340,7 +340,7 @@ struct RootAttachment {
 impl RootAttachment {
     /// Where `root` attaches after the splice, validated against the
     /// admitted `host` and the range's `geometry` before anything changes.
-    fn resolve(window: &HostWindow<'_>, root: SpanRoot) -> Result<Self, CoordinatedMutationError> {
+    fn resolve(window: &HostWindow<'_>, root: SpanRoot) -> Result<Self, RootPlacementRefusal> {
         let host = window.host();
         let geometry = window.geometry();
         let (anchor, relation) = match root {
@@ -351,7 +351,7 @@ impl RootAttachment {
                     .flatten()
                     .find(|(_, relation)| matches!(PreHead::of(relation), PreHead::Root));
                 return match host_root {
-                    Some((chunk, _)) => Err(CoordinatedMutationError::UtteranceRootTaken {
+                    Some((chunk, _)) => Err(RootPlacementRefusal::UtteranceRootTaken {
                         host_root: chunk.original().as_semantic(),
                     }),
                     None => Ok(Self {
@@ -363,7 +363,7 @@ impl RootAttachment {
             SpanRoot::HostChunk { chunk, relation } => (PreChunk::named(chunk), relation),
         };
         if host.relation(anchor).is_none() {
-            return Err(CoordinatedMutationError::SpanRootOutOfHost {
+            return Err(RootPlacementRefusal::SpanRootOutOfHost {
                 chunk: anchor.as_semantic(),
                 host_chunks: host.chunk_count(),
             });
@@ -371,7 +371,7 @@ impl RootAttachment {
         let kept = match geometry.locate(anchor) {
             Place::Kept(kept) => kept,
             Place::Replaced(_) => {
-                return Err(CoordinatedMutationError::SpanRootInReplacedRange {
+                return Err(RootPlacementRefusal::SpanRootInReplacedRange {
                     chunk: anchor.as_semantic(),
                     first: geometry.first_replaced().as_semantic(),
                     last: geometry.last_replaced().as_semantic(),
@@ -393,7 +393,7 @@ impl RootAttachment {
                 PreHead::Root => break,
                 PreHead::Chunk(head) => match geometry.locate(head) {
                     Place::Replaced(_) => {
-                        return Err(CoordinatedMutationError::SpanRootDependsOnSpan {
+                        return Err(RootPlacementRefusal::SpanRootDependsOnSpan {
                             chunk: anchor.as_semantic(),
                             through: head.as_semantic(),
                         });
@@ -409,9 +409,24 @@ impl RootAttachment {
     }
 }
 
-/// The completed edit and the only two tier destinations it can write.
-/// Preparation reads the destinations through shared reborrows.
-struct SplicePlan<'a> {
+/// Which root attachment a prepared splice used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpliceAttachment {
+    /// The caller's first attachment was admitted.
+    Requested,
+    /// The caller supplied an alternate attachment after a root refusal.
+    Fallback {
+        /// Why the original root placement was refused.
+        refused: RootPlacementRefusal,
+    },
+}
+
+/// A prepared edit that exclusively borrows its exact MOR and GRA destinations.
+///
+/// The caller may inspect the proposed relations before committing. Dropping
+/// the plan releases both borrows and leaves the tiers untouched.
+#[must_use = "commit the prepared splice to change the tiers"]
+pub struct CoordinatedSplicePlan<'a> {
     mor: &'a mut MorTier,
     gra: &'a mut GraTier,
     payload: PreparedSplice,
@@ -424,22 +439,31 @@ struct PreparedSplice {
     mors: Vec<Mor>,
     /// The whole `%gra` tier after the splice, in the post-splice numbering.
     relations: NonEmptyVec<GrammaticalRelation>,
+    /// The attachment choice admitted against the host window.
+    attachment: SpliceAttachment,
 }
 
-impl<'a> SplicePlan<'a> {
-    fn new(
-        mor: &'a mut MorTier,
-        gra: &'a mut GraTier,
-        item_range: std::ops::Range<usize>,
-        block: SplicedBlock,
-        root: SpanRoot,
-        redirects: HostRedirects,
-    ) -> Result<Self, CoordinatedMutationError> {
-        let payload = PreparedSplice::prepare(mor, gra, item_range, block, root, redirects)?;
-        Ok(Self { mor, gra, payload })
+impl CoordinatedSplicePlan<'_> {
+    /// The host relations before the splice, in their original numbering.
+    #[must_use]
+    pub fn original_relations(&self) -> &[GrammaticalRelation] {
+        self.gra.relations()
     }
 
-    fn write(self) {
+    /// The exact relations that committing this plan will write.
+    #[must_use]
+    pub fn proposed_relations(&self) -> &[GrammaticalRelation] {
+        self.payload.relations.as_slice()
+    }
+
+    /// Whether the plan uses the requested root or the caller's alternate.
+    #[must_use]
+    pub const fn attachment(&self) -> SpliceAttachment {
+        self.payload.attachment
+    }
+
+    /// Write the prepared edit to both borrowed tiers.
+    pub fn commit(self) {
         self.mor
             .items
             .0
@@ -456,19 +480,29 @@ impl PreparedSplice {
         block: SplicedBlock,
         root: SpanRoot,
         redirects: HostRedirects,
+        fallback: impl FnOnce(RootPlacementRefusal) -> Option<SpanRoot>,
     ) -> Result<Self, CoordinatedMutationError> {
         let old_items = ReplacementItems::admit(mor.items.as_slice(), &item_range)?;
         let host = AdmittedHost::admit(gra.relations())?;
         let window = HostWindow::admit(host, old_items, block.chunks())?;
         let geometry = window.geometry();
-        let root = RootAttachment::resolve(&window, root)?;
+        let (root, attachment) = match RootAttachment::resolve(&window, root) {
+            Ok(root) => (root, SpliceAttachment::Requested),
+            Err(refused) => {
+                let alternate = fallback(refused).ok_or(refused)?;
+                (
+                    RootAttachment::resolve(&window, alternate)?,
+                    SpliceAttachment::Fallback { refused },
+                )
+            }
+        };
         let redirects = MatchedRedirects::admit(redirects, &window, &block)?.resolve()?;
 
         let (mors, block_relations) = block.into_parts();
         // The block's relations at their host numbers, its span root where
         // `root` attaches it.
-        let placed_block =
-            block_relations.try_map_indexed(|position, BlockRelation { head, relation }| {
+        let placed_block = block_relations.try_map_indexed(
+            |position, BlockRelation { head, relation }| -> Result<_, CoordinatedMutationError> {
                 let chunk = BlockChunk::at_position(position);
                 let index = geometry.place(chunk).position()?;
                 Ok(match head {
@@ -481,7 +515,8 @@ impl PreparedSplice {
                         relation,
                     ),
                 })
-            })?;
+            },
+        )?;
 
         // Every host relation outside the range, renumbered, with its head
         // renumbered or (a head into the range) redirected into the block;
@@ -515,11 +550,65 @@ impl PreparedSplice {
             item_range: window.items().range(),
             mors,
             relations,
+            attachment,
         })
     }
 }
 
 impl MorTier {
+    /// Prepare a coordinated range splice for inspection before it is written.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same admission refusals as [`Self::splice_range_coordinated`].
+    pub fn prepare_range_coordinated<'a>(
+        &'a mut self,
+        gra: &'a mut GraTier,
+        item_range: std::ops::Range<usize>,
+        block: SplicedBlock,
+        root: SpanRoot,
+        redirects: HostRedirects,
+    ) -> Result<CoordinatedSplicePlan<'a>, CoordinatedMutationError> {
+        self.prepare_range_coordinated_with_root_fallback(
+            gra,
+            item_range,
+            block,
+            root,
+            redirects,
+            |_| None,
+        )
+    }
+
+    /// Prepare a coordinated range splice with one caller-selected alternate root.
+    ///
+    /// A refused root placement calls `fallback` while the block and redirects
+    /// are still intact. A supplied alternate is checked against the same
+    /// admitted host window before preparing relations. The plan records
+    /// which attachment was used.
+    ///
+    /// # Errors
+    ///
+    /// Returns the original root refusal if the caller declines, the alternate
+    /// root refusal if placement still fails, or any other coordinated-splice
+    /// admission error. Both tiers stay untouched on every error.
+    pub fn prepare_range_coordinated_with_root_fallback<'a>(
+        &'a mut self,
+        gra: &'a mut GraTier,
+        item_range: std::ops::Range<usize>,
+        block: SplicedBlock,
+        root: SpanRoot,
+        redirects: HostRedirects,
+        fallback: impl FnOnce(RootPlacementRefusal) -> Option<SpanRoot>,
+    ) -> Result<CoordinatedSplicePlan<'a>, CoordinatedMutationError> {
+        let payload =
+            PreparedSplice::prepare(self, gra, item_range, block, root, redirects, fallback)?;
+        Ok(CoordinatedSplicePlan {
+            mor: self,
+            gra,
+            payload,
+        })
+    }
+
     /// Replace a contiguous range of items with `block` and adjust the
     /// `%gra` tier to match, atomically: on any error, neither tier changes.
     ///
@@ -618,7 +707,8 @@ impl MorTier {
         root: SpanRoot,
         redirects: HostRedirects,
     ) -> Result<(), CoordinatedMutationError> {
-        SplicePlan::new(self, gra, item_range, block, root, redirects)?.write();
+        self.prepare_range_coordinated(gra, item_range, block, root, redirects)?
+            .commit();
         Ok(())
     }
 

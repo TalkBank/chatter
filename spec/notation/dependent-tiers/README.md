@@ -51,7 +51,7 @@ CHAT manual:
 | `sign-group.cha` | `〔this one〕` on the main tier and a group of two gestures, `〔g:toy:dpoint g:ball:dpoint〕`, on `%sin` | nothing |
 | `sign-groups-around-a-zero.cha` | Two gesture groups with a separate no-gesture position between them | nothing |
 | `time-tier.cha` | `%tim` holding a range | nothing |
-| `user-defined-tier.cha` | `%xgco`, a project's own tier | nothing |
+| `user-defined-tier.cha` | `%xgco`, `%xpho` and `%xmor` as user-defined tiers | nothing |
 | `x-tier-with-bullet.cha` | `%xs1` holding a bullet, under an utterance with no words (`0`) | nothing |
 | `sign-beginning-with-zero.cha` | A `%sin` sign `0GRAB` beside `0` for no sign: the CHAT manual lets a `%sin` word be any alphanumeric characters and colons, and CLAN CHECK accepts it | nothing |
 | `text-tiers-continued-on-further-lines.cha` | Each plain-text tier and a `%x` tier carried on by a continuation line | nothing |

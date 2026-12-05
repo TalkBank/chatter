@@ -1,6 +1,5 @@
 //! Admission for the custom dependent-tier namespace.
 
-use crate::generated::dependent_tier_labels::StandardDependentTierKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
@@ -32,19 +31,7 @@ pub struct InvalidUserDefinedDependentTierLabel;
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, SemanticEq, SpanShift)]
 #[serde(try_from = "String")]
-pub struct UserDefinedDependentTierLabel(UserDefinedLabelMeaning);
-
-/// Classified only at label admission; neither state interprets a payload.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, SemanticEq, SpanShift)]
-enum UserDefinedLabelMeaning {
-    Custom(SmolStr),
-    CommentedStandard {
-        spelling: SmolStr,
-        #[semantic_eq(skip)]
-        #[span_shift(skip)]
-        standard: StandardDependentTierKind,
-    },
-}
+pub struct UserDefinedDependentTierLabel(SmolStr);
 
 impl Serialize for UserDefinedDependentTierLabel {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -65,29 +52,13 @@ impl UserDefinedDependentTierLabel {
         {
             return Err(InvalidUserDefinedDependentTierLabel);
         }
-        let standard =
-            StandardDependentTierKind::shadowed_by(suffix.trim_start_matches(['x', 'X']));
-        let spelling = SmolStr::new(text);
-        Ok(Self(match standard {
-            Some(standard) => UserDefinedLabelMeaning::CommentedStandard { spelling, standard },
-            None => UserDefinedLabelMeaning::Custom(spelling),
-        }))
+        Ok(Self(SmolStr::new(text)))
     }
 
     /// Borrow the original admitted spelling.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        match &self.0 {
-            UserDefinedLabelMeaning::Custom(spelling)
-            | UserDefinedLabelMeaning::CommentedStandard { spelling, .. } => spelling.as_str(),
-        }
-    }
-    /// A standard-looking label, without assigning that tier's interpretation.
-    pub(crate) const fn shadowed_standard_tier(&self) -> Option<StandardDependentTierKind> {
-        match self.0 {
-            UserDefinedLabelMeaning::Custom(_) => None,
-            UserDefinedLabelMeaning::CommentedStandard { standard, .. } => Some(standard),
-        }
+        self.0.as_str()
     }
 }
 

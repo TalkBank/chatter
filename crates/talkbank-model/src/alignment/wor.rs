@@ -91,7 +91,10 @@ pub enum WorUntranscribedPlacement {
 mod placement;
 mod projection;
 mod stretch;
-pub use projection::{WorMainTierProjection, WorSlotMembershipPolicy, WorSourceContent};
+pub use projection::{
+    MainWorSlotIndex, WorMainSourceSlot, WorMainTierProjection, WorSlotMembershipPolicy,
+    WorSourceContent,
+};
 pub use stretch::WorUntranscribedStretch;
 
 mod correspondence;

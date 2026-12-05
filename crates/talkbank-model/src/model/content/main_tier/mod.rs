@@ -42,8 +42,8 @@ mod tests;
 mod wor;
 
 use super::{
-    LanguagePrecode, Linker, Postcode, SpeakerCode, Terminator, TierContent, UtteranceContent,
-    WriteChat,
+    LanguagePrecode, Linker, Postcode, SpeakerCode, Terminator, TierContent, TierContentItems,
+    UtteranceContent, WriteChat,
 };
 use crate::alignment::helpers::{WordItem, walk_words};
 use crate::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
@@ -181,6 +181,32 @@ impl MainTier {
             speaker_location: locations.speaker,
             recovery: crate::model::TierRecord::NONE,
             unheld: crate::model::UnheldRegions::NONE,
+        }
+    }
+
+    /// Copy this tier's metadata and take ownership of a replacement body.
+    ///
+    /// The old body is neither walked nor copied. Locations, unreadable
+    /// endings and parser recovery evidence are retained as in a normal
+    /// clone. The returned model has no new validation or source admission.
+    #[must_use]
+    pub fn clone_with_content(&self, content: TierContentItems) -> Self {
+        Self {
+            speaker: self.speaker.clone(),
+            content: TierContent {
+                linkers: self.content.linkers.clone(),
+                language_code: self.content.language_code.clone(),
+                content,
+                terminator: self.content.terminator.clone(),
+                postcodes: self.content.postcodes.clone(),
+                bullet: self.content.bullet.clone(),
+                location: self.content.location,
+            },
+            unreadable_ending: self.unreadable_ending.clone(),
+            location: self.location,
+            speaker_location: self.speaker_location,
+            recovery: self.recovery,
+            unheld: self.unheld.clone(),
         }
     }
 

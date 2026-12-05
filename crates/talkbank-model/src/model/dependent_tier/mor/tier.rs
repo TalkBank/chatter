@@ -25,8 +25,9 @@ use talkbank_derive::{SemanticEq, SpanShift};
 // beside `MorTier` (`mor::...`).
 mod coordinated;
 pub use coordinated::{
-    AttachmentRelation, BlockChunk, CoordinatedMutationError, HostRedirects, ItemTarget,
-    RootRelationUnderHost, SpanRoot, SplicedBlock, SplicedBlockError,
+    AttachmentRelation, BlockChunk, CoordinatedMutationError, CoordinatedSplicePlan, HostRedirects,
+    ItemTarget, RootPlacementRefusal, RootRelationUnderHost, SpanRoot, SpliceAttachment,
+    SplicedBlock, SplicedBlockError,
 };
 
 /// Type of morphological analysis tier.

@@ -224,7 +224,6 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E999](E999.md) | Unknown error | InternalFailure | ✅ |
 | [W109](W109.md) | Media filename not in canonical Unicode form | Style | ✅ |
 | [W110](W110.md) | Media filename differs from the file name only in letter case | Style | ✅ |
-| [W111](W111.md) | Standard tier commented out with x | Style | ✅ |
 | [W257](W257.md) | Redundant explicit word language | Style | ✅ |
 | [W347](W347.md) | Unresolved unindexed overlap opening | Unmodeled | ✅ |
 | [W600](W600.md) | Alignment not checked | Unmodeled | ✅ |

@@ -32,8 +32,7 @@ pub struct AgeValue {
     state: AgeState,
 }
 
-/// The months of an age past its whole years: 0 to 11 (Franklin's ruling,
-/// 2026-12-03: "Months 0-11, days 0-30"). Admit one with
+/// The months of an age past its whole years, from 0 to 11. Admit one with
 /// `AgeMonthPart::new(months)` (an `Option`) or `TryFrom<u8>`.
 pub type AgeMonthPart = deranged::RangedU8<0, 11>;
 

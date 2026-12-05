@@ -151,8 +151,8 @@ const CASES: &[Case] = &[
 /// Not a type: NativeCapture admits intrinsic completion before consuming the actual model through
 ///   ModelReview. The immutable review keeps computed domain health and complete model findings
 ///   while parser diagnostic codes derive from the same original capture. Seven authored
-///   specification bodies select exact E316 markers source spans preserved health and W111
-///   shadow-label warnings through both native parsers. Typed domain tables cannot predict actual C
+///   specification bodies select exact E316 marker spans and preserved alignment health through
+///   both native parsers. Typed domain tables cannot predict actual C
 ///   grammar recovery of damaged source.
 /// State: [committed-files-read-only]
 /// Concurrency: [fresh-source-reads]
@@ -234,22 +234,6 @@ fn text_tier_damage_is_recorded_alike_and_taints_no_alignment_domain() -> Result
                 );
             }
         }
-        // W111 examines the label only: a custom label that shadows a
-        // standard tier is warned about once by each backend, whether or
-        // not the tier's body could be read, and never for another label.
-        let warnings = |observed: &Observation| {
-            observed
-                .codes
-                .iter()
-                .filter(|code| **code == ErrorCode::CommentedStandardTier)
-                .count()
-        };
-        assert_eq!(warnings(&primary), warnings(&native), "{title}: W111");
-        assert_eq!(
-            warnings(&primary),
-            usize::from(title.contains("xmod")),
-            "{title}: W111 follows the label"
-        );
     }
     Ok(())
 }

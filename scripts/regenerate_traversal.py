@@ -13,11 +13,10 @@ things, in order, with that producer's own command line tool:
 4. verifies that the vendored crates and the module are of one producer
    commit.
 
-The views are written with `views --stock-files`. `views --stock <grammar>`
-would run upstream Tree-sitter itself, but at this pin it removes the
-grammar's `src/node-types.json` and `src/grammar.json` before that run and
-leaves them removed if it fails, so the two files come from `just grammar-gen`
-instead, which stages its output before replacing anything.
+The views are written with `views --stock-files` against the two committed
+grammar documents from `just grammar-gen`. This ties the views to the same
+grammar inputs Chatter builds from. The producer's `views --stock <grammar>`
+form runs upstream Tree-sitter separately with its output in scratch.
 """
 
 import subprocess

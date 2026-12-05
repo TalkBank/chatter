@@ -211,7 +211,6 @@ fn check_dependent_tier_order(parser: &impl ChatParser) {
             "%gra:\t1|2|DET 2|0|ROOT 3|2|PUNCTT",
         ),
         (ErrorCode::GraWithoutMor, "*CHI:"),
-        (ErrorCode::CommentedStandardTier, "%xmor:"),
         (ErrorCode::InvalidTimTierFormat, "%tim:"),
         (ErrorCode::UnsupportedDependentTier, "%foo:"),
     ]

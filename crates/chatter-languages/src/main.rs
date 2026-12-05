@@ -1,8 +1,8 @@
 //! `chatter-languages`: audit CHAT transcripts' language labels against a
 //! language detector.
 //!
-//! Its own binary, beside `chatter` (Franklin, 2026-12-03): the detector
-//! (the `lingua` crate) compiles its language models in, about 210 MB, and
+//! The detector ships in its own binary beside `chatter`.
+//! The `lingua` crate compiles its language models in, about 210 MB, and
 //! `chatter` stays small for everyone who does not audit languages. The
 //! audit is the `talkbank_language_audit` library; this binary parses the
 //! arguments, runs it over the files ([`audit`]) and maps the result to an

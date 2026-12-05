@@ -44,6 +44,12 @@ workflow, or listed here) is reported in one finding.
    recipes (an aggregator such as `fast-checks`) is covered by its callees.
 2. CI TO GATE. Every recipe a gated workflow calls is reached by `gate`, so
    the optional full local run really is every check. No exceptions.
+2a. CI TO CHECK. Every recipe a gated workflow calls is reached by `check`,
+   the everyday loop, or is named in `CI_ONLY` with the measured reason it is
+   not (minutes of build, a tool CI provisions, an outside input). A check
+   that only CI runs is first met on a candidate push, which costs a whole
+   CI round: candidate/0.37.0 went red on 2026-12-04 on a one-second hook
+   test that only `gate` and CI ran.
 3. ONE OWNER OF EVERY COMMAND. Each command line of each `run:` step in a
    gated workflow is a `just` call or provisioning (installing a tool). Any
    other line FAILS: give it a recipe.
@@ -99,6 +105,25 @@ LOCAL_ONLY: dict[str, str] = {
     "traversal-verify": "needs the pinned TSGU checkout (TSGU_DIR), which is not public",
     "check-grounding": "needs the CLAN CHECK wrapper (CHATTER_CLAN_RUN); hosted runners have no CLAN",
     "examples-check": "needs the CLAN CHECK wrapper (CHATTER_CLAN_RUN); hosted runners have no CLAN",
+}
+
+#: Recipes candidate CI runs and `check` does not, each with the reason it is
+#: kept out of the everyday loop. A check of a few seconds that needs nothing
+#: CI provisions belongs in `fast-checks` instead: "CI runs it anyway" is not a
+#: reason, because a red candidate costs a whole CI round. Every entry must be
+#: called by a gated workflow and not reached by `check`.
+CI_ONLY: dict[str, str] = {
+    "book": "builds the whole mdBook with its preprocessors and link-checks it; minutes, and needs full git history",
+    "check-feature-off": "a second feature set built in its own target directory (1.4 GB; a cold build is 181 crates)",
+    "crates-io-foundation-check": "packages each foundation crate as crates.io would, one cargo package build per crate",
+    "deps-check": "cargo-deny against the advisory database, which changes outside the repository, so it can turn red with no commit",
+    "grammar-generate-check": "needs the pinned upstream tree-sitter CLI (TREE_SITTER_STOCK_CLI), which CI provisions",
+    "grammar-test": "needs the tree-sitter CLI, which CI provisions",
+    "python-tools-check": "the uv tools project's acceptance tests, 12 s measured on 2026-12-04, above the seconds tier",
+    "test-doc": "the workspace doctests, one compiled binary per doctest; minutes",
+    "test-ui": "the trybuild UI suite, one cargo build per fixture; minutes",
+    "test-workspace": "the tests `check` runs at the inner-loop tier, here at the strict tier with snapshot hygiene (cargo-insta)",
+    "wasm-check": "a second build for the wasm32 target, which needs that target installed",
 }
 
 #: Local PREVIEWS of what candidate CI checks natively, each with the CI jobs
@@ -585,6 +610,24 @@ class CiNotInGate:
 
 
 @dataclass(frozen=True)
+class CiNotInCheck:
+    recipe: RecipeName
+
+
+class CiOnlyStale(Enum):
+    """Why a `CI_ONLY` entry no longer earns its place."""
+
+    REACHED_BY_CHECK = "`check` now runs it"
+    NOT_RUN_BY_CI = "no gated workflow runs it"
+
+
+@dataclass(frozen=True)
+class CiOnlyEntryStale:
+    recipe: RecipeName
+    why: CiOnlyStale
+
+
+@dataclass(frozen=True)
 class TauriOwnerMissing:
     pass
 
@@ -617,6 +660,8 @@ Finding = (
     | ExemptionUnreached
     | ExemptionRunByCi
     | CiNotInGate
+    | CiNotInCheck
+    | CiOnlyEntryStale
     | TauriOwnerMissing
     | TauriOwnerLacksMarker
     | TauriListInline
@@ -679,6 +724,14 @@ def render(finding: Finding) -> str:
             return (
                 f"CI runs `just {recipe}` and `just gate` does not. Add it to `gate`."
             )
+        case CiNotInCheck(recipe):
+            return (
+                f"CI runs `just {recipe}` and `just check` does not, so it is first met on a "
+                f"candidate push.\n      Add it to `fast-checks` if it takes seconds and needs "
+                f"nothing CI provisions; otherwise add it to CI_ONLY with the reason."
+            )
+        case CiOnlyEntryStale(recipe, why):
+            return f"CI_ONLY lists `{recipe}`, but {why.value}. Delete the entry."
         case TauriOwnerMissing():
             return (
                 f"{TAURI_DEPS_OWNER} is missing; it is the one owner of the Tauri "
@@ -771,6 +824,7 @@ def check(
     workflows: Mapping[str, Workflow],
     local_only: Iterable[str],
     previews: Iterable[str] = (),
+    ci_only: Iterable[str] = (),
 ) -> list[Finding]:
     """Every finding about the recipe graph and the gated workflows."""
     findings: list[Finding] = []
@@ -798,6 +852,7 @@ def check(
         return admitted
 
     roots = frozenset(admit(LOCAL_ROOTS))
+    ci_only_admitted = frozenset(admit(ci_only))
     exempt = {
         Exemption.LOCAL_ONLY: frozenset(admit(local_only)),
         Exemption.PREVIEWS: frozenset(admit(previews)),
@@ -819,6 +874,17 @@ def check(
     gate = graph.resolve("gate")
     gate_reached = graph.closure([gate] if gate is not None else [])
     findings.extend(CiNotInGate(name) for name in sorted(ci_called - gate_reached))
+
+    # Invariant 2a: CI to check.
+    check_root = graph.resolve("check")
+    check_reached = graph.closure([check_root] if check_root is not None else [])
+    for name in sorted(ci_called - check_reached - ci_only_admitted):
+        findings.append(CiNotInCheck(name))
+    for name in sorted(ci_only_admitted):
+        if name in check_reached:
+            findings.append(CiOnlyEntryStale(name, CiOnlyStale.REACHED_BY_CHECK))
+        elif name not in ci_called:
+            findings.append(CiOnlyEntryStale(name, CiOnlyStale.NOT_RUN_BY_CI))
     return findings
 
 
@@ -857,7 +923,7 @@ def main() -> int:
         path.name: read_workflow(path.name, path.read_text(encoding="utf-8"))
         for path in sorted(WORKFLOWS.glob("*.yml"))
     }
-    findings = check(graph, gated, workflows, LOCAL_ONLY, PREVIEWS)
+    findings = check(graph, gated, workflows, LOCAL_ONLY, PREVIEWS, CI_ONLY)
     findings.extend(
         provisioning_findings(
             workflows,
@@ -877,7 +943,8 @@ def main() -> int:
         return 1
     print(
         f"ci/gate sync: ok ({len(gated)} gated workflow(s), "
-        f"{len(LOCAL_ONLY)} local-only recipe(s), {len(PREVIEWS)} preview(s))"
+        f"{len(LOCAL_ONLY)} local-only recipe(s), {len(PREVIEWS)} preview(s), "
+        f"{len(CI_ONLY)} CI-only recipe(s))"
     )
     return 0
 

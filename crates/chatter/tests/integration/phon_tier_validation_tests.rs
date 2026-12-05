@@ -423,39 +423,6 @@ fn an_unknown_suppress_value_is_rejected_rather_than_silently_ignored() -> Resul
     Ok(())
 }
 
-/// Guards: Both CLI backends warn on custom former Phon tier spellings.
-/// Kind: journey
-/// Not a type: PhonFixture privately owns the written file and directory and lends its path for the
-///   child lifetime. Structured tier variants carry their admitted identities while RuleSelection
-///   owns suppression. Each journey retains one isolated CliHarness across its requests. The
-///   compiled E771 specimen must succeed with W111 naming all four custom x-prefixed labels.
-/// State: [chatter-phon-tier-validation-tests-state]
-/// Concurrency: [chatter-phon-tier-validation-tests-isolation]
-#[test]
-fn former_phon_tiers_are_custom_text_in_each_cli_backend() -> Result<(), TestError> {
-    let harness = crate::common::CliHarness::new()?;
-    const SOURCE: &str = include_str!(
-        "../../../../spec/rules/E771/former-x-prefixed-forms-remain-uninterpreted-custom-tiers.cha"
-    );
-    let fixture = write_fixture("custom-phon-names.cha", SOURCE)?;
-    let path = fixture.path();
-    for args in [&[][..], &["--parser", "re2c"][..]] {
-        let output = harness
-            .chatter_cmd()
-            .arg("validate")
-            .args(args)
-            .arg(path)
-            .output()?;
-        let rendered = crate::common::combined_output(&output);
-        assert!(output.status.success(), "{rendered}");
-        assert!(rendered.contains("W111"), "{rendered}");
-        for label in ["xmodsyl", "xphosyl", "xphoaln", "xphoint"] {
-            assert!(rendered.contains(label), "{rendered}");
-        }
-    }
-    Ok(())
-}
-
 /// Real conversion preserves one identity and refuses every embedded identity
 /// claim before replacing an existing CHAT destination.
 /// Guards: Phon conversion preserves tier identity and refuses forged embedded identities before

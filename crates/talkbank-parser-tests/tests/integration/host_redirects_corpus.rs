@@ -13,8 +13,8 @@ use std::num::NonZeroUsize;
 use talkbank_model::alignment::indices::{GraHeadRef, SemanticWordIndex1};
 // Imported from `dependent_tier`, where callers find them beside the tiers.
 use talkbank_model::model::dependent_tier::{
-    AttachmentRelation, BlockChunk, CoordinatedMutationError, HostRedirects, ItemTarget, SpanRoot,
-    SplicedBlock,
+    AttachmentRelation, BlockChunk, CoordinatedMutationError, HostRedirects, ItemTarget,
+    RootPlacementRefusal, SpanRoot, SpliceAttachment, SplicedBlock,
 };
 use talkbank_model::model::{GraTier, Mor, MorTier};
 use talkbank_parser::TreeSitterParser;
@@ -295,12 +295,14 @@ fn an_ambiguous_head_chunk_refuses_only_when_needed_and_a_stated_one_places_it()
 /// targets, a target outside the new block, and a counterpart the block does
 /// not have.
 /// Guards: wrong redirect counts or block/counterpart targets refuse without changing host tiers
+///   or invoking the root fallback.
 /// Kind: boundary
 /// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
 ///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
 ///   before publishing edited MOR/GRA state. External redirect proposals can violate relationships
-///   to the actual selected source block.
-/// State: none
+///   to the actual selected source block. These authored shapes exercise redirect admission after
+///   successful root placement.
+/// State: Authored two-item host range with a one-item donor, parsed in memory.
 /// Concurrency: none
 #[test]
 fn redirects_that_do_not_fit_are_refused_atomically() {
@@ -314,13 +316,16 @@ fn redirects_that_do_not_fit_are_refused_atomically() {
     );
     let attempt = |redirects: HostRedirects| {
         let (mut mor, mut gra) = parsed[0].clone();
-        let result = mor.splice_range_coordinated(
-            &mut gra,
-            0..2,
-            block(&parsed[1], 1),
-            SpanRoot::UtteranceRoot,
-            redirects,
-        );
+        let result = mor
+            .prepare_range_coordinated_with_root_fallback(
+                &mut gra,
+                0..2,
+                block(&parsed[1], 1),
+                SpanRoot::UtteranceRoot,
+                redirects,
+                |_| panic!("redirect refusals never ask for another attachment"),
+            )
+            .map(|_| ());
         assert!(result.is_err(), "refusal control");
         assert_eq!(mor, parsed[0].0, "MOR changed on refusal");
         assert_eq!(gra, parsed[0].1, "GRA changed on refusal");
@@ -371,13 +376,16 @@ fn redirects_that_do_not_fit_are_refused_atomically() {
 /// (`n't` depends on it): `mal` follows its word to `do` (the unique head
 /// chunk, `3|1`), and the span root, anchored at `geh` as numbered before
 /// the splice (chunk 3), still depends on `geh`, now chunk 4 (`1|4`).
-/// Guards: span root and dependent move with their actual lexical words
+/// Guards: preview shows the same graph as an immediate growing splice, committing
+///   keeps the span root and dependent attached to their words, and dropping keeps both tiers.
 /// Kind: contract
 /// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
 ///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
 ///   before publishing edited MOR/GRA state. Runtime coordinated graph rewriting must preserve
-///   source relationships through cardinality growth.
-/// State: none
+///   source relationships through cardinality growth. The exclusive plan borrow prevents
+///   editing either host while preview is live, while the written GRA graph and the unchanged
+///   result of abandoning real prepared data are observable only at runtime.
+/// State: One parsed growing-splice fixture gives independent host owners to compare the writes.
 /// Concurrency: none
 #[test]
 fn the_span_root_and_a_dependent_follow_their_words_through_a_growing_splice() {
@@ -396,19 +404,52 @@ fn the_span_root_and_a_dependent_follow_their_words_through_a_growing_splice() {
         written(&gra),
         ["1|4|AUX", "2|1|NEG", "3|1|ADV", "4|0|ROOT", "5|4|PUNCT"]
     );
+
+    let (mut planned_mor, mut planned_gra) = parsed[0].clone();
+    let root = anchor_of(&planned_gra, 1);
+    {
+        let preview = planned_mor
+            .prepare_range_coordinated(
+                &mut planned_gra,
+                0..1,
+                block(&parsed[1], 1),
+                root.clone(),
+                HostRedirects::ByItem,
+            )
+            .expect("preview");
+        assert_eq!(preview.attachment(), SpliceAttachment::Requested);
+        assert_eq!(preview.original_relations(), parsed[0].1.relations());
+        assert_eq!(preview.proposed_relations(), gra.relations());
+    }
+    assert_eq!((&planned_mor, &planned_gra), (&parsed[0].0, &parsed[0].1));
+
+    planned_mor
+        .prepare_range_coordinated(
+            &mut planned_gra,
+            0..1,
+            block(&parsed[1], 1),
+            root,
+            HostRedirects::ByItem,
+        )
+        .expect("preview")
+        .commit();
+    assert_eq!((planned_mor, planned_gra), (mor, gra));
 }
 
 /// A span root named inside the replaced range, or past the host, has no
 /// word to depend on after the splice, and one at the utterance's root
 /// beside the host's root would make two: refused, with both tiers
 /// unchanged.
-/// Guards: replaced out-of-host or occupied roots refuse without changing tiers
+/// Guards: replaced out-of-host or occupied roots refuse without changing tiers.
+///   A caller can choose to attach under a retained root. An alternate root refusal is reported
+///   with the same host pair left intact.
 /// Kind: boundary
 /// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
 ///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
 ///   before publishing edited MOR/GRA state. An admitted numeric root can still be invalid for the
-///   chosen source graph edit.
-/// State: none
+///   chosen source graph edit. A valid alternate must keep the existing root and renumber
+///   the donor's head in this particular host.
+/// State: Authored host with a root outside the replaced item and a two-chunk donor.
 /// Concurrency: none
 #[test]
 fn a_span_root_the_splice_cannot_place_is_refused_atomically() {
@@ -450,18 +491,72 @@ fn a_span_root_the_splice_cannot_place_is_refused_atomically() {
             host_root: chunk(3)
         })
     );
+
+    let (mut mor, mut gra) = parsed[0].clone();
+    let rejected_alternate = mor
+        .prepare_range_coordinated_with_root_fallback(
+            &mut gra,
+            0..1,
+            block(&parsed[1], 1),
+            under(9),
+            HostRedirects::ByItem,
+            |_| Some(SpanRoot::UtteranceRoot),
+        )
+        .map(|_| ());
+    assert_eq!(
+        rejected_alternate,
+        Err(CoordinatedMutationError::UtteranceRootTaken {
+            host_root: chunk(3),
+        })
+    );
+    assert_eq!((&mor, &gra), (&parsed[0].0, &parsed[0].1));
+
+    let plan = mor
+        .prepare_range_coordinated_with_root_fallback(
+            &mut gra,
+            0..1,
+            block(&parsed[1], 1),
+            SpanRoot::UtteranceRoot,
+            HostRedirects::ByItem,
+            |refusal| match refusal {
+                RootPlacementRefusal::UtteranceRootTaken { host_root } => {
+                    Some(SpanRoot::from_gra_head(
+                        GraHeadRef::Word(host_root),
+                        AttachmentRelation::new("DEP".try_into().unwrap()).expect("dependent"),
+                    ))
+                }
+                RootPlacementRefusal::SpanRootInReplacedRange { .. }
+                | RootPlacementRefusal::SpanRootDependsOnSpan { .. }
+                | RootPlacementRefusal::SpanRootOutOfHost { .. } => None,
+            },
+        )
+        .expect("alternate attaches to the retained root");
+    assert_eq!(
+        plan.attachment(),
+        SpliceAttachment::Fallback {
+            refused: RootPlacementRefusal::UtteranceRootTaken {
+                host_root: chunk(3)
+            }
+        }
+    );
+    plan.commit();
+    assert_eq!(
+        written(&gra),
+        ["1|4|DEP", "2|1|NEG", "3|1|ADV", "4|0|ROOT", "5|4|PUNCT"]
+    );
 }
 
 /// `x@s y@s z .` with `z -> x` (`3|1|DEP`): a span root anchored at `z`
 /// would make the span depend on a word that depends on the span, a cycle
 /// with no root (`x -> z -> x`). Refused, with both tiers unchanged.
-/// Guards: root dependency through its replaced span refuses unchanged
+/// Guards: root dependency through its replaced span refuses unchanged. When
+///   the caller retries as the utterance root, the splice replaces the old root.
 /// Kind: boundary
 /// Not a type: Distinct host/block chunk indices and HostRedirects/SpanRoot variants separate
 ///   target meanings; coordinated mutation admits the complete source-dependent redirect graph
 ///   before publishing edited MOR/GRA state. Actual graph reachability can make an otherwise valid
-///   root placement cyclic.
-/// State: none
+///   root placement cyclic. The authored host determines whether the old root will be removed.
+/// State: Authored tiers with a host anchor whose head chain reaches the replaced item.
 /// Concurrency: none
 #[test]
 fn a_span_root_anchored_under_the_span_itself_is_refused_atomically() {
@@ -492,6 +587,36 @@ fn a_span_root_anchored_under_the_span_itself_is_refused_atomically() {
     );
     assert_eq!(mor, parsed[0].0, "MOR changed on refusal");
     assert_eq!(gra, parsed[0].1, "GRA changed on refusal");
+
+    let plan = mor
+        .prepare_range_coordinated_with_root_fallback(
+            &mut gra,
+            0..2,
+            block(&parsed[1], 2),
+            under(3),
+            HostRedirects::ByItem,
+            |refusal| match refusal {
+                RootPlacementRefusal::SpanRootDependsOnSpan { .. } => Some(SpanRoot::UtteranceRoot),
+                RootPlacementRefusal::UtteranceRootTaken { .. }
+                | RootPlacementRefusal::SpanRootInReplacedRange { .. }
+                | RootPlacementRefusal::SpanRootOutOfHost { .. } => None,
+            },
+        )
+        .expect("alternate replaces the utterance root");
+    assert_eq!(
+        plan.attachment(),
+        SpliceAttachment::Fallback {
+            refused: RootPlacementRefusal::SpanRootDependsOnSpan {
+                chunk: chunk(3),
+                through: chunk(1),
+            },
+        }
+    );
+    plan.commit();
+    assert_eq!(
+        written(&gra),
+        ["1|0|ROOT", "2|1|DEP", "3|1|DEP", "4|1|PUNCT"]
+    );
 }
 
 /// A host whose `%gra` does not number each relation by its chunk is

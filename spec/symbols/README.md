@@ -99,12 +99,11 @@ Tier identities have separate owners in this directory:
   generator emits the grammar prefixes and `PhonTierKind`.
 - `dependent_tier_labels.json` owns the other supported standard labels.
   `generate_dependent_tier_labels.js` combines these disjoint populations into
-  `StandardDependentTierKind`, shared by model keys and custom-label warnings.
+  `StandardDependentTierKind` for canonical model keys.
 
-The standard-label shadow lookup is diagnostic only. An x-prefixed custom label
-keeps its exact spelling and opaque payload; recognition never dispatches it
-to a standard tier parser. Label admission records the meaning once, including
-on JSON import, and shared validation consumes it for W111.
+Custom-label admission preserves the complete x-prefixed spelling. A custom
+tier retains its own identity and opaque payload throughout parsing and model
+import.
 
 ```bash
 just symbols-gen
