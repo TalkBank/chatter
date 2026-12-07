@@ -9,7 +9,7 @@ mod gra;
 mod nodes;
 mod selection;
 pub(crate) use domains::{ModelPhonology, Morphology, Phonology, Sign};
-pub(crate) use gra::GraView;
+pub(crate) use gra::{GraHover, GraView};
 use selection::PositionQuery;
 
 use std::cell::OnceCell;

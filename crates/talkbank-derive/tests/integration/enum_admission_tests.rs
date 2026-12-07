@@ -54,43 +54,33 @@ enum AlsoDisabledRegistry {
     UnknownError,
 }
 
-#[error_code_enum]
-enum EmptyStatusRegistry {
-    #[cfg(any())]
-    #[code("E001")]
-    #[status(planned)]
-    DisabledPlanned,
-    #[cfg(any())]
-    #[code("E002")]
-    #[status(opt_in)]
-    DisabledOptIn,
-    #[code("E999")]
-    UnknownError,
-}
-
-/// Guards: Conditional variants remain synchronized across typed counts APIs JSON and schema.
+/// Guards: Conditional variants remain synchronized across counts, enforcement, JSON and schema.
 /// Kind: contract
 /// Not a type: Completed typed registry and tagging plans own the accepted variant vocabulary and
-///   metadata. Actual Rust cfg and nested `cfg_attr` evaluation must agree in generated arrays
-///   matching serialization and public schema.
+///   metadata. Rust evaluates cfg and nested cfg_attr when compiling the array,
+///   status lookup arms, serialization and public schema.
 /// State: none
 /// Concurrency: none
 #[test]
 fn conditional_registry_keeps_api_counts_and_wire_values_in_sync()
 -> Result<(), Box<dyn std::error::Error>> {
     use ConditionalRegistry::{Active, OptIn, Planned, Unconditional, UnknownError};
+    use ConditionalRegistryCheckStatus as Status;
     let all: &[ConditionalRegistry; 5] = ConditionalRegistry::all();
-    let planned: &[ConditionalRegistry; 1] = ConditionalRegistry::planned();
-    let opt_in: &[ConditionalRegistry; 1] = ConditionalRegistry::opt_in();
     assert_eq!(all, &[Active, Planned, OptIn, Unconditional, UnknownError]);
-    assert_eq!(planned, &[Planned]);
-    assert_eq!(opt_in, &[OptIn]);
     assert_eq!(
         ConditionalRegistry::iter().copied().collect::<Vec<_>>(),
         all
     );
-    for (value, code) in all.iter().zip(["E001", "E003", "E004", "E006", "E999"]) {
+    for (value, (code, status)) in all.iter().zip([
+        ("E001", Status::Active),
+        ("E003", Status::Planned),
+        ("E004", Status::OptIn),
+        ("E006", Status::Active),
+        ("E999", Status::Active),
+    ]) {
         assert_eq!(value.as_str(), code);
+        assert_eq!(value.check_status(), status);
         assert_eq!(ConditionalRegistry::parse_exact(code), Some(*value));
         assert_eq!(serde_json::to_value(value)?, code);
         assert_eq!(
@@ -98,18 +88,12 @@ fn conditional_registry_keeps_api_counts_and_wire_values_in_sync()
             *value
         );
     }
-    for disabled in ["E002", "E005", "E007", "E008"] {
-        assert_eq!(ConditionalRegistry::parse_exact(disabled), None);
-        assert!(serde_json::from_value::<ConditionalRegistry>(disabled.into()).is_err());
+    for refused in [
+        "E002", "E005", "E007", "E008", "", "E1", "E0001", " E001", "E001 ",
+    ] {
+        assert_eq!(ConditionalRegistry::parse_exact(refused), None);
+        assert!(serde_json::from_value::<ConditionalRegistry>(refused.into()).is_err());
     }
-    let empty_planned: &[EmptyStatusRegistry; 0] = EmptyStatusRegistry::planned();
-    let empty_opt_in: &[EmptyStatusRegistry; 0] = EmptyStatusRegistry::opt_in();
-    assert_eq!(empty_planned.as_slice(), []);
-    assert_eq!(empty_opt_in.as_slice(), []);
-    assert_eq!(
-        EmptyStatusRegistry::all(),
-        &[EmptyStatusRegistry::UnknownError]
-    );
     let schema = schemars::schema_for!(ConditionalRegistry);
     // Schemars groups plain unit variants into `enum` and emits the documented
     // variant as a separate `const` branch. Verify both membership and its docs.
@@ -147,64 +131,6 @@ fn conditional_registry_keeps_api_counts_and_wire_values_in_sync()
             .collect()
     );
     Ok(())
-}
-
-#[error_code_enum]
-enum Registry {
-    #[code("E001")]
-    Active,
-    #[code("E002")]
-    #[status(planned)]
-    Planned,
-    #[code("E003")]
-    #[status(opt_in)]
-    OptIn,
-    #[code("E999")]
-    UnknownError,
-    #[code("E1000")]
-    FourDigit,
-}
-
-/// Guards: Generated registry APIs preserve literal codes numeric ordering and status populations.
-/// Kind: contract
-/// Not a type: Completed typed registry and tagging plans own the accepted variant vocabulary and
-///   metadata. The compiled E999-to-E1000 boundary and refused padded spellings require emitted API
-///   behavior.
-/// State: none
-/// Concurrency: none
-#[test]
-fn generated_registry_api_preserves_spelling_order_and_status_policy() {
-    let expected = [
-        (Registry::Active, "E001"),
-        (Registry::Planned, "E002"),
-        (Registry::OptIn, "E003"),
-        (Registry::UnknownError, "E999"),
-        (Registry::FourDigit, "E1000"),
-    ];
-    for (value, code) in expected {
-        assert_eq!(value.as_str(), code);
-        assert_eq!(value.to_string(), code);
-        assert_eq!(Registry::parse_exact(code), Some(value));
-        assert_eq!(
-            value.documentation_url(),
-            format!(
-                "{}/blob/v{}/docs/errors/{code}.md",
-                env!("CARGO_PKG_REPOSITORY"),
-                env!("CARGO_PKG_VERSION")
-            )
-        );
-    }
-    assert_eq!(Registry::all(), &expected.map(|(value, _)| value));
-    assert_eq!(
-        Registry::iter().copied().collect::<Vec<_>>(),
-        expected.map(|(value, _)| value)
-    );
-    assert_eq!(Registry::planned(), &[Registry::Planned]);
-    assert_eq!(Registry::opt_in(), &[Registry::OptIn]);
-    assert!(Registry::UnknownError < Registry::FourDigit);
-    for unknown in ["", "E1", "E0001", "E004", " E001", "E001 "] {
-        assert_eq!(Registry::parse_exact(unknown), None);
-    }
 }
 
 // Payload has no validation/equality/shift traits: tagging must not traverse it.

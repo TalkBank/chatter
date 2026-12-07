@@ -82,7 +82,9 @@ fn classify(fragment: &str) -> Result<Vec<(Shape, usize)>, TestError> {
                     LeafContent::Pause | LeafContent::Spoken | LeafContent::Interposed(_) => {
                         Shape::SpokenLeaf
                     }
-                    LeafContent::Notation
+                    LeafContent::Freecode(_)
+                    | LeafContent::InternalBullet(_)
+                    | LeafContent::Notation
                     | LeafContent::Unreadable(_)
                     | LeafContent::OverlapPoint(_)
                     | LeafContent::UnderlineBegin(_)

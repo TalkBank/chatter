@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	unmatched-trailing-unintelligible-slot, audio
+*CHI:	one two .
+%wor:	one 0_30 two 160_190 xxx 200_230 .
+@End

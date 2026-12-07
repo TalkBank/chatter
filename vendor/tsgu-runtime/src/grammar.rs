@@ -18,7 +18,7 @@
 //!   comparison of kind names, which two grammars may share.
 //!
 //! ```text
-//! impl Ruled<5> for Generated { DATA }  --RuleOf::<Generated, 5>::TABLE (const: Table::new)-->  &'static Table
+//! impl Ruled<5> for Generated { DATA }  --RuleOf::<Generated, 5>::TABLE (const: Table::new)-->  &'static Table<'static>
 //! Language --Grammar::admit--> (Grammar<G>, GrammarParser<G>)
 //! ```
 
@@ -85,7 +85,7 @@ pub struct RuleData {
     /// Whether the empty child list is a sentence of the rule.
     pub start_accepting: bool,
     /// One row per position.
-    pub rows: &'static [Row],
+    pub rows: &'static [Row<'static>],
 }
 
 /// The kind number of a kind given as `(name, named)`: its index in the
@@ -148,7 +148,7 @@ impl<G: Ruled<KIND>, const KIND: usize> RuleOf<G, KIND> {
     /// it is used; a generated module uses every rule's in one item of its
     /// own, so checking the module checks them all. So this value exists
     /// only as a table the kernel accepted, for a kind the grammar has.
-    pub const TABLE: Table = {
+    pub const TABLE: Table<'static> = {
         assert!(
             KIND < G::CATALOGUE.len(),
             "a generated rule names a kind number outside its grammar's catalogue: regenerate the views module"
@@ -168,7 +168,7 @@ impl<G: Ruled<KIND>, const KIND: usize> RuleOf<G, KIND> {
 #[derive(Clone, Copy, Debug)]
 pub struct RuleEntry {
     kind: KindId,
-    table: &'static Table,
+    table: &'static Table<'static>,
 }
 
 impl RuleEntry {
@@ -282,7 +282,7 @@ struct Admitted<G: GeneratedGrammar> {
     kinds: Vec<Option<KindId>>,
     /// Each kind number's checked table, if the kind has a listed rule:
     /// what the clean-tree check reads, since it meets kinds as numbers.
-    tables: Vec<Option<&'static Table>>,
+    tables: Vec<Option<&'static Table<'static>>>,
     grammar: PhantomData<fn() -> G>,
 }
 
@@ -380,7 +380,7 @@ impl<G: GeneratedGrammar> Grammar<G> {
             })?;
         // Each listed rule's table under its kind number. `RuleOf::TABLE`
         // has already held every kind number to the catalogue.
-        let mut tables: Vec<Option<&'static Table>> = vec![None; G::CATALOGUE.len()];
+        let mut tables: Vec<Option<&'static Table<'static>>> = vec![None; G::CATALOGUE.len()];
         for entry in G::RULES {
             if let Some(slot) = tables.get_mut(entry.kind.0) {
                 *slot = Some(entry.table);
@@ -433,7 +433,7 @@ impl<G: GeneratedGrammar> Grammar<G> {
 
     /// The checked table of the rule whose nodes have this kind number, if
     /// the kind has a listed rule.
-    pub(crate) fn table(&self, kind: KindId) -> Option<&'static Table> {
+    pub(crate) fn table(&self, kind: KindId) -> Option<&'static Table<'static>> {
         self.admitted.tables.get(kind.0).copied().flatten()
     }
 

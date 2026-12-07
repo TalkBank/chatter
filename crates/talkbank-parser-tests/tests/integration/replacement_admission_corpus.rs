@@ -935,148 +935,106 @@ fn planned_removal_still_refuses_retained_recovery_and_header_faults() {
     }
 }
 
-/// Guards: the never-timed alignment route a downstream aligner (BA3) takes, as it takes it:
-///   word-timing admission refuses a linked transcript with no timing by validation, with E544
-///   alone and no incomplete parse; that refusal is then admitted for timing regeneration as
-///   Pending, both through the consuming `InvalidModel::into_timing_regeneration` (reached by
-///   `ValidationFailure::classify`) and through the older `into_unchecked` then
-///   `validate_for_timing_regeneration` sequence, which must check an unknown-provenance model
-///   as a construction rather than refuse it as incomplete. The same transcript with a second
-///   invalidity beside E544 (an undeclared speaker) is refused by both routes with that
-///   invalidity, so the route defers only E544. A recovered parse never reaches the route
-///   (word-timing admission refuses it as a retained parse), and a recovered parse has no
-///   editable model, so it never reaches validation or either sequence.
+/// Guards: regeneration reuses a default-rule timing refusal, keeps other errors,
+/// and checks again when strict rules or merge deferral produced the refusal.
+/// A damaged source is refused before this transition.
 /// Kind: contract
-/// Not a type: the route is the composition of a real parse, the removal plan, validation and
-///   timing admission; only real input shows which outcome each file draws.
-/// State: one authored E544 example and its recovered derivative supply actual parser input;
-///   native parsers are local.
+/// Not a type: Each authored input determines which rules report errors and
+/// whether the observed media declaration can become a pending timing obligation.
+/// State: Local parser and authored E544 and E552 controls, plus mutations of
+/// speaker and linker notation to exercise the distinct validation policies.
 /// Concurrency: [immutable-input-owned-models]
 #[test]
 fn a_never_timed_transcript_is_admitted_pending_and_a_recovered_one_is_refused() {
     use talkbank_model::validation::{
         ClassifiedFailure, TimingRegenerationAdmission, ValidationFailure,
     };
-    use talkbank_model::{ErrorCollector, NullErrorSink, ParseOutcome};
+    use talkbank_model::{ErrorCollector, NullErrorSink, RuleSelection};
     use talkbank_parser::ReplacementFailure;
+    use talkbank_parser_tests::test_error::ParseProductTestExt as _;
 
-    /// The two routes from a validation refusal to timing admission.
-    #[derive(Clone, Copy, Debug)]
-    enum Route {
-        /// The consuming transition, which keeps the observed provenance.
-        Consuming,
-        /// Release the model unchecked, then admit it for timing.
-        Unchecked,
-    }
-    fn admit(
-        route: Route,
+    fn regenerate(
         failure: ValidationFailure,
+        sink: &ErrorCollector,
     ) -> Result<TimingRegenerationAdmission, ValidationFailure> {
-        match route {
-            Route::Consuming => match failure.classify() {
-                ClassifiedFailure::Invalid(model) => {
-                    model.into_timing_regeneration(&ErrorCollector::new())
-                }
-                ClassifiedFailure::Internal(failure) | ClassifiedFailure::Incomplete(failure) => {
-                    Err(failure)
-                }
-            },
-            // The old route, kept as a contract until downstream adopts
-            // `classify`; deprecated for new callers.
-            #[allow(deprecated)]
-            Route::Unchecked => failure.into_unchecked().validate_for_timing_regeneration(
-                &ErrorCollector::new(),
-                TranscriptName::Anonymous,
-            ),
-        }
+        let ClassifiedFailure::Invalid(model) = failure.classify() else {
+            panic!("regeneration needs a completed validation refusal");
+        };
+        model.into_timing_regeneration(sink)
+    }
+
+    fn error_codes(diagnostics: &[talkbank_model::ParseError]) -> Vec<ErrorCode> {
+        diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.is_error())
+            .map(|diagnostic| diagnostic.code)
+            .collect()
     }
 
     let parser = TreeSitterParser::new().expect("grammar loads");
     let never_timed = include_str!("../../../../spec/rules/E544/audio-without-timing.cha");
+    let rules = RuleSelection::new();
+    let name = TranscriptName::Anonymous;
     let prefer_retained = |_: &[&talkbank_model::Header]| WordTimingPlan::PreferRetained;
-    let damaged = never_timed.replace("hello world .", "hello [: wor@] .");
-    let also_invalid = never_timed.replace("*CHI:\thello", "*MOT:\thello");
-    assert_ne!(
-        also_invalid, never_timed,
-        "the fixture names CHI's utterance"
+    let refusal = |source: &str| {
+        let Err(ReplacementFailure::Validation(failure)) =
+            parser.admit_word_timing_plan(source, name, prefer_retained)
+        else {
+            panic!("word-timing admission must return a model validation refusal");
+        };
+        failure
+    };
+    let parse = |source: &str| parser.parse_chat_file(source).expect_error_free();
+
+    let pending = refusal(never_timed);
+    assert_eq!(
+        error_codes(pending.diagnostics()),
+        [ErrorCode::MediaLinkageWithoutTiming]
     );
+    assert!(matches!(
+        regenerate(pending, &ErrorCollector::new()),
+        Ok(TimingRegenerationAdmission::Pending(_)),
+    ));
 
-    for route in [Route::Consuming, Route::Unchecked] {
-        // E544 and an undeclared speaker: regeneration defers only E544.
-        let Err(ReplacementFailure::Validation(doubly)) = parser.admit_word_timing_plan(
-            &also_invalid,
-            TranscriptName::Anonymous,
-            prefer_retained,
-        ) else {
-            panic!("an untimed transcript with an undeclared speaker is refused by validation");
-        };
-        assert!(!doubly.has_incomplete_parse());
-        let refused_codes = |failure: &ValidationFailure| {
-            failure
-                .diagnostics()
-                .iter()
-                .filter(|diagnostic| diagnostic.is_error())
-                .map(|diagnostic| diagnostic.code)
-                .collect::<Vec<_>>()
-        };
-        assert!(refused_codes(&doubly).contains(&ErrorCode::MediaLinkageWithoutTiming));
-        let other: Vec<_> = refused_codes(&doubly)
-            .into_iter()
-            .filter(|code| *code != ErrorCode::MediaLinkageWithoutTiming)
-            .collect();
-        assert!(!other.is_empty(), "a second invalidity beside E544");
-        match admit(route, doubly) {
-            Ok(_) => panic!("{route:?}: a second invalidity is not deferred"),
-            Err(refusal) => assert_eq!(
-                refused_codes(&refusal)
-                    .into_iter()
-                    .filter(|code| *code != ErrorCode::MediaLinkageWithoutTiming)
-                    .collect::<Vec<_>>(),
-                other,
-                "{route:?}: refused for the other invalidity"
-            ),
-        }
+    let mixed = refusal(&never_timed.replace("*CHI:	hello", "*MOT:	hello"));
+    let remaining: Vec<_> = mixed
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.code != ErrorCode::MediaLinkageWithoutTiming)
+        .cloned()
+        .collect();
+    let reported = ErrorCollector::new();
+    let refused = regenerate(mixed, &reported).expect_err("the undeclared speaker still refuses");
+    assert_eq!(refused.diagnostics(), remaining);
+    assert_eq!(reported.into_vec(), remaining);
 
-        let Err(ReplacementFailure::Validation(clean)) =
-            parser.admit_word_timing_plan(never_timed, TranscriptName::Anonymous, prefer_retained)
-        else {
-            panic!("a linked transcript with no timing is refused by validation");
-        };
-        assert!(!clean.has_incomplete_parse());
-        assert_eq!(
-            clean
-                .diagnostics()
-                .iter()
-                .filter(|diagnostic| diagnostic.is_error())
-                .map(|diagnostic| diagnostic.code)
-                .collect::<Vec<_>>(),
-            [ErrorCode::MediaLinkageWithoutTiming]
-        );
-        let admitted = admit(route, clean);
-        assert!(
-            matches!(admitted, Ok(TimingRegenerationAdmission::Pending(_))),
-            "{route:?}: a never-timed transcript is admitted pending its timing: {:?}",
-            admitted.err()
-        );
-
-        // A recovered parse of the same file has no editable model, so it
-        // never reaches validation or either route.
-        let ParseOutcome::Parsed(recovered) =
-            ChatParser::parse_chat_file(&parser, &damaged, 0, &NullErrorSink)
-        else {
-            panic!("the damaged file parses leniently");
-        };
-        let refused = recovered
-            .into_editable()
-            .expect_err("a recovered parse has no editable model");
-        assert_eq!(refused.recovered().label(), "*CHI", "{route:?}");
-    }
-
-    let recovered =
-        parser.admit_word_timing_plan(&damaged, TranscriptName::Anonymous, prefer_retained);
+    let strict = never_timed.replace("hello world", "+, hello world");
+    let strict_failure = parse(&strict)
+        .align()
+        .validated(rules.with_strict_linkers(), &NullErrorSink, name)
+        .expect_err("strict linking refuses the first turn's self-completion");
     assert!(
-        matches!(recovered, Err(ReplacementFailure::RetainedParse { .. })),
-        "a recovered parse is refused before validation: {:?}",
-        recovered.err()
+        error_codes(strict_failure.diagnostics())
+            .contains(&ErrorCode::SelfCompletionWithoutEarlierTurn)
     );
+    assert!(matches!(
+        regenerate(strict_failure, &ErrorCollector::new()),
+        Ok(TimingRegenerationAdmission::Pending(_)),
+    ));
+
+    let merge_source = include_str!("../../../../spec/rules/E552/bullet-on-main-tier.cha")
+        .replace("*CHI:", "*MOT:");
+    let merge_failure = parse(&merge_source)
+        .into_document()
+        .validate_construction_deferring_timing(rules, &NullErrorSink, name)
+        .expect_err("an undeclared speaker refuses even under merge deferral");
+    let restored = regenerate(merge_failure, &ErrorCollector::new())
+        .expect_err("regeneration must also restore the linkage contradiction");
+    assert!(error_codes(restored.diagnostics()).contains(&ErrorCode::MediaUnlinkedWithTiming));
+
+    let damaged = never_timed.replace("hello world .", "hello [: wor@] .");
+    assert!(matches!(
+        parser.admit_word_timing_plan(&damaged, name, prefer_retained),
+        Err(ReplacementFailure::RetainedParse { .. }),
+    ));
 }

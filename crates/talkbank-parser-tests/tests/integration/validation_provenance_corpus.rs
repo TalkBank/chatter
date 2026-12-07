@@ -191,8 +191,10 @@ fn canonical_checked_construction_is_distinct_from_parser_provenance() {
                             failure
                                 .document()
                                 .utterances()
-                                .all(|u| u.parse_health().is_unknown())
+                                .all(|u| u.parse_health() == ParseHealthState::Constructed)
                         );
+                        let editable = failure.into_unchecked();
+                        assert!(editable.utterances().all(|u| u.parse_health().is_unknown()));
                         outcomes[1] += 1;
                     }
                 }

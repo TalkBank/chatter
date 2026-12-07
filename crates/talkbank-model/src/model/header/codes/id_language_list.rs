@@ -18,7 +18,7 @@
 //!
 //! Ruled 2026-11-18: an empty list item is an error in both parsers.
 
-use super::{LanguageCode, Relabel};
+use super::{LanguageCode, Relabel, RelabelOutcome};
 use crate::model::{LanguageCodes, NonEmptyVec, WriteChat};
 use crate::{ErrorCode, ErrorSink, ParseError, Span};
 use schemars::JsonSchema;
@@ -180,9 +180,12 @@ impl IdLanguages {
     /// already names merges with it at the EARLIER position, so a
     /// participant's first language stays the same language under its right
     /// name. An empty item keeps its place among the codes.
-    pub(crate) fn relabel(&mut self, relabel: &Relabel) -> bool {
+    pub(crate) fn relabel(&mut self, relabel: &Relabel) -> RelabelOutcome {
+        if let Self::Separated(codes) = self {
+            return codes.relabel(relabel);
+        }
         if !self.codes().iter().any(|code| code == relabel.source()) {
-            return false;
+            return RelabelOutcome::SourceAbsent;
         }
         let mut merge = relabel.merge();
         let items: Vec<Option<LanguageCode>> = self
@@ -193,7 +196,7 @@ impl IdLanguages {
             })
             .collect();
         *self = Self::from(items);
-        true
+        RelabelOutcome::Applied
     }
 
     /// Every item as written, `None` for an empty one.

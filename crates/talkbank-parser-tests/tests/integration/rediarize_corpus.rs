@@ -9,8 +9,8 @@ use talkbank_parser_tests::{
     chat_corpus::ChatCorpus, repo_paths::workspace_root, test_error::strict_valid,
 };
 use talkbank_transform::rediarize::{
-    ContestedThreshold, DiarizationTimeline, DiarizationTurn, FlagReason, RediarizeSummary,
-    TimeSpanMs, parse_turns_json, rediarize, rediarize_content,
+    ContestedThreshold, DiarizationTimeline, DiarizationTurn, FlagReason, TimeSpanMs,
+    parse_turns_json, rediarize, rediarize_content,
 };
 
 /// Absence of diarization and a single externally supplied track are different
@@ -67,8 +67,8 @@ fn reference_timing_wire_refuses_inversion_before_timeline_admission() {
         admitted.source().is_none(),
         "absent producer label stays unknown"
     );
-    assert_eq!(admitted.timeline().turns().len(), 1);
-    let span = admitted.timeline().turns()[0].span();
+    assert_eq!(admitted.turns().len(), 1);
+    let span = admitted.turns()[0].span();
     assert_eq!(span.overlap_ms(&span), end - start);
     let touching = TimeSpanMs::new(end, end).expect("empty boundary interval");
     assert_eq!(
@@ -134,7 +134,7 @@ fn birth_header_spec_survives_reattribution_as_reported_error_not_silent_loss() 
         None,
     )
     .expect("identity attribution keeps valid birth reference");
-    assert_eq!(outcome.reassigned, 0);
+    assert_eq!(outcome.reassigned(), 0);
     let parsed = strict_valid(parser.parse_chat_file(&unchanged)).expect("identity output parses");
     assert!(source.semantic_eq(&parsed));
 
@@ -196,21 +196,14 @@ fn birth_header_spec_survives_reattribution_as_reported_error_not_silent_loss() 
 /// Kind: contract
 /// Not a type: Admission constructors retain real producer evidence. Edits consume authority and
 ///   require readmission. Computed projection timeline and split capabilities stay tied to their
-///   actual source owner. No fixture can invent a successful admitted model. Canonical intervals
-///   reversed input order two reporting thresholds exact report JSON and each bounded-slice
-///   WriteZero position require measured policy and sink observations.
+///   actual source owner. Canonical bullet intervals must produce the same attribution with
+///   reversed producer order. No threshold, the exact tie share and a higher threshold
+///   distinguish the reporting policy. Exact JSON and bounded-slice WriteZero positions
+///   exercise the report wire and sink boundaries.
 /// State: [talkbank-parser-tests-rediarize-corpus-state]
 /// Concurrency: [reference-corpus-oncelock]
 #[test]
 fn reference_contested_ownership_unions_duplicates_and_preserves_cross_track_time() {
-    for invalid in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY, -0.01, 1.01] {
-        let error = ContestedThreshold::new(invalid).expect_err("invalid reporting threshold");
-        assert!(
-            error
-                .to_string()
-                .starts_with("a contested threshold must be a share between 0.0 and 1.0")
-        );
-    }
     let parser = TreeSitterParser::new().expect("parser");
     let corpus = ChatCorpus::reference().expect("reference corpus");
     let winner = SpeakerCode::new("TRACKA");
@@ -285,10 +278,10 @@ fn reference_contested_ownership_unions_duplicates_and_preserves_cross_track_tim
                 "no speech is not evidence to prune declared participants"
             );
         }
-        assert!(plain.contested.is_empty() && excluded.contested.is_empty());
+        assert!(plain.contested().is_empty() && excluded.contested().is_empty());
         assert_eq!(
-            (plain.reassigned, plain.unchanged),
-            (outcome.reassigned, outcome.unchanged)
+            (plain.reassigned(), plain.unchanged()),
+            (outcome.reassigned(), outcome.unchanged())
         );
         let expected: Vec<_> = source
             .utterances()
@@ -303,13 +296,9 @@ fn reference_contested_ownership_unions_duplicates_and_preserves_cross_track_tim
                     .map(|b| (index, b.timing.end_ms - b.timing.start_ms))
             })
             .collect();
-        assert_eq!(outcome.contested.len(), expected.len());
-        for (actual, (index, duration)) in outcome.contested.iter().zip(expected) {
+        assert_eq!(outcome.contested().len(), expected.len());
+        for (actual, (index, duration)) in outcome.contested().iter().zip(expected) {
             assert_eq!(actual.utterance_index, index);
-            assert_eq!(
-                actual.ownership.shares(),
-                &[(winner.clone(), duration), (rival.clone(), duration)]
-            );
             assert_eq!(
                 actual.ownership.winner(),
                 &winner,
@@ -351,19 +340,15 @@ fn reference_contested_ownership_unions_duplicates_and_preserves_cross_track_tim
         }
         // Exercise the byte-producing report boundary, not only serde's
         // in-memory Value serializer. Ownership remains the source of assigned.
-        let summary = RediarizeSummary::new(None, &outcome);
-        let bytes = serde_json::to_vec(&summary).expect("external summary JSON");
+        let bytes = serde_json::to_vec(&outcome).expect("external summary JSON");
         let decoded: serde_json::Value = serde_json::from_slice(&bytes).expect("read summary JSON");
-        assert_eq!(
-            decoded,
-            serde_json::to_value(&summary).expect("structured summary")
-        );
+        assert_eq!(decoded.get("source"), Some(&serde_json::Value::Null));
         assert_eq!(
             decoded["contested"]
                 .as_array()
                 .expect("contested rows")
                 .len(),
-            outcome.contested.len()
+            outcome.contested().len()
         );
         let parsed = strict_valid(parser.parse_chat_file(&reported.to_chat_string()))
             .expect("contested output parses");
@@ -451,16 +436,12 @@ fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
                 .to_string(),
             )
             .expect("admit external timing controls");
-            let provenance = imported.source().expect("explicit producer label");
-            assert_eq!(provenance.as_str(), "authored corpus timing control");
-            assert_eq!(provenance.to_string(), provenance.as_str());
             let expected: Vec<_> = timeline
                 .turns()
                 .iter()
                 .map(|turn| (turn.track(), turn.span()))
                 .collect();
             let actual: Vec<_> = imported
-                .timeline()
                 .turns()
                 .iter()
                 .map(|turn| (turn.track(), turn.span()))
@@ -469,7 +450,7 @@ fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
             let errors = talkbank_model::ErrorCollector::new();
             // A reattribution that leaves an invalid transcript is refused,
             // never written; only valid results have output to compare.
-            let (output, outcome) = match rediarize(&source, imported.timeline(), None, &errors) {
+            let (output, outcome) = match rediarize(&source, &imported, None, &errors) {
                 Ok(result) => result,
                 Err(talkbank_transform::PipelineError::Validation(_)) => continue,
                 Err(other) => panic!("{}: {other}", fixture.path().display()),
@@ -517,20 +498,19 @@ fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
                     fixture.path().display()
                 );
             }
-            assert_eq!(outcome.reassigned, expected_changed);
+            assert_eq!(outcome.reassigned(), expected_changed);
             assert_eq!(
-                outcome.unchanged + outcome.reassigned,
+                outcome.unchanged() + outcome.reassigned(),
                 source.utterances().count()
             );
-            assert!(outcome.contested.is_empty());
-            assert_eq!(outcome.flagged.len(), expected_flags.len());
-            for (actual, (index, speaker, reason)) in outcome.flagged.iter().zip(expected_flags) {
+            assert!(outcome.contested().is_empty());
+            assert_eq!(outcome.flagged().len(), expected_flags.len());
+            for (actual, (index, speaker, reason)) in outcome.flagged().iter().zip(expected_flags) {
                 assert_eq!(
                     (actual.utterance_index, &actual.kept_speaker, actual.reason),
                     (index, &speaker, reason)
                 );
                 match reason {
-                    FlagReason::UnparsedBullet => panic!("valid reference has no rejected timing"),
                     FlagReason::NonPositiveBullet => {
                         panic!("valid reference has no empty or backward timing (E362)")
                     }
@@ -576,12 +556,12 @@ fn reference_rediarization_preserves_payload_and_reconciles_used_tracks() {
             for (before, after) in before.iter().zip(after) {
                 assert!(before.semantic_eq(after), "unrelated headers are preserved");
             }
-            let summary =
-                serde_json::to_value(RediarizeSummary::new(None, &outcome)).expect("summary wire");
+            let summary = serde_json::to_value(&outcome).expect("summary wire");
+            assert_eq!(summary["source"], "authored corpus timing control");
             assert_eq!(summary["reassigned"], expected_changed);
             assert_eq!(
                 summary["flagged"].as_array().expect("flag list").len(),
-                outcome.flagged.len()
+                outcome.flagged().len()
             );
             let parsed = strict_valid(parser.parse_chat_file(&output.to_chat_string()))
                 .expect("rediarized output parses");

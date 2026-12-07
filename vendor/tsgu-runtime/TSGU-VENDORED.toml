@@ -5,16 +5,16 @@
 # Edit nothing; vendor again instead.
 producer = "tree-sitter-grammar-utils"
 crate = "tsgu-runtime"
-revision = "e8d6ddd2f3eb41aec839c6da4848f49557247967"
+revision = "620c2f0cabf6e08b54ef25421a6d7a39e0bafb16"
 
 [files]
 "Cargo.toml" = "0bdda3767ad38b24cc3b1ab7afa2c8587ee6df60"
 LICENSE-APACHE = "eae2cf6e0b411cc8c19bb5d6fc25537f70ed11aa"
 LICENSE-MIT = "e9d00295f8cedb7ef0c4a58315c263e86509507c"
-"src/grammar.rs" = "03a873eadb891501b83060d83753a121f8b7683d"
+"src/grammar.rs" = "22522bb01c1b525dcd3063f7f44737c35551df30"
 "src/kinds.rs" = "fa8dcf9c55aaa4823b774b4bc0b1bdafe9859a53"
-"src/lib.rs" = "0b4338867293b7dc93c1ec68c7ba0aab4f9aee1c"
+"src/lib.rs" = "a93fa581497649424309543b28e90a80d97a0031"
 "src/node.rs" = "9d1bd957e7752c8d7c4b91ef434a697738681464"
-"src/scope.rs" = "5ac0a4fb98766b727249e6b73afc487c7baf8997"
-"src/source.rs" = "ec7add7b9cc9f6b0f0b779e87a3c685aedb1798b"
-"src/walk.rs" = "dbf87280ad65d8c92efdc3c77be9764c5e7dc8e1"
+"src/scope.rs" = "7071d317826797e6df0b99bbeb346d591db49fc5"
+"src/source.rs" = "8b1044a07fceb2df0f66ce977ec75694b7a03854"
+"src/walk.rs" = "46b045c8417ed7976a93261fb6e2ca233ce52ff3"

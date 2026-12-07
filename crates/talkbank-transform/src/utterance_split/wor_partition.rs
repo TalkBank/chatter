@@ -27,8 +27,9 @@ impl<'source> SplitWordTiming<'source> {
             Self::Projected(projection) => Some(projection),
             Self::Morphology => None,
         };
-        let parent = groups.source().wor_tier()?;
-        let projection = projection.unwrap_or_else(|| groups.source().main.wor_projection());
+        let source = groups.source().utterance();
+        let parent = source.wor_tier()?;
+        let projection = projection.unwrap_or_else(|| source.main.wor_projection());
         let matched = match projection.bind_present_timing(parent) {
             Ok(matched) => matched,
             Err(drift) => {
@@ -133,29 +134,56 @@ pub(super) struct PartitionedWorTiers<'source> {
 }
 
 impl PartitionedWorTiers<'_> {
+    /// Only the sidecar that produced this partition has been retained.
+    pub(super) fn retains(&self, tier: &WorTier) -> bool {
+        std::ptr::eq(self.parent, tier)
+    }
+
     /// Attach a hull only when every child has complete positive word timing.
     /// A separator-only or untimed child leaves the whole split unmeasured.
     pub(super) fn attach(self, rebuilt: &mut RebuiltChildren) {
-        if let Some(hulls) = self
-            .children
-            .iter()
-            .map(|child| child.timing.bullet())
-            .collect::<Option<Vec<_>>>()
-        {
-            for (child, hull) in rebuilt.as_mut_slice().iter_mut().zip(hulls) {
-                child.edit_tiers().main.content.bullet = Some(hull.into());
+        let main_timing = SplitMainTiming::admit(&self.children);
+        for (child, partition) in rebuilt.as_mut_slice().iter_mut().zip(self.children) {
+            if partition.items.is_empty() {
+                continue;
             }
+            let tiers = child.edit_tiers();
+            let tier = WorTier::new(self.parent.location, partition.items)
+                .with_language_code(self.parent.language_code.clone())
+                .with_terminator(tiers.main.content.terminator.clone());
+            tiers.main.content.bullet = main_timing.bullet(partition.timing).map(Into::into);
+            tiers.dependent_tiers.push(DependentTier::Wor(tier).into());
         }
-        for (child, timing) in rebuilt.as_mut_slice().iter_mut().zip(self.children) {
-            if !timing.items.is_empty() {
-                let tier = WorTier::new(self.parent.location, timing.items)
-                    .with_language_code(self.parent.language_code.clone())
-                    .with_terminator(child.main.content.terminator.clone());
-                child
-                    .edit_tiers()
-                    .dependent_tiers
-                    .push(DependentTier::Wor(tier).into());
-            }
+    }
+}
+
+/// The split-wide decision made before any child's timing is installed.
+#[derive(Clone, Copy)]
+enum SplitMainTiming {
+    PublishHulls,
+    WordTimingOnly,
+}
+
+impl SplitMainTiming {
+    fn admit(children: &[ChildWor]) -> Self {
+        if children
+            .iter()
+            .all(|child| matches!(child.timing, ChildTiming::Complete(_)))
+        {
+            Self::PublishHulls
+        } else {
+            Self::WordTimingOnly
+        }
+    }
+
+    fn bullet(self, timing: ChildTiming) -> Option<Bullet> {
+        match (self, timing) {
+            (Self::PublishHulls, ChildTiming::Complete(hull)) => Some(Bullet::from_timing(
+                talkbank_model::Location::Unlocated,
+                hull,
+            )),
+            (Self::WordTimingOnly, _)
+            | (Self::PublishHulls, ChildTiming::NoWords | ChildTiming::Incomplete) => None,
         }
     }
 }
@@ -193,17 +221,5 @@ impl ChildTiming {
             (Self::NoWords, Some(interval)) => Self::Complete(interval),
             (Self::Complete(hull), Some(interval)) => Self::Complete(hull.hull(interval)),
         };
-    }
-
-    /// The child's terminal bullet: the hull of its words' intervals, an
-    /// admitted interval and so never empty or backward.
-    fn bullet(self) -> Option<Bullet> {
-        match self {
-            Self::Complete(hull) => Some(Bullet::from_timing(
-                talkbank_model::Location::Unlocated,
-                hull,
-            )),
-            Self::NoWords | Self::Incomplete => None,
-        }
     }
 }

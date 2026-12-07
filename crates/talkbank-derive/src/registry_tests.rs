@@ -140,32 +140,3 @@ fn key_policy_keeps_existing_prefix_and_number_acceptance_without_normalizing_li
     }
     Ok(())
 }
-
-/// Guards: Completed registry populations partition into active planned and opt-in groups.
-/// Kind: policy
-/// Not a type: `RegistrySyntax` consumes through admitted ordered and complete states before any enum
-///   API emission. The admitted four-variant token fixture must retain declaration order and
-///   default-active status in generated populations.
-/// State: none
-/// Concurrency: none
-#[test]
-fn admitted_statuses_are_exclusive_and_absence_is_the_active_policy()
--> Result<(), Box<dyn std::error::Error>> {
-    let registry = admit(
-        "pub enum Codes { #[code(\"E001\")] Active, #[code(\"E002\")] #[status(planned)] Planned, #[code(\"E003\")] #[status(opt_in)] OptIn, #[code(\"E999\")] UnknownError }",
-    )?;
-    for (status, names) in [
-        (Enforcement::Active, vec!["Active", "UnknownError"]),
-        (Enforcement::Planned, vec!["Planned"]),
-        (Enforcement::OptIn, vec!["OptIn"]),
-    ] {
-        assert_eq!(
-            registry
-                .variants_in(status)
-                .map(|variant| variant.name().to_string())
-                .collect::<Vec<_>>(),
-            names
-        );
-    }
-    Ok(())
-}

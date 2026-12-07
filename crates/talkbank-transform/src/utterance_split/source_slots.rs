@@ -2,10 +2,10 @@
 
 use std::num::NonZeroUsize;
 
-use talkbank_model::WorSourceContent;
 use talkbank_model::alignment::WorMainTierProjection;
 use talkbank_model::alignment::helpers::PositionalDomain;
-use talkbank_model::model::{Utterance, UtteranceContent};
+use talkbank_model::model::UtteranceContent;
+use talkbank_model::{ErrorFreeUtterance, WorSourceContent};
 
 use super::WordSpeakerSource;
 use crate::extract::count_utterance_content;
@@ -16,15 +16,15 @@ pub(super) struct OccupiedRoot {
     pub(super) end_slot: usize,
 }
 
-/// An ordered slot inventory and the exact utterance that produced it.
+/// An ordered slot inventory and the error-free utterance that produced it.
 /// Only the domain-specific producers can attach a root to this inventory.
 pub(super) struct SplitSourceSlots<'source> {
-    source: &'source Utterance,
+    source: ErrorFreeUtterance<'source>,
     roots: Vec<OccupiedRoot>,
 }
 
 impl<'source> SplitSourceSlots<'source> {
-    pub(super) fn for_morphology(source: &'source Utterance) -> Self {
+    pub(super) fn for_morphology(source: ErrorFreeUtterance<'source>) -> Self {
         let mut end_slot = 0;
         let roots = morphology_roots(&source.main.content.content)
             .map(|(content_index, count)| {
@@ -39,9 +39,9 @@ impl<'source> SplitSourceSlots<'source> {
     }
 
     pub(super) fn for_word_timing(
-        source: &'source Utterance,
+        source: ErrorFreeUtterance<'source>,
     ) -> (Self, WorMainTierProjection<'source>) {
-        let projection = source.main.wor_projection();
+        let projection = source.utterance().main.wor_projection();
         let slots = Self::from_ordered_positions(
             source,
             projection.source_content().map(WorSourceContent::index),
@@ -61,7 +61,7 @@ impl<'source> SplitSourceSlots<'source> {
     }
 
     fn from_ordered_positions(
-        source: &'source Utterance,
+        source: ErrorFreeUtterance<'source>,
         positions: impl Iterator<Item = usize>,
     ) -> Self {
         let mut roots: Vec<OccupiedRoot> = Vec::new();
@@ -81,7 +81,7 @@ impl<'source> SplitSourceSlots<'source> {
         Self { source, roots }
     }
 
-    pub(super) const fn source(&self) -> &'source Utterance {
+    pub(super) const fn source(&self) -> ErrorFreeUtterance<'source> {
         self.source
     }
 

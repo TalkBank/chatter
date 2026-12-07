@@ -2189,7 +2189,7 @@
       "type": "string"
     },
     "ErrorCode": {
-      "description": "Standard error codes for CHAT parsing and validation.\n\nThe `#[error_code_enum]` attribute macro derives, from the `#[code(\"...\")]`\nattributes below: the serde renames, `as_str`, `parse_exact`,\n`Display`, `documentation_url`, `iter` and `planned`. The attributes\nthemselves come from `spec/codes/error-codes.toml`, so the code strings, the\nvariant names and the enforcement split all have one owner and no gate\nstanding between two copies of them.\n\nSee [`super::CheckStatus`] for the enforced/planned distinction and\n[`ErrorCode::check_status`] for reading it off a value.",
+      "description": "Standard error codes for CHAT parsing and validation.\n\nThe `#[error_code_enum]` attribute macro derives, from the `#[code(\"...\")]`\nattributes below: the serde renames, `as_str`, `parse_exact`,\n`Display`, `documentation_url`, `iter` and `check_status`. The attributes\nthemselves come from `spec/codes/error-codes.toml`, so the code strings, the\nvariant names and the enforcement split all have one owner and no gate\nstanding between two copies of them.\n\nSee [`super::CheckStatus`] for the enforced/planned distinction and\n[`ErrorCode::check_status`] for reading it off a value.",
       "oneOf": [
         {
           "const": "E001",

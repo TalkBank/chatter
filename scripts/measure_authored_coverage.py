@@ -199,6 +199,7 @@ class CoverageInputs:
 
     def export(
         self, path: Path, tools: Path, env: dict[str, str], log: TextIO,
+        *, sources: tuple[str, ...] = (),
     ) -> None:
         inputs = path.with_suffix(".profiles.txt")
         inputs.write_text("".join(f"{profile}\n" for profile in self.profiles), encoding="utf-8")
@@ -221,6 +222,8 @@ class CoverageInputs:
             f"-ignore-filename-regex={IGNORE_FILENAME_REGEX}", str(first.path),
             *(f"-object={binary.path}" for binary in other),
         ]
+        if sources:
+            command.extend(("-sources", *sources))
         print(f"  {subprocess.list2cmdline(command)}", file=log, flush=True)
         with path.open("x", encoding="utf-8") as output:
             subprocess.run(

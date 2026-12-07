@@ -14,6 +14,21 @@ media bullet for each selected position. The visible word printed on `%wor` is
 display material and optional corroborating evidence. It can prevent stale
 timing reuse, but it never supplies lexical identity.
 
+Main-tier precodes and word language markers determine language assignment.
+The timing projection does not copy a main-tier precode into a generated
+`%wor` tier. Parsing can retain a precode written on a timing tier for
+faithful serialization. Neither slot selection nor timing correspondence
+uses that field.
+
+```mermaid
+flowchart LR
+    utterance["Main tier owns the utterance language"] --> projection["Select timing slots"]
+    projection --> generated["Generate display words and per-word timing"]
+    written["Written %wor tier"] --> parsed["Retain its parsed words, timing and optional precode"]
+    generated --> writer["Serialize the timing tier"]
+    parsed --> writer
+```
+
 Generation and serialization are different operations. Newly generated `%wor`
 words use the named cleaned-text display convention. Serializing an already
 parsed tier preserves its typed word structure, including shortening, compounds
@@ -253,7 +268,7 @@ keeps it in a type no word API accepts:
 | Tier iteration | `WorTier::words()`, `word_count()` | `WorTier::untranscribed_stretches()` |
 | Main-tier membership | `WorSlotMembershipPolicy::admits` | `WorSlotMembershipPolicy::untranscribed_stretch` (`is_untranscribed_stretch` for the yes or no) |
 | Corroborated timing | `CorroboratedWorTimings::slots()` | `CorroboratedWorTimings::untranscribed_stretches()` |
-| Complete timing | `CompleteWorTimings::slots()`, adjacencies, hull | `CompleteWorTimings::untranscribed_stretches()` |
+| Complete timing | `CompleteWorTimings::slots()`, adjacencies, hull | `CompleteWorTimings::main_stretch_dispositions()` for every marker, or `untranscribed_stretches()` for written markers |
 
 One proof type, `UntranscribedStretch<W>`, says that a word stands for a
 stretch, and one function, `UntranscribedStretch::admit`, makes it: the
@@ -273,14 +288,26 @@ stretch as its own variant and never as a word. The stretch item keeps the
 word as written, so a marked `xxx` or `yyy` round-trips through CHAT and JSON
 unchanged. A tier's words are changed in place only through
 `WorTier::rewrite_words`, which admits each result again.
-`WorUntranscribedStretch`
-carries the main-tier marker, its `kind()`, its producing root and
-`interval() -> Option<WorRecordedInterval>`. It has no lexical text and no
-slot index. Completeness, adjacency and the hull describe words only: a
-stretch, written or omitted, timed or not, neither completes nor rejects a
-sequence. A written marker binds only a main-tier marker of its own kind:
-`xxx` written where the main tier has `yyy` is reported as unmatched, and
-the tier stays valid.
+`WorUntranscribedStretch` carries the borrowed main-tier marker, its
+`kind()`, its producing root, its `MainWorStretchIndex` and its optional
+recorded interval. The index counts the canonical stretch markers of that
+main tier in order, including omissions. Word count, timing completeness,
+adjacency and hull concern only the lexical slots.
+
+After unique placement, `CompleteWorTimings::main_stretch_dispositions()`
+merges the retained stretch count and the written bindings in one ordered
+iterator. `Omitted` carries the marker's stretch index. `Written` carries
+the original binding, with an interval if the sidecar supplied a bullet.
+For `one xxx two xxx three`, if the sidecar writes only the second marker
+in its lexical gap, stretch 0 is omitted and stretch 1 owns that interval.
+An inline timing refresh can collect the ordered interval updates during
+admission. Once the shared borrow ends, the writer updates the same
+destination tier by clearing the first marker's stale bullet and writing
+the second marker's time. The writer needs only its mutable traversal.
+
+A written marker binds only a main-tier marker of its own kind. Placement
+refuses an unmatched marker or a partial run with ambiguous assignments.
+The CHAT tier stays valid.
 
 To record a time for a stretch, set `Word::inline_bullet` on the main-tier
 `xxx`, `yyy` or `www`, the same field that times a word, and call
@@ -298,12 +325,13 @@ flowchart LR
     main["Required words and optional xxx, yyy, www"] --> place{"Place recorded slots"}
     wor["Authored %wor entries"] --> place
     place -->|Unique| pairs["Word pairs retain their main-tier roots"]
-    place -->|Unique| stretches["Stretches retain their main-tier marker"]
+    place -->|Unique| stretches["Retain stretch count and written bindings with ordinals"]
     place -->|Drift or unplaced marker| withheld["Withhold timing reuse"]
     pairs --> lexical["Corroborate display spelling"]
     lexical --> timing["Use corroborated word intervals"]
-    lexical --> stretchtime["Read stretch intervals, apart from words"]
-    stretches --> stretchtime
+    lexical --> complete["Complete word timing"]
+    stretches --> complete
+    complete --> dispositions["Yield omitted or written disposition for each stretch"]
 ```
 
 Consumers pass `CountMatched` to `corroborate_wor_timing`. The next state is:
@@ -392,12 +420,23 @@ equal coordinates do not establish a common recording. Keep them associated
 with their producing result. `WorSourceContent`, described below, separately
 retains the actual main-tier borrow and root position.
 
-The complete slot's timing accessor returns `WorRecordedInterval`, not the
-original `Bullet`, so its checked timing surface does not require raw integer
-arithmetic. This is an API contract, not a restriction on inspecting the input
-model: count-matched pairs and corroborated `wor_word()` still expose borrowed
-words, and callers may retain the original tier. Reading those bullets directly
-does not establish lexical corroboration or temporal completeness.
+`CompleteWorTimingSlot::interval()` returns the admitted `MediaTiming`
+directly. Speaker attribution passes it to `TrackOwnership::of`. Use
+`timing()` to read the recorded offsets. A rejected assessment moves its
+ordered `NonEmptyVec<WorTimingSequenceIssue>` into the speaker refusal.
+
+```mermaid
+flowchart LR
+    bound[Corroborated word timings] --> assess{Assess slot coverage and duration}
+    assess -->|No word slots| empty[Empty sequence]
+    assess -->|Timing defect| rejected[Nonempty ordered timing issues]
+    assess -->|All intervals positive| complete[Complete slots carrying MediaTiming]
+    rejected --> refusal[Incomplete word timing refusal]
+    complete --> measurement[Measure ownership from admitted intervals]
+```
+
+Count-matched pairs and corroborated `wor_word()` still expose borrowed words.
+The original bullets alone establish only the offsets recorded in CHAT.
 
 This is deliberately stricter than ordinary CHAT validation. CHAT can retain
 legacy or partially aligned data. A timing-consuming algorithm needs an

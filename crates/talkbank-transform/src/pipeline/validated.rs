@@ -3,21 +3,22 @@
 //! sanitization, source-preserving writers and the content transforms.
 
 use super::admission::{ValidatedParseError, admit_error_free, parse_validated_with_parser};
+use crate::language_vetting::{UnlocatedUtterance, UtteranceAtLine, utterances_at_lines};
 use std::borrow::Cow;
 use talkbank_model::ErrorSink;
 use talkbank_model::RuleSelection;
 use talkbank_model::model::TranscriptName;
 use talkbank_model::validation::{DeferredTimingChatFile, ValidChatFile, ValidationFailure};
 use talkbank_model::{
-    DocumentParser, ErrorFreeChatFile, ParseRefusal, SourceChatFile, SourceParseAttempt,
+    DocumentParser, ErrorFreeChatFile, ParseRefusal, SourceBoundParse, SourceChatFile,
+    SourceTranscript,
 };
 
 /// One source parse, before its admission or release for editing.
 /// The source and product can only be paired by the parser entry point.
 #[derive(Debug)]
 pub struct ParsedSourceChat<'source> {
-    source: &'source str,
-    parsed: SourceParseAttempt,
+    parsed: SourceBoundParse<'source>,
 }
 
 impl<'source> ParsedSourceChat<'source> {
@@ -25,6 +26,19 @@ impl<'source> ParsedSourceChat<'source> {
     #[must_use]
     pub const fn document(&self) -> Option<&talkbank_model::ReadOnlyChatFile> {
         self.parsed.document()
+    }
+
+    /// Display the parser's model in its exact source, if it built a document.
+    /// The view is available before validation and after parser findings.
+    #[must_use]
+    pub fn source_transcript(&self) -> Option<SourceTranscript<'_>> {
+        self.parsed.source_transcript()
+    }
+
+    /// The findings collected by this parse, including on an unbuildable input.
+    #[must_use]
+    pub fn diagnostics(&self) -> &[talkbank_model::ParseError] {
+        self.parsed.diagnostics()
     }
 
     /// Admit this exact parse, including tier alignment, without reparsing.
@@ -61,9 +75,10 @@ impl<'source> ParsedSourceChat<'source> {
         self,
         errors: &impl ErrorSink,
     ) -> Result<ErrorFreeSourceChat<'source>, ParseRefusal> {
+        let (source, attempt) = self.parsed.into_parts();
         Ok(SourceChat {
-            source: Cow::Borrowed(self.source),
-            standing: admit_error_free(self.parsed, errors)?,
+            source: Cow::Borrowed(source),
+            standing: admit_error_free(attempt, errors)?,
         })
     }
 
@@ -87,7 +102,8 @@ impl<'source> ParsedSourceChat<'source> {
         errors: &impl ErrorSink,
     ) -> Result<crate::redact::SanitizedDocument, crate::redact::SourceSanitizationError> {
         use crate::redact::SourceSanitizationError;
-        let file = admit_error_free(self.parsed, errors).map_err(|refusal| match refusal {
+        let (source, attempt) = self.parsed.into_parts();
+        let file = admit_error_free(attempt, errors).map_err(|refusal| match refusal {
             ParseRefusal::Internal(refusal) => {
                 SourceSanitizationError::Internal(refusal.into_parts().1)
             }
@@ -100,7 +116,7 @@ impl<'source> ParsedSourceChat<'source> {
             .align()
             .validated(RuleSelection::new(), errors, name)
             .map_err(|failure| SourceSanitizationError::Invalid(Box::new(failure)))?;
-        super::Rewrite::of(&file, self.source)?;
+        super::Rewrite::of(&file, source)?;
         crate::redact::sanitize(file, policy, errors)
     }
 }
@@ -246,6 +262,15 @@ impl<S: Standing> SourceChat<'_, S> {
         self.standing.model()
     }
 
+    /// Walk utterances in file order, with each main tier's line in the
+    /// producing source. An unlocated utterance returns an error in its place.
+    pub fn utterances_at_lines(
+        &self,
+    ) -> impl Iterator<Item = Result<UtteranceAtLine<&talkbank_model::Utterance>, UnlocatedUtterance>> + '_
+    {
+        utterances_at_lines(self.document().utterances(), self.source())
+    }
+
     /// Own the source, keeping the standing, for storage or an asynchronous
     /// output boundary.
     #[must_use]
@@ -388,8 +413,7 @@ pub fn parse_source_with_parser<'source>(
     source: &'source str,
 ) -> ParsedSourceChat<'source> {
     ParsedSourceChat {
-        source,
-        parsed: SourceParseAttempt::parse(parser, source),
+        parsed: SourceBoundParse::parse(parser, source),
     }
 }
 
@@ -474,7 +498,8 @@ mod tests {
         )
     }
 
-    /// Guards: Producer faults stop sanitization and preserve the producing validation evidence.
+    /// Guards: Producer faults stop sanitization, source review and admission, and preserve
+    ///   the producing diagnostics independently of whether a model was built.
     /// Kind: boundary
     /// Not a type: The actual diagnostic code must identify an intrinsic
     ///   fault whether the producer built the source model or returned no document.
@@ -496,6 +521,14 @@ mod tests {
             };
             assert_eq!(internal.diagnostics(), &[tool_fault()]);
             assert_eq!(sanitizer_errors.into_vec(), [tool_fault()]);
+
+            let Err(talkbank_model::SourceReviewError::ParseFailure(failure)) =
+                SourceBoundParse::parse(&fault, SOURCE)
+                    .review_with_policy(RuleSelection::new(), TranscriptName::Anonymous)
+            else {
+                panic!("a producer fault must stop source review before semantic findings");
+            };
+            assert_eq!(failure.diagnostics(), &[tool_fault()]);
 
             let sink = ErrorCollector::new();
             let result = parse_validated_with_parser(

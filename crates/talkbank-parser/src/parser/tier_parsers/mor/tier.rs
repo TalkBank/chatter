@@ -12,14 +12,15 @@
 
 use super::item::parse_mor_content;
 use crate::generated_views::{
-    AsRawNode, MorContentsNode, SourceBound, SourceMember, TerminatorChoice, mor_contents,
+    AsRawNode, MorContentsNode, SourceBound, SourceSlice, TerminatorChoice, mor_contents,
 };
 use crate::node_types::MOR_CONTENTS;
 use crate::parser::node_span::span_of;
 use crate::parser::tier_parsers::located::HealthyTierEnvelope;
 use crate::parser::tree_parsing::main_tier::structure::terminator::terminator_from_choice;
 use crate::parser::typed_cst::{
-    CstFailure, report_cst_failure, require_clean_view, required_view_choice, required_view_member,
+    CstFailure, report_cst_failure, require_clean_view, required_view_member, required_view_slice,
+    selected_view_slice,
 };
 use talkbank_model::model::{Mor, MorTier, MorTierType, Terminator};
 use talkbank_model::{ErrorSink, ParseOutcome, Span};
@@ -68,13 +69,19 @@ fn parse_mor_contents_body<'tree>(
             }
             let terminator = list
                 .part2()
-                .map(|ending| read_terminator(ending.part1()))
+                .map(|ending| {
+                    read_terminator(required_view_slice(
+                        ending.part1(),
+                        MOR_CONTENTS,
+                        "terminator",
+                    )?)
+                })
                 .transpose()?;
             (items, terminator)
         }
         mor_contents::Choice0::Alternative1(ending) => (
             MorItems::Collecting(Vec::new()),
-            Some(read_terminator(ending)?),
+            Some(read_terminator(selected_view_slice(ending, MOR_CONTENTS)?)?),
         ),
         mor_contents::Choice0::Absent => {
             return Err(CstFailure::DeterministicRuleMismatch { rule: MOR_CONTENTS });
@@ -90,8 +97,10 @@ fn parse_mor_contents_body<'tree>(
     ))
 }
 
-fn read_terminator(member: SourceMember<'_, '_>) -> Result<Terminator, CstFailure> {
-    let choice = required_view_choice::<TerminatorChoice>(member, MOR_CONTENTS, "terminator")?;
+fn read_terminator(source: SourceSlice<'_, '_>) -> Result<Terminator, CstFailure> {
+    let choice = source
+        .typed::<TerminatorChoice>()
+        .ok_or(CstFailure::DeterministicRuleMismatch { rule: MOR_CONTENTS })?;
     Ok(terminator_from_choice(&choice))
 }
 

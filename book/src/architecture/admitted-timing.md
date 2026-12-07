@@ -94,7 +94,7 @@ them), so most holders inside the model are written.
 | `%phoint` interval rules (`RecordInterval`, the observed extent) | `WrittenTiming` | E742 and E743 are reported on them |
 | CA overlap index (`utterance_timing`) and `chatter debug overlap` | `WrittenTiming` | built over any parse, recovered ones included |
 | Transcript merge edits and their records (`TerminalEdit::Replace`, `TerminalBulletOutcome::Replaced`, `BulletEdit::assembled`) | `WrittenTiming` | a draft holds the timing it will hand to its own validation |
-| Transcript merge source positions (`SourcePosition::Timed`) and their anchors (`TimedAnchor`) | `MediaTiming` | an input's end-of-line bullet is admitted where the timeline walk reads it (a valid input's always admits, E362), and a non-positive one is `MergeError::NonPositiveTiming`; the anchor of a run of untimed utterances keeps the whole interval, so the walk holds one `Option<TimedAnchor>` rather than a start and an end in two options |
+| Transcript merge source positions (`SourcePosition::Timed`) and their anchors (`TimedAnchor`) | `MediaTiming` | `ErrorFreeUtterance::terminal_timing` admits the written interval before copying the row. A non-positive interval yields `MergeError::NonPositiveTiming`. The anchor of an untimed run holds the whole interval. |
 | The gem-exterior policy and its receipt (`GemExteriorPlacement`) | `MediaTiming` | the policy admits the reference rows it reads (a row that does not admit is `MergeError::NonPositiveTiming`, never "untimed") and keeps their hull; a placement's two intervals are private `MediaTiming`s that only the policy sets, so none is backward or contradicts its `exterior()` |
 | A joined retrace's bullet (`join_retrace`) | `MediaTiming`, written back | the two bullets are admitted and the union is their `hull()`, never backward; a pair whose bullets do not both admit is not joined |
 | Rediarization's bullet ownership (`TrackOwnership::of`) | `MediaTiming` | the caller admits the bullet once; an empty or backward one is `FlagReason::NonPositiveBullet`, not "no overlapping turn" |
@@ -112,6 +112,52 @@ the gem starts, or starts exactly where it ends, is neither. That is not
 `MediaTiming::overlaps`, which is half-open and calls touching intervals
 disjoint; switching to it would place touching donors outside the gem, a
 policy change rather than a type change, so the rule is kept as it was.
+
+## Source bodies for display
+
+The parse owner retains the exact source and its diagnostics. Its
+`source_transcript()` lends a sequence of `SourceLine` entries when the
+producer built a document. Headers, utterances, unreadable lines and
+parser records retain their model order. Each utterance lends its own
+main-tier body and ordered dependent-tier entries. The viewer can read
+the body and original model entry together without collecting a second
+list of source lines or matching repeated speakers back to source.
+
+Each body uses the parser's own range. A successful `SourceText` carries
+the borrowed text and range together. An unavailable location or one
+outside the source reports an error for that body. The model crate owns
+`SourceBoundParse` and its display view, so either backend can use them.
+The full index below shares the source range check and adds interval and
+construct admission for transforms.
+
+`SourceBoundParse::review_with_policy()` consumes the parse when a viewer
+wants semantic findings as well. Intrinsic classification precedes semantic
+review. A built parse with ordinary findings can continue to the shared
+model review, which uses the producing EOF and supplied transcript name.
+The completed result retains the parser batch and the model review's
+findings as separate observations. Source slices and alignment rows then
+come from the same reviewed model, even when the semantic findings include
+errors. Writer admission follows its own path below.
+
+```mermaid
+flowchart TD
+    source[Source bytes and one producing parse] --> present{Document built?}
+    source --> findings[Retained parser diagnostics]
+    source --> classify[Consume parse and classify intrinsic findings]
+    classify -->|Built and completed| review[Review model with alignment]
+    classify -->|Unbuildable or tool fault| reviewRefused[Source review refusal]
+    review -->|Completed findings| reviewed[Source and retained model review]
+    review -->|Tool fault| reviewRefused
+    reviewed --> lines
+    present -->|Yes| lines[Ordered source transcript]
+    present -->|No| unavailable[Document unavailable]
+    lines --> utterance[Source-bound utterance]
+    utterance --> slices[Check the range of each requested body]
+    slices --> body[Borrowed SourceText]
+    slices --> refused[Location error on that entry]
+    source --> admitted[Consume the producing attempt for error-free admission]
+    admitted --> index[Full source and timing index]
+```
 
 ## The indexed source parse
 
@@ -136,9 +182,10 @@ and no others:
 | Header line (`@...`) | `IndexedSourceChat::header_lines` | `IndexedHeader`: the `Header`, its `line()` (a `ModelLineIdx`) and its source text |
 | Utterance | `IndexedSourceChat::utterances` | `IndexedUtterance`: the `Utterance`, its `line()` and the rows below |
 | Main tier, continuation lines included | `IndexedUtterance::main_tier` | the line as both parsers measure it |
-| Retrace (`<a b> [/]`, `dog [//]`), nested ones included | `IndexedUtterance::retraces` | `IndexedRetrace`: the `RetraceRef` node, its `RetraceNesting`, and the content through the marker with any annotations after it |
+| Retrace (`<a b> [/]`, `dog [//]`), nested ones included | `IndexedUtterance::retraces` | `IndexedRetrace`: the `RetraceRef` node, its `ContentNesting`, and the content through the marker with any annotations after it |
 | Freecode (`[^ text]`), at any depth | `IndexedUtterance::freecodes` | `IndexedFreecode`: the `Freecode` node, its code text (`code()`, never absent) and the code as written |
 | Terminal and internal main-tier bullet | `IndexedUtterance::terminal_bullet`, `internal_bullets` | `TimedBullet`: its source text and its admitted `MediaTiming` |
+| First written main-tier bullet | `IndexedUtterance::first_written_media_bullet` | The earliest `TimedBullet` in document order, including nested bullets |
 | The bullet that times the utterance | `IndexedUtterance::selected_media` | a `TimedBullet` with its role, `SelectedMedia::Terminal` or `Internal` |
 
 Every span is a `SourceText` (a `Span` and the `&str` it covers) with no
@@ -265,8 +312,8 @@ conversion to an owned source were removed rather than kept beside it.
 
 ### Retrace nesting
 
-`RetraceNesting::TopLevel` is a retrace that is an item of the main tier's
-own content list, in either spelling: bare (`RetraceRef::Bare`) or annotated
+`ContentNesting::TopLevel` records an item of the main tier's own content
+list. For retraces this covers both spellings, bare (`RetraceRef::Bare`) and annotated
 (`RetraceRef::Annotated`, `<a b> [/] [* p:w]`). An annotated retrace is one
 retrace; its inner `Retrace` node is the top-level one and is not listed
 twice. `Nested` is a retrace reached by descending into a container: an
@@ -276,24 +323,40 @@ visits each top-level item before what it encloses), so a consumer that reads
 only top-level retraces filters on the tag rather than matching content
 nodes.
 
+The model's structural walker visits each content node once and supplies
+its nesting with the original payload. Retraces, freecodes and internal
+bullets share that pass. A retrace refusal stops the walk immediately.
+The builder retains the first freecode and internal-bullet refusals
+separately, then resolves freecodes before internal bullets before admitting
+the terminal bullet. This preserves construct precedence when errors
+occur in a different written order.
+
+```mermaid
+flowchart TD
+    source[Main tier and original source] --> walk[One structural walk with nesting]
+    walk --> retraces[Retrace entries]
+    walk --> refused[Stop on first retrace refusal]
+    walk --> freecodes[Freecode entries or first refusal]
+    walk --> internal[Internal bullets and first direct bullet or first refusal]
+    retraces --> admission[Resolve freecode and then internal bullet results]
+    freecodes --> admission
+    internal --> admission
+    admission --> terminal[Admit terminal bullet]
+    terminal --> index[Indexed utterance with selected media]
+```
+
 ### Which bullets, and which one times the utterance
 
-`internal_bullets()` lists every internal bullet at any depth: those directly
-in the tier's content and those inside groups, quotations and retraces. That
-is the scope of `TierContent::try_for_each_media_bullet`, the model's one
-definition of a main tier's media bullets, which the index, E362 and the
-media timing search all read.
+`internal_bullets()` lists the bullets directly in the tier's content and
+those inside groups, quotations and retraces, in written order. E362 and
+the media timing search cover this same set of internal positions.
 
-The bullet that TIMES an utterance is narrower: the terminal bullet when the
-tier has one, otherwise the first internal bullet directly in the tier's
-top-level content (`Utterance::selected_media_bullet`). A bullet nested in a
-group or a retrace is one of the tier's bullets, and E362 judges it, but it
-never times the utterance. `selected_media()` is not a second copy of that
-rule: the index asks the model which position it selects
-(`Utterance::selected_media_position`) and admits that bullet, so the two
-cannot disagree. A test checks the agreement on both parser backends,
-including a tier whose only internal bullet is nested and so selects
-nothing.
+`first_written_media_bullet()` reads the first internal entry or, when the
+list is empty, the terminal entry. `selected_media()` applies utterance
+timing priority to the admitted terminal and first direct internal entries.
+The authored example with a nested bullet before a direct bullet exercises
+both queries on the same tier. Both parsers also exercise a tier with only a
+nested bullet, which has a written position and no utterance timing.
 
 ### What the index refuses, and why each arm is reachable or not
 
@@ -355,20 +418,43 @@ carried on the admitted parse (see the follow-ups).
 ### One sequence of main-tier bullets
 
 `TierContent::try_for_each_media_bullet` visits a tier's media bullets in
-document order, each a `MainTierBullet` (`Internal` or `Terminal`). It is
-built on the content walk itself (no tier domain, every container entered),
-so its scope is that walk's by construction rather than a second traversal
-that could drift. E362's main-tier check, the media timing search for a
-file's first parsed bullet, `has_unparsed_bullets` and the index fold over
-it; each had its own walk plus a separate arm for the terminal slot. Two
-readers do not:
+document order, each a `MainTierBullet` (`Internal` or `Terminal`). It
+reads internal bullets through `TierContent::try_walk_structure`, which
+enters every container, then reads the terminal slot.
+E362's main-tier check, the search for the file's first parsed bullet,
+`has_unparsed_bullets` and `TierContent::first_written_media_bullet` use
+that sequence. The first-written query stops at the first occupied position.
+Its `MainTierBullet` retains the written position's parsed or unreadable state.
 
-- The timing selection reads top-level internal bullets only (above), a
-  different scope, so routing it through this sequence would change which
-  bullet times an utterance.
-- E770 (a bullet with no material since the previous bullet) interleaves
-  bullets with the words and events between them. A sequence of bullets does
-  not carry the material, so E770 keeps its walk of all content.
+Error-free admission checks the ending and terminal slot, then uses the
+same structural walk to detect unreadable leaves, rejected internal bullets
+and codeless freecodes together. Split plans carry the resulting
+`ErrorFreeUtterance` through slot projection and child construction.
+
+The source index walks freecodes and internal bullets together. It retains
+admitted internal bullets in document order and remembers the first direct
+internal bullet during the same walk. It admits the terminal slot once.
+Both readers obtain their answer from those retained records. The model and
+index share `SelectedMedia::from_ordered_positions`, which works with
+written states and admitted values alike. E770 has a
+separate requirement to inspect the words and events between bullet
+positions, so it walks the content itself.
+
+```mermaid
+flowchart TD
+    Content["Main-tier content"] --> Walk["Structural walk in written order"]
+    Walk --> Clean["Error-free admission checks content leaves"]
+    Walk --> BulletQuery["Model bullet queries"]
+    TerminalSlot["Terminal slot and ending"] --> Clean
+    TerminalSlot --> BulletQuery
+    Walk --> Internal["Admit ordered internal bullets"]
+    Walk --> Codes["Admit freecode spans and text"]
+    Internal --> Direct["Remember first direct internal bullet"]
+    Terminal["Admit terminal slot once"] --> First["First written: first internal, then terminal"]
+    Internal --> First
+    Terminal --> Selected["Utterance timing: terminal, then first direct internal"]
+    Direct --> Selected
+```
 
 ## What was removed
 
@@ -427,6 +513,13 @@ readers do not:
   `TrackOwnership::of` that turned a non-positive bullet into "no
   overlapping turn", and the throwaway `Bullet` word attribution built to
   call it.
+- The second positivity check in speaker attribution and its unreachable
+  `NonPositiveWord` refusal. Attribution now passes the complete `%wor`
+  slot's `MediaTiming` directly to `TrackOwnership::of`.
+- The donor selection's two temporary utterance lists and its line-sized
+  following-bullet table. The synchronized selection walk admits each
+  original terminal interval once and carries a classified bracket per run
+  of body headers into assembly.
 
 ## Follow-ups not taken here
 
@@ -444,29 +537,17 @@ readers do not:
   crate-visible capability the model crate grants it, as `InCrate` does
   for `AdmittedDocument`), or the doubles move to a parser crate. Medium;
   no validity change.
-- **Unreachable recovery arms in consumers of error-free input.** Now that
-  error-free admission refuses an unparsed main-tier bullet structurally,
-  the checks for one in utterance splitting (`SplitRefusal::UnparsedTiming`),
-  `join_retrace`, the merge's source walk (`ordered.rs`) and donor selection
-  (`selection.rs`) and rediarization are unreachable for an admitted input.
-  They stay until the unrecovered document type below removes the variant
-  they match; with it, each becomes a compile error to delete.
+- **Structural evidence in transform consumers.** Utterance splitting carries
+  `ErrorFreeUtterance` through partitioning. Merge source ordering, donor
+  selection and gem admission read `ErrorFreeLines`, so their branches deal
+  with admitted headers and utterances. Rediarization still reads raw bullet
+  slots. Retrace joining accepts editable documents and checks their written
+  bullet states before joining.
 
-- **The merge's donor selection on admitted timing.** `selection.rs` still
-  reads `WrittenTiming` and compares raw offsets for its section brackets
-  (`previous_end`, `next_start`) and parent order. It should admit once, as
-  the source walk does, and carry `MediaTiming` into `SectionBoundary`.
-  Small; no validity change.
-- **`%wor` intervals as `MediaTiming`.** A complete `%wor` slot's
-  `WorRecordedInterval` is positive by the sequence assessment, not by its
-  type, so word-level attribution admits it again and keeps an unreachable
-  `WordSpeakerSplitRefusal::NonPositiveWord`. Making the complete slot hold a
-  `MediaTiming` deletes that variant and `CompleteWorTimingSlot::duration`'s
-  unchecked subtraction. Medium; no validity change.
 - **Carry validation's proof instead of re-admitting.** Validation runs
   E362 on every main-tier bullet but records nothing, so the merge's source
-  walk, its gem policy, its donor selection (`selection.rs`, still on
-  `WrittenTiming`), rediarization and this index each admit the same bullets
+  walk, its gem policy, its donor selection, rediarization and this index
+  each admit the same bullets
   again, and `MergeError::NonPositiveTiming`,
   `FlagReason::NonPositiveBullet` and the index's `NonPositiveBullet` name a
   case a valid input cannot reach. A per-utterance table of admitted
@@ -491,8 +572,9 @@ readers do not:
   `NonPositiveTiming`.
 - `crates/talkbank-model/src/model/content/tier_content.rs`:
   `MainTierBullet` and `TierContent::try_for_each_media_bullet`.
-- `crates/talkbank-model/src/model/file/utterance/accessors.rs`: the timing
-  selection (`select_media_bullet`, `Utterance::selected_media_position`).
+- `crates/talkbank-model/src/model/file/utterance/accessors.rs`:
+  `SelectedMedia::from_ordered_positions`, shared with
+  `Utterance::selected_media_position`.
 - `crates/talkbank-transform/src/pipeline/indexed.rs`: `IndexedSourceChat`,
   `IndexedLine`, its entries and refusals, and `SourceChat::index`.
 - `crates/talkbank-transform/src/pipeline/validated.rs`: `ParsedSourceChat`,
@@ -504,7 +586,7 @@ readers do not:
 - `crates/talkbank-model/src/parser_api/error_free.rs`: `first_recovery`,
   the structural recovery check every error-free owner passed, with
   `MainTier::holds_parser_recovery` for the main tier.
-- `crates/talkbank-transform/src/transcript_merge/`: `ordered.rs` (the
+- `crates/talkbank-transform/src/transcript_merge/`: `ordered/source.rs` (the
   source walk and its anchors), `gem_exterior.rs` (the gem policy and
   `GemExteriorPlacement`).
 

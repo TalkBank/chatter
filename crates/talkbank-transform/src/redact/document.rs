@@ -49,15 +49,16 @@ pub fn sanitize(
 ) -> Result<SanitizedDocument, SourceSanitizationError> {
     let rules = input.rules();
     let name = input.name().to_owned_name();
-    let redacted = redact(input.into_editable().into_document(), policy)?;
-    let inner = redacted
-        .validate_construction(rules, errors, name.borrow())
+    let mut edit = input.into_editable();
+    redact(edit.document_mut(), policy)?;
+    let inner = edit
+        .validate(rules, errors, name.borrow())
         .map_err(|failure| SourceSanitizationError::InvalidResult(Box::new(failure)))?;
     Ok(SanitizedDocument { inner })
 }
 
-/// The redaction edit itself, over the released model.
-fn redact(mut input: ChatFile, _policy: &SanitizationPolicy) -> Result<ChatFile, RedactError> {
+/// Redact the model borrowed from the unfinished edit.
+fn redact(input: &mut ChatFile, _policy: &SanitizationPolicy) -> Result<(), RedactError> {
     let mut state = PlaceholderState::new();
     let event_replacement = EventType::new("redacted")?;
 
@@ -94,7 +95,7 @@ fn redact(mut input: ChatFile, _policy: &SanitizationPolicy) -> Result<ChatFile,
         }
     }
 
-    Ok(input)
+    Ok(())
 }
 
 /// An utterance's exact edit targets, selected while the source words are intact.

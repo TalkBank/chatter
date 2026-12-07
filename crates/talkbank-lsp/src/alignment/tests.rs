@@ -244,3 +244,98 @@ fn main_and_mor_hover_after_clitics_use_chunk_alignment() -> Result<(), String> 
     }
     Ok(())
 }
+
+/// Guards: GRA hover names the paired source, keeps authored head references, and retains local text for an extra row.
+/// Kind: contract
+/// Not a type: The native pairing binds rows to actual chunks, but the authored clitic and
+///   out-of-order inputs decide their displayed lemmas. Hover also has to write the unresolved
+///   head and unpaired relation as numeric references, with no invented main-tier link.
+/// State: Each committed CHAT example supplies one native syntax and alignment analysis.
+/// Concurrency: The analysis and displayed hover details are local to the query.
+#[test]
+fn grammar_hover_uses_computed_sources_and_authored_heads() {
+    struct HoverCase {
+        relation: &'static str,
+        word: &'static str,
+        head: &'static str,
+        dependents: Option<&'static str>,
+        main: Option<&'static str>,
+    }
+
+    for (source, cases) in [
+        (
+            include_str!("../../../../corpus/reference/tiers/gra-clitic-heads.cha"),
+            &[
+                HoverCase {
+                    relation: "2|0|ROOT",
+                    word: "will",
+                    head: "ROOT",
+                    dependents: Some("she (NSUBJ), sing (XCOMP), word 4 (PUNCT)"),
+                    main: Some("she'll"),
+                },
+                HoverCase {
+                    relation: "2|3|AUX",
+                    word: "have",
+                    head: "be",
+                    dependents: None,
+                    main: Some("we've"),
+                },
+            ][..],
+        ),
+        (
+            include_str!("../../../../spec/rules/E721/indices-out-of-order.cha"),
+            &[HoverCase {
+                relation: "3|0|ROOT",
+                word: "want",
+                head: "ROOT",
+                dependents: None,
+                main: Some("want"),
+            }][..],
+        ),
+        (
+            include_str!("../../../../spec/rules/E713/head-index-past-end.cha"),
+            &[HoverCase {
+                relation: "3|9|PUNCT",
+                word: "word 3",
+                head: "word 9",
+                dependents: None,
+                main: None,
+            }][..],
+        ),
+        (
+            include_str!("../../../../spec/rules/E720/clitic-relation-extra.cha"),
+            &[HoverCase {
+                relation: "5|8|DEP",
+                word: "word 5",
+                head: "word 8",
+                dependents: None,
+                main: None,
+            }][..],
+        ),
+    ] {
+        let analysis = anonymous_analysis(source);
+        let syntax = analysis.syntax().expect("native syntax");
+        let lines = syntax.line_index();
+        for case in cases {
+            let offset = source.find(case.relation).expect("authored relation");
+            let info = find_alignment_hover_info(&syntax, lines.offset_to_position(offset))
+                .expect("GRA hover");
+            let detail = |label| {
+                info.details
+                    .iter()
+                    .find(|(key, _)| key == label)
+                    .map(|(_, value)| value.as_str())
+            };
+            assert_eq!(info.element_content, case.relation);
+            assert_eq!(detail("Word"), Some(case.word), "{}", case.relation);
+            assert_eq!(detail("Head"), Some(case.head), "{}", case.relation);
+            assert_eq!(detail("Dependents"), case.dependents, "{}", case.relation);
+            assert_eq!(
+                info.aligned_to_main.as_deref(),
+                case.main,
+                "{}",
+                case.relation
+            );
+        }
+    }
+}

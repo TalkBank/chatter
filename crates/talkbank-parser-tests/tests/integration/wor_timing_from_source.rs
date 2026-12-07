@@ -242,7 +242,10 @@ fn issues(issues: &[WorTimingSequenceIssue]) -> Vec<Issue> {
 
 /// Guards: Parsed authored timing tiers report and bind the same word population whether the
 ///   tier writes an xxx slot or omits it, and a written xxx binds as a stretch with its own
-///   interval: a complete supplied run, omission, untimed markers, ambiguous placement, drift.
+///   interval. Each written marker keeps its main-tier ordinal across omitted markers in
+///   other lexical gaps. The cases cover complete runs, untimed markers, ambiguous placement
+///   and lexical drift. An unmatched marker is refused even at the end of the sidecar,
+///   after the last matched word, where no later word can expose the extra marker.
 ///   yyy and www have the same slot as xxx, each binding only a written marker of its own kind.
 ///   An xxx carrying a language marker, a form marker or a part-of-speech tag, on both tiers or
 ///   on the timing tier alone, is the same stretch and not a third word; that regressed once,
@@ -252,20 +255,34 @@ fn issues(issues: &[WorTimingSequenceIssue]) -> Vec<Issue> {
 /// Not a type: A stretch is a different type from a word slot at every phase, and one proof
 ///   classifies a word for both tiers, so no assertion here separates them or compares the two
 ///   sides. Only parsing the authored source can establish that both backends build the stretch
-///   item, which repeated marker a written bullet belongs to, whether its bound offsets equal
-///   the recorded ones and whether the written bytes survive both writers.
+///   item, which repeated marker a written bullet belongs to, whether placement rejects a
+///   still-unmatched marker after consuming the main tier, whether bound offsets equal the
+///   recorded ones and whether the written bytes survive both writers.
 /// State: none. Compiled authored CHAT bytes.
 /// Concurrency: none. Each backend admits its own borrowed fixture.
 #[test]
 fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> {
-    use talkbank_model::alignment::WorUntranscribedPlacement;
+    use talkbank_model::alignment::{WorMainStretchDisposition, WorUntranscribedPlacement};
     use talkbank_model::model::TranscriptName;
     use talkbank_model::{ChatParser, RuleSelection, SourceParseAttempt, WriteChat};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Stretch {
+        Omitted,
+        Written(Option<(u64, u64)>),
+    }
+    use Stretch::{Omitted, Written};
+
+    fn endpoints(
+        interval: Option<talkbank_model::alignment::WorRecordedInterval>,
+    ) -> Option<(u64, u64)> {
+        interval.map(|interval| (interval.start().get(), interval.end().get()))
+    }
 
     enum Expected {
         Placed {
             display: &'static [&'static str],
-            supplied: &'static [Option<(u64, u64)>],
+            stretches: &'static [Stretch],
         },
         Refused {
             main_count: usize,
@@ -312,14 +329,13 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
         assert_eq!(imported.to_chat_string(), written, "{}", case.name);
         let projection = utterance.main.wor_projection();
         let (sidecar, main_count, wor_count) = match case.expected {
-            Expected::Placed { display, supplied } => {
+            Expected::Placed { display, stretches } => {
                 assert_eq!(
                     projection.generate_tier().untranscribed_stretches().count(),
                     0,
                     "{}: a parsed main-tier marker carries no time, so none is generated",
                     case.name
                 );
-                assert_eq!(wor.word_count(), display.len(), "{}", case.name);
                 let binding = projection
                     .bind_present_timing(wor)
                     .map_err(|err| TestError::Failure(format!("{}: {err:?}", case.name)))?;
@@ -334,35 +350,45 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
                     .map(|slot| slot.main_text())
                     .collect::<Vec<_>>();
                 assert_eq!(actual, display, "{}", case.name);
-                let intervals = corroborated
+                let written = corroborated
                     .untranscribed_stretches()
                     .iter()
-                    .map(|stretch| {
-                        stretch
-                            .interval()
-                            .map(|interval| (interval.start().get(), interval.end().get()))
+                    .map(|stretch| (stretch.index().get(), endpoints(stretch.interval())))
+                    .collect::<Vec<_>>();
+                let expected_written = stretches
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, placement)| match *placement {
+                        Omitted => None,
+                        Written(interval) => Some((index, interval)),
                     })
                     .collect::<Vec<_>>();
-                assert_eq!(intervals, supplied, "{}", case.name);
-                if !supplied.is_empty() && display.is_empty() {
-                    // A stretch is no word slot: a tier of stretches alone
-                    // has no word timing at all.
+                assert_eq!(written, expected_written, "{}", case.name);
+                if !stretches.is_empty() && display.is_empty() {
+                    // A tier of stretches alone has no word timing.
                     assert!(matches!(
                         assess_wor_timing_sequence(corroborated),
                         WorTimingSequence::Empty(_)
                     ));
-                } else if !supplied.is_empty() {
-                    // Every word of these fixtures is timed: a stretch, timed
-                    // or not, leaves the word sequence complete.
+                } else if !stretches.is_empty() {
                     let WorTimingSequence::Complete(complete) =
                         assess_wor_timing_sequence(corroborated)
                     else {
-                        return Err(fail("a written stretch rejected complete word timing"));
+                        return Err(fail("a stretch rejected complete word timing"));
                     };
-                    assert_eq!(complete.slots().len(), display.len(), "{}", case.name);
+                    let dispositions = complete
+                        .main_stretch_dispositions()
+                        .map(|placement| match placement {
+                            WorMainStretchDisposition::Omitted(index) => (index.get(), Omitted),
+                            WorMainStretchDisposition::Written(stretch) => (
+                                stretch.index().get(),
+                                Written(endpoints(stretch.interval())),
+                            ),
+                        })
+                        .collect::<Vec<_>>();
                     assert_eq!(
-                        complete.untranscribed_stretches().len(),
-                        supplied.len(),
+                        dispositions,
+                        stretches.iter().copied().enumerate().collect::<Vec<_>>(),
                         "{}",
                         case.name
                     );
@@ -422,12 +448,12 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
                 expected: $expected,
             }
         };
-        ($source:literal, $display:expr, $supplied:expr) => {
+        ($source:literal, $display:expr, $stretches:expr) => {
             case!(
                 $source,
                 Expected::Placed {
                     display: $display,
-                    supplied: $supplied
+                    stretches: $stretches
                 }
             )
         };
@@ -457,59 +483,92 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
         case!(
             "supplied-unintelligible-interval.cha",
             &["one", "two"],
-            &[Some((100, 200))]
+            &[Written(Some((100, 200)))]
         ),
-        case!("omitted-unintelligible-slot.cha", &["one", "two"], &[]),
-        case!("unintelligible-only-utterance.cha", &[], &[Some((0, 100))]),
-        case!("untimed-unintelligible-slot.cha", &["one", "two"], &[None]),
+        case!(
+            "omitted-unintelligible-slot.cha",
+            &["one", "two"],
+            &[Omitted]
+        ),
+        case!(
+            "repeated-stretches-in-separate-gaps.cha",
+            &["one", "two", "three"],
+            &[Omitted, Written(Some((150, 200)))]
+        ),
+        case!(
+            "unintelligible-only-utterance.cha",
+            &[],
+            &[Written(Some((0, 100)))]
+        ),
+        case!(
+            "untimed-unintelligible-slot.cha",
+            &["one", "two"],
+            &[Written(None)]
+        ),
         case!(
             "language-marked-unintelligible-slot.cha",
             &["hello", "world"],
-            &[Some((100, 200))]
+            &[Written(Some((100, 200)))]
         ),
         case!(
             "form-marked-unintelligible-slot.cha",
             &["hello", "world"],
-            &[Some((100, 200))]
+            &[Written(Some((100, 200)))]
         ),
         case!(
             "tagged-unintelligible-slot.cha",
             &["hello", "world"],
-            &[Some((100, 200))]
+            &[Written(Some((100, 200)))]
         ),
         case!(
             "unintelligible-slot-marked-only-on-the-sidecar.cha",
             &["hello", "world"],
-            &[Some((100, 200))]
+            &[Written(Some((100, 200)))]
         ),
         case!(
             "timed-phonetic-slot.cha",
             &["one", "two"],
-            &[Some((100, 200))]
+            &[Written(Some((100, 200)))]
         ),
         case!(
             "timed-untranscribed-slot.cha",
             &["one", "two"],
-            &[Some((100, 200))]
+            &[Written(Some((100, 200)))]
         ),
-        case!("untimed-phonetic-slot.cha", &["one", "two"], &[None]),
-        case!("untimed-untranscribed-slot.cha", &["one", "two"], &[None]),
-        case!("omitted-phonetic-slot.cha", &["one", "two"], &[]),
-        case!("omitted-untranscribed-slot.cha", &["one", "two"], &[]),
+        case!(
+            "untimed-phonetic-slot.cha",
+            &["one", "two"],
+            &[Written(None)]
+        ),
+        case!(
+            "untimed-untranscribed-slot.cha",
+            &["one", "two"],
+            &[Written(None)]
+        ),
+        case!("omitted-phonetic-slot.cha", &["one", "two"], &[Omitted]),
+        case!(
+            "omitted-untranscribed-slot.cha",
+            &["one", "two"],
+            &[Omitted]
+        ),
         case!(
             "language-marked-phonetic-slot.cha",
             &["one", "two"],
-            &[Some((100, 200))]
+            &[Written(Some((100, 200)))]
         ),
         case!(
             "form-marked-untranscribed-slot.cha",
             &["one", "two"],
-            &[Some((100, 200))]
+            &[Written(Some((100, 200)))]
         ),
         case!(
             "three-kinds-of-untranscribed-slot.cha",
             &["one", "two"],
-            &[Some((100, 150)), Some((150, 200)), Some((200, 250))]
+            &[
+                Written(Some((100, 150))),
+                Written(Some((150, 200))),
+                Written(Some((200, 250)))
+            ]
         ),
         case!(
             "untranscribed-slot-of-another-kind.cha",
@@ -520,7 +579,7 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
         case!(
             "two-supplied-unintelligible-intervals.cha",
             &["one", "two"],
-            &[Some((100, 200)), Some((200, 250))]
+            &[Written(Some((100, 200))), Written(Some((200, 250)))]
         ),
         case!(
             "ambiguous-unintelligible-slot.cha",
@@ -530,6 +589,12 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
         ),
         case!(
             "unmatched-unintelligible-slot.cha",
+            2,
+            3,
+            Some(WorUntranscribedPlacement::Unmatched)
+        ),
+        case!(
+            "unmatched-trailing-unintelligible-slot.cha",
             2,
             3,
             Some(WorUntranscribedPlacement::Unmatched)

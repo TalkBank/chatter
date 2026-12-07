@@ -43,7 +43,7 @@ impl RejectedChatFile {
         let (document, diagnostics) = self.failure.into_repair_parts();
         let plan = planner(&document, diagnostics)?;
         Ok(PlannedChatRepair {
-            edit: crate::ChatFileEdit::new(*document, Vec::new()),
+            edit: crate::ChatFileEdit::new(document, Vec::new()),
             plan,
         })
     }

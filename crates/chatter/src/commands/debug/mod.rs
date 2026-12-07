@@ -30,6 +30,7 @@ pub(super) use tag_word_languages::run_tag_word_languages;
 
 use super::publication::{PublicationError, RepairOrigin, SourceSnapshot};
 use std::path::{Path, PathBuf};
+use talkbank_transform::source_edit::{Editing, Fresh, SourceBoundEdit};
 
 pub(super) fn pct(n: usize, total: usize) -> String {
     if total == 0 {
@@ -89,8 +90,8 @@ pub(super) fn transcripts_and_parser(
 /// that tried refused every legitimate rewrite all three commands make. The
 /// unedited model is the only point where faithfulness is a clean question with
 /// a byte-exact answer.
-pub(super) struct InPlace {
-    file: talkbank_transform::source_edit::SourceBoundEdit<'static, RepairOrigin>,
+pub(super) struct InPlace<Phase = Fresh> {
+    file: SourceBoundEdit<'static, RepairOrigin, Phase>,
 }
 
 /// Whether [`InPlace::commit`] should actually touch the file.
@@ -148,24 +149,25 @@ impl InPlace {
         Some(Self { file })
     }
 
-    /// The model, for the caller's edit.
-    ///
-    /// The pending edit owns mutable access. Completion consumes it through
-    /// recovery admission and rendering before creating publication authority.
+    /// Open a repair that needs no external evidence.
+    fn begin_edit(self) -> InPlace<Editing> {
+        InPlace {
+            file: self.file.begin_edit(),
+        }
+    }
+}
+
+impl<Phase> InPlace<Phase> {
+    /// The path being edited, for a caller's own reporting.
+    fn path(&self) -> &Path {
+        self.file.origin().path()
+    }
+}
+
+impl InPlace<Editing> {
+    /// The model for the caller's edit.
     pub(super) fn model_mut(&mut self) -> &mut talkbank_model::ChatFileEdit {
         self.file.model_mut()
-    }
-
-    /// The model bound to the evidence judged on its exact bytes, for a
-    /// vetted repair ([`vetted_repair`]).
-    pub(super) fn bind<'e, T: talkbank_transform::language_vetting::VettedItem>(
-        &'e mut self,
-        vettings: &'e talkbank_transform::language_vetting::Vettings<T>,
-    ) -> Result<
-        talkbank_transform::language_vetting::VettedEdit<'e, T>,
-        talkbank_transform::language_vetting::Unbound,
-    > {
-        self.file.bind(vettings)
     }
 
     /// Write the source bytes plus the edit over the source file.
@@ -202,23 +204,6 @@ impl InPlace {
                     .map(|_published| Committed::Wrote)
             }
         })
-    }
-
-    /// The model paired with the `@Languages` order decided on its exact
-    /// bytes, for `reorder-languages`.
-    pub(super) fn bind_order<'e>(
-        &'e mut self,
-        decisions: &'e talkbank_transform::language_order::OrderDecisions,
-    ) -> Result<
-        talkbank_transform::language_order::DecidedEdit<'e>,
-        talkbank_transform::language_order::Undecided,
-    > {
-        self.file.bind_order(decisions)
-    }
-
-    /// The path being edited, for a caller's own reporting.
-    pub(super) fn path(&self) -> &Path {
-        self.file.origin().path()
     }
 }
 

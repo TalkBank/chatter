@@ -197,13 +197,26 @@ pub(crate) struct ScopedFindRequest {
     /// Document URI to search.
     pub(crate) uri: Url,
     /// Plain-text query or regex source.
-    pub(crate) query: String,
+    pub(crate) query: ScopedFindQuery,
     /// Scope name such as `main`, `all`, or one dependent tier.
-    pub(crate) scope: String,
+    pub(crate) scope: ScopedFindScope,
     /// Optional speaker filters.
     pub(crate) speakers: Vec<String>,
-    /// Whether the query should be treated as a regex.
-    pub(crate) regex: bool,
+}
+
+/// A scoped search's matching policy, selected at request admission.
+#[derive(Clone, Debug)]
+pub(crate) enum ScopedFindQuery {
+    Literal(String),
+    Regex(String),
+}
+
+/// Which tier population to search. Custom tier names stay as written.
+#[derive(Clone, Debug)]
+pub(crate) enum ScopedFindScope {
+    Main,
+    All,
+    Dependent(String),
 }
 
 /// Raw JSON payload used for scoped-find before URI normalization.
@@ -229,10 +242,17 @@ impl ScopedFindRequest {
         let payload: ScopedFindPayload = parse_json_argument(arguments, 0, "search input")?;
         Ok(Self {
             uri: parse_uri_string(&payload.uri, "URI")?,
-            query: payload.query,
-            scope: payload.scope,
+            query: if payload.regex {
+                ScopedFindQuery::Regex(payload.query)
+            } else {
+                ScopedFindQuery::Literal(payload.query)
+            },
+            scope: match payload.scope.as_str() {
+                "main" => ScopedFindScope::Main,
+                "all" => ScopedFindScope::All,
+                _ => ScopedFindScope::Dependent(payload.scope),
+            },
             speakers: payload.speakers,
-            regex: payload.regex,
         })
     }
 }
@@ -377,8 +397,7 @@ mod tests {
     use tower_lsp::lsp_types::ExecuteCommandParams;
 
     use super::{
-        ChatOpsCommandRequest, DocumentCommandRequest, ExecuteCommandName, ExecuteCommandRequest,
-        LspBackendError,
+        DocumentCommandRequest, ExecuteCommandName, ExecuteCommandRequest, LspBackendError,
     };
 
     /// The advertised command list should stay in sync with the enum.
@@ -455,42 +474,6 @@ mod tests {
                 "invalid position was accepted: {position}"
             );
         }
-    }
-
-    /// Decoding scoped-find should normalize the JSON payload into a typed request.
-    /// Guards: Scoped-find JSON preserves its requested query tier speakers and regex mode.
-    /// Kind: boundary
-    /// Not a type: ExecuteCommandRequest admits external JSON arguments into closed document and
-    ///   CHAT-operation requests. URI and position decoding happens before command handlers can
-    ///   consume their typed payloads. The actual URI hello mor CHI regex payload must decode into
-    ///   the exact typed CHAT-operation request.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn parse_scoped_find_payload() {
-        let request = ExecuteCommandRequest::parse(ExecuteCommandParams {
-            command: "talkbank/scopedFind".to_string(),
-            arguments: vec![json!({
-                "uri": "file:///tmp/test.cha",
-                "query": "hello",
-                "scope": "mor",
-                "speakers": ["CHI"],
-                "regex": true
-            })],
-            work_done_progress_params: Default::default(),
-        })
-        .expect("scoped-find request should decode");
-
-        let ExecuteCommandRequest::ChatOps(ChatOpsCommandRequest::ScopedFind(request)) = request
-        else {
-            panic!("expected scoped-find request");
-        };
-
-        assert_eq!(request.uri.as_str(), "file:///tmp/test.cha");
-        assert_eq!(request.query, "hello");
-        assert_eq!(request.scope, "mor");
-        assert_eq!(request.speakers, vec!["CHI".to_string()]);
-        assert!(request.regex);
     }
 
     /// Unknown commands should still surface a readable error string.

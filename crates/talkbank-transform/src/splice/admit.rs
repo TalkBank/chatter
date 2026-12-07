@@ -14,7 +14,7 @@
 //! utterance near its top and an unrelated parse error hundreds of lines
 //! later, and the whole file was refused for want of exactly this gate.
 
-use talkbank_model::model::{ParseHealthState, ReadChatFile, Utterance};
+use talkbank_model::model::{NonEmptyVec, ParseHealthState, ReadChatFile, Utterance};
 
 use super::engine::{EditProvenance, EditTarget, RecoverySafety, SpliceEdit};
 
@@ -77,6 +77,11 @@ impl Admission {
     /// Consume the partition into an immutable accepted-edits receipt.
     pub fn into_admitted(self) -> AdmittedEdits {
         AdmittedEdits(self.admitted)
+    }
+
+    /// Retain the accepted edits only when there is a repair to apply.
+    pub(super) fn into_repair_parts(self) -> (Vec<Skipped>, Option<NonEmptyVec<SpliceEdit>>) {
+        (self.skipped, NonEmptyVec::try_from(self.admitted).ok())
     }
 }
 

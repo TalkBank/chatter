@@ -37,7 +37,9 @@ pub use accessors::{
 pub use builder::{DependentLowering, LoweredTiers, UnheldRecovery};
 pub use core::{Utterance, UtteranceTiers};
 pub use language_switch::LanguageSwitchRewrite;
-pub use metadata::{DocumentLanguages, ResolvedUtteranceLanguages};
+pub use metadata::{
+    DocumentLanguages, ResolvedUtteranceLanguages, ShortcutImpact, UtteranceDeclarationImpact,
+};
 pub use parse_health::{ParseHealth, ParseHealthState, ParseHealthTier, RecoveryRecord};
 pub(crate) use parse_health::{PhonBindingTrust, RecoveredPhonTier};
 pub(crate) use parse_health::{TierRecord, UnheldRegions};

@@ -117,8 +117,21 @@ flowchart LR
     positioned --> display["Move each finding through display projection"]
     attempts --> display
     display --> desktop["Move producing CHAT into the viewer"]
-    owner --> audit["Transfer absolute findings to the audit writer"]
+    owner --> audit["Send one positioned batch per transcript with visible findings"]
+    audit --> findings["Stream JSONL and count findings and files by code"]
+    status --> run["Runner counts processed and failed files"]
+    findings --> admission["Join flushed output to the run ending"]
+    run --> admission
+    admission --> summary["Audit summary when the run has totals"]
 ```
+
+Discovery supplies each resolved transcript once. The audit writer can count
+distinct files per code by recording the most recent diagnostic batch for
+that code. It keeps one entry per code and streams each JSONL record directly.
+The summary reads processed and failed file counts from the runner, including
+files with no visible findings. Completion joins those totals to the flushed
+writer. A stopped run with totals can show a partial summary, and an abort
+before the runner tallies outcomes has no summary.
 
 A terminal entry with only a tool or read failure has no displayed
 transcript. Selecting a diagnostic borrows it and its producing text from the

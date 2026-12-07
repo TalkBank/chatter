@@ -85,6 +85,12 @@ impl SourceParseAttempt {
         }
     }
 
+    /// Observe the producing diagnostics without consuming the parse attempt.
+    #[must_use]
+    pub fn diagnostics(&self) -> &[ParseError] {
+        &self.diagnostics
+    }
+
     /// Report the actual producer batch before consuming its error-free admission.
     ///
     /// # Errors

@@ -9,6 +9,7 @@ use tower_lsp::lsp_types::{Diagnostic, Url};
 
 use crate::backend::utils::{LineIndex, SourceCoordinates};
 
+mod cursor_ranges;
 mod graphs;
 mod parse;
 mod syntax;
@@ -28,6 +29,7 @@ pub(crate) struct DocumentAnalysis {
     model: AnalysisModel,
     diagnostics: Vec<EditorDiagnostic>,
     graphs: OnceLock<Box<graphs::GraphCache>>,
+    cursor_ranges: OnceLock<cursor_ranges::UtteranceRanges>,
 }
 
 enum AnalysisModel {

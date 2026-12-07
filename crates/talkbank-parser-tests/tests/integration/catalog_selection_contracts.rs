@@ -48,10 +48,11 @@ fn verified_repairs_retain_complete_findings_policy_and_name() {
                 .into_iter()
                 .collect(),
         ));
-        let admitted = selected.admit();
-        assert_eq!(admitted.admitted().len(), 1);
-        assert!(admitted.skipped().is_empty());
-        let verified = admitted.apply_verified().expect("owned verified repair");
+        let (_, repairs) = selected.admit().into_parts();
+        let verified = repairs
+            .expect("repair for the authored header")
+            .apply_verified()
+            .expect("owned verified repair");
         assert_eq!(verified.bytes().text(), expected);
         assert_eq!(verified.diagnosis().policy(), policy);
         assert_eq!(verified.diagnosis().name(), TranscriptName::Named(stem));
@@ -98,13 +99,17 @@ fn explicit_semantic_selection_preserves_the_authored_control() {
     let selected = DiagnosedSource::observe(&parser, &source)
         .into_diagnosis()
         .select(&FixCodeSelection::All);
-    assert!(selected.is_empty());
     assert!(
         selected
             .skipped()
             .iter()
             .any(|skip| skip.code == ErrorCode::CommaAfterNonSpokenContent
                 && matches!(skip.reason, SelectionSkip::NeedsCode))
+    );
+    let (_, repairs) = selected.admit().into_parts();
+    assert!(
+        repairs.is_none(),
+        "implicit selection cannot apply the edit"
     );
     let selected = DiagnosedSource::observe(&parser, &source)
         .into_diagnosis()
@@ -113,9 +118,11 @@ fn explicit_semantic_selection_preserves_the_authored_control() {
                 .into_iter()
                 .collect(),
         ));
-    let admission = selected.admit();
-    assert!(admission.skipped().is_empty());
-    let verified = admission.apply_verified().expect("verified bytes");
+    let (_, repairs) = selected.admit().into_parts();
+    let verified = repairs
+        .expect("explicit selection admits the authored repair")
+        .apply_verified()
+        .expect("verified bytes");
     assert_eq!(verified.bytes().text(), expected);
     assert_eq!(verified.diagnosis().source(), source);
     assert_eq!(verified.bytes().plan().source(), source);
@@ -142,7 +149,6 @@ fn naming_an_ambiguous_code_never_selects_its_alternatives() {
         let selected = DiagnosedSource::observe(&parser, &source)
             .into_diagnosis()
             .select(&naming);
-        assert!(selected.is_empty());
         let skip = selected
             .skipped()
             .iter()
@@ -153,6 +159,8 @@ fn naming_an_ambiguous_code_never_selects_its_alternatives() {
         };
         assert_eq!(choices.len(), 3);
         assert!(choices.iter().all(|label| !label.is_empty()));
+        let (_, repairs) = selected.admit().into_parts();
+        assert!(repairs.is_none(), "an alternative cannot issue a repair");
     }
 }
 
@@ -183,11 +191,11 @@ fn accumulated_mechanical_selection_retains_source_and_deletion_sites() {
         let selected = DiagnosedSource::observe(&parser, &source)
             .into_diagnosis()
             .select(&FixCodeSelection::All);
-        assert!(!selected.is_empty());
-        let admission = selected.admit();
-        assert!(admission.skipped().is_empty());
-        assert_eq!(admission.admitted().len(), 2);
-        let verified = admission.apply_verified().expect("verified bytes");
+        let (_, repairs) = selected.admit().into_parts();
+        let verified = repairs
+            .expect("authored mechanical repairs")
+            .apply_verified()
+            .expect("verified bytes");
         assert_eq!(verified.bytes().text(), expected);
         assert_eq!(verified.diagnosis().source(), source);
         assert_eq!(verified.bytes().plan().source(), source);

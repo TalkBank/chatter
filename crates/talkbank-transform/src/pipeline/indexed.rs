@@ -23,7 +23,7 @@
 //! [`IndexedSourceChat`] therefore have no `Option` on a span or a code, no
 //! order check on an interval, and no walk to do.
 //!
-//! # Three standings, one owner, one walk
+//! # Three standings, one indexing pipeline
 //!
 //! The index's guarantees are facts about the parse (no recovery, spans
 //! present, main-tier bullets parsed and positive), not about validity, so
@@ -47,7 +47,8 @@
 //! [`super::parse_source_with_parser`] a model built from other bytes, which
 //! the index catches only where a span falls outside the source or off a
 //! character boundary. Sealing the parser traits is a recorded follow-up.
-//! There is one `index` method, generic over the standing, and one walk.
+//! One `index` method serves all three standings. Freecode and media
+//! admission share the content walk after structural retrace indexing.
 //!
 //! ```mermaid
 //! stateDiagram-v2
@@ -93,14 +94,13 @@
 
 use std::ops::ControlFlow;
 
-use talkbank_model::alignment::helpers::{ContentItem, try_walk_content};
 use talkbank_model::model::{
-    BulletState, ChatFile, ContentStructure, Descend, Freecode, Header, Line, MainTierBullet,
-    MediaTiming, NonPositiveTiming, RetraceRef, SelectedMedia, Utterance,
+    BulletState, ChatFile, ContentNesting, ContentStructure, Freecode, Header, LeafContent,
+    LeafRef, Line, MediaTiming, NonPositiveTiming, RetraceRef, SelectedMedia, Utterance,
 };
-use talkbank_model::{Location, Span};
+use talkbank_model::{Location, SourceTextError, Span};
 
-use super::{SourceChat, Standing};
+use super::{SourceChat, SourceText, Standing};
 
 /// Which kind of indexed construct a refusal is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,32 +203,6 @@ pub enum SourceIndexRefusal {
     },
 }
 
-/// A span of the source and the text it covers.
-///
-/// Made only by the index, from a location it checked against the source
-/// (located, inside it, on character boundaries), so holding one is the
-/// proof that `text` is exactly the source at `span`. Every reader of
-/// [`IndexedSourceChat`] returns these; none returns an `Option`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SourceText<'a> {
-    span: Span,
-    text: &'a str,
-}
-
-impl<'a> SourceText<'a> {
-    /// The byte span in the source.
-    #[must_use]
-    pub const fn span(self) -> Span {
-        self.span
-    }
-
-    /// The source bytes the span covers.
-    #[must_use]
-    pub const fn text(self) -> &'a str {
-        self.text
-    }
-}
-
 /// A main-tier media bullet: where it is written and its admitted interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimedBullet<'a> {
@@ -278,33 +252,12 @@ impl<'a> IndexedHeader<'a> {
     }
 }
 
-/// Where a retrace sits in its main tier.
-///
-/// A closed pair, decided by the index walk from where it met the retrace, so
-/// a consumer that reads only one kind matches this instead of matching
-/// content nodes to find out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RetraceNesting {
-    /// The retrace is an item of the main tier's own content list
-    /// ([`talkbank_model::model::TierContent::content`]), in either
-    /// spelling: bare (`<a b> [/]`, [`RetraceRef::Bare`]) or annotated
-    /// (`<a b> [/] [* p:w]`, [`RetraceRef::Annotated`]). An annotated retrace
-    /// is ONE retrace: its inner [`talkbank_model::model::Retrace`] node
-    /// ([`RetraceRef::inner`]) is the top-level retrace, and is not listed a
-    /// second time.
-    TopLevel,
-    /// The retrace was reached by descending into a container: inside an
-    /// angle group, a quotation, a phonological or sign group, or the
-    /// retraced content of another retrace.
-    Nested,
-}
-
 /// One retrace of an [`IndexedUtterance`]: the node, where it sits, and its
 /// source.
 #[derive(Debug, Clone, Copy)]
 pub struct IndexedRetrace<'a> {
     node: RetraceRef<'a>,
-    nesting: RetraceNesting,
+    nesting: ContentNesting,
     source: SourceText<'a>,
 }
 
@@ -318,7 +271,7 @@ impl<'a> IndexedRetrace<'a> {
     /// Whether it is an item of the main tier's own content or nested inside
     /// another construct.
     #[must_use]
-    pub const fn nesting(self) -> RetraceNesting {
+    pub const fn nesting(self) -> ContentNesting {
         self.nesting
     }
 
@@ -400,7 +353,7 @@ impl<'a> IndexedUtterance<'a> {
 
     /// Every retrace on the main tier, in document order, an enclosing
     /// retrace before the retraces nested in it, each with its
-    /// [`RetraceNesting`]. A consumer that wants only the top-level ones
+    /// [`ContentNesting`]. A consumer that wants only the top-level ones
     /// filters on [`IndexedRetrace::nesting`].
     pub fn retraces(&self) -> impl ExactSizeIterator<Item = IndexedRetrace<'a>> + '_ {
         self.retraces.iter().copied()
@@ -432,6 +385,16 @@ impl<'a> IndexedUtterance<'a> {
         self.internal_bullets.iter().copied()
     }
 
+    /// The earliest written bullet, including those nested in the main tier.
+    /// The index has already checked its span and interval.
+    #[must_use]
+    pub fn first_written_media_bullet(&self) -> Option<TimedBullet<'a>> {
+        self.internal_bullets
+            .first()
+            .copied()
+            .or(self.terminal_bullet)
+    }
+
     /// The bullet that times this utterance, with the role that supplied it:
     /// exactly the model's selection
     /// ([`Utterance::selected_media_bullet`]), the terminal bullet when the
@@ -439,13 +402,20 @@ impl<'a> IndexedUtterance<'a> {
     /// tier's top-level content (a bullet nested in a group or a retrace
     /// never times the utterance). `None` when neither exists.
     ///
-    /// Not a second copy of the rule: the index asks the model which
-    /// position it selects ([`Utterance::selected_media_position`]) and
-    /// admits that bullet, so the two cannot disagree.
+    /// Uses [`SelectedMedia::from_ordered_positions`] with intervals already
+    /// admitted by the index.
     #[must_use]
     pub const fn selected_media(&self) -> Option<SelectedMedia<TimedBullet<'a>>> {
         self.selected_media
     }
+}
+
+/// Internal bullets admitted during the content walk, with the first direct
+/// bullet retained for the utterance-timing rule.
+#[derive(Default)]
+struct IndexedInternalBullets<'a> {
+    ordered: Vec<TimedBullet<'a>>,
+    first_direct: Option<TimedBullet<'a>>,
 }
 
 /// One line of an [`IndexedSourceChat`], as [`IndexedSourceChat::lines`]
@@ -635,65 +605,49 @@ fn index_utterance<'a>(
     let main = &utterance.main;
     let main_tier = admit_span(source, main.location, line, IndexedConstruct::MainTier)?;
 
-    // Retraces: the structural walk, which yields every retrace node,
-    // nested ones included, outermost first. It visits each top-level item
-    // itself before anything it encloses, so the first node of each walk is
-    // the only top-level one. It cannot return a value, so the first refusal
-    // is kept and the walk told to stop.
     let mut retraces = Vec::new();
-    let mut refused = None;
-    for item in &main.content.content {
-        let mut nesting = RetraceNesting::TopLevel;
-        item.structure().walk(&mut |structure| {
-            let here = std::mem::replace(&mut nesting, RetraceNesting::Nested);
-            match structure {
-                ContentStructure::Retrace(node) => {
-                    match admit_span(source, node.location(), line, IndexedConstruct::Retrace) {
-                        Ok(text) => {
-                            retraces.push(IndexedRetrace {
-                                node,
-                                nesting: here,
-                                source: text,
-                            });
-                            Descend::Into
-                        }
-                        Err(reason) => {
-                            refused = Some(reason);
-                            Descend::Stop
-                        }
+    let mut freecodes = Ok(Vec::new());
+    let mut media = Ok(IndexedInternalBullets::default());
+    let walked = main.content.try_walk_structure(|structure, nesting| {
+        match structure {
+            ContentStructure::Retrace(node) => {
+                match admit_span(source, node.location(), line, IndexedConstruct::Retrace) {
+                    Ok(source) => retraces.push(IndexedRetrace {
+                        node,
+                        nesting,
+                        source,
+                    }),
+                    Err(reason) => return ControlFlow::Break(reason),
+                }
+            }
+            ContentStructure::Leaf(LeafRef {
+                content: LeafContent::Freecode(node),
+                ..
+            }) => {
+                if let Ok(entries) = &mut freecodes {
+                    match admit_freecode(source, node, line) {
+                        Ok(entry) => entries.push(entry),
+                        Err(reason) => freecodes = Err(reason),
                     }
                 }
-                ContentStructure::Word(_)
-                | ContentStructure::Group(_)
-                | ContentStructure::Leaf(_) => Descend::Into,
             }
-        });
-        if let Some(reason) = refused.take() {
-            return Err(reason);
-        }
-    }
-
-    // Freecodes: the content walk with no tier domain, which enters every
-    // container, retraces included. Each is admitted twice over: its span,
-    // and its code text, which a recovered freecode lacks (error-free
-    // admission already refused one; the model type still has the case).
-    let mut freecodes = Vec::new();
-    let walked = try_walk_content(&main.content.content, None, &mut |item| {
-        // Only freecodes are indexed here; every other leaf is passed over.
-        if let ContentItem::Freecode(node) = item {
-            let admitted = admit_span(source, node.location, line, IndexedConstruct::Freecode)
-                .and_then(|text| match node.text() {
-                    Some(code) => Ok(IndexedFreecode {
-                        node,
-                        code,
-                        source: text,
-                    }),
-                    None => Err(SourceIndexRefusal::Recovered { line }),
-                });
-            match admitted {
-                Ok(freecode) => freecodes.push(freecode),
-                Err(reason) => return ControlFlow::Break(reason),
+            ContentStructure::Leaf(LeafRef {
+                content: LeafContent::InternalBullet(state),
+                ..
+            }) => {
+                if let (Ok(_), Ok(bullets)) = (&freecodes, &mut media) {
+                    match admit_bullet(source, state, line) {
+                        Ok(timed) => {
+                            if nesting == ContentNesting::TopLevel {
+                                bullets.first_direct.get_or_insert(timed);
+                            }
+                            bullets.ordered.push(timed);
+                        }
+                        Err(reason) => media = Err(reason),
+                    }
+                }
             }
+            ContentStructure::Word(_) | ContentStructure::Group(_) | ContentStructure::Leaf(_) => {}
         }
         ControlFlow::Continue(())
     });
@@ -701,33 +655,20 @@ fn index_utterance<'a>(
         return Err(reason);
     }
 
-    // Media bullets: the model's one definition of the tier's bullets, in
-    // document order, each with its role.
-    let mut internal_bullets = Vec::new();
-    let mut terminal_bullet = None;
-    let walked = main.content.try_for_each_media_bullet(|bullet| {
-        match (bullet, admit_bullet(source, bullet.state(), line)) {
-            (_, Err(reason)) => return ControlFlow::Break(reason),
-            (MainTierBullet::Internal(_), Ok(timed)) => internal_bullets.push(timed),
-            (MainTierBullet::Terminal(_), Ok(timed)) => terminal_bullet = Some(timed),
-        }
-        ControlFlow::Continue(())
-    });
-    if let ControlFlow::Break(reason) = walked {
-        return Err(reason);
-    }
-
-    // The timing bullet: the position the model selects, admitted. The
-    // chosen bullet is one of those just indexed, so this admission yields
-    // the same span and interval; it is repeated rather than looked up so
-    // that no second rule decides which entry was chosen.
-    let selected_media = utterance
-        .selected_media_position()
-        .map(|position| {
-            let timed = admit_bullet(source, position.into_inner(), line)?;
-            Ok(position.map(|_| timed))
-        })
+    // Source-index refusals retain construct precedence even when they occur
+    // in a different written order: retrace, freecode, internal, terminal.
+    let freecodes = freecodes?;
+    let IndexedInternalBullets {
+        ordered: internal_bullets,
+        first_direct,
+    } = media?;
+    let terminal_bullet = main
+        .content
+        .bullet
+        .as_ref()
+        .map(|state| admit_bullet(source, state, line))
         .transpose()?;
+    let selected_media = SelectedMedia::from_ordered_positions(terminal_bullet, first_direct);
 
     Ok(IndexedUtterance {
         line,
@@ -741,26 +682,31 @@ fn index_utterance<'a>(
     })
 }
 
-/// A location the parse recorded, admitted as a span of `source`: located,
-/// and covering whole characters inside it. The one constructor of
-/// [`SourceText`].
+fn admit_freecode<'a>(
+    source: &'a str,
+    node: &'a Freecode,
+    line: ModelLineIdx,
+) -> Result<IndexedFreecode<'a>, SourceIndexRefusal> {
+    let source = admit_span(source, node.location, line, IndexedConstruct::Freecode)?;
+    let code = node.text().ok_or(SourceIndexRefusal::Recovered { line })?;
+    Ok(IndexedFreecode { node, code, source })
+}
+
+/// Attribute a refused source range to the construct and line being indexed.
 fn admit_span(
     source: &str,
     location: Location,
     line: ModelLineIdx,
     construct: IndexedConstruct,
 ) -> Result<SourceText<'_>, SourceIndexRefusal> {
-    match location {
-        Location::Unlocated => Err(SourceIndexRefusal::Unlocated { line, construct }),
-        Location::Located(span) => match source.get(span.to_range()) {
-            Some(text) => Ok(SourceText { span, text }),
-            None => Err(SourceIndexRefusal::OutsideSource {
-                line,
-                construct,
-                span,
-            }),
+    SourceText::locate(source, location).map_err(|reason| match reason {
+        SourceTextError::Unlocated => SourceIndexRefusal::Unlocated { line, construct },
+        SourceTextError::OutsideSource(span) => SourceIndexRefusal::OutsideSource {
+            line,
+            construct,
+            span,
         },
-    }
+    })
 }
 
 /// A main-tier bullet admitted: its source and its interval.
@@ -776,7 +722,7 @@ fn admit_bullet<'a>(
             let timing = bullet.timing.try_admit().map_err(|reason| {
                 SourceIndexRefusal::NonPositiveBullet {
                     line,
-                    span: text.span,
+                    span: text.span(),
                     reason,
                 }
             })?;

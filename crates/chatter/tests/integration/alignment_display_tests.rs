@@ -38,12 +38,17 @@ impl Tier {
     }
 }
 
-fn assert_pairs(fixture: &str, tier: Tier, pairs: &[(&str, &str)]) {
+enum Assessment {
+    Accepted,
+    Rejected,
+}
+
+fn assert_pairs(fixture: &str, tier: Tier, assessment: Assessment, pairs: &[(&str, &str)]) {
     for view in [View::Full, View::Compact] {
         let mut command = chatter_cmd();
         command
             .args(["inspect", "alignment"])
-            .arg(reference_fixture(&format!("corpus/reference/{fixture}")))
+            .arg(reference_fixture(fixture))
             .args(["--tier", tier.argument()]);
         match view {
             View::Full => {}
@@ -51,7 +56,10 @@ fn assert_pairs(fixture: &str, tier: Tier, pairs: &[(&str, &str)]) {
                 command.arg("--compact");
             }
         }
-        let result = command.assert().success();
+        let result = match assessment {
+            Assessment::Accepted => command.assert().success(),
+            Assessment::Rejected => command.assert().code(1),
+        };
         let stdout = std::str::from_utf8(&result.get_output().stdout).unwrap();
         let rendered: Vec<_> = stdout
             .lines()
@@ -76,6 +84,15 @@ fn assert_pairs(fixture: &str, tier: Tier, pairs: &[(&str, &str)]) {
             let expected = format!("\"{source}\" → \"{target}\"");
             assert!(stdout.contains(&expected), "missing {expected}:\n{stdout}");
         }
+        if pairs.is_empty() {
+            assert!(!stdout.contains("\" → \""), "unexpected pair:\n{stdout}");
+        }
+        if let Assessment::Rejected = assessment {
+            assert!(
+                stdout.contains("1 alignment(s) shown, 1 error(s) found"),
+                "{stdout}"
+            );
+        }
     }
 }
 
@@ -87,16 +104,17 @@ fn assert_pairs(fixture: &str, tier: Tier, pairs: &[(&str, &str)]) {
 
 /// Guards: full and compact GRA display use clitic chunks plus terminator
 /// Kind: journey
-/// Not a type: GraTable retains one actual pairing and its chunk inventory. Borrowed display payloads
-///   avoid per-row chunk walks and label copies. Closed View chooses full or compact rendering. Rendered pron/aux and punctuation pair text
-///   must match canonical source semantics and expose only the requested domain.
+/// Not a type: GraTable streams the borrowed native chunk and relation rows. The display
+///   still has to write the authored pronoun, post-clitic and punctuation pairs in the
+///   chosen view and expose only the requested domain.
 /// State: [chatter-alignment-display-tests-state]
 /// Concurrency: [chatter-alignment-display-tests-isolation]
 #[test]
 fn gra_display_uses_clitic_chunks_and_terminator() {
     assert_pairs(
-        "edge-cases/clitics-and-compounds.cha",
+        "corpus/reference/edge-cases/clitics-and-compounds.cha",
         Tier::Gra,
+        Assessment::Accepted,
         &[
             ("pron|it", "1|4|NSUBJ"),
             ("aux|be-Pres-S3", "2|1|AUX"),
@@ -107,59 +125,99 @@ fn gra_display_uses_clitic_chunks_and_terminator() {
     );
 }
 
-/// Guards: full and compact MOR display exclude retraced words
+/// Guards: full and compact MOR display preserve selected pairs and incomplete evidence
 /// Kind: journey
-/// Not a type: Typed tier index spaces and the carried alignment select the display domain; closed
-///   View chooses actual full or compact rendering. Actual arrow text must preserve the selected
-///   nonretraced alignment domain. UtteranceDisplay privately binds selected metadata and source, while actual full/compact labels must still select only the requested domain.
+/// Not a type: MorPairingRow supplies both sides of the selected correspondence. Actual stdout
+///   still has to write the authored nonretraced words, selected replacement, and tag glyph,
+///   put the missing-side marker on the correct side, and show the blocked finding without a pair.
 /// State: [chatter-alignment-display-tests-state]
 /// Concurrency: [chatter-alignment-display-tests-isolation]
 #[test]
-fn mor_display_skips_retraced_content() {
+fn mor_display_shows_selected_pairs_and_incomplete_evidence() {
     assert_pairs(
-        "annotation/retrace.cha",
+        "corpus/reference/annotation/retrace.cha",
         Tier::Mor,
+        Assessment::Accepted,
         &[
             ("kitty", "noun|kitty"),
             ("is", "aux|be-Fin-Ind-Pres-S3"),
             ("nice", "adj|nice-S1"),
+            ("female", "adj|female-S1"),
         ],
     );
+    for (fixture, pairs) in [
+        (
+            "spec/rules/E705/tag-marker-without-a-mor-item.cha",
+            &[
+                ("I", "pro|I"),
+                ("want", "v|want"),
+                ("±", "n|cookie"),
+                ("cookie", "???"),
+            ][..],
+        ),
+        (
+            "spec/rules/E706/one-mor-item-extra.cha",
+            &[("want", "pro|I"), ("cookie", "v|want"), ("???", "n|cookie")][..],
+        ),
+        ("spec/rules/W600/doubled-percent-on-tier.cha", &[][..]),
+    ] {
+        assert_pairs(fixture, Tier::Mor, Assessment::Rejected, pairs);
+    }
 }
 
-/// Guards: PHO display treats the phonological group as one source slot
+/// Guards: PHO display preserves an atomic group, a pause, and an unmatched source word
 /// Kind: journey
 /// Not a type: Typed tier index spaces and the carried alignment select the display domain; closed
-///   View chooses actual full or compact rendering. Displayed pair strings must retain the group
-///   and subsequent token positions. Closed display admission owns selection, while real stdout must expose only the requested domain.
+///   View chooses actual full or compact rendering. Real stdout must write the group as one pair,
+///   retain the pause spelling on both sides, and keep the following unmatched word visible.
 /// State: [chatter-alignment-display-tests-state]
 /// Concurrency: [chatter-alignment-display-tests-isolation]
 #[test]
 fn pho_display_preserves_atomic_group_positions() {
     assert_pairs(
-        "annotation/groups-phonological.cha",
+        "corpus/reference/annotation/groups-phonological.cha",
         Tier::Pho,
+        Assessment::Accepted,
         &[("‹A›", "a"), ("B", "b"), ("C", "c")],
+    );
+    assert_pairs(
+        "spec/rules/E714/group-with-a-word-missing.cha",
+        Tier::Pho,
+        Assessment::Rejected,
+        &[("‹il y a›", "ilja"), ("(.)", "(.)"), ("pas", "???")],
     );
 }
 
-/// Guards: SIN display retains action and grouped source positions
+/// Guards: SIN display retains action and grouped source positions and unmatched items
 /// Kind: journey
 /// Not a type: Typed tier index spaces and the carried alignment select the display domain; closed
-///   View chooses actual full or compact rendering. Real CLI rendering must preserve gesture
-///   actions and atomic group pairing. The requested domain must also be the only rendered domain.
+///   View chooses actual full or compact rendering. Real CLI output must preserve the annotated
+///   gesture and atomic groups, and must write an extra SIN item with a missing main side.
 /// State: [chatter-alignment-display-tests-state]
 /// Concurrency: [chatter-alignment-display-tests-isolation]
 #[test]
 fn sin_display_preserves_action_and_atomic_group_positions() {
     assert_pairs(
-        "annotation/groups-sign.cha",
+        "corpus/reference/annotation/groups-sign.cha",
         Tier::Sin,
+        Assessment::Accepted,
         &[
             ("0", "g:toy:dpoint"),
             ("foo", "b"),
             ("0", "〔c d〕"),
             ("〔bar baz〕", "e"),
         ],
+    );
+    assert_pairs(
+        "spec/rules/E718/actions-and-sign-group-one-missing.cha",
+        Tier::Sin,
+        Assessment::Rejected,
+        &[("0 [=! nods]", "c"), ("〔bar baz〕", "???")],
+    );
+    assert_pairs(
+        "spec/rules/E719/sin-with-an-extra-word.cha",
+        Tier::Sin,
+        Assessment::Rejected,
+        &[("want", "POINT"), ("cookie", "REACH"), ("???", "GRAB")],
     );
 }

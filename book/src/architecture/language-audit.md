@@ -56,9 +56,10 @@ jobs (2026-12-02).
 
 ```mermaid
 flowchart TD
-    S["ErrorFreeSourceChat<br/>(source bound to its parse)"] -->|"TranscriptRuns::of"| R
+    S["ErrorFreeSourceChat<br/>(source bound to its parse)"] --> K["UtteranceAtLine<br/>bound main-tier line and utterance"]
+    K -->|"TranscriptRuns::of"| R
     subgraph R["runs.rs"]
-        W["collect_utterance_content(Mor)<br/>one walk per utterance"] --> L["label each word:<br/>ExtractedWord::resolve_language<br/>+ Utterance::baseline_language"]
+        W["visit_utterance_words(Mor)<br/>one walk per utterance"] --> L["label each word into reusable scratch<br/>ExtractedWord::resolve_language<br/>+ Utterance::baseline_language"]
         L --> G["group consecutive equal labels<br/>DetectionRun { label, text, place }"]
     end
     R --> P["FilePlan::of(Declared)<br/>declared code to Detectable,<br/>Sinitic and alias rules"]
@@ -73,7 +74,7 @@ flowchart TD
 ## No second resolver
 
 The audit adds no CHAT walking and no language resolution of its own. Words
-come from `extract::collect_utterance_content` with `PositionalDomain::Mor`
+come from `extract::visit_utterance_words` with `PositionalDomain::Mor`
 (the words `%mor` sees). Each word's language comes from
 `ExtractedWord::resolve_language`, which carries the word's governing mark
 (its own `@s`, an enclosing span, or the utterance) so the mark cannot be
@@ -211,10 +212,12 @@ only what its mode reads): the utterance's `MainTierLine`, the precode's
 code, its role as `Option<DeclaredRole>` (the model's
 `DeclaredLanguagesRef::member` decides it; `Primary` is W780, `None` an
 undeclared code), and the governed words, those whose run label has
-`Precode` provenance. Every utterance's line comes from the one function
-`UtteranceLines::of`; an utterance the parse left without a position is a
-parser defect (`RunsRefusal::Unlocated`), never a per-utterance "unplaced"
-count. `readings::read` then gives each one a `LabelReading`:
+`Precode` provenance. `SourceChat::utterances_at_lines` yields each utterance
+with its line in one traversal, using the same source indexing as vetted
+repairs. An utterance the parse left without a position refuses the audit
+as a parser defect (`RunsRefusal::Unlocated`). The labelled-word buffer is
+reused across utterances, and order comparison moves selected bare-`@s`
+words into its result. `readings::read` then gives each precode a `LabelReading`:
 
 ```mermaid
 flowchart TD
@@ -319,23 +322,33 @@ cannot fail. `@Languages` is never touched.
 record kinds apart by their `type`, and `Vettings<T: VettedItem>`, so a
 repair names in its type which kind it reads (`Vettings<VettedPrecode>`,
 `Vettings<ReadDecision>`) and can never be handed the other kind.
-`SourceBoundEdit::bind` pairs an edit with the items judged on its bytes and
-the line of each utterance (`VettedEdit`), and
-`talkbank_transform::vetted_repair::run_vetted_repair` is the one walk both
-repairs share:
+`SourceBoundEdit::bind` consumes the fresh draft and attaches the items
+judged on its source bytes. General editing consumes the same fresh state,
+so it rules out any later binding of evidence for the original model.
+`run_vetted_repair` locates and judges utterances in
+one walk. Each planned change retains the exclusive borrow of its utterance
+and its source line. The plan becomes applicable after every utterance has
+a source position. The plan stores targets and licences only for utterances
+with proposed edits. A batch with many edits retains those licences until
+the file's source walk completes.
 
 ```mermaid
 flowchart TD
-    U["utterance, its MainTierLine"] --> I{"item at its line?"}
+    F["Fresh source-bound draft"] -->|bind| B["Vetted draft owns the model and its items"]
+    B --> U["Locate each utterance"]
+    U -->|unlocated| X["Refuse the whole draft before editing"]
+    U -->|located| I{"item at its line?"}
     I -->|none| E{"VettedRepair::unevidenced"}
     E -->|"Left: scope; if Judged"| L
-    E -->|NotLookedAt| N["not walked, not reported"]
+    E -->|NotLookedAt| N["skip judgement and reporting"]
     I -->|item| S{"VettedRepair::scope"}
     S -->|Outside| O["the item stays unmatched"]
     S -->|Passed| P["item taken, nothing reported"]
     S -->|"Judged"| J{"judge(item)"}
     J -->|Leave| L["left, with the reason"]
-    J -->|"Apply(licence)"| A["apply: the writer consumes the licence"]
+    J -->|"Apply(licence)"| A["Keep the licence with its exact mutable target"]
+    A --> C["After all locations pass, consume the plan in file order"]
+    C --> W["Editing draft and repair outcome"]
 ```
 
 A repair supplies only `unevidenced`, `scope`, `judge` and `apply`. The
@@ -355,10 +368,10 @@ took is reported as not applied, for both repairs, and the CLI's one driver
 (`chatter/src/commands/debug/vetted_repair.rs`) owns the refusals, the
 check that the published bytes agree with the changes, and the report.
 Tagging an utterance with a bare `@s` word reports that the word now
-resolves differently (`LanguageMetadata::shortcut_words_changed`, shared
-with `primary-language`): after a reversed declaration is repaired,
-tagging an Italian utterance is exactly what restores its `Pferd@s` to
-German.
+resolves differently. `Utterance::write_switch_language` compares alternates
+and writes the precode using the same admitted `SwitchLanguage`. After a
+reversed declaration is repaired, tagging an Italian utterance is exactly
+what restores its `Pferd@s` to German.
 
 A bare shortcut has a meaning only between the first two declared codes
 (`DeclaredLanguage::shortcut_alternate`): under a third or later code it
@@ -472,41 +485,50 @@ and nothing else, so unlike `primary-language` it removes no precode.
 flowchart LR
     O["--format orders / shortcuts"] -->|"a person decides"| D["order_decision line"]
     D -->|"OrderDecisions::read: by digest, conflicts refused"| K["OrderDecisions"]
-    K -->|"SourceBoundEdit::bind_order"| E["DecidedEdit"]
+    K --> B["SourceBoundEdit::bind_order"]
+    S["Fresh draft"] --> B
+    B --> E["Decided draft"]
     E -->|"reorder_languages"| P["Permutation::of the declared codes"]
     P -->|"replace_language_declaration"| H["@Languages line rewritten"]
 ```
 
 - **Bound to bytes.** `OrderDecisions::read` shares the one evidence reader
   (`language_vetting::read_by_digest`) with the per-utterance vettings, so
-  the same digest, conflict and no-records rules hold. `DecidedEdit` is made
-  only by `SourceBoundEdit::bind_order`, so a decision never reaches bytes
-  it was not made on.
+  the same digest, conflict and no-records rules hold. `bind_order` consumes
+  a fresh draft to make a `Decided` draft. The decision travels with the
+  original bytes and their model into `reorder_languages`.
 - **A permutation, proved once.** `Permutation::of` compares the decided
   codes with the declared ones as multisets (`LanguageCode` has no order,
   so by counts) and is the only source of the declaration written. A code
   added, dropped or repeated is a relabel, not a reorder, and is refused.
-- **Effects counted by the model's resolver.** Each utterance's language
-  is its baseline under the declaration before and after
-  (`Utterance::baseline_language`): utterances whose language changes (those
-  without a precode, when the first code moves), and precodes whose code the
-  new declaration puts in force (`DeclaredLanguagesRef::member` is
-  `InForce`: W780, kept). Words are resolved (`Utterance::resolve_languages`)
-  only in utterances holding a bare shortcut, the only words a new order can
-  move, by `retag_language::shortcut_readings`, which `primary-language`
-  shares: bare-`@s` words that resolve differently
-  (`LanguageMetadata::shortcut_words_changed`).
+- **Effects counted by the model's resolver.** `Utterance::compare_language_declarations`
+  carries both baselines and the shortcut impact from one utterance. The proposed
+  baseline already records whether a precode repeats the primary language (W780).
+  The comparison shares the shortcut resolver with validation. Only a changed
+  alternate needs a scoped word walk. A word's own explicit marker takes precedence
+  over a surrounding shortcut span, as it does in language analysis.
 - **One driver for whole-file repairs.** `reorder-languages` and
   `primary-language` run on `chatter/src/commands/debug/whole_file.rs`
   (`WholeFileRun`): opening, committing, the shared refusals, the REFUSED
   report and the exit code; each command supplies only its edit and its
   report lines.
 - **Refused, not repaired.** A word whose bare `@s` resolved before and
-  resolves to nothing after (`LanguageMetadata::shortcut_words_lost`: its
+  resolves to nothing after (`ShortcutImpact::Lost`: its
   utterance's language is now third or later, E248) would lose its
   language, which only a person writing `@s:code` can settle, so that order
   is refused. A redundant precode still names its utterance's language and is
   left for `drop-redundant-precodes`.
+
+```mermaid
+flowchart LR
+    U["Same utterance under both declarations"] --> B["Resolve baselines and their alternates"]
+    B -->|"Same alternate"| S["Keep shortcut readings"]
+    B -->|"Different alternate"| G["Walk governing word markers once"]
+    G --> W["Carry a nonzero changed or lost count when shortcuts govern words"]
+    S --> R["Report baseline, precode and shortcut effects"]
+    W --> R
+    W -->|"Language lost during reorder"| F["Refuse before editing"]
+```
 
 ## Findings are typed, abstentions included
 

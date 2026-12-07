@@ -72,6 +72,21 @@ it neither invents a source location nor fabricates an empty recovered document.
 
 ### `ErrorCode`
 
+The registry admits one enforcement status for each code. The source generator
+emits the status with the code's canonical spelling. The attribute macro
+then emits an exhaustive `check_status()` match whose arms use the same
+configuration as the code variants. The CLI and the CHECK parity report read
+that status directly.
+
+```mermaid
+flowchart LR
+    registry["Diagnostic code registry"] --> annotation["Generated code and its enforcement annotation"]
+    annotation --> admit["Macro admits one status per code"]
+    admit --> status["check_status returns Active, OptIn or Planned"]
+    status --> listing["checks list and checks explain"]
+    status --> audit["CHECK parity report"]
+```
+
 Error codes follow a structured numbering scheme:
 
 | Range | Category |

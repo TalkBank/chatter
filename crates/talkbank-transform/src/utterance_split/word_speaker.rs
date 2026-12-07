@@ -1,10 +1,11 @@
 //! Word-level speaker attribution: measured ownership of each source word,
 //! admitted against the same source as the partition it produces.
+use talkbank_model::ErrorFreeUtterance;
 use talkbank_model::alignment::{
     CompleteWorTimingSlot, CompleteWorTimings, WorTimingBinding, WorTimingCorrespondence,
     WorTimingSequence, assess_wor_timing_sequence, bind_wor_timing, corroborate_wor_timing,
 };
-use talkbank_model::model::Utterance;
+use talkbank_model::model::NonEmptyVec;
 
 use super::content_groups::ContentItemGroups;
 use super::source_slots::SplitSourceSlots;
@@ -41,20 +42,7 @@ pub enum WordSpeakerSplitRefusal {
     #[error("source word timing is incomplete: {issues:?}")]
     IncompleteWordTiming {
         /// Exhaustive issues retained from the source timing admission.
-        issues: Vec<talkbank_model::alignment::WorTimingSequenceIssue>,
-    },
-    /// A complete word interval that is not positive. Unreachable: a slot
-    /// is complete only after the `%wor` sequence assessment found its
-    /// interval positive, which its type does not yet carry (a recorded
-    /// follow-up would make it a `MediaTiming` and delete this variant).
-    /// Named rather than folded into [`Self::UncoveredWord`], which it is
-    /// not.
-    #[error("source word {slot} has non-positive timing: {reason}")]
-    NonPositiveWord {
-        /// Source word whose interval did not admit.
-        slot: usize,
-        /// Why its offsets are not an interval.
-        reason: talkbank_model::model::NonPositiveTiming,
+        issues: NonEmptyVec<talkbank_model::alignment::WorTimingSequenceIssue>,
     },
     /// An uncovered word cannot inherit a nearby or previous track.
     #[error("no diarization turn overlaps source word {slot}")]
@@ -132,18 +120,8 @@ pub struct WordSpeakerSplitParts<'source> {
 /// or gap refuses word splitting instead of inventing a track. Execution cannot
 /// accept a different source or independently supplied speaker vector.
 ///
-/// The retained borrow also prevents modifying the source between admission and
-/// execution:
-///
-/// ```compile_fail,E0506
-/// use talkbank_model::model::Utterance;
-/// use talkbank_transform::{rediarize::DiarizationTimeline, utterance_split::WordSpeakerSplitPlan};
-/// fn change(source: &mut Utterance, timeline: &DiarizationTimeline) {
-///     let Ok(plan) = WordSpeakerSplitPlan::admit(source, timeline) else { return };
-///     source.main.speaker = talkbank_model::SpeakerCode::new("OTHER");
-///     let _ = plan.execute();
-/// }
-/// ```
+/// The retained borrow prevents modifying the source between admission and
+/// execution.
 #[must_use]
 pub struct WordSpeakerSplitPlan<'source> {
     partition: SpeakerPartitionPlan<'source>,
@@ -153,7 +131,7 @@ pub struct WordSpeakerSplitPlan<'source> {
 /// Affiliation travels with the source partition, not a parallel speaker list.
 enum SpeakerPartitionPlan<'source> {
     Relabeled {
-        _source: &'source Utterance,
+        _source: ErrorFreeUtterance<'source>,
         speaker: talkbank_model::SpeakerCode,
     },
     Split {
@@ -168,18 +146,22 @@ enum SpeakerPartitionPlan<'source> {
 /// retain this capability across inference and then bind the resulting timeline
 /// without rematching counts or lexical content, or accepting a second source.
 ///
-/// ```compile_fail,E0506
-/// use talkbank_model::model::Utterance;
+/// ```compile_fail,E0505
+/// use talkbank_model::{ErrorFreeChatFile, validation::ValidChatFile};
 /// use talkbank_transform::{rediarize::DiarizationTimeline, utterance_split::WordSpeakerSource};
-/// fn change(source: &mut Utterance, timeline: &DiarizationTimeline) {
+/// fn edit_before_execution(
+///     chat: ErrorFreeChatFile<ValidChatFile>, timeline: &DiarizationTimeline,
+/// ) {
+///     let Some(source) = chat.error_free_utterances().next() else { return };
 ///     let Ok(timed) = WordSpeakerSource::admit(source) else { return };
-///     source.main.speaker = talkbank_model::SpeakerCode::new("OTHER");
-///     let _ = timed.bind_timeline(timeline);
+///     let Ok(plan) = timed.bind_timeline(timeline) else { return };
+///     let _edit = chat.into_editable();
+///     let _ = plan.execute();
 /// }
 /// ```
 #[must_use]
 pub struct WordSpeakerSource<'source> {
-    source: &'source Utterance,
+    source: ErrorFreeUtterance<'source>,
     timing: CompleteWorTimings<'source>,
 }
 
@@ -191,11 +173,9 @@ impl<'source> WordSpeakerSource<'source> {
     /// The utterance belongs to an error-free document: the children of a
     /// split are written out, and a recovered utterance does not describe
     /// its source.
-    pub fn admit(
-        source: talkbank_model::ErrorFreeUtterance<'source>,
-    ) -> Result<Self, WordSpeakerSplitRefusal> {
-        let source = source.utterance();
-        let matched = match bind_wor_timing(&source.main, source.wor_tier()) {
+    pub fn admit(source: ErrorFreeUtterance<'source>) -> Result<Self, WordSpeakerSplitRefusal> {
+        let utterance = source.utterance();
+        let matched = match bind_wor_timing(&utterance.main, utterance.wor_tier()) {
             WorTimingBinding::CountMatched(matched) => matched,
             WorTimingBinding::Missing(missing) => {
                 return Err(if missing.main_count().get() == 0 {
@@ -228,7 +208,7 @@ impl<'source> WordSpeakerSource<'source> {
             WorTimingSequence::Empty(_) => return Err(WordSpeakerSplitRefusal::EmptyWordTiming),
             WorTimingSequence::Rejected(rejected) => {
                 return Err(WordSpeakerSplitRefusal::IncompleteWordTiming {
-                    issues: rejected.issues().to_vec(),
+                    issues: rejected.into_issues(),
                 });
             }
         };
@@ -243,7 +223,7 @@ impl<'source> WordSpeakerSource<'source> {
         &self.timing
     }
 
-    pub(super) const fn source(&self) -> &'source Utterance {
+    pub(super) const fn source(&self) -> ErrorFreeUtterance<'source> {
         self.source
     }
 
@@ -317,7 +297,7 @@ impl<'source> WordSpeakerSplitPlan<'source> {
     /// # Errors
     /// Refuses invalid timing, uncovered or tied ownership and unsafe boundaries.
     pub fn admit(
-        source: talkbank_model::ErrorFreeUtterance<'source>,
+        source: ErrorFreeUtterance<'source>,
         timeline: &DiarizationTimeline,
     ) -> Result<Self, WordSpeakerSplitRefusal> {
         WordSpeakerSource::admit(source)?.bind_timeline(timeline)
@@ -362,23 +342,13 @@ fn measure_word_ownership(
     word: &CompleteWorTimingSlot<'_>,
     timeline: &DiarizationTimeline,
 ) -> Result<TrackOwnership, WordSpeakerSplitRefusal> {
-    let timing = word.timing();
-    let measured =
-        talkbank_model::model::MediaTiming::try_new(timing.start().get(), timing.end().get())
-            .map_err(|reason| WordSpeakerSplitRefusal::NonPositiveWord { slot, reason })?;
-    let held = TrackOwnership::of(measured, timeline)
+    let held = TrackOwnership::of(word.interval(), timeline)
         .ok_or(WordSpeakerSplitRefusal::UncoveredWord { slot })?;
-    if let [(_, lead), (_, runner_up), ..] = held.shares()
-        && lead == runner_up
-    {
-        let lead = *lead;
-        let tracks = held
-            .shares()
-            .iter()
-            .take_while(|(_, duration)| *duration == lead)
-            .map(|(track, _)| track.clone())
-            .collect();
-        return Err(WordSpeakerSplitRefusal::TiedWord { slot, tracks });
+    if let Some(tied) = held.tied_winners() {
+        return Err(WordSpeakerSplitRefusal::TiedWord {
+            slot,
+            tracks: tied.cloned().collect(),
+        });
     }
     Ok(held)
 }

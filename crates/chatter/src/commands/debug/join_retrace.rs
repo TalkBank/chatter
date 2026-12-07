@@ -31,11 +31,12 @@ pub fn run_join_retrace(
     let mut totals = JoinRetraceStats::default();
 
     for path in files {
-        let Some(mut open) = InPlace::open(&parser, path) else {
+        let Some(open) = InPlace::open(&parser, path) else {
             refused_files += 1;
             continue;
         };
 
+        let mut open = open.begin_edit();
         let stats = join_dangling_retraces(open.model_mut(), scope);
         if stats.is_empty() {
             continue;

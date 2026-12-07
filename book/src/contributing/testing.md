@@ -2911,16 +2911,22 @@ name from a source filename.
 
 ```bash
 cargo test -p talkbank-parser-tests --test integration --locked -- --list
-cargo test -p talkbank-parser-tests --test integration catalog_api_boundaries:: --locked
+python3 scripts/run_focused_tests.py talkbank-parser-tests gem_merge_contracts:: --test integration
 ```
 
 The first command builds if necessary and lists that target's test names; it
 does not execute their assertions. The second selects the target and filters
-its test names. `--tests` instead selects compiled test targets more broadly.
-A nonexistent target is an error, while an unmatched name filter can select
-zero tests. Require the intended names and a nonzero executed count before
-claiming verification. The examples describe current routing, not evidence
-that every command on this page was run on the current checkout.
+its test names and requires at least one passing test. Use `--minimum N` for
+a population with a known lower bound, or `--exact` with a full name from
+the list. For library unit tests, pass `--lib` in place of `--test TARGET`.
+The runner distinguishes Cargo failure from a successful invocation that
+matched zero tests. It removes its temporary log after reporting the result.
+
+Use `just test-merge` to run the source-bound merge, gem and transform suites
+through that runner. Each suite must select and pass at least one test.
+The transform suite groups draft repair, frontier decisions, metadata and
+source-order placement under `transcript_merge_tests/`. The parent module
+supplies shared fixtures and keeps the output provenance contracts.
 
 ## Test generation pipeline
 
@@ -4016,7 +4022,177 @@ flowchart LR
     allDocs --> full
     comparable --> scoped["Classify source ranges and write the receipt"]
     full --> scoped
+    scoped --> admitted["Verify the clean Git tree and receipt digests"]
+    admitted --> ranked["Rank files by missed language regions"]
+    ranked --> seed["Measure an authored seed in the probe executable"]
+    seed -->|Represented targets missed by the seed| witness["Qualify a variant with both parsers and CHECK"]
+    witness --> shrink["Try grouped model-owned utterance removals"]
+    shrink -->|Same regions reached and CHECK accepts| witness
+    ranked --> journey["Replay an exact authored test in the recorded executable"]
+    journey --> evidence["List reached spans and count missed or uninstrumented targets"]
+    witness -->|Measure updated examples| full
+    admitted -->|Two receipts with the same measurement setup| compare["Compare execution on unchanged source ranges"]
 ```
+
+```sh
+just coverage-worklist target/authored-coverage crates/talkbank-model/src/validation 12
+just coverage-targets target/authored-coverage crates/talkbank-model/src/validation > target/validation-gaps.tsv
+just coverage-compare target/authored-coverage target/after-example
+```
+
+The worklist verifies the clean Git commit and the digests of the full authored
+summary and gap inventory. It ranks files by missed language regions and prints
+the first source span for each. The optional scope accepts a repository-relative
+file or directory. Higher counts help find clusters to investigate. One CHAT
+construct can reach several regions, and a forgotten fallback can account for
+several gaps by itself. `coverage-targets` emits every scoped gap in source order
+as `file<TAB>line:col-line:col` for a probe runner.
+
+For a candidate example, run the example checks and CLAN CHECK, then measure it
+from a clean commit. Compare the two receipts in the checkout path used to
+produce them. The comparison uses the union of the document, reference and
+fragment observations. A newly covered region must occur at the same coordinates
+in both measurements on unchanged source and change from missed to executed. A
+regression is the reverse. Changed source and absent instrumentation are
+reported as incomparable, so removing a branch cannot register as a new hit.
+The comparison takes the compiler and coverage tool versions, scope and
+measurement scripts from the receipts and their commits.
+
+Use the existing authored examples to build the smallest witness for a reachable
+gap. Keep a new example when it demonstrates a distinct language behavior or
+protects a real parser, validation, alignment or serialization boundary. When
+the missing execution is an impossible state, strengthen the owning types and
+record what they made unreachable. Treat a search that finds no witness as an
+open investigation. Keep the compact comparison result and remove disposable
+per-run coverage exports and profiles when the batch is complete. To reuse
+instrumented Cargo intermediates across reports, set `CARGO_BUILD_BUILD_DIR`
+to the same dedicated directory for each run. Give each run a fresh report
+directory so its profiles remain isolated. Set a storage budget and eviction
+condition for the persistent build cache.
+
+Coverage search restricts generation to regions represented in the peer
+executable that the unchanged seed leaves uncovered. Targets absent from that
+executable remain in the authored worklist. Try a different measured journey
+when the report shows missing instrumentation.
+
+The witness reducer first tries removing larger groups of complete utterances
+and their dependent tiers, then splits unsuccessful groups down to individual
+utterances. Each proposal uses the accepted model's byte ranges and preserves
+headers between removals and any claimed terminator. Both parsers, exact
+region hits, and CLAN CHECK qualify a shorter candidate before its model
+supplies the next set of removal ranges. The shrink budget bounds the number
+of proposed transcripts measured. `just check-coverage-search REPORT` reports
+native search and reduction runs separately using an authored timed-pause
+control.
+
+### Measure what a test does with authored CHAT
+
+```sh
+just coverage-journey target/authored-coverage target crates/talkbank-model/src/validation \
+  reference temporal_from_source::speaker_timing_findings_are_the_reported_diagnostics
+```
+
+Use a current full authored receipt and an existing scratch directory. `reference`
+selects the parser-tests integration executable and `peer` selects the re2c
+integration executable. The command uses each executable's recorded digest and
+requires exactly one passing test. It runs no Cargo build. It profiles that test
+alone and prints a TSV of newly reached target spans, then removes the temporary
+profiles. Targets with no matching region in the chosen executable are counted
+separately from represented regions the test did not hit.
+
+Use this to tell whether a gap needs a new transcript or an extra operation on
+an existing transcript. For example, a merge timing edit requires a merge draft,
+and displaying a structured timing finding requires a consumer to read it.
+Replay reports the measured operation's contribution to the worklist. Review
+the operation against the authored language population before crediting any
+hits there. A TSGU traversal investigation starts with an expected Tree-sitter
+node on an authored example and checks how the generated view delivers it to
+the parser's lowering code.
+
+### Search for small authored witnesses
+
+```sh
+just coverage-search target/authored-coverage corpus/reference/content/pauses-timed.cha \
+  target/pause-witnesses crates/talkbank-parser-re2c/src '2:01.25'
+```
+
+Supply a committed authored seed, a source scope from the worklist, and a CHAT
+timed-pause duration. The model's content walk selects pauses, including those
+inside groups. Each edit uses the same checked pause constructor and CHAT
+writer as the library. The search deduplicates variants and can apply successive
+edits to a transcript only after both parsers agree and it passes validation and
+serialization. The candidate and depth limits bound this search. It reuses the instrumented native test
+executable from the coverage report. Keep that executable and the report until
+the search finishes, and run from the same clean checkout and toolchain. Set
+`CHATTER_CLAN_RUN` to the newest CLAN CHECK wrapper, as for `just examples-check`.
+The search observes code instrumented in that peer executable. Other authored
+journeys may exercise code linked only into their own executables.
+
+```mermaid
+flowchart LR
+    subject["Verified report and authored seed"] --> variants["Apply typed pause edits to an admitted transcript"]
+    subject --> control["Measure the seed in the same executable"]
+    variants --> peers["Compare validated models and roundtrip each variant"]
+    subject --> directed["Generate a candidate with an explicit semantic error claim"]
+    directed --> reject["Compare clean parses and check the claimed validation refusal"]
+    reject -->|Claim met on both parsers| evidence["Record exact region hits and the independent CHECK verdict"]
+    control -->|Exclude unchanged-seed hits| evidence
+    peers -->|Admitted model supplies next edit sites| variants
+    peers -->|Qualified batch| hits["Match measured regions to the scoped gap list"]
+    control -->|Exclude unchanged-seed hits| hits
+    hits --> bisect["Bisect batches that reach a target"]
+    bisect --> check["Run CLAN CHECK on each proposed witness"]
+    check -->|Accepted| shrink["Remove utterances while retaining hits and both qualifications"]
+    shrink --> receipt["Keep candidate CHAT and exact regions for review"]
+```
+
+The native oracle uses the same peer comparison as the authored coverage run.
+It retains one validated model from each agreeing pair through JSON and CHAT
+serialization. The reducer uses that model's canonical utterance ranges to
+remove the main tier and its dependent tiers while retaining preceding headers.
+If any variant fails qualification, the tool measures the
+admitted subset in a fresh process before assigning hits. A CHECK refusal
+leaves the target open for another variant. The result lists qualified witnesses
+and observed region hits. Promote an example through the usual spec or
+reference journey and remeasure the canonical authored population to claim a
+coverage gain.
+
+The native batch probe also accepts a semantic-refusal claim naming an error
+code and a one-based line. Both parsers must produce identical, error-free
+parsed models. Each validation must refuse for exactly that error at that
+line. This route supplies a coverage observation, with no mutation or
+reduction sites for the refused model. Record what CLAN CHECK did alongside
+the Chatter result. A valid comparison uses the existing roundtrip route.
+
+Run `just check-coverage-search target/authored-coverage` to replay a positive
+control. The search retimes pauses in an untimed authored seed, attributes a
+timed-pause hit to one variant, and removes utterances while retaining the hit
+and approval from CLAN CHECK. This control uses already-covered regions to
+qualify the search even when the current gap list yields no new witness.
+
+`just grammar-minima terminator` lists each grammar alternative and its
+shortest derivation made entirely from literal terminals. Use these fragments
+to choose a branch to exercise inside an existing authored transcript.
+Alternatives requiring an unbound regular-expression terminal are reported as
+`null`. Reparse the resulting CHAT in context and apply the peer, validation,
+serialization and CHECK evidence above before treating a variant as a witness.
+
+```sh
+just check-terminator-variants corpus/reference/content/terminators-standard.cha /path/to/scratch
+just coverage-search-terminators target/authored-coverage \
+  corpus/reference/content/terminators-standard.cha target/terminator-witnesses \
+  crates/talkbank-model/src/validation
+```
+
+The first command qualifies variants with the normal integration executable,
+using the authored example's filename and default validation rules. The second
+looks for coverage hits with the instrumented executable from a full authored
+receipt. Both derive the replacement spellings from the grammar and use the
+validated model to select an existing main-tier terminator. A candidate must
+retain the requested terminator at the edited byte range in its parsed model.
+The witness reducer rebases that range when it removes an earlier utterance and
+keeps the utterance that owns the target. The coverage search also reports which
+scoped targets lack instrumentation in the seed profile.
 
 The grammar-node inventory (`corpus_node_coverage`) measures concrete named
 node presence, with explicit exclusions; it does not establish construct

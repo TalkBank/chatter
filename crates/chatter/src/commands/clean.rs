@@ -14,7 +14,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::Path;
 
 use tracing::{Level, debug, info, span, warn};
 
@@ -38,10 +38,25 @@ struct UtteranceEntry<'a> {
     words: Vec<WordEntry<'a>>,
 }
 
-#[derive(Clone, Copy)]
-enum WordSelection {
+#[derive(Debug, Clone, Copy)]
+pub enum WordSelection {
+    /// Show every counted word.
     All,
+    /// Show only words whose cleaned spelling differs.
     Changed,
+}
+
+impl crate::cli::FlagMode for WordSelection {
+    const LONG: &'static str = "diff-only";
+    const HELP: &'static str = "Only show words where raw text differs from cleaned text";
+
+    fn absent() -> Self {
+        Self::All
+    }
+
+    fn present() -> Self {
+        Self::Changed
+    }
 }
 
 /// Show cleaned text for each word in a CHAT file's utterances.
@@ -52,8 +67,8 @@ enum WordSelection {
 /// should be iterated, so we reuse the validated `ChatFile` and line map to keep the output aligned with that
 /// structure when emitting JSON or text diffs.
 pub fn clean_file(
-    input: &PathBuf,
-    diff_only: bool,
+    input: &Path,
+    selection: WordSelection,
     format: OutputFormat,
 ) -> crate::exit_codes::CommandResult {
     let _span = span!(Level::INFO, "clean_file", input = %input.display()).entered();
@@ -82,11 +97,6 @@ pub fn clean_file(
 
     let line_map = LineMap::new(&content);
 
-    let selection = if diff_only {
-        WordSelection::Changed
-    } else {
-        WordSelection::All
-    };
     let mut entries = Vec::new();
 
     for utt in chat_file.utterances() {

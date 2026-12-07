@@ -314,15 +314,8 @@ fn fix_one_file<'source>(
         .map(|skip| format!("skip {}: {}", skip.code, skip.reason))
         .collect();
     let mut skipped_count = selected.skipped().len();
-    if selected.is_empty() {
-        return FileFixOutcome {
-            report_lines,
-            skipped_count,
-            spliced: None,
-        };
-    }
-    let admission = selected.admit();
-    for skipped in admission.skipped() {
+    let (refusals, repairs) = selected.admit().into_parts();
+    for skipped in refusals {
         report_lines.push(format!(
             "skip {}: {}",
             provenance_label(&skipped.provenance),
@@ -331,16 +324,16 @@ fn fix_one_file<'source>(
         skipped_count += 1;
     }
 
-    if admission.admitted().is_empty() {
+    let Some(repairs) = repairs else {
         return FileFixOutcome {
             report_lines,
             skipped_count,
             spliced: None,
         };
-    }
+    };
 
-    let admitted_labels: Vec<String> = admission
-        .admitted()
+    let admitted_labels: Vec<String> = repairs
+        .edits()
         .iter()
         .map(|edit| provenance_label(edit.provenance()))
         .collect();
@@ -351,7 +344,7 @@ fn fix_one_file<'source>(
     };
 
     // Admission and mapping obtain their source/model from the consumed owner.
-    match admission.apply_verified() {
+    match repairs.apply_verified() {
         Ok(spliced) => {
             let checked = match verify_fix_result(parser, spliced) {
                 Ok(checked) => checked,

@@ -1,6 +1,6 @@
 //! Private representation and constructed-boundary controls.
-use super::content_groups::as_retrace;
 use super::*;
+use talkbank_model::model::ContentStructure;
 use talkbank_model::{ParseValidateOptions, WriteChat};
 
 const WOR: &str = include_str!("../../../../corpus/reference/tiers/wor.cha");
@@ -63,9 +63,11 @@ fn a_run_of_retraces_travels_with_the_material_after_it() {
         .nth(2)
         .expect("utterance with a run of retraces");
     let content = &source.main.content.content;
-    let run_start = (0..content.len().saturating_sub(1))
-        .find(|&index| {
-            as_retrace(&content[index]).is_some() && as_retrace(&content[index + 1]).is_some()
+    let run_start = content
+        .windows(2)
+        .position(|pair| {
+            pair.iter()
+                .all(|item| matches!(item.structure(), ContentStructure::Retrace(_)))
         })
         .expect("two adjacent retraces");
     let assignments: Vec<usize> = build_word_to_content_map(content)

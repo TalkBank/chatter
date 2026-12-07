@@ -78,6 +78,22 @@ malforms the header. It checks the exact UTF-16 filename range on LF and CRLF
 sources. A local-file control checks extension resolution. Rejected media
 headers do not acquire links from a second text parser.
 
+The `scoped_find` selection exercises literal and regex queries on the
+current revision, including overlapping literal hits, Unicode positions,
+tier filters, and the same query after a ranged edit. Search visits each
+match as the matcher finds it. The response borrows its tier, speaker and
+line text from the analyzed revision until JSON encoding owns those fields.
+Speaker and utterance queries also borrow their text fields through encoding.
+
+```mermaid
+flowchart LR
+    request["Decode query and tier scope"] --> revision["Borrow analyzed revision"]
+    revision --> span["Admit each selected tier's source span"]
+    span --> hit["Visit and project each match to UTF-16"]
+    hit --> response["Encode ranges with borrowed source metadata"]
+    response --> current["Admit response for the current revision"]
+```
+
 The lifecycle selection is:
 
 ```bash

@@ -6,7 +6,7 @@
 
 use crate::generated_views::{
     AsRawNode, ErrorSource, FullDocumentNode, ParsedSource, Placement, Recovery, SourceBound,
-    SourceFileNode, SourceMember, SourceSlice, Verdict, full_document, source_file,
+    SourceFileNode, SourceSelectedMember, SourceSlice, Verdict, full_document, source_file,
 };
 use crate::node_types::SOURCE_FILE;
 use crate::parser::tree_parsing::parser_helpers::error_checking::RecoverySubtree;
@@ -73,16 +73,14 @@ impl<'tree> DocumentRoot<'tree> {
         let document = if let Some(file) = syntax_root.typed::<SourceFileNode>() {
             let view = source_file::SourceView::of(file)?;
             match view.body() {
-                source_file::Choice0::Alternative0(SourceMember::Present(document)) => {
+                source_file::Choice0::Alternative0(SourceSelectedMember::Present(document)) => {
                     let document = document
                         .typed::<FullDocumentNode>()
                         .ok_or(CstFailure::DeterministicRuleMismatch { rule: SOURCE_FILE })?;
                     let siblings = (view.walk().children().len() > 1).then_some(view);
                     DocumentShape::Complete { document, siblings }
                 }
-                source_file::Choice0::Alternative0(
-                    SourceMember::Missing(_) | SourceMember::Absent,
-                )
+                source_file::Choice0::Alternative0(SourceSelectedMember::Missing(_))
                 | source_file::Choice0::Alternative1(_)
                 | source_file::Choice0::Alternative2(_)
                 | source_file::Choice0::Alternative3(_)

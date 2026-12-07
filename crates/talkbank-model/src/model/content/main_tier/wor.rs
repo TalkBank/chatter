@@ -18,8 +18,8 @@ impl MainTier {
     /// Generate a flat `%wor` tier from the canonical main-tier projection.
     ///
     /// Selected main-tier words supply display text and embedded timing.
-    /// Tag-marker separators retain their order. The generated tier does not
-    /// carry the utterance-level bullet because that remains on the main tier.
+    /// Tag-marker separators retain their order. The utterance language precode
+    /// and utterance-level bullet stay on the main tier.
     ///
     /// A main-tier `xxx`, `yyy` or `www` whose
     /// [`Word::inline_bullet`](crate::model::Word) is set generates the slot

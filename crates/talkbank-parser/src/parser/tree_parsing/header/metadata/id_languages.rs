@@ -11,12 +11,12 @@ use crate::CstFailure;
 use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, CommaNode, GenericIdLanguageNode, IdLanguageNode, IdLanguagesNode, LanguageCodeNode,
-    Placement, SourceBound, SourceMember, TabNode, id_language::Choice0,
+    Placement, SourceBound, SourceSelectedMember, TabNode, id_language::Choice0,
 };
 use crate::node_types::{ID_LANGUAGE, ID_LANGUAGES};
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::parser_helpers::surface_view_displaced;
-use crate::parser::typed_cst::required_view_member;
+use crate::parser::typed_cst::selected_view_member;
 use talkbank_model::{
     ParseOutcome, Span,
     model::{IdLanguageItem, IdLanguageItems, IdLanguages, LanguageCode},
@@ -146,13 +146,12 @@ fn component<'tree>(
         return Ok(ParseOutcome::Rejected);
     }
     let recovered = match view.body() {
-        Choice0::Alternative0(member @ SourceMember::Present(_)) => {
-            let code = required_view_member::<LanguageCodeNode>(member, ID_LANGUAGE, "content")?;
+        Choice0::Alternative0(member @ SourceSelectedMember::Present(_)) => {
+            let code = selected_view_member::<LanguageCodeNode>(member, ID_LANGUAGE)?;
             return Ok(super::languages::parse_language_code(code, errors).map(Some));
         }
-        Choice0::Alternative1(member @ SourceMember::Present(_)) => {
-            let value =
-                required_view_member::<GenericIdLanguageNode>(member, ID_LANGUAGE, "content")?;
+        Choice0::Alternative1(member @ SourceSelectedMember::Present(_)) => {
+            let value = selected_view_member::<GenericIdLanguageNode>(member, ID_LANGUAGE)?;
             let text = value.text().trim();
             if text.is_empty() {
                 return Ok(ParseOutcome::parsed(None));
@@ -162,11 +161,9 @@ fn component<'tree>(
             }
             value.raw_node()
         }
-        Choice0::Alternative0(SourceMember::Missing(child))
-        | Choice0::Alternative1(SourceMember::Missing(child)) => child.raw_node(),
-        Choice0::Alternative0(SourceMember::Absent)
-        | Choice0::Alternative1(SourceMember::Absent)
-        | Choice0::Absent => typed.raw_node(),
+        Choice0::Alternative0(SourceSelectedMember::Missing(child))
+        | Choice0::Alternative1(SourceSelectedMember::Missing(child)) => child.raw_node(),
+        Choice0::Absent => typed.raw_node(),
     };
     report_recovery(recovered, typed.source(), errors);
     Ok(ParseOutcome::Rejected)

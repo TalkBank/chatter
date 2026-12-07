@@ -723,6 +723,27 @@ for each scope naming the retagged or target code, primary-language for every
 scope. None of them can write a precode E755 refuses or W780 warns about. All three
 write the header through one owner, `ChatFile::replace_language_declaration`.
 
+`RelabelPlan` retains the original declaration and holds a replacement only
+when that declaration names the source code. The shortcut check and precode
+rewrite read the effective declaration from the plan. Header writeback
+uses the same replacement to decide whether to write `@Languages` and count
+it. An absent source keeps the original declaration, including any repeated
+target. The ordinary `@ID` language list applies the same merge decisions
+in place. Each code is kept, renamed, or dropped as a duplicate of the
+retained target. A list without the source keeps its original positions.
+
+```mermaid
+flowchart LR
+    Before["Admitted declaration"] --> HasSource{"Declares source code?"}
+    HasSource -->|Yes| Replacement["Retain original and merged declaration"]
+    HasSource -->|No| Original["Retain original declaration"]
+    Replacement --> Meaning["Check shortcut meaning"]
+    Original --> Meaning
+    Meaning --> Approved["Approved retag writes replacement when present"]
+    Approved --> ID["Relabel each separated ID language list in place"]
+    Approved --> Rewrite["Re-express affected precodes under the effective declaration"]
+```
+
 primary-language reorders rather than relabels. `DeclaredLanguage::promote`
 takes the role proof, so an undeclared code never reaches it: the primary
 answers `AlreadyPrimary`, and any other role gives `PromotedLanguages`, the

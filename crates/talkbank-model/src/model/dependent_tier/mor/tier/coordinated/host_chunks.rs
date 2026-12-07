@@ -16,7 +16,9 @@
 //!
 //! ```mermaid
 //! flowchart LR
-//!     raw["host %gra relations"] -->|"AdmittedHost::admit<br/>(index is its chunk)"| pre["PreChunk"]
+//!     raw["host %gra relations"] --> numbered["AdmittedHost: index is its chunk"]
+//!     numbered --> window["HostWindow: split into before, replacement and after"]
+//!     window --> pre["Replacement endpoint PreChunks"]
 //!     named["SpanRoot::HostChunk"] -->|"PreChunk::named"| pre
 //!     pre -->|"Geometry::locate"| place{"Place"}
 //!     place -->|"Kept"| kept["KeptChunk"]
@@ -113,13 +115,6 @@ impl<'a> AdmittedHost<'a> {
             }),
             None => Ok(Self { relations }),
         }
-    }
-
-    /// The chunk at 0-based `position`, or `None` past the host.
-    fn chunk_at(&self, position: usize) -> Option<PreChunk> {
-        self.relations
-            .get(position)
-            .map(|relation| PreChunk(relation.index()))
     }
 
     /// The relation of `chunk`, or `None` past the host.
@@ -275,34 +270,6 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
-    /// The range of `old` chunks after the admitted host's first `before`,
-    /// replaced by `new` chunks. Refused when the range runs past the host,
-    /// which is the only place that is checked.
-    fn new(
-        host: &AdmittedHost<'_>,
-        before: usize,
-        old: NonZeroUsize,
-        new: NonZeroUsize,
-    ) -> Result<Self, CoordinatedMutationError> {
-        let too_short = || CoordinatedMutationError::GraTierTooShort {
-            gra_len: host.chunk_count(),
-            needed: before + old.get(),
-            chunk_offset: before,
-            old_chunks: old.get(),
-        };
-        let first = host.chunk_at(before).ok_or_else(too_short)?;
-        let last = host
-            .chunk_at(before + old.get() - 1)
-            .ok_or_else(too_short)?;
-        Ok(Self {
-            before,
-            old,
-            new,
-            first,
-            last,
-        })
-    }
-
     /// Where `chunk` lies: kept (before or after the range), or replaced.
     pub(super) const fn locate(self, chunk: PreChunk) -> Place {
         // How far past the range's first chunk it is; `None` before it.
@@ -355,10 +322,31 @@ impl<'a> HostWindow<'a> {
         items: ReplacementItems<'a>,
         new: NonZeroUsize,
     ) -> Result<Self, CoordinatedMutationError> {
-        let geometry = Geometry::new(&host, items.chunk_offset(), items.chunk_count(), new)?;
+        let offset = items.chunk_offset();
+        let old = items.chunk_count();
+        let too_short = || CoordinatedMutationError::GraTierTooShort {
+            gra_len: host.chunk_count(),
+            needed: offset + old.get(),
+            chunk_offset: offset,
+            old_chunks: old.get(),
+        };
+        let (before, rest) = host
+            .relations
+            .split_at_checked(offset)
+            .ok_or_else(too_short)?;
+        let (first, rest) = rest.split_first().ok_or_else(too_short)?;
+        let (replaced_tail, after) = rest.split_at_checked(old.get() - 1).ok_or_else(too_short)?;
+        let last = replaced_tail.last().unwrap_or(first);
+        let geometry = Geometry {
+            before: before.len(),
+            old,
+            new,
+            first: PreChunk(first.index()),
+            last: PreChunk(last.index()),
+        };
         Ok(Self {
-            before: &host.relations[..geometry.before],
-            after: &host.relations[geometry.before + geometry.old.get()..],
+            before,
+            after,
             host,
             items,
             geometry,

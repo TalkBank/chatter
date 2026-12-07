@@ -1,7 +1,6 @@
 //! Speaker extraction for `talkbank/getSpeakers`.
 
 use serde::Serialize;
-use talkbank_model::model::ParticipantDeclarationError;
 use talkbank_model::model::ReadChatFile;
 
 use crate::backend::state::Backend;
@@ -11,13 +10,13 @@ use crate::backend::execute_commands::DocumentUriRequest;
 
 /// One speaker entry returned to the VS Code extension.
 #[derive(Serialize)]
-struct SpeakerInfo {
+struct SpeakerInfo<'source> {
     /// CHAT speaker code.
-    code: String,
+    code: &'source str,
     /// Participant display name.
-    name: Option<String>,
+    name: Option<&'source str>,
     /// Participant role label.
-    role: Option<String>,
+    role: Option<&'source str>,
 }
 
 /// Handle `talkbank/getSpeakers`.
@@ -26,23 +25,16 @@ pub(crate) fn handle_get_speakers(
     request: &DocumentUriRequest,
 ) -> Result<serde_json::Value, crate::backend::LspBackendError> {
     with_required_analysis(backend, &request.uri, |document| {
-        let speakers = extract_speakers(document)?;
+        let file = document.file();
+        let speakers: Vec<_> = file
+            .participant_declaration()?
+            .iter()
+            .map(|participant| SpeakerInfo {
+                code: participant.speaker_code.as_str(),
+                name: participant.name().map(|name| name.as_str()),
+                role: participant.role().map(|role| role.as_str()),
+            })
+            .collect();
         serde_json::to_value(speakers).map_err(Into::into)
     })
-}
-
-/// Extract speakers only from one admitted shared-model declaration.
-fn extract_speakers(
-    document: &crate::backend::documents::AnalyzedRevision,
-) -> Result<Vec<SpeakerInfo>, ParticipantDeclarationError> {
-    Ok(document
-        .file()
-        .participant_declaration()?
-        .iter()
-        .map(|participant| SpeakerInfo {
-            code: participant.speaker_code.as_str().to_owned(),
-            name: participant.name().map(|name| name.as_str().to_owned()),
-            role: participant.role().map(|role| role.as_str().to_owned()),
-        })
-        .collect())
 }

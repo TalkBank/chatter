@@ -3,9 +3,10 @@
 //! Groups without authored timing receive an explicitly generated external
 //! timing input. The canonical main-tier projection generates its words and
 //! separators; these controls neither invent CHAT nor claim authored timing.
+use talkbank_model::model::dependent_tier::wor::WorItem;
 use talkbank_model::model::{Bullet, DependentTier, UtteranceContent};
 use talkbank_model::{ErrorFreeChatFile, WriteChat};
-use talkbank_transform::rediarize::{DiarizationTimeline, DiarizationTurn, TimeSpanMs};
+use talkbank_transform::rediarize::{DiarizationTimeline, DiarizationTurn};
 use talkbank_transform::utterance_split::{
     EarlierChildEndings, SplitOutcome, SplitRefusal, UtteranceSplitPlan, WordSpeakerPartition,
     WordSpeakerSource, WordSpeakerSplitRefusal,
@@ -69,8 +70,7 @@ fn word_turns(
             .map(|(slot, word)| {
                 DiarizationTurn::new(
                     talkbank_model::SpeakerCode::new(track(slot)),
-                    TimeSpanMs::new(word.timing().start().get(), word.timing().end().get())
-                        .expect("admitted positive word interval"),
+                    word.interval().into(),
                 )
                 .expect("control track")
             })
@@ -267,27 +267,29 @@ fn timed_leading_tag_markers_cannot_become_speaker_split_children() {
 #[test]
 fn timing_partition_retains_leading_interior_and_trailing_sidecar_separators() {
     let chat = fixture(SEPARATORS);
-    let mut cases = 0;
     for position in 1..3 {
-        cases += 1;
         let mut timed = with_generated_test_timing(&chat, position).into_editable();
         let source = utterance_mut(&mut timed, position);
-        let mut wor = source.wor_tier().expect("generated sidecar").clone();
+        let wor = source
+            .edit_tiers()
+            .dependent_tiers
+            .iter_mut()
+            .find_map(|entry| {
+                let DependentTier::Wor(wor) = &mut entry.tier else {
+                    return None;
+                };
+                Some(wor)
+            })
+            .expect("generated sidecar");
         let marker = wor
             .items
             .iter()
-            .find(|item| matches!(item, super::WorItem::Separator { .. }))
+            .find(|item| matches!(item, WorItem::Separator { .. }))
             .expect("authored tag-marker alternative reaches generated sidecar")
             .clone();
         wor.items.insert(0, marker.clone());
         wor.items.push(marker.clone());
-        source
-            .edit_tiers()
-            .dependent_tiers
-            .retain(|tier| !matches!(tier.tier, DependentTier::Wor(_)));
-        let edited = source.clone().add_dependent_tier(DependentTier::Wor(wor));
         let timed = timed.admit().expect("recovery-free timed candidate");
-        let timed = hosting(&timed, position, edited);
         let source = witness(&timed, position);
         let admitted = WordSpeakerSource::admit(source)
             .expect("separators do not alter complete lexical slot admission");
@@ -350,5 +352,4 @@ fn timing_partition_retains_leading_interior_and_trailing_sidecar_separators() {
         );
         assert_eq!(source.to_chat_string(), before);
     }
-    assert_eq!(cases, 2, "both authored tag-marker alternatives");
 }

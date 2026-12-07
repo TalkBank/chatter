@@ -10,6 +10,7 @@
 //! - [Languages header](https://talkbank.org/0info/manuals/CHAT.html#Languages_Header)
 //! - [Options header](https://talkbank.org/0info/manuals/CHAT.html#Options_Header)
 
+use super::super::codes::{MergeAction, Relabel, RelabelOutcome};
 use super::super::{
     codes::{
         ActivitiesDescription, BackgroundDescription, BirthplaceDescription, ChatDate,
@@ -47,6 +48,24 @@ pub struct LanguageCodes(Vec<LanguageCode>);
 crate::collection_newtype_ops!(LanguageCodes, LanguageCode);
 
 impl LanguageCodes {
+    /// Apply the ordered relabel directly to the existing codes. A list that
+    /// never named the source keeps every original position.
+    pub(crate) fn relabel(&mut self, relabel: &Relabel) -> RelabelOutcome {
+        if !self.0.contains(relabel.source()) {
+            return RelabelOutcome::SourceAbsent;
+        }
+        let mut merge = relabel.merge();
+        self.0.retain_mut(|code| match merge.action(code) {
+            MergeAction::Keep => true,
+            MergeAction::Rename(target) => {
+                *code = target.clone();
+                true
+            }
+            MergeAction::Drop => false,
+        });
+        RelabelOutcome::Applied
+    }
+
     /// Appends every code of `other`, in order.
     ///
     /// A NAMED length-changing operation, added when `DerefMut` was removed

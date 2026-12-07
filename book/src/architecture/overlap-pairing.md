@@ -22,7 +22,8 @@ flowchart TD
     TG --> Unindexed["Unnumbered openings: bounded turn search"]
     TG --> Ends["Speaker-local bare slot and numbered openings per side"]
     Indexed -->|"Retire a reused index with its observed evidence"| FO["FileOverlaps"]
-    Unindexed --> FO
+    Unindexed -->|"Pair within 30 utterances"| FO
+    Unindexed -->|"Retain diagnostic evidence within 60 utterances"| FO
     Ends -->|"Consume an exact match or retain open regions with refusal evidence"| FO
     FO --> T["Top: TopOpening + TopStatus"]
     FO --> B["Bottom: BottomOpening + BottomStatus"]
@@ -136,6 +137,12 @@ leaves the earlier region onset-only, which is legal.
 
 The E347 and W347 specifications cover settled matches, proposals,
 onset-only regions, long-distance numbered pairings, and number reuse.
+The authored 30-, 31-, and 61-utterance cases exercise a pair, a distant
+partner named by W347, and W347 with no partner evidence.
+An answer can retain its nearer source when the speaker's own earlier turn
+ends the search. The diagnostic search considers unnumbered bottoms only,
+and distant partner evidence requires a different speaker. The W347
+examples exercise each of these choices.
 
 ## What CLAN CHECK establishes
 

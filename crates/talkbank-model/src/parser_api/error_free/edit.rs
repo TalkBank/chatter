@@ -3,7 +3,9 @@
 use std::borrow::Borrow;
 
 use super::{ErrorFreeChatFile, RecoveredContent, recovery_in_line};
-use crate::{ChatFile, Line, ParseError};
+use crate::model::TranscriptName;
+use crate::validation::{ValidChatFile, ValidationFailure};
+use crate::{ChatFile, ErrorSink, Line, ParseError, RuleSelection};
 
 /// An owned editing phase consumed from an admitted or rejected model record.
 /// Mutable access grants no completed parse or validation capability.
@@ -63,7 +65,14 @@ impl ChatFileEdit {
     /// Consume the completed edit and admit its recovery-free structure.
     /// The same pass withdraws source parse health, alignments and diagnostics.
     /// Model validity requires construction validation.
-    pub fn admit(mut self) -> Result<ErrorFreeChatFile<EditedChatFile>, RefusedChatEdit> {
+    pub fn admit(self) -> Result<ErrorFreeChatFile<EditedChatFile>, RefusedChatEdit> {
+        self.complete()
+            .map_err(|rejected| RefusedChatEdit(Box::new(rejected)))
+    }
+
+    /// Observe the completed edit once. Each caller chooses which refusal
+    /// needs to own the candidate before allocating its public error.
+    fn complete(mut self) -> Result<ErrorFreeChatFile<EditedChatFile>, UnreadableEdit> {
         let mut recovered = None;
         for (index, line) in self
             .document
@@ -80,8 +89,8 @@ impl ChatFileEdit {
             }
         }
         if let Some(recovered) = recovered {
-            return Err(RefusedChatEdit {
-                edit: Box::new(self),
+            return Err(UnreadableEdit {
+                edit: self,
                 recovered,
             });
         }
@@ -89,6 +98,31 @@ impl ChatFileEdit {
             document: EditedChatFile(self.document),
             warnings: self.warnings,
         })
+    }
+
+    /// Complete recovery admission and validate this same edited model.
+    /// The input's parse warnings describe the old source. The returned
+    /// validation record owns the new model's findings.
+    ///
+    /// # Errors
+    /// The edit retains parse recovery or its completed construction fails
+    /// validation. Either refusal keeps the edited model and its findings.
+    pub fn validate(
+        self,
+        rules: RuleSelection,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> Result<ValidChatFile, ValidationFailure> {
+        let completed = self.complete().map_err(|refused| {
+            ValidationFailure::unreadable_construction(
+                refused.edit.document,
+                refused.recovered,
+                rules,
+                errors,
+                name,
+            )
+        })?;
+        completed.validate(rules, errors, name)
     }
 }
 
@@ -180,9 +214,12 @@ impl ErrorFreeChatFile<EditedChatFile> {
 
 /// A refused edit retains the entire candidate, original warnings and recovery site.
 #[derive(Debug, thiserror::Error)]
-#[error("the completed edit contains {recovered}")]
-pub struct RefusedChatEdit {
-    edit: Box<ChatFileEdit>,
+#[error("the completed edit contains {}", .0.recovered)]
+pub struct RefusedChatEdit(Box<UnreadableEdit>);
+
+#[derive(Debug)]
+struct UnreadableEdit {
+    edit: ChatFileEdit,
     recovered: RecoveredContent,
 }
 
@@ -190,13 +227,13 @@ impl RefusedChatEdit {
     /// The first recovery marker found in the edited model.
     #[must_use]
     pub const fn recovered(&self) -> &RecoveredContent {
-        &self.recovered
+        &self.0.recovered
     }
 
     /// Return the same candidate for correction before another admission attempt.
     #[must_use]
     pub fn into_editable(self) -> ChatFileEdit {
-        *self.edit
+        self.0.edit
     }
 }
 

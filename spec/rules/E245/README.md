@@ -41,6 +41,7 @@ CHAT manual:
 | `an-apostrophe-alone-as-a-word.cha` | `I ' m`: a lone apostrophe as a word | E245 line 6 |
 | `fixed/an-apostrophe-alone-as-a-word.cha` | The contraction written `I'm` | nothing |
 | `an-ideographic-comma-as-a-word-control.cha` | `、` standing as a word, an admitted punctuation word | nothing |
+| `a-fullwidth-comma-as-a-word-control.cha` | `，` standing as a word, an admitted punctuation word | nothing |
 | `a-middle-dot-as-a-word-control.cha` | `·` standing as a word, an admitted punctuation word | nothing |
 | `an-apostrophe-alone-as-the-whole-utterance.cha` | `' .`: a lone apostrophe as the only word | E245 line 6 |
 | `fixed/an-apostrophe-alone-as-the-whole-utterance.cha` | The apostrophe written as `xxx` | nothing |

@@ -119,6 +119,8 @@ mod mor;
 mod mor_gra_construction;
 mod pho;
 mod positional;
+mod positional_pairing;
+pub use positional_pairing::{NativePairing, PhoPairing, PositionalRow, SinPairing};
 mod row_cursor;
 pub use positional::MainTierAlignment;
 mod phon;
@@ -134,8 +136,8 @@ pub use crate::model::dependent_tier::{
 pub(crate) use gra::MorChunkInventory;
 pub use gra::{
     GraAlignment, GraAlignmentPair, GraCardinality, GraDependencies, GraDependency,
-    GraDependencyError, GraDependencyTarget, GraNodeId, GraPairing, GraPairingUnavailable,
-    GraTable, GraTableRow, align_mor_to_gra,
+    GraDependencyError, GraDependencyTarget, GraDependent, GraNeighborhood, GraNeighborhoodHead,
+    GraNodeId, GraPairing, GraPairingUnavailable, GraTable, GraTableRow, align_mor_to_gra,
 };
 pub use helpers::{PositionalDomain, TierDomain, walk_words, walk_words_mut};
 pub use indices::{
@@ -144,7 +146,10 @@ pub use indices::{
     SemanticWordIndexError, SinItemIndex, SylWordIndex,
 };
 pub(crate) use mor::MainMorphologyPositions;
-pub use mor::{MorAlignment, MorCardinality, align_main_to_mor};
+pub use mor::{
+    MorAlignment, MorCardinality, MorItemPosition, MorPairing, MorPairingRow,
+    MorPairingUnavailable, align_main_to_mor,
+};
 pub use mor_gra_construction::{MorGraConstructionError, MorGraTerminatorSlot, try_align_mor_gra};
 pub(crate) use pho::MainPhonologyPositions;
 pub use pho::{ModAlignment, PhoAlignment, PhonologyAlignment, align_main_to_pho};
@@ -162,12 +167,12 @@ pub(crate) use wor::ObservedWorCounts;
 pub use wor::{
     CompleteWorTimingSlot, CompleteWorTimingSlots, CompleteWorTimings, CorroboratedWorTimingSlot,
     CorroboratedWorTimings, CountMatchedWorTimings, EmptyWorTimingSequence, MainWorSlotCount,
-    MainWorSlotIndex, MissingWorTimings, RejectedWorTimingSequence, UncorroboratedWorTimings,
-    WorAdjacentTimingRelation, WorDurationMs, WorLexicalMismatch, WorMainSourceSlot,
-    WorMainTierProjection, WorMediaOffsetMs, WorRecordedInterval, WorSlotIndex,
-    WorSlotMembershipPolicy, WorSlotTiming, WorSourceContent, WorTierSlotCount, WorTimingBinding,
-    WorTimingCorrespondence, WorTimingDrift, WorTimingHull, WorTimingSequence,
-    WorTimingSequenceIssue, WorTimingSidecar, WorUntranscribedPlacement, WorUntranscribedStretch,
-    assess_wor_timing_sequence, bind_wor_timing, corroborate_wor_timing,
-    resolve_wor_timing_sidecar,
+    MainWorSlotIndex, MainWorStretchCount, MainWorStretchIndex, MissingWorTimings,
+    RejectedWorTimingSequence, UncorroboratedWorTimings, WorAdjacentTimingRelation, WorDurationMs,
+    WorLexicalMismatch, WorMainSourceSlot, WorMainStretchDisposition, WorMainTierProjection,
+    WorMediaOffsetMs, WorRecordedInterval, WorSlotIndex, WorSlotMembershipPolicy, WorSlotTiming,
+    WorSourceContent, WorTierSlotCount, WorTimingBinding, WorTimingCorrespondence, WorTimingDrift,
+    WorTimingHull, WorTimingSequence, WorTimingSequenceIssue, WorTimingSidecar,
+    WorUntranscribedPlacement, WorUntranscribedStretch, assess_wor_timing_sequence,
+    bind_wor_timing, corroborate_wor_timing, resolve_wor_timing_sidecar,
 };

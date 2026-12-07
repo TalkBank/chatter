@@ -242,6 +242,15 @@ A successful admission retains warnings; the recipe prints them rather than
 silently discarding them. It does not assert identical diagnostics across
 backends. `TreeSitterParser::new()` is fallible; `Re2cParser::new()` is not.
 
+For a read-only adapter that wants semantic findings and original tier
+bodies, parse once with `SourceBoundParse::parse()` and consume it with
+`review_with_policy(rules, name)`. The resulting `SourceBoundReview`
+keeps `parse_diagnostics()` and `model_review().diagnostics()`, and
+`source_transcript()` lends the reviewed model's source bodies. Use the
+alignment retained by that review when presenting a standard tier join.
+Semantic errors remain inspectable in the completed review. An unbuildable
+parse or an internal fault returns a distinct `SourceReviewError`.
+
 For an existing model, `ChatFile::report(ReportCoverage, sink, name)` reports
 every diagnostic under a coverage (`ReportCoverage::complete()` for default
 rules with alignment). It returns nothing and certifies nothing; a verdict needs
@@ -340,8 +349,14 @@ beside its span (`IndexedHeader::header()`, `IndexedRetrace::node()`,
 `IndexedFreecode::node()`), so a consumer keyed by span never pairs a span
 list with its own walk of the model, and a freecode's code text is
 `IndexedFreecode::code()`, a `&str`. A retrace says whether it is top level
-or nested (`RetraceNesting`), and `IndexedUtterance::selected_media()` is the
-bullet that times the utterance, chosen by the model's own rule. Every span
+or nested (`talkbank_model::model::ContentNesting`). Use
+`IndexedUtterance::first_written_media_bullet()` for the earliest bullet on
+the main tier, including inside a group or retrace. Use
+`IndexedUtterance::selected_media()` for the bullet that times the utterance.
+The terminal slot takes priority for utterance timing, followed by the
+first direct internal bullet. For model-only consumers,
+`TierContent::first_written_media_bullet()` returns the original
+`MainTierBullet` and its written state. Every indexed span
 is a `SourceText` (a `Span` and the text it covers) with no `Option`, so a
 consumer neither unwraps a location nor re-checks an interval.
 
@@ -364,6 +379,8 @@ structurally. See
 [Admitted Timing and the Indexed Source Parse](../../architecture/admitted-timing.md).
 
 ```rust,ignore
+use talkbank_model::model::ContentNesting;
+
 let admitted = parse_source_with_parser(&parser, source)
     .admit(TranscriptName::Anonymous, &sink)?;
 let indexed = admitted.index()?;
@@ -374,7 +391,7 @@ for utterance in indexed.utterances() {
         println!("{line:?} {}..{}", timing.start_ms(), timing.end_ms());
     }
     for retrace in utterance.retraces() {
-        if retrace.nesting() == RetraceNesting::TopLevel {
+        if retrace.nesting() == ContentNesting::TopLevel {
             println!("retrace at {:?}", retrace.source().span());
         }
     }
@@ -701,6 +718,115 @@ name, layout)` parses, aligns, validates under every rule and serializes in
 one call, returning a `JsonRefusal` with every diagnostic for a transcript
 that is not valid. It takes a `JsonLayout` (`Pretty` or `Compact`) rather than
 a bare `bool`.
+
+## Adapting CHAT to a downstream token API
+
+Use the canonical main-tier visitor when a token represents a morphology
+position. It selects correction words, skips retraced and excluded material,
+and retains commas, tag markers and vocatives in the same sequence that
+`%mor` uses. Each position lends its token text, typed index and source
+payload. A tag consumes a morphology item and has its own source separator.
+
+```rust,ignore
+use talkbank_model::alignment::helpers::visit_mor_positions;
+use talkbank_model::model::Utterance;
+
+fn token_texts(utterance: &Utterance) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    visit_mor_positions(&utterance.main.content.content, &mut |position| {
+        tokens.push(position.token_text());
+    });
+    tokens
+}
+```
+
+For source-aware exports, match `position.payload()`. A lexical position
+exposes the selected `Word` and, for a correction, its replacement anchor.
+A tag position exposes the exact `Separator`.
+
+For the dependent side, `MorTier::items()` addresses main-to-MOR items.
+`MorTier::chunk_positions()` addresses the sequence used by `%gra`, including
+post-clitics and the terminator. The host-item index belongs to an item, and
+a relation's authored indices refer to chunks.
+
+For standard tiers on an aligned utterance, `mor_pairing()?.visit_rows()`
+yields a selected main token with its actual MOR item, a main-only token,
+or a MOR-only item. The pairing carries the retained mismatch findings
+and counts. The terminators belong to their tiers. Use
+`gra_pairing()?.into_table().rows()` for the chunk-level sequence. Each
+populated chunk position carries its MOR host index, which joins to the
+item index from the main/MOR visitor. Post-clitics share their item host.
+The terminator has a chunk position and no item host. Each populated GRA
+side carries its own relation index. The main-tier-only visitor also works
+before validation or when no MOR tier is available.
+
+`pho_pairing()` and `sin_pairing()` distinguish `NativePairing::Computed`
+from `NativePairing::Blocked`. Visit computed rows with `try_visit_rows()`
+to borrow a main position and its actual tier item, or see which side is
+unmatched. A blocked pairing lends the findings from the skipped comparison.
+For a table cell, the source position's `alignment_text()` preserves an
+atomic group, pause or action as one display unit.
+
+For source display, parse with `talkbank_model::SourceBoundParse::parse()`
+and use `source_transcript()`. Check `diagnostics()` for the
+producing parser's findings. A built transcript lends its own
+`SourceLine` sequence, including unreadable lines and parser records.
+Match the utterance case and read `main_body()` and each
+`dependent_tiers()` entry's `body()`. Each body returns a borrowed
+`SourceText` or a location error for that entry. The model label comes
+from `entry().kind()`. The source owner supplies the bytes, so a consumer
+can use one ordered walk even when successive turns have the same speaker.
+The transform crate's `ParsedSourceChat` lends this same view before its
+consuming admission.
+
+```rust,ignore
+use talkbank_model::{DocumentParser, SourceBoundParse, SourceLine};
+
+fn print_tier_bodies(parser: &impl DocumentParser, source: &str) {
+    let parsed = SourceBoundParse::parse(parser, source);
+    for finding in parsed.diagnostics() {
+        eprintln!("{} {}", finding.code.as_str(), finding.message);
+    }
+    let Some(transcript) = parsed.source_transcript() else {
+        return;
+    };
+    for line in transcript.lines() {
+        match line {
+            SourceLine::Utterance(turn) => {
+                match turn.main_body() {
+                    Ok(body) => println!("{} {}", turn.utterance().main.speaker, body.text()),
+                    Err(error) => eprintln!("{error}"),
+                }
+                for tier in turn.dependent_tiers() {
+                    match tier.body() {
+                        Ok(body) => println!("%{} {}", tier.entry().kind(), body.text()),
+                        Err(error) => eprintln!("{error}"),
+                    }
+                }
+            }
+            SourceLine::Header(_) | SourceLine::Unreadable(_) | SourceLine::Record(_) => {}
+        }
+    }
+}
+```
+
+### Rustling integration notes
+
+Rustling's adapter at the reviewed revision pins Chatter v0.34.3. That pin
+already provides the roster, MOR chunk sequence, canonical main-tier position
+order and tier body locations. The newer `token_text()` exposes tag
+glyphs and the already-selected lexical text through the same walk, so the
+adapter can use it for its entire main-tier token sequence.
+The source transcript view replaces the adapter's separate line-block scan
+and speaker resynchronization. The adapter can surface a missing tier range
+on that entry and handle the other bodies independently.
+For Rustling's optional validation mode, consume the parse with
+`review_with_policy()` and read the findings and display view from the
+result. Parse-only mode reads the view from the original parse owner.
+Use `first_written_media_bullet()` when exporting the earliest annotation
+and preserve the written bullet state. The adapter's Python token shape,
+custom-tier selection and explicitly lenient fragment policy belong to that
+consumer. [Reviewed Rustling adapter](https://github.com/jacksonllee/rustling/blob/5cb062c5da5c953e160bb57c2f497e6506982c8f/src/chat/from_chatter.rs)
 
 ## Extracting `%mor` words in runs
 

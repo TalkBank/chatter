@@ -112,7 +112,7 @@ fn find_aligned_definition(
         view.at_target()?.source()?.location().span()?
     } else if find_ancestor_kind(node, GRA_DEPENDENT_TIER).is_some() {
         let view = GraView::new(source_view)?;
-        view.at_target()?.host()?.source().location().span()?
+        view.at_target()?.host().source().location().span()?
     } else {
         return None;
     };

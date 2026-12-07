@@ -65,6 +65,23 @@ pub type SelectedMediaBullet<'a> = SelectedMedia<&'a Bullet>;
 pub type SelectedMediaTiming = SelectedMedia<WrittenTiming>;
 
 impl<T> SelectedMedia<T> {
+    /// Select the occupied terminal position, or the first direct internal position.
+    ///
+    /// Supply the direct internal positions in source order. The iterator
+    /// is only read if the terminal slot is empty. Selection depends on
+    /// position alone, so callers can pass written states or already
+    /// admitted values without converting one to the other.
+    #[must_use]
+    pub fn from_ordered_positions(
+        terminal: Option<T>,
+        internal: impl IntoIterator<Item = T>,
+    ) -> Option<Self> {
+        match terminal {
+            Some(occupant) => Some(Self::Terminal(occupant)),
+            None => internal.into_iter().next().map(Self::Internal),
+        }
+    }
+
     /// The selected value, whichever bullet supplied it.
     pub fn into_inner(self) -> T {
         match self {
@@ -114,29 +131,10 @@ impl<'a> BulletSlot<&'a Bullet> {
     }
 }
 
-/// Which bullet position times an utterance, the only copy of the priority
-/// rule: the terminal slot when it is occupied, otherwise the first internal
-/// bullet; `None` only when neither exists.
-///
-/// The rule is generic in the occupant `T` and so cannot look at what a slot
-/// holds: whether a bullet was read never changes which slot is chosen.
-/// [`Utterance::selected_media_position`] calls it with the written bullet
-/// states, and [`select_media_bullet`] with [`BulletSlot`] values before
-/// reading the chosen one.
-fn select_media_position<T>(
-    terminal: Option<T>,
-    internal: impl IntoIterator<Item = T>,
-) -> Option<SelectedMedia<T>> {
-    match terminal {
-        Some(occupant) => Some(SelectedMedia::Terminal(occupant)),
-        None => internal.into_iter().next().map(SelectedMedia::Internal),
-    }
-}
-
 impl<T> SelectedMedia<BulletSlot<T>> {
     /// The chosen slot's timing with its role, or `None` when the chosen slot
     /// could not be read. It never falls back to another slot: the choice was
-    /// made by [`select_media_position`] before anything was read.
+    /// made by [`SelectedMedia::from_ordered_positions`] before anything was read.
     fn read(self) -> Option<SelectedMedia<T>> {
         match self {
             Self::Terminal(BulletSlot::Parsed(bullet)) => Some(SelectedMedia::Terminal(bullet)),
@@ -176,7 +174,7 @@ pub fn select_media_bullet<T>(
     terminal: Option<BulletSlot<T>>,
     internal: impl IntoIterator<Item = BulletSlot<T>>,
 ) -> Option<SelectedMedia<T>> {
-    select_media_position(terminal, internal)?.read()
+    SelectedMedia::from_ordered_positions(terminal, internal)?.read()
 }
 
 use super::Utterance;
@@ -385,7 +383,7 @@ impl Utterance {
     #[must_use]
     pub fn selected_media_position(&self) -> Option<SelectedMedia<&BulletState>> {
         let content = &self.main.content;
-        select_media_position(
+        SelectedMedia::from_ordered_positions(
             content.bullet.as_ref(),
             content
                 .content

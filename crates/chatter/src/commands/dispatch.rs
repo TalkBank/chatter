@@ -212,9 +212,9 @@ fn run_inspect(command: InspectCommands) -> crate::exit_codes::CommandResult {
         } => show_alignment(&input, tier, view)?,
         InspectCommands::Words {
             path,
-            diff_only,
+            selection,
             format,
-        } => clean_file(&path, diff_only, format)?,
+        } => clean_file(&path, selection.0, format)?,
         InspectCommands::Overlaps { path, database } => {
             super::debug::run_overlap_audit(&path, database.as_deref())?;
         }

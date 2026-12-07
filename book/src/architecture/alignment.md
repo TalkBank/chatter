@@ -22,6 +22,33 @@ GRA instead relates to MOR chunks, and Phon includes tier-to-tier checks.
 Lives in
 `crates/talkbank-model/src/alignment/`.
 
+### Borrowed morphology rows for token adapters
+
+`Utterance::mor_pairing()` borrows the main tier, parsed MOR tier and
+computed native correspondence from one immutable utterance. Its visitor
+walks the canonical main positions and ordered MOR items together. A
+borrowed row is matched, main-only or MOR-only. Every morphology payload
+keeps its item index. The visitor carries the actual borrowed payloads
+through a single walk and propagates a consumer's stop request.
+
+The chunk-level GRA table streams the actual chunks and relations according
+to the attached native rows. A chunk keeps its index and optional item host.
+Token adapters use the MOR item index to join the two views. This preserves
+clitic and terminator roles and exposes the original relation index for
+each populated GRA side.
+
+```mermaid
+flowchart TD
+    turn[One immutable utterance with computed alignment] --> mor[Native main-to-MOR pairing]
+    turn --> gra[Native MOR-to-GRA pairing]
+    mor --> visit[Walk ordered tokens and MOR items once]
+    visit --> mainRows[Matched or one-sided item rows]
+    gra --> stream[Stream chunks and GRA relations]
+    stream --> chunkRows[Chunk position with optional MOR item host]
+    mainRows --> host[Join by typed MOR item index]
+    chunkRows --> host
+```
+
 ### GRA structural evidence
 
 The GRA model admits at least one relation at every entry point, including
@@ -35,15 +62,26 @@ A graph builder interns positive word indices into private node identities and
 retains every parent edge, including competing edges for repeated indices.
 Selecting the first relation would hide cycles according to source order and
 break the monotone property used by recovery validation: deleting an edge cannot
-create a cycle. E721 separately checks sequential word indices.
+create a cycle. The same traversal records the root population and the first
+nonsequential authored index for E721.
 
 The finished graph has resolved endpoints. Iterative DFS consumes it into cycle
 evidence without recursive calls or repeated relation-list searches. A borrowed
-`GraStructure` retains that result and the root count for one unchanged tier.
-After reporting E723/E724, whole-tier admission consumes the same analysis into
-`WholeGra` when alignment evidence permits E721/E722. A detected cycle suppresses
-the consequent missing-root finding. None of these intermediate types certifies
-a valid dependency tree; raw model mutation requires a fresh analysis.
+`GraStructure` retains the resulting facts for one unchanged tier. Reporting
+E723/E724 consumes it and produces a `WholeGraCandidate`. Alignment evidence
+admits the candidate to `WholeGra`, which consumes the retained facts when it
+reports E721/E722. A detected cycle suppresses the consequent missing-root
+finding. Raw model mutation requires fresh analysis and tree validation.
+
+```mermaid
+flowchart TD
+    tier[Authored relations] --> observe[One pass collects edges, root population and first index break]
+    observe --> inspect[Classify dependency cycles]
+    inspect --> report[Consume observations and report E723 and E724]
+    report --> admit{Alignment permits whole-tier findings?}
+    admit -->|yes| whole[Consume retained facts and report E721 and E722]
+    admit -->|no| stop[Keep the findings already reported]
+```
 
 Coordinated replacement blocks have a stricter boundary: `BoundedBlockGraph`
 checks dense ordering and in-range heads, then is consumed into
@@ -62,7 +100,7 @@ same `GraPairing` to select a chunk together with its canonical MOR host.
 one traversal. In the other direction, `relation_for_host` takes a MOR item
 position and selects the relation for its first chunk. For `she'll sing`,
 the post-clitic `will` occupies dependency position 2 and `sing` starts at
-position 3. The reference journey checks that host lookup and the complete
+position 3. The reference journey checks the borrowed host rows and the complete
 dependency graph on each parser's validated model and after JSON import.
 
 Consuming `GraPairing::into_dependencies` resolves relation rows and endpoint
@@ -320,10 +358,13 @@ flowchart TD
 `UtteranceDisplay::admit()` retains one `AlignmentInput`, binding the actual
 utterance and attached metadata. A requested domain becomes a closed selected
 payload, and complete output selects each actual domain through the same edge.
-MOR, PHO and SIN share one typed table renderer. GRA carries its model-owned
-pairing result. Domain presence and filter choice are consumed during admission.
-Compact output builds its selected table without allocating unused header text.
-The real full/compact CLI journeys check both pair text and domain exclusivity.
+MOR, GRA, PHO and SIN stream borrowed rows from their model-owned pairings.
+The PHO and SIN pairings select the actual dependent tier once. Their canonical
+source walk and dependent-tier iterator advance together, carrying groups,
+pauses, actions and one-sided rows in order. MOR uses the same positional row
+producer. Blocked main-tier computations supply findings without starting a
+row walk. Compact output skips the utterance heading. The full and compact CLI
+journeys exercise authored paired and one-sided rows and a blocked finding.
 
 ```mermaid
 flowchart TD
@@ -333,8 +374,11 @@ flowchart TD
     input --> all[Complete display selects actual domains]
     one --> output[Consume UtteranceDisplay]
     all --> output
-    output --> table[Typed main table or GRA pairing]
-    table --> stdout[Full or compact wire output]
+    output --> rows[Native borrowed pairing]
+    output --> blocked[Blocked main-tier findings]
+    rows --> visit[Walk source positions and dependent items in order]
+    visit --> stdout[Full or compact output]
+    blocked --> stdout
 ```
 
 ### Retained main-to-MOR cardinality
@@ -431,16 +475,35 @@ both native and imported rows.
 GRA result rows and findings are read-only outside their admission module.
 `GraPrefix` fields and the compact representation are private there. Ordinary
 consumer fixtures cannot reconstruct a proof by updating its fields. JSON deserialization preserves
-untrusted presentation data. `GraPairing` binds that data to its current model
-owner and dependency admission checks its endpoint membership. Dependency-tree
-validation remains with `GraStructure`.
+untrusted presentation data when reading the alignment result on its own.
+`GraPairing` borrows the current model owner's native computation. Dependency
+admission checks its endpoint membership, and dependency-tree validation
+remains with `GraStructure`.
 
-`GraPairing::into_table()` retains one canonical chunk inventory and its
-producing pairing for CLI alignment display. Each row lends its actual chunk
-and relation. Full and compact output render those borrowed values directly.
-This removes the repeated `chunk_at` walk and two temporary label strings per
-row. Main-domain displays also borrow selected spelling from their existing
-position inventory.
+`GraPairing::into_table()` retains the producing pairing for CLI alignment
+display. Each row advances the populated sides of the native correspondence
+and lends the actual chunk and relation. Full and compact output render
+those values directly, with one chunk traversal and no chunk buffer.
+Dependency graph projection retains its own inventory for endpoint lookup.
+
+GRA hover selects a native row by cursor position and asks
+`GraPairing::neighborhood()` for its paired chunk, authored head and direct
+dependents. One ordered walk supplies the source word, host and dependent
+labels. An out-of-order authored dependent number still appears in the
+relation text. The paired row supplies the displayed word. An unresolved head
+keeps its numeric reference, and a row without a native source supplies local
+relation text. Definition and highlight requests take the narrower transition
+directly to a linked host and source span.
+
+```mermaid
+flowchart TD
+    cursor[Native cursor] --> row[Select GRA row position]
+    row --> navigation[Locate paired host and span]
+    row --> hover[Resolve hover neighborhood]
+    hover --> native[One native row walk]
+    hover --> local[Local relation if no paired source]
+    native --> detail[Paired chunk, authored head and paired dependents]
+```
 
 The immutable LSP analysis retains a complete DOT or unavailable response for
 each requested utterance. Its [revision-bound projection](../contributing/lsp-testing.md#retained-dependency-graph-projections)
@@ -505,6 +568,13 @@ selected source spelling. Replacement targets carry their own source locations
 and metadata. The visitor carries admitted selection into presentation, replacing
 per-ordinal scans and independent eligibility decisions.
 
+The same visitor supplies token adapters with `MorPosition::token_text()`.
+Its `MorPositionPayload` distinguishes a selected lexical word from an
+admitted tag. Lexical positions carry nonempty cleaned text and the optional
+replacement anchor. Tag positions carry the producing separator and its
+canonical glyph. Both borrow the producing model, and token consumption
+needs no separate eligibility or spelling pass.
+
 Each relationship array keeps its own domain. MOR links main morphology
 positions to MOR items. GRA links MOR chunks to GRA relations. PHO and MOD use
 main phonology positions, and SIN uses main sign positions. A presentation joining
@@ -532,9 +602,14 @@ flowchart TD
     admission --> spoken[PHO or SIN admitted source]
     repl[Authored replacement] --> correction[MOR selected correction and anchor]
     repl --> original[PHO or SIN spoken original]
-    mor --> positions[Number each admitted position]
-    spoken --> positions
-    correction --> positions
+    tag[Main-tier separator] --> admitTag[Admit a MOR tag glyph]
+    mor --> lexical[MOR lexical payload]
+    correction --> lexical
+    admitTag --> tagged[MOR tag payload]
+    lexical --> indexed[Number each admitted MOR position]
+    tagged --> indexed
+    indexed --> token[Borrow token text and source evidence]
+    spoken --> positions[Number each admitted PHO or SIN position]
     original --> positions
 ```
 
@@ -577,14 +652,19 @@ native CST, exact source and completed model to one immutable producer.
 A privately constructed `SourceCursor` observes the protocol coordinate once.
 Speaker/header navigation retains this document-wide capability. Cross-tier
 operations consume it into an `UtteranceCursor`, selecting its producing
-utterance once. The native `UtteranceView` retains a fixed-size selection cache
+utterance once. The immutable analysis admits a lazy ordered index of utterance
+ranges. Later cursor requests binary-search the same analysis and inspect at
+most two candidate utterances. The final tier hit keeps the existing endpoint
+affinity, including a shared boundary. Overlapping or reordered ranges use
+source-order selection. A new revision owns a fresh index. The native
+`UtteranceView` retains a fixed-size selection cache
 for morphology, phonology and sign. Each requested domain's canonical visitor
 feeds a sink that retains one selected position. PHO and MOD share the same
 phonology cell. Exact selection returns `ControlFlow::Break` with the borrowed
 position, ending the recursive walk immediately. An unmatched original spelling
 can retain the first replacement anchor while the walk searches for an exact
 correction position. Exhaustion returns that retained fallback. Auxiliary
-selection storage stays constant with transcript length. Missing relationships
+per-request selection storage stays constant with transcript length. Missing relationships
 return before a source walk.
 
 `UtteranceView<State>` shares relationship lookup across raw-model and native
@@ -598,7 +678,12 @@ producing model is borrowed.
 
 ```mermaid
 flowchart TD
-    syntax[Source-bound SyntaxAnalysis] --> cursor[Admit cursor and utterance once]
+    syntax[Source-bound SyntaxAnalysis] --> ranges[Lazy revision-local utterance ranges]
+    ranges --> ordered{Disjoint ranges in source order?}
+    ordered -->|yes| nearby[Binary search for up to two candidates]
+    ordered -->|no| scan[Keep source-order candidates]
+    nearby --> cursor[Apply tier hit and endpoint affinity]
+    scan --> cursor
     cursor --> owner[Native UtteranceView]
     owner --> computed{Computed relationship available?}
     computed -->|yes| sink[Canonical early-exit selection]
@@ -1006,7 +1091,10 @@ evidence or count drift. The optional binding route delegates after handling
 absence. Binding consumes the selected main-tier slots and borrows the recorded
 words in one pass. Each retained slot owns the two sides of one positional pair.
 If one side ends early, drift reports the exact counts, including any surplus
-recorded words. Corroboration consumes the paired slots in their admitted order.
+recorded words. An unmatched untranscribed marker also causes drift. A surplus
+marker after the final matched word is detected when finishing placement. Its
+interval stays on the written tier, and the sidecar cannot supply a timing
+binding. Corroboration consumes the paired slots in their admitted order.
 
 One ordered traversal and one membership policy supply both the count and
 projection. The alignment phase carries the count-only observation of its
@@ -1029,8 +1117,8 @@ flowchart LR
     walk --> retained["Projection with borrowed words and roots"]
     retained --> binding["Match projected slots to recorded words"]
     tier --> binding
-    binding -->|counts differ| drift["Exact main and recorded counts"]
-    binding -->|counts agree| pairs["Count-matched positional pairs"]
+    binding -->|unplaced word or marker| drift["Exact counts and any stretch-placement refusal"]
+    binding -->|every recorded slot placed| pairs["Count-matched positional pairs"]
     pairs --> spelling["Lexical corroboration"]
     retained --> generation["Generated %wor"]
 ```
@@ -1261,6 +1349,31 @@ recorded outcome and is consumed by `Admitted::report`.
 Each `%phoaln` side must be one phone or one pause.
 `is_one_phone_or_pause` judges a side by counting the units the D8 scanner
 emits; it builds no source word and allocates nothing.
+
+The scanner retains the first pending diacritic's offset while admitting
+further leading diacritics. The base consumes that pending prefix to produce
+one phone. U+0335 extends the open phone if it follows a base or combining
+diacritic. Immediately after a directional diacritic, it belongs to that
+diacritic's role decision. The authored E773 examples express the resulting
+phone boundaries as `%phoaln` rows.
+
+For syllabification, the comparison borrows the spelling of a plain word
+or the only part of a one-part group. A group with several parts joins those
+parts in order. The authored E737 examples cover both group forms.
+
+```mermaid
+flowchart LR
+    first["First leading diacritic"] --> pending["Pending prefix carries its first offset"]
+    pending -->|Another leading diacritic| pending
+    pending -->|Base consumes the prefix| open["Open phone"]
+    open -->|Combining stroke follows a base or combining mark| open
+    open -->|Next phone or end| emit["Admitted phone for the alignment row"]
+    group["Admitted source group"] --> count{"Number of parts"}
+    count -->|One| borrow["Borrow the part's spelling"]
+    count -->|Several| join["Join parts in source order"]
+    borrow --> compare["Compare with the syllabified word"]
+    join --> compare
+```
 
 #### One admission per validation
 
@@ -1825,9 +1938,10 @@ before the splice (`PreChunk`), after it (`PostChunk`), a block chunk
 sorts a pre-splice chunk into kept or replaced, and `Geometry::translate`,
 which takes only a kept chunk, is the one route from the pre-splice numbering
 to the post-splice one; `Geometry::place` is the one route from a block chunk.
-`HostWindow` retains the admitted MOR items and partitions the numbered GRA
-relations into slices before and after them. Root search and result assembly
-visit those retained slices. `MatchedRedirects` admits the proposed item
+`HostWindow` retains the admitted MOR items and splits the numbered GRA
+relations at the replacement boundaries. It takes the first and last chunk
+from the actual replacement slice and carries the before and after slices
+into root search and result assembly. `MatchedRedirects` admits the proposed item
 targets against this window and the donor block. Resolving them visits every
 admitted old item and sizes the redirect table from the same window.
 The finished splice derives its write range from the retained items.
@@ -1853,12 +1967,14 @@ its own attachment policy and check the proposed GRA before publishing.
 flowchart TD
     request["Requested MOR item range"] --> items["Admit nonempty ReplacementItems"]
     host["Host GRA relations"] --> numbered["Check dense host numbering"]
-    items --> window["HostWindow retains replaced items and kept GRA slices"]
-    numbered --> window
+    items --> partition{"Split GRA at the replacement bounds"}
+    numbered --> partition
+    partition -->|"Host too short"| unchanged["Return the exact refusal"]
+    partition -->|"Fits"| window["HostWindow owns the split and its endpoints"]
     window --> attachment{"Place the requested root"}
     attachment -->|"Root refused"| fallback{"Caller offers an alternate?"}
     fallback -->|"Yes"| alternate{"Place alternate in the same window"}
-    fallback -->|"Decline"| unchanged["Return the exact refusal"]
+    fallback -->|"Decline"| unchanged
     alternate -->|"Refused"| unchanged
     alternate -->|"Placed"| redirects["Match the proposed targets to the admitted items"]
     attachment -->|"Placed"| redirects

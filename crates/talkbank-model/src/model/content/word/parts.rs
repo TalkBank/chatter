@@ -24,7 +24,7 @@
 //! pronounced material beside it. The splitter serves both [`Word::parts`]
 //! and validation.
 
-use super::{Word, WordContent};
+use super::{LexicalContribution, Word, WordContent};
 use crate::model::NonEmptyStr;
 
 mod decomposition;
@@ -221,33 +221,39 @@ impl<S> PartMaterial<S> {
     }
 }
 
-/// A slot's material after one more leaf, from what that leaf contributes:
-/// whether it is pronounced and the text it adds to the cleaned spelling,
-/// both [`super::LexicalContribution`]'s own statements. Pronounced material
-/// makes the part spoken, or repeated while nothing spells it. Text that is
-/// not pronounced is an omitted sound: it spells the part and leaves a part
-/// with nothing pronounced omitted.
+impl<'word> PartMaterial<NonEmptyStr<'word>> {
+    /// Admit one lexical leaf as slot material. Joins delimit slots and
+    /// structural markers contribute no spelling or sound to the slot.
+    fn from_contribution(contribution: LexicalContribution<'word>) -> Option<Self> {
+        match contribution {
+            LexicalContribution::Spoken(text) => NonEmptyStr::new(text).ok().map(Self::Spoken),
+            LexicalContribution::Omitted(text) => NonEmptyStr::new(text).ok().map(Self::Omitted),
+            LexicalContribution::Repeated(text) => {
+                NonEmptyStr::new(text).ok().map(|_| Self::Repeated)
+            }
+            LexicalContribution::Linkage | LexicalContribution::Structural => None,
+        }
+    }
+}
+
+/// Accumulate admitted material. Repetition supplies sound without spelling,
+/// and an omission supplies spelling without sound. A slot with both retains
+/// the written spelling and is pronounced.
 fn material_after<'word, S: SlotSpelling<'word>>(
     material: Option<PartMaterial<S>>,
-    pronounced: bool,
-    spelled: Option<NonEmptyStr<'word>>,
-) -> Option<PartMaterial<S>> {
+    next: PartMaterial<NonEmptyStr<'word>>,
+) -> PartMaterial<S> {
     use PartMaterial::{Omitted, Repeated, Spoken};
-    let spelling = |before: Option<S>, text: NonEmptyStr<'word>| match before {
-        Some(spelling) => spelling.push(text),
-        None => S::start(text),
-    };
-    match (material, pronounced, spelled) {
-        (material, false, None) => material,
-        (None | Some(Repeated), true, None) => Some(Repeated),
-        (None | Some(Repeated), true, Some(text)) | (Some(Repeated), false, Some(text)) => {
-            Some(Spoken(spelling(None, text)))
+    match (material, next) {
+        (None | Some(Repeated), Repeated) => Repeated,
+        (None | Some(Repeated), Spoken(text)) | (Some(Repeated), Omitted(text)) => {
+            Spoken(S::start(text))
         }
-        (Some(Spoken(before) | Omitted(before)), true, None) => Some(Spoken(before)),
-        (Some(Spoken(before) | Omitted(before)), true, Some(text))
-        | (Some(Spoken(before)), false, Some(text)) => Some(Spoken(spelling(Some(before), text))),
-        (None, false, Some(text)) => Some(Omitted(spelling(None, text))),
-        (Some(Omitted(before)), false, Some(text)) => Some(Omitted(spelling(Some(before), text))),
+        (Some(Spoken(before) | Omitted(before)), Repeated) => Spoken(before),
+        (Some(Spoken(before) | Omitted(before)), Spoken(text))
+        | (Some(Spoken(before)), Omitted(text)) => Spoken(before.push(text)),
+        (None, Omitted(text)) => Omitted(S::start(text)),
+        (Some(Omitted(before)), Omitted(text)) => Omitted(before.push(text)),
     }
 }
 
@@ -387,12 +393,9 @@ impl<'word, S: SlotSpelling<'word>> SlotReader<'word, S> {
                 }
                 last = edges.1;
             }
-            let contribution = leaf.contribution();
-            // An empty contribution (a recovered empty leaf) spells nothing.
-            let spelled = contribution
-                .cleaned_spelling()
-                .and_then(|text| NonEmptyStr::new(text).ok());
-            material = material_after(material, contribution.is_pronounced(), spelled);
+            if let Some(next) = PartMaterial::from_contribution(leaf.contribution()) {
+                material = Some(material_after(material, next));
+            }
         }
         let slot = PartSlot {
             // A part with no leaf of its own sits where the next one starts.

@@ -233,28 +233,24 @@ impl<'word> WordParts<'word> {
     /// spoken (`Santa_Claus`).
     #[must_use]
     pub fn as_linkage(&self) -> Option<Linkage<'_>> {
-        match self.composition() {
-            WordComposition::Linkage => {}
-            WordComposition::Simple
-            | WordComposition::Compound
-            | WordComposition::Cliticized
-            | WordComposition::Mixed => return None,
-        }
-        // Each spelling borrows its part from `self`, so the spellings live
-        // as long as this borrow of the parts.
-        fn spoken<'parts>(part: &'parts WordPart<'_>) -> Option<&'parts str> {
-            match part.material() {
-                PartMaterial::Spoken(text) => Some(text),
-                PartMaterial::Omitted(_) | PartMaterial::Repeated => None,
-            }
-        }
-        let first = spoken(&self.first)?;
-        let rest = self
+        let PartMaterial::Spoken(first) = self.first.material() else {
+            return None;
+        };
+        let mut linked = self
             .rest
             .iter()
-            .map(|(_, part)| spoken(part))
-            .collect::<Option<Vec<_>>>()?;
-        Some(Linkage { first, rest })
+            .map(|(join, part)| match (join, part.material()) {
+                (Join::Linkage, PartMaterial::Spoken(text)) => Some(text),
+                (Join::Linkage, PartMaterial::Omitted(_) | PartMaterial::Repeated)
+                | (Join::Compound | Join::Clitic, _) => None,
+            });
+        let second = linked.next().flatten()?;
+        let rest = linked.collect::<Option<_>>()?;
+        Some(Linkage {
+            first,
+            second,
+            rest,
+        })
     }
 }
 
@@ -264,6 +260,7 @@ impl<'word> WordParts<'word> {
 #[derive(Clone, Debug)]
 pub struct Linkage<'parts> {
     first: &'parts str,
+    second: &'parts str,
     rest: Vec<&'parts str>,
 }
 
@@ -272,7 +269,7 @@ impl Linkage<'_> {
     #[must_use]
     pub fn spelling(&self) -> String {
         let mut text = String::from(self.first);
-        for part in &self.rest {
+        for part in std::iter::once(self.second).chain(self.rest.iter().copied()) {
             text.push(Join::Linkage.as_char());
             text.push_str(part);
         }

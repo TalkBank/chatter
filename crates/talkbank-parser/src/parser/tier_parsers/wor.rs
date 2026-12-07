@@ -33,13 +33,13 @@ use lowering::{WorItemRejected, WorLowering};
 
 use crate::CstFailure;
 use crate::generated_views::{
-    AsRawNode, BulletNode, SourceBound, SourceMember, SourceSlice, TerminatorChoice,
-    WorWordItemNode, wor_tier_body,
+    AsRawNode, BulletNode, SourceBound, SourceMember, SourceSelectedMember, SourceSlice,
+    TerminatorChoice, WorWordItemNode, wor_tier_body,
 };
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::main_tier::structure::terminator::terminator_from_choice;
 use crate::parser::tree_parsing::main_tier::word::convert_word_node;
-use crate::parser::typed_cst::required_view_member;
+use crate::parser::typed_cst::{required_view_member, selected_view_member, selected_view_slice};
 use talkbank_model::model::dependent_tier::wor::{WorSeparator, WorTier};
 use talkbank_model::model::{Bullet, Terminator};
 use talkbank_model::{ErrorSink, ParseOutcome};
@@ -97,9 +97,12 @@ fn lower_body(
             };
             (items, ending)
         }
-        Some(wor_tier_body::Choice0::Alternative1(member)) => {
-            (WorLowering::new(0), wor_terminator(member)?)
-        }
+        Some(wor_tier_body::Choice0::Alternative1(member)) => (
+            WorLowering::new(0),
+            Some(wor_terminator_from_slice(selected_view_slice(
+                member, RULE,
+            )?)?),
+        ),
         Some(wor_tier_body::Choice0::Absent) => {
             return Err(CstFailure::DeterministicRuleMismatch { rule: RULE }.into());
         }
@@ -112,15 +115,17 @@ fn lower_body(
 
 fn wor_terminator(member: SourceMember<'_, '_>) -> Result<Option<Terminator>, CstFailure> {
     match member {
-        SourceMember::Present(node) => {
-            let choice = node
-                .typed::<TerminatorChoice>()
-                .ok_or(CstFailure::DeterministicRuleMismatch { rule: RULE })?;
-            Ok(Some(terminator_from_choice(&choice)))
-        }
+        SourceMember::Present(node) => wor_terminator_from_slice(node).map(Some),
         SourceMember::Missing(_) => Err(CstFailure::RecoveryInsideHealthyTier { rule: RULE }),
         SourceMember::Absent => Ok(None),
     }
+}
+
+fn wor_terminator_from_slice(node: SourceSlice<'_, '_>) -> Result<Terminator, CstFailure> {
+    let choice = node
+        .typed::<TerminatorChoice>()
+        .ok_or(CstFailure::DeterministicRuleMismatch { rule: RULE })?;
+    Ok(terminator_from_choice(&choice))
 }
 
 /// One `%wor` item, read from either grammar position that holds one.
@@ -149,11 +154,11 @@ fn separator<'tree, T: BoundKind<'tree>>(
 /// The positions for the first and later items express the same ordered
 /// grammar choice. Collapse both type families before timing association.
 enum ItemMember<'tree, 'source> {
-    Word(SourceMember<'tree, 'source>),
-    Bullet(SourceMember<'tree, 'source>),
-    Comma(SourceMember<'tree, 'source>),
-    Tag(SourceMember<'tree, 'source>),
-    Vocative(SourceMember<'tree, 'source>),
+    Word(SourceSelectedMember<'tree, 'source>),
+    Bullet(SourceSelectedMember<'tree, 'source>),
+    Comma(SourceSelectedMember<'tree, 'source>),
+    Tag(SourceSelectedMember<'tree, 'source>),
+    Vocative(SourceSelectedMember<'tree, 'source>),
     Absent,
 }
 
@@ -183,28 +188,20 @@ fn read_wor_item<'tree, 'source>(
     member: ItemMember<'tree, 'source>,
 ) -> Result<WorSourceItem<'tree, 'source>, CstFailure> {
     match member {
-        ItemMember::Word(word) => Ok(WorSourceItem::Word(required_view_member(
-            word,
-            RULE,
-            "wor_word_item",
-        )?)),
-        ItemMember::Bullet(bullet) => Ok(WorSourceItem::Bullet(required_view_member(
-            bullet, RULE, "bullet",
-        )?)),
+        ItemMember::Word(word) => Ok(WorSourceItem::Word(selected_view_member(word, RULE)?)),
+        ItemMember::Bullet(bullet) => {
+            Ok(WorSourceItem::Bullet(selected_view_member(bullet, RULE)?))
+        }
         ItemMember::Comma(comma) => Ok(separator(
-            required_view_member::<crate::generated_views::CommaNode>(comma, RULE, "comma")?,
+            selected_view_member::<crate::generated_views::CommaNode>(comma, RULE)?,
             WorSeparator::Comma,
         )),
         ItemMember::Tag(tag) => Ok(separator(
-            required_view_member::<crate::generated_views::TagMarkerNode>(tag, RULE, "tag_marker")?,
+            selected_view_member::<crate::generated_views::TagMarkerNode>(tag, RULE)?,
             WorSeparator::Tag,
         )),
         ItemMember::Vocative(vocative) => Ok(separator(
-            required_view_member::<crate::generated_views::VocativeMarkerNode>(
-                vocative,
-                RULE,
-                "vocative_marker",
-            )?,
+            selected_view_member::<crate::generated_views::VocativeMarkerNode>(vocative, RULE)?,
             WorSeparator::Vocative,
         )),
         ItemMember::Absent => Err(CstFailure::DeterministicRuleMismatch { rule: RULE }),

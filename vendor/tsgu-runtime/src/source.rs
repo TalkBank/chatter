@@ -282,13 +282,14 @@ const fn input_edit(edit: PlacedEdit) -> InputEdit {
     const fn point(point: BytePoint) -> Point {
         Point::new(point.row, point.column)
     }
+    let range = edit.range();
     InputEdit {
-        start_byte: edit.range.start,
-        old_end_byte: edit.range.old_end,
-        new_end_byte: edit.range.new_end,
-        start_position: point(edit.start),
-        old_end_position: point(edit.old_end),
-        new_end_position: point(edit.new_end),
+        start_byte: range.start,
+        old_end_byte: range.old_end,
+        new_end_byte: range.new_end,
+        start_position: point(edit.start()),
+        old_end_position: point(edit.old_end()),
+        new_end_position: point(edit.new_end()),
     }
 }
 

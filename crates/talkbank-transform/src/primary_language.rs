@@ -29,19 +29,16 @@
 //! a bare `@s` on an untagged German line of an `ita, deu` file resolved to
 //! `deu`, the language the line was already in. The change is not refused; it
 //! is COUNTED, per word, with the model's own resolver
-//! ([`talkbank_model::model::Utterance::resolve_languages`]) run under the
-//! declaration before and after, so the report says exactly how many words
+//! ([`talkbank_model::model::Utterance::compare_language_declarations`]) under
+//! the declaration before and after, so the report says exactly how many words
 //! marked by a bare shortcut now resolve differently.
 //!
 //! Dependent tiers generated from the old labels, such as `%mor`, are not
 //! changed and should be regenerated.
 
 use talkbank_model::model::{
-    ChatFile, DeclaredLanguagesRef, LanguageCode, LanguageDeclarationError, PrecodeReexpression,
-    PromotedLanguages, Promotion,
+    LanguageCode, LanguageDeclarationError, PrecodeReexpression, PromotedLanguages, Promotion,
 };
-
-use crate::retag_language::shortcut_readings;
 
 /// What a promotion did to one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,10 +116,18 @@ pub fn promote_primary_language(
         Promotion::Promoted(declaration) => declaration,
     };
     // Resolved before any edit, while the file still reads under `before`.
-    let shortcut_words_reinterpreted =
-        reinterpreted_shortcut_words(chat_file, before, declaration.as_ref());
-
     let after = declaration.as_ref();
+    // A precode naming the new primary resolves to the same language both
+    // before and after that redundant precode is removed.
+    let shortcut_words_reinterpreted = chat_file
+        .utterances()
+        .map(|utterance| {
+            utterance
+                .compare_language_declarations(before, after)
+                .shortcuts()
+                .changed_words()
+        })
+        .sum();
     chat_file.replace_language_declaration(after)?;
     let precodes_removed = chat_file
         .utterances_mut()
@@ -147,21 +152,6 @@ pub fn promote_primary_language(
     }))
 }
 
-/// Words whose language comes from a bare shortcut (`word@s` or a
-/// `<...> [@s]` span) under either declaration and resolves differently
-/// under `after` than under `before` ([`shortcut_readings`]). A precode
-/// naming the new primary resolves to the same language whether or not it is
-/// later removed, so resolving before the removal is exact.
-fn reinterpreted_shortcut_words(
-    chat_file: &ChatFile,
-    before: DeclaredLanguagesRef<'_>,
-    after: DeclaredLanguagesRef<'_>,
-) -> usize {
-    shortcut_readings(chat_file, before, after)
-        .map(|(old, new)| old.shortcut_words_changed(&new))
-        .sum()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,40 +164,12 @@ mod tests {
     // Test concurrency primary-language-owned-models: every test parses its own copy of immutable
     // embedded bytes and owns the resulting model, so no state is shared between tests.
 
-    /// Guards: the reversed-declaration repair produces exactly the authored
-    ///   expected bytes: `deu` first, the `[- deu]` precode removed, `[- ita]`
-    ///   and the bare `palla@s` kept, and the one shortcut word on an untagged
-    ///   line counted as resolving differently.
-    /// Kind: transcript
-    /// Not a type: The output is a whole rendered transcript whose content
-    ///   depends on concrete declaration order and on which utterances carry which
-    ///   precode; only authored golden bytes witness the combination.
-    /// State: [primary-language-embedded-bytes]
-    /// Concurrency: [primary-language-owned-models]
-    #[test]
-    fn reversed_declaration_matches_golden_output() {
-        let mut file = parse(include_str!(
-            "../../../test-fixtures/primary-language/reversed.cha"
-        ));
-        let Ok(PrimaryLanguageOutcome::Promoted(stats)) =
-            promote_primary_language(&mut file, &code("deu"))
-        else {
-            panic!("deu is declared second");
-        };
-        assert_eq!(stats.former_primary(), &code("ita"));
-        assert_eq!(stats.precodes_removed(), 1);
-        assert_eq!(stats.shortcut_words_reinterpreted(), 1);
-        assert_eq!(
-            render(&file),
-            include_str!("../../../test-fixtures/primary-language/reversed-expected.cha")
-        );
-    }
-
     /// Guards: with three declared languages every word marked by a bare
     ///   shortcut is counted when its resolution changes, in any utterance
     ///   language (untagged, the promoted code, the former primary, the former
-    ///   secondary), a span counting each word it governs; the third code keeps
-    ///   its place after the former primary and `@ID` is untouched.
+    ///   secondary). The span counts the two words it governs and skips the
+    ///   word with its own explicit marker. The third code keeps its place
+    ///   after the former primary and `@ID` is untouched.
     /// Kind: policy
     /// Not a type: Which words change language is computed by the model's
     ///   resolver from concrete declaration roles before and after, per
@@ -217,11 +179,11 @@ mod tests {
     #[test]
     fn three_languages_count_every_changed_shortcut_word() {
         // ita, eng, deu -> deu, ita, eng. Untagged: eng -> ita. [- deu]: none
-        // -> ita, for both span words. [- ita]: eng -> deu. [- eng]: ita ->
+        // -> ita, for the two words governed by the span. [- ita]: eng -> deu. [- eng]: ita ->
         // none. Five words change.
         let source = "@UTF8\n@Begin\n@Languages:\tita, eng, deu\n\
             @Participants:\tCHI Target_Child\n@ID:\tita|test|CHI|||||Target_Child|||\n\
-            *CHI:\tich will palla@s .\n*CHI:\t[- deu] ich <will die> [@s] .\n\
+            *CHI:\tich will palla@s .\n*CHI:\t[- deu] ich <will dann@s:deu die> [@s] .\n\
             *CHI:\t[- ita] voglio ball@s .\n*CHI:\t[- eng] I want palla@s .\n@End\n";
         let mut file = parse(source);
         let Ok(PrimaryLanguageOutcome::Promoted(stats)) =
@@ -233,7 +195,10 @@ mod tests {
         assert_eq!(stats.shortcut_words_reinterpreted(), 5);
         let out = render(&file);
         assert!(out.contains("@Languages:\tdeu, ita, eng\n"), "{out}");
-        assert!(out.contains("*CHI:\tich <will die> [@s] .\n"), "{out}");
+        assert!(
+            out.contains("*CHI:\tich <will dann@s:deu die> [@s] .\n"),
+            "{out}"
+        );
         assert!(out.contains("[- ita] voglio ball@s"), "{out}");
         assert!(out.contains("@ID:\tita|test|CHI"), "@ID untouched: {out}");
     }

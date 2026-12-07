@@ -20,8 +20,8 @@
 #[allow(unused_imports, reason = "a consumer may use only some of the runtime's names")]
 pub use ::tsgu_runtime::*;
 const _: () = assert!(
-    ::tsgu_runtime::CONTRACT == 4u32,
-    "this views module was generated for tsgu-runtime contract 4; regenerate it with the tree-sitter-grammar-utils that vendored this runtime, or vendor the runtime of the generator that wrote it"
+    ::tsgu_runtime::CONTRACT == 7u32,
+    "this views module was generated for tsgu-runtime contract 7; regenerate it with the tree-sitter-grammar-utils that vendored this runtime, or vendor the runtime of the generator that wrote it"
 );
 /// The tree-sitter-grammar-utils commit whose generator wrote this module.
 ///
@@ -30,7 +30,7 @@ const _: () = assert!(
 /// the vendored `tsgu-runtime` and `tsgu-kernel` to be of the same
 /// commit.
 pub const PRODUCER_REVISION: Option<&str> = Some(
-    "e8d6ddd2f3eb41aec839c6da4848f49557247967",
+    "620c2f0cabf6e08b54ef25421a6d7a39e0bafb16",
 );
 /// The generating grammar, as a type: the runtime's types below are
 /// instantiated at it, so a value of one grammar's types is never
@@ -73,6 +73,12 @@ pub type Agreement<'t> = ::tsgu_runtime::Agreement<'t, Generated>;
 pub type Member<'t> = ::tsgu_runtime::scope::Member<LanguageNode<'t>>;
 /// One position of a source-bound view.
 pub type SourceMember<'t, 's> = ::tsgu_runtime::scope::Member<SourceSlice<'t, 's>>;
+/// A selected singleton alternative in a native-node view.
+pub type SelectedMember<'t> = ::tsgu_runtime::scope::SelectedMember<LanguageNode<'t>>;
+/// A selected singleton alternative in a source-bound view.
+pub type SourceSelectedMember<'t, 's> = ::tsgu_runtime::scope::SelectedMember<
+    SourceSlice<'t, 's>,
+>;
 /// A walk of rule `R` over native nodes.
 pub type Walk<'t, R> = ::tsgu_runtime::PlacedWalk<
     LanguageNode<'t>,
@@ -2744,8 +2750,8 @@ for TerminatorChoice<'t, F> {
 pub mod act_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -2841,45 +2847,39 @@ pub mod act_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `act_tier_prefix`.
         #[must_use]
         pub fn act_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -2887,8 +2887,8 @@ pub mod act_dependent_tier {
 pub mod act_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -2963,8 +2963,8 @@ pub mod act_tier_prefix {
 pub mod activities_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -3060,45 +3060,39 @@ pub mod activities_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `activities_prefix`.
         #[must_use]
         pub fn activities_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -3106,8 +3100,8 @@ pub mod activities_header {
 pub mod activities_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -3182,8 +3176,8 @@ pub mod activities_prefix {
 pub mod add_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -3279,45 +3273,39 @@ pub mod add_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `add_tier_prefix`.
         #[must_use]
         pub fn add_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -3325,8 +3313,8 @@ pub mod add_dependent_tier {
 pub mod add_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -3401,8 +3389,8 @@ pub mod add_tier_prefix {
 pub mod age_format {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -3477,8 +3465,8 @@ pub mod age_format {
 pub mod alt_annotation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -3587,9 +3575,8 @@ pub mod alt_annotation {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -3597,25 +3584,22 @@ pub mod alt_annotation {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `right_bracket`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `padded_right_bracket`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(4), Pos(6)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(4), Pos(6))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(4)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(5)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -3625,44 +3609,38 @@ pub mod alt_annotation {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `"[=?"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `space`.
         #[must_use]
         pub fn space(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Field `text`: The child `annotation_content`.
         #[must_use]
         pub fn text(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part4(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
     }
 }
@@ -3670,8 +3648,8 @@ pub mod alt_annotation {
 pub mod alt_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -3767,45 +3745,39 @@ pub mod alt_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `alt_tier_prefix`.
         #[must_use]
         pub fn alt_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -3813,8 +3785,8 @@ pub mod alt_dependent_tier {
 pub mod alt_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -3889,8 +3861,8 @@ pub mod alt_tier_prefix {
 pub mod ampersand {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -3965,8 +3937,8 @@ pub mod ampersand {
 pub mod annotation_content {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -4041,8 +4013,8 @@ pub mod annotation_content {
 pub mod audio_value {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -4117,8 +4089,8 @@ pub mod audio_value {
 pub mod base_annotations {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -4245,97 +4217,84 @@ pub mod base_annotations {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `alt_annotation` or `code_switch_annotation` or `error_marker_annotation` or `exclude_marker` or `explanation_annotation` or `indexed_overlap_follows` or `indexed_overlap_precedes` or `para_annotation` or `percent_annotation` or `retrace_complete` or `retrace_multiple` or `retrace_partial` or `retrace_reformulation` or `scoped_contrastive_stressing` or `scoped_stressing` or `scoped_uncertain`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group2<'_, T> {
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `alt_annotation` or `code_switch_annotation` or `error_marker_annotation` or `exclude_marker` or `explanation_annotation` or `indexed_overlap_follows` or `indexed_overlap_precedes` or `para_annotation` or `percent_annotation` or `retrace_complete` or `retrace_multiple` or `retrace_partial` or `retrace_reformulation` or `scoped_contrastive_stressing` or `scoped_stressing` or `scoped_uncertain`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group2<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(2), Pos(4)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group2 { children, scope: *scope }
+                    Group2 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Parts in order.
         #[must_use]
         pub const fn part0(&self) -> Group1<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Group1 { children, scope: *scope }
+            Group1 { scope: *scope }
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -4343,8 +4302,8 @@ pub mod base_annotations {
 pub mod base_content_item {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -4478,9 +4437,8 @@ pub mod base_content_item {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -4488,57 +4446,54 @@ pub mod base_content_item {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `underline_begin`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `underline_end`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `pause_token`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `word_with_optional_annotations`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `nonword_with_optional_annotations`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `other_spoken_event`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// The child `long_feature`.
-        Alternative6(scope::Member<T>),
+        Alternative6(scope::SelectedMember<T>),
         /// The child `nonvocal`.
-        Alternative7(scope::Member<T>),
+        Alternative7(scope::SelectedMember<T>),
         /// The child `freecode`.
-        Alternative8(scope::Member<T>),
+        Alternative8(scope::SelectedMember<T>),
         /// The child `bullet`.
-        Alternative9(scope::Member<T>),
+        Alternative9(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(10)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(10))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(4)))
+                        Self::Alternative4(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(6)).contains(position) {
-                        Self::Alternative5(scope::member(children, scope, Pos(5)))
+                        Self::Alternative5(selection.last())
                     } else if scope::Span::new(Pos(6), Pos(7)).contains(position) {
-                        Self::Alternative6(scope::member(children, scope, Pos(6)))
+                        Self::Alternative6(selection.last())
                     } else if scope::Span::new(Pos(7), Pos(8)).contains(position) {
-                        Self::Alternative7(scope::member(children, scope, Pos(7)))
+                        Self::Alternative7(selection.last())
                     } else if scope::Span::new(Pos(8), Pos(9)).contains(position) {
-                        Self::Alternative8(scope::member(children, scope, Pos(8)))
+                        Self::Alternative8(selection.last())
                     } else {
-                        Self::Alternative9(scope::member(children, scope, Pos(9)))
+                        Self::Alternative9(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -4550,8 +4505,8 @@ pub mod base_content_item {
 pub mod bck_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -4647,45 +4602,39 @@ pub mod bck_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `bck_prefix`.
         #[must_use]
         pub fn bck_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -4693,8 +4642,8 @@ pub mod bck_header {
 pub mod bck_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -4769,8 +4718,8 @@ pub mod bck_prefix {
 pub mod begin_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -4853,31 +4802,27 @@ pub mod begin_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `"@Begin"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
 }
@@ -4885,8 +4830,8 @@ pub mod begin_header {
 pub mod bg_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -4985,56 +4930,47 @@ pub mod bg_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `bg_prefix`.
         #[must_use]
         pub fn bg_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part1(&self) -> Option<Group1<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(1), Pos(3)))
-                .is_some()
-            {
-                Some(Group1 { children, scope: *scope })
+            if scope::first_position(scope, scope::Span::new(Pos(1), Pos(3))).is_some() {
+                Some(Group1 { scope: *scope })
             } else {
                 None
             }
@@ -5042,9 +4978,8 @@ pub mod bg_header {
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -5052,8 +4987,8 @@ pub mod bg_header {
 pub mod bg_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -5128,8 +5063,8 @@ pub mod bg_prefix {
 pub mod birth_of_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -5238,59 +5173,51 @@ pub mod birth_of_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `birth_of_prefix`.
         #[must_use]
         pub fn birth_of_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Optional: The child `header_gap`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `speaker`.
         #[must_use]
         pub fn speaker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// Optional: The child `date_contents`.
         #[must_use]
         pub fn part4(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
     }
 }
@@ -5298,8 +5225,8 @@ pub mod birth_of_header {
 pub mod birth_of_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -5374,8 +5301,8 @@ pub mod birth_of_prefix {
 pub mod birthplace_of_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -5484,59 +5411,51 @@ pub mod birthplace_of_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `birthplace_of_prefix`.
         #[must_use]
         pub fn birthplace_of_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Optional: The child `header_gap`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `speaker`.
         #[must_use]
         pub fn speaker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part4(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
     }
 }
@@ -5544,8 +5463,8 @@ pub mod birthplace_of_header {
 pub mod birthplace_of_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -5620,8 +5539,8 @@ pub mod birthplace_of_prefix {
 pub mod blank_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -5704,31 +5623,27 @@ pub mod blank_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `blank_prefix`.
         #[must_use]
         pub fn blank_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
 }
@@ -5736,8 +5651,8 @@ pub mod blank_header {
 pub mod blank_line {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -5815,9 +5730,8 @@ pub mod blank_line {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> scope::Member<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            scope::member(children, scope, Pos(0))
+            let scope = &self.walk.scope();
+            scope::member(scope, Pos(0))
         }
     }
 }
@@ -5825,8 +5739,8 @@ pub mod blank_line {
 pub mod blank_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -5901,8 +5815,8 @@ pub mod blank_prefix {
 pub mod break_for_coding {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -5977,8 +5891,8 @@ pub mod break_for_coding {
 pub mod broken_question {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6053,8 +5967,8 @@ pub mod broken_question {
 pub mod bullet {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6152,52 +6066,45 @@ pub mod bullet {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `bullet_start`.
         #[must_use]
         pub fn bullet_start(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Field `start_time`: The child `bullet_timestamp`.
         #[must_use]
         pub fn start_time(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `"_"`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Field `end_time`: The child `bullet_timestamp`.
         #[must_use]
         pub fn end_time(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// The child `bullet_end`.
         #[must_use]
         pub fn bullet_end(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
 }
@@ -6205,8 +6112,8 @@ pub mod bullet {
 pub mod bullet_end {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6284,9 +6191,8 @@ pub mod bullet_end {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> scope::Member<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            scope::member(children, scope, Pos(0))
+            let scope = &self.walk.scope();
+            scope::member(scope, Pos(0))
         }
     }
 }
@@ -6294,8 +6200,8 @@ pub mod bullet_end {
 pub mod bullet_separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6370,8 +6276,8 @@ pub mod bullet_separator {
 pub mod bullet_start {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6449,9 +6355,8 @@ pub mod bullet_start {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> scope::Member<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            scope::member(children, scope, Pos(0))
+            let scope = &self.walk.scope();
+            scope::member(scope, Pos(0))
         }
     }
 }
@@ -6459,8 +6364,8 @@ pub mod bullet_start {
 pub mod bullet_timestamp {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6535,8 +6440,8 @@ pub mod bullet_timestamp {
 pub mod ca_continuation_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6611,8 +6516,8 @@ pub mod ca_continuation_marker {
 pub mod ca_delimiter {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6687,8 +6592,8 @@ pub mod ca_delimiter {
 pub mod ca_element {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6763,8 +6668,8 @@ pub mod ca_element {
 pub mod ca_no_break {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6839,8 +6744,8 @@ pub mod ca_no_break {
 pub mod ca_no_break_linker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6915,8 +6820,8 @@ pub mod ca_no_break_linker {
 pub mod ca_technical_break {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -6991,8 +6896,8 @@ pub mod ca_technical_break {
 pub mod ca_technical_break_linker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -7067,8 +6972,8 @@ pub mod ca_technical_break_linker {
 pub mod cod_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -7164,45 +7069,39 @@ pub mod cod_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `cod_tier_prefix`.
         #[must_use]
         pub fn cod_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -7210,8 +7109,8 @@ pub mod cod_dependent_tier {
 pub mod cod_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -7286,8 +7185,8 @@ pub mod cod_tier_prefix {
 pub mod code_switch_annotation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -7394,38 +7293,33 @@ pub mod code_switch_annotation {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `colon`.
         #[must_use]
         pub fn colon(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// Field `code`: The child `language_code`.
         #[must_use]
         pub fn code(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
         /// The child `code_switch_close`.
         #[must_use]
         pub fn code_switch_close(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -7433,9 +7327,9 @@ pub mod code_switch_annotation {
     #[derive(Clone, Debug)]
     pub enum Choice0<'v, T> {
         /// The child `right_bracket`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `padded_right_bracket`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// Parts in order.
         Alternative2(Group1<'v, T>),
         /// No child of any alternative was placed.
@@ -7443,19 +7337,16 @@ pub mod code_switch_annotation {
     }
     impl<'v, T: Copy + 'v> Choice0<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(1), Pos(6)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(1), Pos(6))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(1)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(2)))
+                        Self::Alternative1(selection.last())
                     } else {
-                        Self::Alternative2(Group1 { children, scope: *scope })
+                        Self::Alternative2(Group1 { scope: *scope })
                     }
                 }
                 None => Self::Absent,
@@ -7465,23 +7356,20 @@ pub mod code_switch_annotation {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `"[@s"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part1(&self) -> Choice0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
     }
 }
@@ -7489,8 +7377,8 @@ pub mod code_switch_annotation {
 pub mod code_switch_close {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -7565,8 +7453,8 @@ pub mod code_switch_close {
 pub mod coh_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -7662,45 +7550,39 @@ pub mod coh_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `coh_tier_prefix`.
         #[must_use]
         pub fn coh_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -7708,8 +7590,8 @@ pub mod coh_dependent_tier {
 pub mod coh_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -7784,8 +7666,8 @@ pub mod coh_tier_prefix {
 pub mod colon {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -7860,8 +7742,8 @@ pub mod colon {
 pub mod color_words_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -7957,45 +7839,39 @@ pub mod color_words_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `color_words_prefix`.
         #[must_use]
         pub fn color_words_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -8003,8 +7879,8 @@ pub mod color_words_header {
 pub mod color_words_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -8079,8 +7955,8 @@ pub mod color_words_prefix {
 pub mod com_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -8176,45 +8052,39 @@ pub mod com_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `com_tier_prefix`.
         #[must_use]
         pub fn com_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets_and_pics`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -8222,8 +8092,8 @@ pub mod com_dependent_tier {
 pub mod com_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -8298,8 +8168,8 @@ pub mod com_tier_prefix {
 pub mod comma {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -8374,8 +8244,8 @@ pub mod comma {
 pub mod comment_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -8471,45 +8341,39 @@ pub mod comment_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `comment_prefix`.
         #[must_use]
         pub fn comment_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets_and_pics`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -8517,8 +8381,8 @@ pub mod comment_header {
 pub mod comment_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -8593,8 +8457,8 @@ pub mod comment_prefix {
 pub mod content_item {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -8716,9 +8580,8 @@ pub mod content_item {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -8726,45 +8589,42 @@ pub mod content_item {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `base_content_item`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `group_with_annotations`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `quotation_with_optional_annotations`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `illegal_curly_quote`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `main_pho_group`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `main_sin_group`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// The child `ca_no_break_linker` or `ca_technical_break_linker` or `linker_lazy_overlap` or `linker_quick_uptake` or `linker_quick_uptake_overlap` or `linker_quotation_follows` or `linker_self_completion`.
-        Alternative6(scope::Member<T>),
+        Alternative6(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(7)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(7))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(4)))
+                        Self::Alternative4(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(6)).contains(position) {
-                        Self::Alternative5(scope::member(children, scope, Pos(5)))
+                        Self::Alternative5(selection.last())
                     } else {
-                        Self::Alternative6(scope::member(children, scope, Pos(6)))
+                        Self::Alternative6(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -8776,8 +8636,8 @@ pub mod content_item {
 pub mod contents {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -8935,9 +8795,8 @@ pub mod contents {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -8945,33 +8804,30 @@ pub mod contents {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `whitespaces`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `content_item`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `separator`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `overlap_point`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -8983,33 +8839,30 @@ pub mod contents {
     #[derive(Clone, Debug)]
     pub enum Choice1<T> {
         /// The child `whitespaces`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `content_item`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `separator`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `overlap_point`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice1<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(4), Pos(8)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(4), Pos(8))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(4)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(6)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(5)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(6), Pos(7)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(6)))
+                        Self::Alternative2(selection.last())
                     } else {
-                        Self::Alternative3(scope::member(children, scope, Pos(7)))
+                        Self::Alternative3(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -9019,45 +8872,39 @@ pub mod contents {
     /// One of several alternatives.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Choice1<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(4), Pos(8)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Choice1::read(children, scope)
+                    Choice1::read(scope)
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
         /// Repeated: One of several alternatives.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -9065,8 +8912,8 @@ pub mod contents {
 pub mod continuation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -9141,8 +8988,8 @@ pub mod continuation {
 pub mod date_contents {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -9225,9 +9072,8 @@ pub mod date_contents {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -9235,25 +9081,22 @@ pub mod date_contents {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `strict_date`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `generic_date`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(2)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(2))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -9265,8 +9108,8 @@ pub mod date_contents {
 pub mod date_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -9362,45 +9205,39 @@ pub mod date_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `date_prefix`.
         #[must_use]
         pub fn date_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `date_contents`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -9408,8 +9245,8 @@ pub mod date_header {
 pub mod date_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -9484,8 +9321,8 @@ pub mod date_prefix {
 pub mod def_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -9581,45 +9418,39 @@ pub mod def_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `def_tier_prefix`.
         #[must_use]
         pub fn def_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -9627,8 +9458,8 @@ pub mod def_dependent_tier {
 pub mod def_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -9703,8 +9534,8 @@ pub mod def_tier_prefix {
 pub mod double_quote {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -9779,8 +9610,8 @@ pub mod double_quote {
 pub mod eg_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -9879,56 +9710,47 @@ pub mod eg_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `eg_prefix`.
         #[must_use]
         pub fn eg_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part1(&self) -> Option<Group1<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(1), Pos(3)))
-                .is_some()
-            {
-                Some(Group1 { children, scope: *scope })
+            if scope::first_position(scope, scope::Span::new(Pos(1), Pos(3))).is_some() {
+                Some(Group1 { scope: *scope })
             } else {
                 None
             }
@@ -9936,9 +9758,8 @@ pub mod eg_header {
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -9946,8 +9767,8 @@ pub mod eg_header {
 pub mod eg_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10022,8 +9843,8 @@ pub mod eg_prefix {
 pub mod end_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10106,31 +9927,27 @@ pub mod end_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `"@End"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
 }
@@ -10138,8 +9955,8 @@ pub mod end_header {
 pub mod eng_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10235,45 +10052,39 @@ pub mod eng_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `eng_tier_prefix`.
         #[must_use]
         pub fn eng_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -10281,8 +10092,8 @@ pub mod eng_dependent_tier {
 pub mod eng_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10357,8 +10168,8 @@ pub mod eng_tier_prefix {
 pub mod err_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10454,45 +10265,39 @@ pub mod err_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `err_tier_prefix`.
         #[must_use]
         pub fn err_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -10500,8 +10305,8 @@ pub mod err_dependent_tier {
 pub mod err_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10576,8 +10381,8 @@ pub mod err_tier_prefix {
 pub mod error_marker_annotation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10652,8 +10457,8 @@ pub mod error_marker_annotation {
 pub mod ethnicity_value {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10728,8 +10533,8 @@ pub mod ethnicity_value {
 pub mod event {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10812,31 +10617,27 @@ pub mod event {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `event_marker`.
         #[must_use]
         pub fn event_marker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Field `description`: The child `event_segment`.
         #[must_use]
         pub fn description(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
 }
@@ -10844,8 +10645,8 @@ pub mod event {
 pub mod event_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10920,8 +10721,8 @@ pub mod event_marker {
 pub mod event_segment {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -10996,8 +10797,8 @@ pub mod event_segment {
 pub mod exclamation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -11072,8 +10873,8 @@ pub mod exclamation {
 pub mod exclude_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -11148,8 +10949,8 @@ pub mod exclude_marker {
 pub mod exp_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -11245,45 +11046,39 @@ pub mod exp_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `exp_tier_prefix`.
         #[must_use]
         pub fn exp_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -11291,8 +11086,8 @@ pub mod exp_dependent_tier {
 pub mod exp_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -11367,8 +11162,8 @@ pub mod exp_tier_prefix {
 pub mod explanation_annotation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -11477,9 +11272,8 @@ pub mod explanation_annotation {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -11487,25 +11281,22 @@ pub mod explanation_annotation {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `right_bracket`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `padded_right_bracket`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(4), Pos(6)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(4), Pos(6))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(4)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(5)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -11515,44 +11306,38 @@ pub mod explanation_annotation {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `"[="`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `space`.
         #[must_use]
         pub fn space(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Field `text`: The child `annotation_content`.
         #[must_use]
         pub fn text(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part4(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
     }
 }
@@ -11560,8 +11345,8 @@ pub mod explanation_annotation {
 pub mod fac_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -11657,45 +11442,39 @@ pub mod fac_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `fac_tier_prefix`.
         #[must_use]
         pub fn fac_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -11703,8 +11482,8 @@ pub mod fac_dependent_tier {
 pub mod fac_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -11779,8 +11558,8 @@ pub mod fac_tier_prefix {
 pub mod falling_to_low {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -11855,8 +11634,8 @@ pub mod falling_to_low {
 pub mod falling_to_mid {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -11931,8 +11710,8 @@ pub mod falling_to_mid {
 pub mod female_value {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -12007,8 +11786,8 @@ pub mod female_value {
 pub mod final_codes {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -12101,97 +11880,84 @@ pub mod final_codes {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `postcode`.
         #[must_use]
         pub fn postcode(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group2<'_, T> {
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `postcode`.
         #[must_use]
         pub fn postcode(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group2<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(2), Pos(4)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group2 { children, scope: *scope }
+                    Group2 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Parts in order.
         #[must_use]
         pub const fn part0(&self) -> Group1<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Group1 { children, scope: *scope }
+            Group1 { scope: *scope }
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -12199,8 +11965,8 @@ pub mod final_codes {
 pub mod flo_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -12296,45 +12062,39 @@ pub mod flo_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `flo_tier_prefix`.
         #[must_use]
         pub fn flo_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -12342,8 +12102,8 @@ pub mod flo_dependent_tier {
 pub mod flo_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -12418,8 +12178,8 @@ pub mod flo_tier_prefix {
 pub mod font_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -12515,45 +12275,39 @@ pub mod font_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `font_prefix`.
         #[must_use]
         pub fn font_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -12561,8 +12315,8 @@ pub mod font_header {
 pub mod font_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -12637,8 +12391,8 @@ pub mod font_prefix {
 pub mod form_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -12713,8 +12467,8 @@ pub mod form_marker {
 pub mod free_text {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -12819,9 +12573,8 @@ pub mod free_text {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -12829,25 +12582,22 @@ pub mod free_text {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `rest_of_line`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `continuation`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(2)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(2))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -12859,25 +12609,22 @@ pub mod free_text {
     #[derive(Clone, Debug)]
     pub enum Choice1<T> {
         /// The child `rest_of_line`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `continuation`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice1<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(2), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(2), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(2)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(3)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -12887,45 +12634,39 @@ pub mod free_text {
     /// One of several alternatives.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Choice1<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(2), Pos(4)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Choice1::read(children, scope)
+                    Choice1::read(scope)
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
         /// Repeated: One of several alternatives.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -12933,8 +12674,8 @@ pub mod free_text {
 pub mod freecode {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -13009,8 +12750,8 @@ pub mod freecode {
 pub mod full_document {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -13133,96 +12874,83 @@ pub mod full_document {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// The child `color_words_header` or `font_header` or `pid_header` or `window_header`.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(2)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(1))
+                    scope::member(scope, Pos(1))
                 })
         }
     }
     /// The child `line`.
     #[derive(Clone, Debug)]
     pub struct Repeat1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat1<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(3), Pos(4)),
                     &[RepeatId(1)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(3))
+                    scope::member(scope, Pos(3))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Optional: The child `utf8_header`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: The child `color_words_header` or `font_header` or `pid_header` or `window_header`.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// The child `begin_header`.
         #[must_use]
         pub fn begin_header(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Repeated: The child `line`.
         #[must_use]
         pub const fn part3(&self) -> Repeat1<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat1 { children, scope: *scope }
+            Repeat1 { scope: *scope }
         }
         /// The child `end_header`.
         #[must_use]
         pub fn end_header(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
 }
@@ -13230,8 +12958,8 @@ pub mod full_document {
 pub mod g_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -13330,56 +13058,47 @@ pub mod g_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `g_prefix`.
         #[must_use]
         pub fn g_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part1(&self) -> Option<Group1<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(1), Pos(3)))
-                .is_some()
-            {
-                Some(Group1 { children, scope: *scope })
+            if scope::first_position(scope, scope::Span::new(Pos(1), Pos(3))).is_some() {
+                Some(Group1 { scope: *scope })
             } else {
                 None
             }
@@ -13387,9 +13106,8 @@ pub mod g_header {
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -13397,8 +13115,8 @@ pub mod g_header {
 pub mod g_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -13473,8 +13191,8 @@ pub mod g_prefix {
 pub mod generic_date {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -13549,8 +13267,8 @@ pub mod generic_date {
 pub mod generic_id_language {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -13625,8 +13343,8 @@ pub mod generic_id_language {
 pub mod generic_id_ses {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -13701,8 +13419,8 @@ pub mod generic_id_ses {
 pub mod generic_id_sex {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -13777,8 +13495,8 @@ pub mod generic_id_sex {
 pub mod generic_media_status {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -13853,8 +13571,8 @@ pub mod generic_media_status {
 pub mod generic_media_type {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -13929,8 +13647,8 @@ pub mod generic_media_type {
 pub mod generic_number {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -14005,8 +13723,8 @@ pub mod generic_number {
 pub mod generic_option_name {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -14081,8 +13799,8 @@ pub mod generic_option_name {
 pub mod generic_recording_quality {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -14157,8 +13875,8 @@ pub mod generic_recording_quality {
 pub mod generic_time {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -14233,8 +13951,8 @@ pub mod generic_time {
 pub mod generic_transcription {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -14309,8 +14027,8 @@ pub mod generic_transcription {
 pub mod gls_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -14406,45 +14124,39 @@ pub mod gls_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `gls_tier_prefix`.
         #[must_use]
         pub fn gls_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -14452,8 +14164,8 @@ pub mod gls_dependent_tier {
 pub mod gls_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -14528,8 +14240,8 @@ pub mod gls_tier_prefix {
 pub mod gpx_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -14625,45 +14337,39 @@ pub mod gpx_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `gpx_tier_prefix`.
         #[must_use]
         pub fn gpx_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -14671,8 +14377,8 @@ pub mod gpx_dependent_tier {
 pub mod gpx_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -14747,8 +14453,8 @@ pub mod gpx_tier_prefix {
 pub mod gra_contents {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -14836,75 +14542,65 @@ pub mod gra_contents {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `gra_relation`.
         #[must_use]
         pub fn gra_relation(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(3)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group1 { children, scope: *scope }
+                    Group1 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `gra_relation`.
         #[must_use]
         pub fn gra_relation(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -14912,8 +14608,8 @@ pub mod gra_contents {
 pub mod gra_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -15006,45 +14702,39 @@ pub mod gra_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `gra_tier_prefix`.
         #[must_use]
         pub fn gra_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `gra_contents`.
         #[must_use]
         pub fn gra_contents(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -15052,8 +14742,8 @@ pub mod gra_dependent_tier {
 pub mod gra_head {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -15128,8 +14818,8 @@ pub mod gra_head {
 pub mod gra_index {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -15204,8 +14894,8 @@ pub mod gra_index {
 pub mod gra_relation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -15303,52 +14993,45 @@ pub mod gra_relation {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// Field `index`: The child `gra_index`.
         #[must_use]
         pub fn index(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `pipe`.
         #[must_use]
         pub fn pipe(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Field `head`: The child `gra_head`.
         #[must_use]
         pub fn head(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `pipe`.
         #[must_use]
         pub fn part3(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// Field `relation`: The child `gra_relation_name`.
         #[must_use]
         pub fn relation(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
 }
@@ -15356,8 +15039,8 @@ pub mod gra_relation {
 pub mod gra_relation_name {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -15432,8 +15115,8 @@ pub mod gra_relation_name {
 pub mod gra_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -15508,8 +15191,8 @@ pub mod gra_tier_prefix {
 pub mod greater_than {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -15584,8 +15267,8 @@ pub mod greater_than {
 pub mod group_with_annotations {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -15678,45 +15361,39 @@ pub mod group_with_annotations {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `less_than`.
         #[must_use]
         pub fn less_than(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Field `content`: The child `contents`.
         #[must_use]
         pub fn content(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `greater_than`.
         #[must_use]
         pub fn greater_than(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Field `annotations`: The child `base_annotations`.
         #[must_use]
         pub fn annotations(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -15724,8 +15401,8 @@ pub mod group_with_annotations {
 pub mod header_gap {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -15830,9 +15507,8 @@ pub mod header_gap {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -15840,25 +15516,22 @@ pub mod header_gap {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `space`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `tab`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(2)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(2))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -15870,25 +15543,22 @@ pub mod header_gap {
     #[derive(Clone, Debug)]
     pub enum Choice1<T> {
         /// The child `space`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `tab`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice1<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(2), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(2), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(2)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(3)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -15898,45 +15568,39 @@ pub mod header_gap {
     /// One of several alternatives.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Choice1<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(2), Pos(4)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Choice1::read(children, scope)
+                    Choice1::read(scope)
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
         /// Repeated: One of several alternatives.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -15944,8 +15608,8 @@ pub mod header_gap {
 pub mod header_sep {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -16033,38 +15697,33 @@ pub mod header_sep {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `colon`.
         #[must_use]
         pub fn colon(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tab`.
         #[must_use]
         pub fn tab(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `sep_trailing_space`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -16072,8 +15731,8 @@ pub mod header_sep {
 pub mod header_trailing_space {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -16148,8 +15807,8 @@ pub mod header_trailing_space {
 pub mod hyphen {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -16224,8 +15883,8 @@ pub mod hyphen {
 pub mod id_age {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -16303,9 +15962,8 @@ pub mod id_age {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -16313,19 +15971,15 @@ pub mod id_age {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `age_format`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// A part with no child.
         Alternative1,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(1)),
-            ) {
-                Some(_) => Self::Alternative0(scope::member(children, scope, Pos(0))),
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(1))) {
+                Some(selection) => Self::Alternative0(selection.last()),
                 None => Self::Alternative1,
             }
         }
@@ -16335,8 +15989,8 @@ pub mod id_age {
 pub mod id_contents {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -16681,202 +16335,173 @@ pub mod id_contents {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `id_corpus`.
         #[must_use]
         pub fn id_corpus(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group2<'_, T> {
         /// The child `id_age`.
         #[must_use]
         pub fn id_age(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(11))
+            scope::member(scope, Pos(11))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(12))
+            scope::member(scope, Pos(12))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group3<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group3<'_, T> {
         /// The child `id_sex`.
         #[must_use]
         pub fn id_sex(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(15))
+            scope::member(scope, Pos(15))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(16))
+            scope::member(scope, Pos(16))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group4<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group4<'_, T> {
         /// The child `id_group`.
         #[must_use]
         pub fn id_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(19))
+            scope::member(scope, Pos(19))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(20))
+            scope::member(scope, Pos(20))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group5<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group5<'_, T> {
         /// The child `id_ses`.
         #[must_use]
         pub fn id_ses(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(23))
+            scope::member(scope, Pos(23))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(24))
+            scope::member(scope, Pos(24))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group6<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group6<'_, T> {
         /// The child `id_education`.
         #[must_use]
         pub fn id_education(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(31))
+            scope::member(scope, Pos(31))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(32))
+            scope::member(scope, Pos(32))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group7<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group7<'_, T> {
         /// The child `id_custom_field`.
         #[must_use]
         pub fn id_custom_field(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(35))
+            scope::member(scope, Pos(35))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(36))
+            scope::member(scope, Pos(36))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Optional: The child `id_languages`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `pipe`.
         #[must_use]
         pub fn pipe(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part3(&self) -> Option<Group1<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(3), Pos(5)))
-                .is_some()
-            {
-                Some(Group1 { children, scope: *scope })
+            if scope::first_position(scope, scope::Span::new(Pos(3), Pos(5))).is_some() {
+                Some(Group1 { scope: *scope })
             } else {
                 None
             }
@@ -16884,54 +16509,46 @@ pub mod id_contents {
         /// The child `pipe`.
         #[must_use]
         pub fn part4(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part5(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(6))
+            scope::member(scope, Pos(6))
         }
         /// The child `id_speaker`.
         #[must_use]
         pub fn id_speaker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(7))
+            scope::member(scope, Pos(7))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part7(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(8))
+            scope::member(scope, Pos(8))
         }
         /// The child `pipe`.
         #[must_use]
         pub fn part8(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(9))
+            scope::member(scope, Pos(9))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part9(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(10))
+            scope::member(scope, Pos(10))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part10(&self) -> Option<Group2<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(11), Pos(13)))
-                .is_some()
+            if scope::first_position(scope, scope::Span::new(Pos(11), Pos(13))).is_some()
             {
-                Some(Group2 { children, scope: *scope })
+                Some(Group2 { scope: *scope })
             } else {
                 None
             }
@@ -16939,26 +16556,22 @@ pub mod id_contents {
         /// The child `pipe`.
         #[must_use]
         pub fn part11(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(13))
+            scope::member(scope, Pos(13))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part12(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(14))
+            scope::member(scope, Pos(14))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part13(&self) -> Option<Group3<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(15), Pos(17)))
-                .is_some()
+            if scope::first_position(scope, scope::Span::new(Pos(15), Pos(17))).is_some()
             {
-                Some(Group3 { children, scope: *scope })
+                Some(Group3 { scope: *scope })
             } else {
                 None
             }
@@ -16966,26 +16579,22 @@ pub mod id_contents {
         /// The child `pipe`.
         #[must_use]
         pub fn part14(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(17))
+            scope::member(scope, Pos(17))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part15(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(18))
+            scope::member(scope, Pos(18))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part16(&self) -> Option<Group4<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(19), Pos(21)))
-                .is_some()
+            if scope::first_position(scope, scope::Span::new(Pos(19), Pos(21))).is_some()
             {
-                Some(Group4 { children, scope: *scope })
+                Some(Group4 { scope: *scope })
             } else {
                 None
             }
@@ -16993,26 +16602,22 @@ pub mod id_contents {
         /// The child `pipe`.
         #[must_use]
         pub fn part17(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(21))
+            scope::member(scope, Pos(21))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part18(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(22))
+            scope::member(scope, Pos(22))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part19(&self) -> Option<Group5<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(23), Pos(25)))
-                .is_some()
+            if scope::first_position(scope, scope::Span::new(Pos(23), Pos(25))).is_some()
             {
-                Some(Group5 { children, scope: *scope })
+                Some(Group5 { scope: *scope })
             } else {
                 None
             }
@@ -17020,54 +16625,46 @@ pub mod id_contents {
         /// The child `pipe`.
         #[must_use]
         pub fn part20(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(25))
+            scope::member(scope, Pos(25))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part21(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(26))
+            scope::member(scope, Pos(26))
         }
         /// The child `id_role`.
         #[must_use]
         pub fn id_role(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(27))
+            scope::member(scope, Pos(27))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part23(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(28))
+            scope::member(scope, Pos(28))
         }
         /// The child `pipe`.
         #[must_use]
         pub fn part24(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(29))
+            scope::member(scope, Pos(29))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part25(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(30))
+            scope::member(scope, Pos(30))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part26(&self) -> Option<Group6<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(31), Pos(33)))
-                .is_some()
+            if scope::first_position(scope, scope::Span::new(Pos(31), Pos(33))).is_some()
             {
-                Some(Group6 { children, scope: *scope })
+                Some(Group6 { scope: *scope })
             } else {
                 None
             }
@@ -17075,26 +16672,22 @@ pub mod id_contents {
         /// The child `pipe`.
         #[must_use]
         pub fn part27(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(33))
+            scope::member(scope, Pos(33))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part28(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(34))
+            scope::member(scope, Pos(34))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part29(&self) -> Option<Group7<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(35), Pos(37)))
-                .is_some()
+            if scope::first_position(scope, scope::Span::new(Pos(35), Pos(37))).is_some()
             {
-                Some(Group7 { children, scope: *scope })
+                Some(Group7 { scope: *scope })
             } else {
                 None
             }
@@ -17102,9 +16695,8 @@ pub mod id_contents {
         /// The child `pipe`.
         #[must_use]
         pub fn part30(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(37))
+            scope::member(scope, Pos(37))
         }
     }
 }
@@ -17112,8 +16704,8 @@ pub mod id_contents {
 pub mod id_corpus {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -17188,8 +16780,8 @@ pub mod id_corpus {
 pub mod id_custom_field {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -17264,8 +16856,8 @@ pub mod id_custom_field {
 pub mod id_education {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -17340,8 +16932,8 @@ pub mod id_education {
 pub mod id_group {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -17416,8 +17008,8 @@ pub mod id_group {
 pub mod id_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -17510,45 +17102,39 @@ pub mod id_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `id_prefix`.
         #[must_use]
         pub fn id_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `id_contents`.
         #[must_use]
         pub fn id_contents(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -17556,8 +17142,8 @@ pub mod id_header {
 pub mod id_language {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -17640,9 +17226,8 @@ pub mod id_language {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -17650,25 +17235,22 @@ pub mod id_language {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `language_code`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `generic_id_language`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(2)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(2))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -17680,8 +17262,8 @@ pub mod id_language {
 pub mod id_languages {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -17839,9 +17421,8 @@ pub mod id_languages {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -17849,33 +17430,30 @@ pub mod id_languages {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `id_language`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `comma`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `space`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `tab`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -17887,33 +17465,30 @@ pub mod id_languages {
     #[derive(Clone, Debug)]
     pub enum Choice1<T> {
         /// The child `id_language`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `comma`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `space`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `tab`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice1<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(4), Pos(8)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(4), Pos(8))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(4)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(6)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(5)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(6), Pos(7)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(6)))
+                        Self::Alternative2(selection.last())
                     } else {
-                        Self::Alternative3(scope::member(children, scope, Pos(7)))
+                        Self::Alternative3(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -17923,45 +17498,39 @@ pub mod id_languages {
     /// One of several alternatives.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Choice1<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(4), Pos(8)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Choice1::read(children, scope)
+                    Choice1::read(scope)
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
         /// Repeated: One of several alternatives.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -17969,8 +17538,8 @@ pub mod id_languages {
 pub mod id_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -18045,8 +17614,8 @@ pub mod id_prefix {
 pub mod id_role {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -18121,8 +17690,8 @@ pub mod id_role {
 pub mod id_ses {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -18220,9 +17789,8 @@ pub mod id_ses {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -18230,33 +17798,30 @@ pub mod id_ses {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `ses_combined`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `ses_code_value`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `ethnicity_value`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `generic_id_ses`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -18268,8 +17833,8 @@ pub mod id_ses {
 pub mod id_sex {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -18361,9 +17926,8 @@ pub mod id_sex {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -18371,29 +17935,26 @@ pub mod id_sex {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `male_value`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `female_value`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `generic_id_sex`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(3)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(3))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -18405,8 +17966,8 @@ pub mod id_sex {
 pub mod id_speaker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -18481,8 +18042,8 @@ pub mod id_speaker {
 pub mod illegal_curly_quote {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -18557,8 +18118,8 @@ pub mod illegal_curly_quote {
 pub mod indexed_overlap_follows {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -18633,8 +18194,8 @@ pub mod indexed_overlap_follows {
 pub mod indexed_overlap_precedes {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -18709,8 +18270,8 @@ pub mod indexed_overlap_precedes {
 pub mod inline_pic {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -18785,8 +18346,8 @@ pub mod inline_pic {
 pub mod int_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -18882,45 +18443,39 @@ pub mod int_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `int_tier_prefix`.
         #[must_use]
         pub fn int_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -18928,8 +18483,8 @@ pub mod int_dependent_tier {
 pub mod int_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -19004,8 +18559,8 @@ pub mod int_tier_prefix {
 pub mod interrupted_question {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -19080,8 +18635,8 @@ pub mod interrupted_question {
 pub mod interruption {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -19156,8 +18711,8 @@ pub mod interruption {
 pub mod l1_of_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -19266,59 +18821,51 @@ pub mod l1_of_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `l1_of_prefix`.
         #[must_use]
         pub fn l1_of_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Optional: The child `header_gap`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `speaker`.
         #[must_use]
         pub fn speaker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// Optional: The child `language_code`.
         #[must_use]
         pub fn part4(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
     }
 }
@@ -19326,8 +18873,8 @@ pub mod l1_of_header {
 pub mod l1_of_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -19402,8 +18949,8 @@ pub mod l1_of_prefix {
 pub mod langcode {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -19504,9 +19051,8 @@ pub mod langcode {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -19514,25 +19060,22 @@ pub mod langcode {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `right_bracket`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `padded_right_bracket`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(3), Pos(5)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(3), Pos(5))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(3)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(4)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -19542,37 +19085,32 @@ pub mod langcode {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `"[-"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `space`.
         #[must_use]
         pub fn space(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Field `code`: The child `language_code`.
         #[must_use]
         pub fn code(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part3(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
     }
 }
@@ -19580,8 +19118,8 @@ pub mod langcode {
 pub mod language_code {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -19656,8 +19194,8 @@ pub mod language_code {
 pub mod language_comma_padding {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -19732,8 +19270,8 @@ pub mod language_comma_padding {
 pub mod languages_contents {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -19844,96 +19382,83 @@ pub mod languages_contents {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// Optional: The child `language_comma_padding`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `comma`.
         #[must_use]
         pub fn comma(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// The child `language_code`.
         #[must_use]
         pub fn language_code(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(5)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group1 { children, scope: *scope }
+                    Group1 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `language_code`.
         #[must_use]
         pub fn language_code(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// Optional: The child `header_trailing_space`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
     }
 }
@@ -19941,8 +19466,8 @@ pub mod languages_contents {
 pub mod languages_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20035,45 +19560,39 @@ pub mod languages_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `languages_prefix`.
         #[must_use]
         pub fn languages_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `languages_contents`.
         #[must_use]
         pub fn languages_contents(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -20081,8 +19600,8 @@ pub mod languages_header {
 pub mod languages_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20157,8 +19676,8 @@ pub mod languages_prefix {
 pub mod left_bracket {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20233,8 +19752,8 @@ pub mod left_bracket {
 pub mod left_double_quote {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20309,8 +19828,8 @@ pub mod left_double_quote {
 pub mod lengthening {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20385,8 +19904,8 @@ pub mod lengthening {
 pub mod less_than {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20461,8 +19980,8 @@ pub mod less_than {
 pub mod level_pitch {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20537,8 +20056,8 @@ pub mod level_pitch {
 pub mod line {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20669,9 +20188,8 @@ pub mod line {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -20679,33 +20197,30 @@ pub mod line {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `activities_header` or `bck_header` or `bg_header` or `birth_of_header` or `birthplace_of_header` or `blank_header` or `comment_header` or `date_header` or `eg_header` or `g_header` or `id_header` or `l1_of_header` or `languages_header` or `location_header` or `media_header` or `new_episode_header` or `number_header` or `options_header` or `page_header` or `participants_header` or `recording_quality_header` or `room_layout_header` or `situation_header` or `t_header` or `tape_location_header` or `thumbnail_header` or `time_duration_header` or `time_start_header` or `transcriber_header` or `transcription_header` or `types_header` or `unsupported_header` or `videos_header` or `warning_header`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `utterance`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `blank_line`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `unsupported_line`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -20717,8 +20232,8 @@ pub mod line {
 pub mod linker_lazy_overlap {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20793,8 +20308,8 @@ pub mod linker_lazy_overlap {
 pub mod linker_quick_uptake {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20869,8 +20384,8 @@ pub mod linker_quick_uptake {
 pub mod linker_quick_uptake_overlap {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -20945,8 +20460,8 @@ pub mod linker_quick_uptake_overlap {
 pub mod linker_quotation_follows {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -21021,8 +20536,8 @@ pub mod linker_quotation_follows {
 pub mod linker_self_completion {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -21097,8 +20612,8 @@ pub mod linker_self_completion {
 pub mod linkers {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -21215,97 +20730,84 @@ pub mod linkers {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `ca_no_break_linker` or `ca_technical_break_linker` or `linker_lazy_overlap` or `linker_quick_uptake` or `linker_quick_uptake_overlap` or `linker_quotation_follows` or `linker_self_completion`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group2<'_, T> {
         /// The child `ca_no_break_linker` or `ca_technical_break_linker` or `linker_lazy_overlap` or `linker_quick_uptake` or `linker_quick_uptake_overlap` or `linker_quotation_follows` or `linker_self_completion`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group2<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(2), Pos(4)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group2 { children, scope: *scope }
+                    Group2 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Parts in order.
         #[must_use]
         pub const fn part0(&self) -> Group1<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Group1 { children, scope: *scope }
+            Group1 { scope: *scope }
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -21313,8 +20815,8 @@ pub mod linkers {
 pub mod location_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -21410,45 +20912,39 @@ pub mod location_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `location_prefix`.
         #[must_use]
         pub fn location_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -21456,8 +20952,8 @@ pub mod location_header {
 pub mod location_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -21532,8 +21028,8 @@ pub mod location_prefix {
 pub mod long_feature {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -21616,9 +21112,8 @@ pub mod long_feature {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -21626,25 +21121,22 @@ pub mod long_feature {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `long_feature_begin`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `long_feature_end`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(2)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(2))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -21656,8 +21148,8 @@ pub mod long_feature {
 pub mod long_feature_begin {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -21745,38 +21237,33 @@ pub mod long_feature_begin {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `ampersand`.
         #[must_use]
         pub fn ampersand(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `long_feature_begin_marker`.
         #[must_use]
         pub fn long_feature_begin_marker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `long_feature_label`.
         #[must_use]
         pub fn long_feature_label(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -21784,8 +21271,8 @@ pub mod long_feature_begin {
 pub mod long_feature_begin_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -21860,8 +21347,8 @@ pub mod long_feature_begin_marker {
 pub mod long_feature_end {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -21949,38 +21436,33 @@ pub mod long_feature_end {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `ampersand`.
         #[must_use]
         pub fn ampersand(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `long_feature_end_marker`.
         #[must_use]
         pub fn long_feature_end_marker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `long_feature_label`.
         #[must_use]
         pub fn long_feature_label(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -21988,8 +21470,8 @@ pub mod long_feature_end {
 pub mod long_feature_end_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -22064,8 +21546,8 @@ pub mod long_feature_end_marker {
 pub mod long_feature_label {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -22140,8 +21622,8 @@ pub mod long_feature_label {
 pub mod main_pho_group {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -22229,38 +21711,33 @@ pub mod main_pho_group {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `pho_begin_group`.
         #[must_use]
         pub fn pho_begin_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `contents`.
         #[must_use]
         pub fn contents(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `pho_end_group`.
         #[must_use]
         pub fn pho_end_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -22268,8 +21745,8 @@ pub mod main_pho_group {
 pub mod main_sin_group {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -22357,38 +21834,33 @@ pub mod main_sin_group {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `sin_begin_group`.
         #[must_use]
         pub fn sin_begin_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `contents`.
         #[must_use]
         pub fn contents(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `sin_end_group`.
         #[must_use]
         pub fn sin_end_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -22396,8 +21868,8 @@ pub mod main_sin_group {
 pub mod main_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -22503,59 +21975,51 @@ pub mod main_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `star`.
         #[must_use]
         pub fn star(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Field `speaker`: The child `speaker`.
         #[must_use]
         pub fn speaker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `colon`.
         #[must_use]
         pub fn colon(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `tab`.
         #[must_use]
         pub fn tab(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// Optional: The child `sep_trailing_space`.
         #[must_use]
         pub fn part4(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
         /// The child `tier_body`.
         #[must_use]
         pub fn tier_body(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
     }
 }
@@ -22563,8 +22027,8 @@ pub mod main_tier {
 pub mod male_value {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -22639,8 +22103,8 @@ pub mod male_value {
 pub mod media_contents {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -22770,98 +22234,83 @@ pub mod media_contents {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
         /// The child `comma`.
         #[must_use]
         pub fn comma(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(6))
+            scope::member(scope, Pos(6))
         }
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(7))
+            scope::member(scope, Pos(7))
         }
         /// The child `media_status`.
         #[must_use]
         pub fn media_status(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(8))
+            scope::member(scope, Pos(8))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `media_filename`.
         #[must_use]
         pub fn media_filename(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `comma`.
         #[must_use]
         pub fn comma(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// The child `media_type`.
         #[must_use]
         pub fn media_type(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part5(&self) -> Option<Group1<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(5), Pos(9)))
-                .is_some()
-            {
-                Some(Group1 { children, scope: *scope })
+            if scope::first_position(scope, scope::Span::new(Pos(5), Pos(9))).is_some() {
+                Some(Group1 { scope: *scope })
             } else {
                 None
             }
@@ -22869,9 +22318,8 @@ pub mod media_contents {
         /// Optional: The child `header_trailing_space`.
         #[must_use]
         pub fn part6(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(9))
+            scope::member(scope, Pos(9))
         }
     }
 }
@@ -22879,8 +22327,8 @@ pub mod media_contents {
 pub mod media_filename {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -22963,31 +22411,27 @@ pub mod media_filename {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `double_quote`.
         #[must_use]
         pub fn double_quote(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `double_quote`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -23001,13 +22445,9 @@ pub mod media_filename {
     }
     impl<'v, T: Copy + 'v> Choice0<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(2)),
-            ) {
-                Some(_) => Self::Alternative0(Group0 { children, scope: *scope }),
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::first_position(scope, scope::Span::new(Pos(0), Pos(2))) {
+                Some(_) => Self::Alternative0(Group0 { scope: *scope }),
                 None => Self::Alternative1,
             }
         }
@@ -23017,8 +22457,8 @@ pub mod media_filename {
 pub mod media_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -23114,45 +22554,39 @@ pub mod media_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `media_prefix`.
         #[must_use]
         pub fn media_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `media_contents`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -23160,8 +22594,8 @@ pub mod media_header {
 pub mod media_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -23236,8 +22670,8 @@ pub mod media_prefix {
 pub mod media_status {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -23335,9 +22769,8 @@ pub mod media_status {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -23345,33 +22778,30 @@ pub mod media_status {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `missing_value`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `unlinked_value`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `notrans_value`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `generic_media_status`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -23383,8 +22813,8 @@ pub mod media_status {
 pub mod media_type {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -23482,9 +22912,8 @@ pub mod media_type {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -23492,33 +22921,30 @@ pub mod media_type {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `video_value`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `audio_value`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `missing_value`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `generic_media_type`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -23530,8 +22956,8 @@ pub mod media_type {
 pub mod missing_value {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -23606,8 +23032,8 @@ pub mod missing_value {
 pub mod mod_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -23700,45 +23126,39 @@ pub mod mod_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `mod_tier_prefix`.
         #[must_use]
         pub fn mod_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `pho_groups`.
         #[must_use]
         pub fn pho_groups(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -23746,8 +23166,8 @@ pub mod mod_dependent_tier {
 pub mod mod_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -23822,8 +23242,8 @@ pub mod mod_tier_prefix {
 pub mod modsyl_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -23919,45 +23339,39 @@ pub mod modsyl_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `modsyl_tier_prefix`.
         #[must_use]
         pub fn modsyl_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -23965,8 +23379,8 @@ pub mod modsyl_dependent_tier {
 pub mod modsyl_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -24041,8 +23455,8 @@ pub mod modsyl_tier_prefix {
 pub mod mor_content {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -24125,53 +23539,46 @@ pub mod mor_content {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// The child `mor_post_clitic`.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(2)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(1))
+                    scope::member(scope, Pos(1))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Field `main`: The child `mor_word`.
         #[must_use]
         pub fn main(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Field `post_clitics`: Repeated: The child `mor_post_clitic`.
         #[must_use]
         pub const fn post_clitics(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -24179,8 +23586,8 @@ pub mod mor_content {
 pub mod mor_contents {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -24325,107 +23732,91 @@ pub mod mor_contents {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group2<'_, T> {
         /// The child `mor_item_separator`.
         #[must_use]
         pub fn mor_item_separator(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `mor_content`.
         #[must_use]
         pub fn mor_content(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group2<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(3)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group2 { children, scope: *scope }
+                    Group2 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group3<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group3<'_, T> {
         /// The child `mor_terminator_separator`.
         #[must_use]
         pub fn mor_terminator_separator(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// The child `break_for_coding` or `broken_question` or `exclamation` or `interrupted_question` or `interruption` or `period` or `question` or `quoted_new_line` or `quoted_period_simple` or `self_interrupted_question` or `self_interruption` or `trailing_off` or `trailing_off_question`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group1<'v, T> {
         /// The child `mor_content`.
         #[must_use]
         pub fn mor_content(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part2(&self) -> Option<Group3<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(3), Pos(5)))
-                .is_some()
-            {
-                Some(Group3 { children, scope: *scope })
+            if scope::first_position(scope, scope::Span::new(Pos(3), Pos(5))).is_some() {
+                Some(Group3 { scope: *scope })
             } else {
                 None
             }
@@ -24438,23 +23829,20 @@ pub mod mor_contents {
         /// Parts in order.
         Alternative0(Group1<'v, T>),
         /// The child `break_for_coding` or `broken_question` or `exclamation` or `interrupted_question` or `interruption` or `period` or `question` or `quoted_new_line` or `quoted_period_simple` or `self_interrupted_question` or `self_interruption` or `trailing_off` or `trailing_off_question`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<'v, T: Copy + 'v> Choice0<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(6)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(6))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(5)).contains(position) {
-                        Self::Alternative0(Group1 { children, scope: *scope })
+                        Self::Alternative0(Group1 { scope: *scope })
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(5)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -24464,23 +23852,20 @@ pub mod mor_contents {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Choice0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(6))
+            scope::member(scope, Pos(6))
         }
     }
 }
@@ -24488,8 +23873,8 @@ pub mod mor_contents {
 pub mod mor_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -24582,45 +23967,39 @@ pub mod mor_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `mor_tier_prefix`.
         #[must_use]
         pub fn mor_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `mor_contents`.
         #[must_use]
         pub fn mor_contents(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -24628,8 +24007,8 @@ pub mod mor_dependent_tier {
 pub mod mor_feature {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -24712,31 +24091,27 @@ pub mod mor_feature {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `hyphen`.
         #[must_use]
         pub fn hyphen(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `mor_feature_value`.
         #[must_use]
         pub fn mor_feature_value(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
 }
@@ -24744,8 +24119,8 @@ pub mod mor_feature {
 pub mod mor_feature_value {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -24820,8 +24195,8 @@ pub mod mor_feature_value {
 pub mod mor_item_separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -24896,8 +24271,8 @@ pub mod mor_item_separator {
 pub mod mor_lemma {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -24972,8 +24347,8 @@ pub mod mor_lemma {
 pub mod mor_pos {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -25048,8 +24423,8 @@ pub mod mor_pos {
 pub mod mor_post_clitic {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -25132,31 +24507,27 @@ pub mod mor_post_clitic {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `tilde`.
         #[must_use]
         pub fn tilde(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `mor_word`.
         #[must_use]
         pub fn mor_word(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
 }
@@ -25164,8 +24535,8 @@ pub mod mor_post_clitic {
 pub mod mor_terminator_separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -25240,8 +24611,8 @@ pub mod mor_terminator_separator {
 pub mod mor_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -25316,8 +24687,8 @@ pub mod mor_tier_prefix {
 pub mod mor_word {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -25410,67 +24781,58 @@ pub mod mor_word {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// The child `mor_feature`.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(3), Pos(4)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(3))
+                    scope::member(scope, Pos(3))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `mor_pos`.
         #[must_use]
         pub fn mor_pos(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `pipe`.
         #[must_use]
         pub fn pipe(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `mor_lemma`.
         #[must_use]
         pub fn mor_lemma(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Repeated: The child `mor_feature`.
         #[must_use]
         pub const fn part3(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -25478,8 +24840,8 @@ pub mod mor_word {
 pub mod new_episode_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -25562,31 +24924,27 @@ pub mod new_episode_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `new_episode_prefix`.
         #[must_use]
         pub fn new_episode_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
 }
@@ -25594,8 +24952,8 @@ pub mod new_episode_header {
 pub mod new_episode_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -25670,8 +25028,8 @@ pub mod new_episode_prefix {
 pub mod newline {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -25746,8 +25104,8 @@ pub mod newline {
 pub mod non_colon_separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -25905,9 +25263,8 @@ pub mod non_colon_separator {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -25915,73 +25272,70 @@ pub mod non_colon_separator {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `comma`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `semicolon`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `tag_marker`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `vocative_marker`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `ca_continuation_marker`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `unmarked_ending`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// The child `uptake_symbol`.
-        Alternative6(scope::Member<T>),
+        Alternative6(scope::SelectedMember<T>),
         /// The child `ca_no_break`.
-        Alternative7(scope::Member<T>),
+        Alternative7(scope::SelectedMember<T>),
         /// The child `ca_technical_break`.
-        Alternative8(scope::Member<T>),
+        Alternative8(scope::SelectedMember<T>),
         /// The child `rising_to_high`.
-        Alternative9(scope::Member<T>),
+        Alternative9(scope::SelectedMember<T>),
         /// The child `rising_to_mid`.
-        Alternative10(scope::Member<T>),
+        Alternative10(scope::SelectedMember<T>),
         /// The child `level_pitch`.
-        Alternative11(scope::Member<T>),
+        Alternative11(scope::SelectedMember<T>),
         /// The child `falling_to_mid`.
-        Alternative12(scope::Member<T>),
+        Alternative12(scope::SelectedMember<T>),
         /// The child `falling_to_low`.
-        Alternative13(scope::Member<T>),
+        Alternative13(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(14)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(14))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(4)))
+                        Self::Alternative4(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(6)).contains(position) {
-                        Self::Alternative5(scope::member(children, scope, Pos(5)))
+                        Self::Alternative5(selection.last())
                     } else if scope::Span::new(Pos(6), Pos(7)).contains(position) {
-                        Self::Alternative6(scope::member(children, scope, Pos(6)))
+                        Self::Alternative6(selection.last())
                     } else if scope::Span::new(Pos(7), Pos(8)).contains(position) {
-                        Self::Alternative7(scope::member(children, scope, Pos(7)))
+                        Self::Alternative7(selection.last())
                     } else if scope::Span::new(Pos(8), Pos(9)).contains(position) {
-                        Self::Alternative8(scope::member(children, scope, Pos(8)))
+                        Self::Alternative8(selection.last())
                     } else if scope::Span::new(Pos(9), Pos(10)).contains(position) {
-                        Self::Alternative9(scope::member(children, scope, Pos(9)))
+                        Self::Alternative9(selection.last())
                     } else if scope::Span::new(Pos(10), Pos(11)).contains(position) {
-                        Self::Alternative10(scope::member(children, scope, Pos(10)))
+                        Self::Alternative10(selection.last())
                     } else if scope::Span::new(Pos(11), Pos(12)).contains(position) {
-                        Self::Alternative11(scope::member(children, scope, Pos(11)))
+                        Self::Alternative11(selection.last())
                     } else if scope::Span::new(Pos(12), Pos(13)).contains(position) {
-                        Self::Alternative12(scope::member(children, scope, Pos(12)))
+                        Self::Alternative12(selection.last())
                     } else {
-                        Self::Alternative13(scope::member(children, scope, Pos(13)))
+                        Self::Alternative13(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -25993,8 +25347,8 @@ pub mod non_colon_separator {
 pub mod nonvocal {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -26086,9 +25440,8 @@ pub mod nonvocal {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -26096,29 +25449,26 @@ pub mod nonvocal {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `nonvocal_begin`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `nonvocal_end`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `nonvocal_simple`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(3)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(3))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -26130,8 +25480,8 @@ pub mod nonvocal {
 pub mod nonvocal_begin {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -26219,38 +25569,33 @@ pub mod nonvocal_begin {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `ampersand`.
         #[must_use]
         pub fn ampersand(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `nonvocal_begin_marker`.
         #[must_use]
         pub fn nonvocal_begin_marker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `long_feature_label`.
         #[must_use]
         pub fn long_feature_label(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -26258,8 +25603,8 @@ pub mod nonvocal_begin {
 pub mod nonvocal_begin_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -26334,8 +25679,8 @@ pub mod nonvocal_begin_marker {
 pub mod nonvocal_end {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -26423,38 +25768,33 @@ pub mod nonvocal_end {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `ampersand`.
         #[must_use]
         pub fn ampersand(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `nonvocal_end_marker`.
         #[must_use]
         pub fn nonvocal_end_marker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `long_feature_label`.
         #[must_use]
         pub fn long_feature_label(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -26462,8 +25802,8 @@ pub mod nonvocal_end {
 pub mod nonvocal_end_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -26538,8 +25878,8 @@ pub mod nonvocal_end_marker {
 pub mod nonvocal_simple {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -26632,45 +25972,39 @@ pub mod nonvocal_simple {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `ampersand`.
         #[must_use]
         pub fn ampersand(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `nonvocal_begin_marker`.
         #[must_use]
         pub fn nonvocal_begin_marker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `long_feature_label`.
         #[must_use]
         pub fn long_feature_label(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `right_brace`.
         #[must_use]
         pub fn right_brace(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -26678,8 +26012,8 @@ pub mod nonvocal_simple {
 pub mod nonword {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -26762,9 +26096,8 @@ pub mod nonword {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -26772,25 +26105,22 @@ pub mod nonword {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `event`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `zero`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(2)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(2))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -26802,8 +26132,8 @@ pub mod nonword {
 pub mod nonword_with_optional_annotations {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -26886,31 +26216,27 @@ pub mod nonword_with_optional_annotations {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// Field `nonword`: The child `nonword`.
         #[must_use]
         pub fn nonword(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Field `annotations`: Optional: The child `base_annotations`.
         #[must_use]
         pub fn annotations(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
 }
@@ -26918,8 +26244,8 @@ pub mod nonword_with_optional_annotations {
 pub mod notrans_value {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -26994,8 +26320,8 @@ pub mod notrans_value {
 pub mod number_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -27091,45 +26417,39 @@ pub mod number_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `number_prefix`.
         #[must_use]
         pub fn number_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `number_option`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -27137,8 +26457,8 @@ pub mod number_header {
 pub mod number_option {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -27260,9 +26580,8 @@ pub mod number_option {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -27270,49 +26589,46 @@ pub mod number_option {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `"1"`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `"2"`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `"3"`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `"4"`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `"5"`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `"more"`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// The child `"audience"`.
-        Alternative6(scope::Member<T>),
+        Alternative6(scope::SelectedMember<T>),
         /// The child `generic_number`.
-        Alternative7(scope::Member<T>),
+        Alternative7(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(8)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(8))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(4)))
+                        Self::Alternative4(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(6)).contains(position) {
-                        Self::Alternative5(scope::member(children, scope, Pos(5)))
+                        Self::Alternative5(selection.last())
                     } else if scope::Span::new(Pos(6), Pos(7)).contains(position) {
-                        Self::Alternative6(scope::member(children, scope, Pos(6)))
+                        Self::Alternative6(selection.last())
                     } else {
-                        Self::Alternative7(scope::member(children, scope, Pos(7)))
+                        Self::Alternative7(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -27324,8 +26640,8 @@ pub mod number_option {
 pub mod number_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -27400,8 +26716,8 @@ pub mod number_prefix {
 pub mod option_name {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -27493,9 +26809,8 @@ pub mod option_name {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -27503,29 +26818,26 @@ pub mod option_name {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `"CA"`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `"NoAlign"`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `generic_option_name`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(3)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(3))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -27537,8 +26849,8 @@ pub mod option_name {
 pub mod options_contents {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -27642,89 +26954,77 @@ pub mod options_contents {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `comma`.
         #[must_use]
         pub fn comma(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `option_name`.
         #[must_use]
         pub fn option_name(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(4)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group1 { children, scope: *scope }
+                    Group1 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `option_name`.
         #[must_use]
         pub fn option_name(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// Optional: The child `header_trailing_space`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
 }
@@ -27732,8 +27032,8 @@ pub mod options_contents {
 pub mod options_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -27829,45 +27129,39 @@ pub mod options_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `options_prefix`.
         #[must_use]
         pub fn options_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `options_contents`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -27875,8 +27169,8 @@ pub mod options_header {
 pub mod options_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -27951,8 +27245,8 @@ pub mod options_prefix {
 pub mod ort_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -28048,45 +27342,39 @@ pub mod ort_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `ort_tier_prefix`.
         #[must_use]
         pub fn ort_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -28094,8 +27382,8 @@ pub mod ort_dependent_tier {
 pub mod ort_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -28170,8 +27458,8 @@ pub mod ort_tier_prefix {
 pub mod other_spoken_event {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -28269,52 +27557,45 @@ pub mod other_spoken_event {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `ampersand`.
         #[must_use]
         pub fn ampersand(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `star`.
         #[must_use]
         pub fn star(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `speaker`.
         #[must_use]
         pub fn speaker(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `colon`.
         #[must_use]
         pub fn colon(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// The child `standalone_word`.
         #[must_use]
         pub fn standalone_word(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
 }
@@ -28322,8 +27603,8 @@ pub mod other_spoken_event {
 pub mod overlap_point {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -28398,8 +27679,8 @@ pub mod overlap_point {
 pub mod padded_right_bracket {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -28474,8 +27755,8 @@ pub mod padded_right_bracket {
 pub mod page_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -28571,45 +27852,39 @@ pub mod page_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `page_prefix`.
         #[must_use]
         pub fn page_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `page_number`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -28617,8 +27892,8 @@ pub mod page_header {
 pub mod page_number {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -28693,8 +27968,8 @@ pub mod page_number {
 pub mod page_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -28769,8 +28044,8 @@ pub mod page_prefix {
 pub mod par_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -28866,45 +28141,39 @@ pub mod par_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `par_tier_prefix`.
         #[must_use]
         pub fn par_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -28912,8 +28181,8 @@ pub mod par_dependent_tier {
 pub mod par_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -28988,8 +28257,8 @@ pub mod par_tier_prefix {
 pub mod para_annotation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -29098,9 +28367,8 @@ pub mod para_annotation {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -29108,25 +28376,22 @@ pub mod para_annotation {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `right_bracket`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `padded_right_bracket`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(4), Pos(6)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(4), Pos(6))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(4)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(5)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -29136,44 +28401,38 @@ pub mod para_annotation {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `"[=!"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `space`.
         #[must_use]
         pub fn space(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Field `text`: The child `annotation_content`.
         #[must_use]
         pub fn text(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part4(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
     }
 }
@@ -29181,8 +28440,8 @@ pub mod para_annotation {
 pub mod participant {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -29281,82 +28540,71 @@ pub mod participant {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `participant_word_separator`.
         #[must_use]
         pub fn participant_word_separator(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `participant_word`.
         #[must_use]
         pub fn participant_word(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(3)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group1 { children, scope: *scope }
+                    Group1 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Field `code`: The child `speaker`.
         #[must_use]
         pub fn code(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -29364,8 +28612,8 @@ pub mod participant {
 pub mod participant_word {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -29440,8 +28688,8 @@ pub mod participant_word {
 pub mod participant_word_separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -29516,8 +28764,8 @@ pub mod participant_word_separator {
 pub mod participants_contents {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -29610,82 +28858,71 @@ pub mod participants_contents {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `comma`.
         #[must_use]
         pub fn comma(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `participant`.
         #[must_use]
         pub fn participant(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(4)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group1 { children, scope: *scope }
+                    Group1 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `participant`.
         #[must_use]
         pub fn participant(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -29693,8 +28930,8 @@ pub mod participants_contents {
 pub mod participants_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -29787,45 +29024,39 @@ pub mod participants_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `participants_prefix`.
         #[must_use]
         pub fn participants_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `participants_contents`.
         #[must_use]
         pub fn participants_contents(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -29833,8 +29064,8 @@ pub mod participants_header {
 pub mod participants_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -29909,8 +29140,8 @@ pub mod participants_prefix {
 pub mod pause_token {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -29985,8 +29216,8 @@ pub mod pause_token {
 pub mod percent_annotation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -30095,9 +29326,8 @@ pub mod percent_annotation {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -30105,25 +29335,22 @@ pub mod percent_annotation {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `right_bracket`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `padded_right_bracket`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(4), Pos(6)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(4), Pos(6))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(4)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(5)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -30133,44 +29360,38 @@ pub mod percent_annotation {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `"[%"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `space`.
         #[must_use]
         pub fn space(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Field `text`: The child `annotation_content`.
         #[must_use]
         pub fn text(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part4(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
     }
 }
@@ -30178,8 +29399,8 @@ pub mod percent_annotation {
 pub mod period {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -30254,8 +29475,8 @@ pub mod period {
 pub mod pho_begin_group {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -30330,8 +29551,8 @@ pub mod pho_begin_group {
 pub mod pho_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -30424,45 +29645,39 @@ pub mod pho_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `pho_tier_prefix`.
         #[must_use]
         pub fn pho_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `pho_groups`.
         #[must_use]
         pub fn pho_groups(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -30470,8 +29685,8 @@ pub mod pho_dependent_tier {
 pub mod pho_end_group {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -30546,8 +29761,8 @@ pub mod pho_end_group {
 pub mod pho_group {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -30640,38 +29855,33 @@ pub mod pho_group {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `pho_begin_group`.
         #[must_use]
         pub fn pho_begin_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `pho_grouped_content`.
         #[must_use]
         pub fn pho_grouped_content(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `pho_end_group`.
         #[must_use]
         pub fn pho_end_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -30679,7 +29889,7 @@ pub mod pho_group {
     #[derive(Clone, Debug)]
     pub enum Choice0<'v, T> {
         /// The child `pho_words`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// Parts in order.
         Alternative1(Group0<'v, T>),
         /// No child of any alternative was placed.
@@ -30687,17 +29897,14 @@ pub mod pho_group {
     }
     impl<'v, T: Copy + 'v> Choice0<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(Group0 { children, scope: *scope })
+                        Self::Alternative1(Group0 { scope: *scope })
                     }
                 }
                 None => Self::Absent,
@@ -30709,8 +29916,8 @@ pub mod pho_group {
 pub mod pho_group_separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -30785,8 +29992,8 @@ pub mod pho_group_separator {
 pub mod pho_grouped_content {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -30890,89 +30097,77 @@ pub mod pho_grouped_content {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `pho_word_separator`.
         #[must_use]
         pub fn pho_word_separator(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `pho_words`.
         #[must_use]
         pub fn pho_words(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(2), Pos(4)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group1 { children, scope: *scope }
+                    Group1 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `pho_words`.
         #[must_use]
         pub fn pho_words(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part2(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part3(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
 }
@@ -30980,8 +30175,8 @@ pub mod pho_grouped_content {
 pub mod pho_groups {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -31080,82 +30275,71 @@ pub mod pho_groups {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `pho_group_separator`.
         #[must_use]
         pub fn pho_group_separator(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `pho_group`.
         #[must_use]
         pub fn pho_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(3)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group1 { children, scope: *scope }
+                    Group1 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `pho_group`.
         #[must_use]
         pub fn pho_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -31163,8 +30347,8 @@ pub mod pho_groups {
 pub mod pho_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -31239,8 +30423,8 @@ pub mod pho_tier_prefix {
 pub mod pho_word {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -31315,8 +30499,8 @@ pub mod pho_word {
 pub mod pho_word_separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -31391,8 +30575,8 @@ pub mod pho_word_separator {
 pub mod pho_words {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -31470,9 +30654,8 @@ pub mod pho_words {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> scope::Member<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            scope::member(children, scope, Pos(0))
+            let scope = &self.walk.scope();
+            scope::member(scope, Pos(0))
         }
     }
 }
@@ -31480,8 +30663,8 @@ pub mod pho_words {
 pub mod phoaln_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -31577,45 +30760,39 @@ pub mod phoaln_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `phoaln_tier_prefix`.
         #[must_use]
         pub fn phoaln_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -31623,8 +30800,8 @@ pub mod phoaln_dependent_tier {
 pub mod phoaln_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -31699,8 +30876,8 @@ pub mod phoaln_tier_prefix {
 pub mod phoint_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -31796,45 +30973,39 @@ pub mod phoint_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `phoint_tier_prefix`.
         #[must_use]
         pub fn phoint_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -31842,8 +31013,8 @@ pub mod phoint_dependent_tier {
 pub mod phoint_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -31918,8 +31089,8 @@ pub mod phoint_tier_prefix {
 pub mod phosyl_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -32015,45 +31186,39 @@ pub mod phosyl_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `phosyl_tier_prefix`.
         #[must_use]
         pub fn phosyl_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -32061,8 +31226,8 @@ pub mod phosyl_dependent_tier {
 pub mod phosyl_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -32137,8 +31302,8 @@ pub mod phosyl_tier_prefix {
 pub mod pid_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -32234,45 +31399,39 @@ pub mod pid_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `pid_prefix`.
         #[must_use]
         pub fn pid_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -32280,8 +31439,8 @@ pub mod pid_header {
 pub mod pid_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -32356,8 +31515,8 @@ pub mod pid_prefix {
 pub mod pipe {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -32432,8 +31591,8 @@ pub mod pipe {
 pub mod pos_tag {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -32511,24 +31670,21 @@ pub mod pos_tag {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `"$"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
     }
 }
@@ -32536,8 +31692,8 @@ pub mod pos_tag {
 pub mod postcode {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -32652,9 +31808,8 @@ pub mod postcode {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -32662,25 +31817,22 @@ pub mod postcode {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `right_bracket`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `padded_right_bracket`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(4), Pos(6)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(4), Pos(6))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(4)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(5)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -32690,44 +31842,38 @@ pub mod postcode {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `"[+"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `space`.
         #[must_use]
         pub fn space(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Optional: Field `code`: The child `annotation_content`.
         #[must_use]
         pub fn part3(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part4(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
     }
 }
@@ -32735,8 +31881,8 @@ pub mod postcode {
 pub mod question {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -32811,8 +31957,8 @@ pub mod question {
 pub mod quotation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -32900,38 +32046,33 @@ pub mod quotation {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `left_double_quote`.
         #[must_use]
         pub fn left_double_quote(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `contents`.
         #[must_use]
         pub fn contents(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `right_double_quote`.
         #[must_use]
         pub fn right_double_quote(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -32939,8 +32080,8 @@ pub mod quotation {
 pub mod quotation_with_optional_annotations {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -33023,31 +32164,27 @@ pub mod quotation_with_optional_annotations {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// Field `quotation`: The child `quotation`.
         #[must_use]
         pub fn quotation(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Field `annotations`: Optional: The child `base_annotations`.
         #[must_use]
         pub fn annotations(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
 }
@@ -33055,8 +32192,8 @@ pub mod quotation_with_optional_annotations {
 pub mod quoted_new_line {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -33131,8 +32268,8 @@ pub mod quoted_new_line {
 pub mod quoted_period_simple {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -33207,8 +32344,8 @@ pub mod quoted_period_simple {
 pub mod recording_quality_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -33304,45 +32441,39 @@ pub mod recording_quality_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `recording_quality_prefix`.
         #[must_use]
         pub fn recording_quality_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `recording_quality_option`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -33350,8 +32481,8 @@ pub mod recording_quality_header {
 pub mod recording_quality_option {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -33461,9 +32592,8 @@ pub mod recording_quality_option {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -33471,41 +32601,38 @@ pub mod recording_quality_option {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `"1"`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `"2"`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `"3"`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `"4"`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `"5"`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `generic_recording_quality`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(6)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(6))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(4)))
+                        Self::Alternative4(selection.last())
                     } else {
-                        Self::Alternative5(scope::member(children, scope, Pos(5)))
+                        Self::Alternative5(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -33517,8 +32644,8 @@ pub mod recording_quality_option {
 pub mod recording_quality_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -33593,8 +32720,8 @@ pub mod recording_quality_prefix {
 pub mod repeated_form_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -33669,8 +32796,8 @@ pub mod repeated_form_marker {
 pub mod replacement {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -33796,74 +32923,64 @@ pub mod replacement {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `standalone_word`.
         #[must_use]
         pub fn standalone_word(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group2<'_, T> {
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
         /// The child `standalone_word`.
         #[must_use]
         pub fn standalone_word(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group2<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(4), Pos(6)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group2 { children, scope: *scope }
+                    Group2 { scope: *scope }
                 })
         }
     }
@@ -33872,25 +32989,22 @@ pub mod replacement {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `right_bracket`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `padded_right_bracket`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(6), Pos(8)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(6), Pos(8))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(6), Pos(7)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(6)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(7)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -33900,44 +33014,38 @@ pub mod replacement {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `left_bracket`.
         #[must_use]
         pub fn left_bracket(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `colon`.
         #[must_use]
         pub fn colon(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Parts in order.
         #[must_use]
         pub const fn part2(&self) -> Group1<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Group1 { children, scope: *scope }
+            Group1 { scope: *scope }
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part3(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part4(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
     }
 }
@@ -33945,8 +33053,8 @@ pub mod replacement {
 pub mod rest_of_line {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34021,8 +33129,8 @@ pub mod rest_of_line {
 pub mod retrace_complete {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34097,8 +33205,8 @@ pub mod retrace_complete {
 pub mod retrace_multiple {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34173,8 +33281,8 @@ pub mod retrace_multiple {
 pub mod retrace_partial {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34249,8 +33357,8 @@ pub mod retrace_partial {
 pub mod retrace_reformulation {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34325,8 +33433,8 @@ pub mod retrace_reformulation {
 pub mod right_brace {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34401,8 +33509,8 @@ pub mod right_brace {
 pub mod right_bracket {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34477,8 +33585,8 @@ pub mod right_bracket {
 pub mod right_double_quote {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34553,8 +33661,8 @@ pub mod right_double_quote {
 pub mod rising_to_high {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34629,8 +33737,8 @@ pub mod rising_to_high {
 pub mod rising_to_mid {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34705,8 +33813,8 @@ pub mod rising_to_mid {
 pub mod room_layout_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34802,45 +33910,39 @@ pub mod room_layout_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `room_layout_prefix`.
         #[must_use]
         pub fn room_layout_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -34848,8 +33950,8 @@ pub mod room_layout_header {
 pub mod room_layout_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -34924,8 +34026,8 @@ pub mod room_layout_prefix {
 pub mod scoped_contrastive_stressing {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35000,8 +34102,8 @@ pub mod scoped_contrastive_stressing {
 pub mod scoped_stressing {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35076,8 +34178,8 @@ pub mod scoped_stressing {
 pub mod scoped_uncertain {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35152,8 +34254,8 @@ pub mod scoped_uncertain {
 pub mod self_interrupted_question {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35228,8 +34330,8 @@ pub mod self_interrupted_question {
 pub mod self_interruption {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35304,8 +34406,8 @@ pub mod self_interruption {
 pub mod semicolon {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35380,8 +34482,8 @@ pub mod semicolon {
 pub mod sep_trailing_space {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35459,30 +34561,26 @@ pub mod sep_trailing_space {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Repeat0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Repeat0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Repeat0 { scope: *scope }
         }
     }
     /// The child `"\t"`.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(0), Pos(1)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(0))
+                    scope::member(scope, Pos(0))
                 })
         }
     }
@@ -35491,8 +34589,8 @@ pub mod sep_trailing_space {
 pub mod separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35575,9 +34673,8 @@ pub mod separator {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -35585,25 +34682,22 @@ pub mod separator {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `non_colon_separator`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `colon`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(2)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(2))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -35615,8 +34709,8 @@ pub mod separator {
 pub mod ses_code_value {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35691,8 +34785,8 @@ pub mod ses_code_value {
 pub mod ses_combined {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35767,8 +34861,8 @@ pub mod ses_combined {
 pub mod shortening {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -35890,9 +34984,8 @@ pub mod shortening {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -35900,25 +34993,22 @@ pub mod shortening {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `word_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `underscore`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(1), Pos(3)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(1), Pos(3))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(1)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(2)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -35930,25 +35020,22 @@ pub mod shortening {
     #[derive(Clone, Debug)]
     pub enum Choice1<T> {
         /// The child `word_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `underscore`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice1<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(3), Pos(5)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(3), Pos(5))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(3)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(4)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -35958,59 +35045,51 @@ pub mod shortening {
     /// One of several alternatives.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Choice1<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(3), Pos(5)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Choice1::read(children, scope)
+                    Choice1::read(scope)
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `"("`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part1(&self) -> Choice0<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
         /// Repeated: One of several alternatives.
         #[must_use]
         pub const fn part2(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// The child `")"`.
         #[must_use]
         pub fn part3(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
     }
 }
@@ -36018,8 +35097,8 @@ pub mod shortening {
 pub mod sin_begin_group {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -36094,8 +35173,8 @@ pub mod sin_begin_group {
 pub mod sin_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -36188,45 +35267,39 @@ pub mod sin_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `sin_tier_prefix`.
         #[must_use]
         pub fn sin_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `sin_groups`.
         #[must_use]
         pub fn sin_groups(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -36234,8 +35307,8 @@ pub mod sin_dependent_tier {
 pub mod sin_end_group {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -36310,8 +35383,8 @@ pub mod sin_end_group {
 pub mod sin_group {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -36404,38 +35477,33 @@ pub mod sin_group {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `sin_begin_group`.
         #[must_use]
         pub fn sin_begin_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `sin_grouped_content`.
         #[must_use]
         pub fn sin_grouped_content(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `sin_end_group`.
         #[must_use]
         pub fn sin_end_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -36443,7 +35511,7 @@ pub mod sin_group {
     #[derive(Clone, Debug)]
     pub enum Choice0<'v, T> {
         /// The child `sin_word`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// Parts in order.
         Alternative1(Group0<'v, T>),
         /// No child of any alternative was placed.
@@ -36451,17 +35519,14 @@ pub mod sin_group {
     }
     impl<'v, T: Copy + 'v> Choice0<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(Group0 { children, scope: *scope })
+                        Self::Alternative1(Group0 { scope: *scope })
                     }
                 }
                 None => Self::Absent,
@@ -36473,8 +35538,8 @@ pub mod sin_group {
 pub mod sin_group_separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -36549,8 +35614,8 @@ pub mod sin_group_separator {
 pub mod sin_grouped_content {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -36654,89 +35719,77 @@ pub mod sin_grouped_content {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `sin_word_separator`.
         #[must_use]
         pub fn sin_word_separator(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `sin_word`.
         #[must_use]
         pub fn sin_word(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(2), Pos(4)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group1 { children, scope: *scope }
+                    Group1 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `sin_word`.
         #[must_use]
         pub fn sin_word(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part2(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part3(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
 }
@@ -36744,8 +35797,8 @@ pub mod sin_grouped_content {
 pub mod sin_groups {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -36844,82 +35897,71 @@ pub mod sin_groups {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `sin_group_separator`.
         #[must_use]
         pub fn sin_group_separator(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `sin_group`.
         #[must_use]
         pub fn sin_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(3)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group1 { children, scope: *scope }
+                    Group1 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `sin_group`.
         #[must_use]
         pub fn sin_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -36927,8 +35969,8 @@ pub mod sin_groups {
 pub mod sin_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -37003,8 +36045,8 @@ pub mod sin_tier_prefix {
 pub mod sin_word {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -37082,9 +36124,8 @@ pub mod sin_word {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -37092,19 +36133,15 @@ pub mod sin_word {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `zero`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// A part with no child.
         Alternative1,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(1)),
-            ) {
-                Some(_) => Self::Alternative0(scope::member(children, scope, Pos(0))),
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(1))) {
+                Some(selection) => Self::Alternative0(selection.last()),
                 None => Self::Alternative1,
             }
         }
@@ -37114,8 +36151,8 @@ pub mod sin_word {
 pub mod sin_word_separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -37190,8 +36227,8 @@ pub mod sin_word_separator {
 pub mod sit_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -37287,45 +36324,39 @@ pub mod sit_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `sit_tier_prefix`.
         #[must_use]
         pub fn sit_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -37333,8 +36364,8 @@ pub mod sit_dependent_tier {
 pub mod sit_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -37409,8 +36440,8 @@ pub mod sit_tier_prefix {
 pub mod situation_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -37506,45 +36537,39 @@ pub mod situation_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `situation_prefix`.
         #[must_use]
         pub fn situation_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -37552,8 +36577,8 @@ pub mod situation_header {
 pub mod situation_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -37628,8 +36653,8 @@ pub mod situation_prefix {
 pub mod source_file {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -37812,9 +36837,8 @@ pub mod source_file {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -37822,45 +36846,42 @@ pub mod source_file {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `full_document`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `utterance`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `main_tier`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `act_dependent_tier` or `add_dependent_tier` or `alt_dependent_tier` or `cod_dependent_tier` or `coh_dependent_tier` or `com_dependent_tier` or `def_dependent_tier` or `eng_dependent_tier` or `err_dependent_tier` or `exp_dependent_tier` or `fac_dependent_tier` or `flo_dependent_tier` or `gls_dependent_tier` or `gpx_dependent_tier` or `gra_dependent_tier` or `int_dependent_tier` or `mod_dependent_tier` or `modsyl_dependent_tier` or `mor_dependent_tier` or `ort_dependent_tier` or `par_dependent_tier` or `pho_dependent_tier` or `phoaln_dependent_tier` or `phoint_dependent_tier` or `phosyl_dependent_tier` or `sin_dependent_tier` or `sit_dependent_tier` or `spa_dependent_tier` or `tim_dependent_tier` or `unsupported_dependent_tier` or `wor_dependent_tier` or `x_dependent_tier`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `activities_header` or `bck_header` or `bg_header` or `birth_of_header` or `birthplace_of_header` or `blank_header` or `comment_header` or `date_header` or `eg_header` or `g_header` or `id_header` or `l1_of_header` or `languages_header` or `location_header` or `media_header` or `new_episode_header` or `number_header` or `options_header` or `page_header` or `participants_header` or `recording_quality_header` or `room_layout_header` or `situation_header` or `t_header` or `tape_location_header` or `thumbnail_header` or `time_duration_header` or `time_start_header` or `transcriber_header` or `transcription_header` or `types_header` or `unsupported_header` or `videos_header` or `warning_header`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `color_words_header` or `font_header` or `pid_header` or `window_header`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// The child `standalone_word`.
-        Alternative6(scope::Member<T>),
+        Alternative6(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(7)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(7))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(4)))
+                        Self::Alternative4(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(6)).contains(position) {
-                        Self::Alternative5(scope::member(children, scope, Pos(5)))
+                        Self::Alternative5(selection.last())
                     } else {
-                        Self::Alternative6(scope::member(children, scope, Pos(6)))
+                        Self::Alternative6(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -37872,8 +36893,8 @@ pub mod source_file {
 pub mod spa_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -37969,45 +36990,39 @@ pub mod spa_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `spa_tier_prefix`.
         #[must_use]
         pub fn spa_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -38015,8 +37030,8 @@ pub mod spa_dependent_tier {
 pub mod spa_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -38091,8 +37106,8 @@ pub mod spa_tier_prefix {
 pub mod space {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -38167,8 +37182,8 @@ pub mod space {
 pub mod speaker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -38243,8 +37258,8 @@ pub mod speaker {
 pub mod standalone_word {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -38367,9 +37382,8 @@ pub mod standalone_word {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -38377,25 +37391,22 @@ pub mod standalone_word {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `word_prefix`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `zero`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(2)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(2))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -38407,25 +37418,22 @@ pub mod standalone_word {
     #[derive(Clone, Debug)]
     pub enum Choice1<T> {
         /// The child `form_marker`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `repeated_form_marker`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice1<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(3), Pos(5)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(3), Pos(5))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(3)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(4)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -38435,19 +37443,15 @@ pub mod standalone_word {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// Optional: One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Option<Choice0<T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(0), Pos(2)))
-                .is_some()
-            {
-                Some(Choice0::read(children, scope))
+            if scope::first_position(scope, scope::Span::new(Pos(0), Pos(2))).is_some() {
+                Some(Choice0::read(scope))
             } else {
                 None
             }
@@ -38455,19 +37459,15 @@ pub mod standalone_word {
         /// The child `word_body`.
         #[must_use]
         pub fn word_body(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Optional: One of several alternatives.
         #[must_use]
         pub fn part2(&self) -> Option<Choice1<T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(3), Pos(5)))
-                .is_some()
-            {
-                Some(Choice1::read(children, scope))
+            if scope::first_position(scope, scope::Span::new(Pos(3), Pos(5))).is_some() {
+                Some(Choice1::read(scope))
             } else {
                 None
             }
@@ -38475,16 +37475,14 @@ pub mod standalone_word {
         /// Optional: The child `word_lang_suffix`.
         #[must_use]
         pub fn part3(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
         /// Optional: The child `pos_tag`.
         #[must_use]
         pub fn part4(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(6))
+            scope::member(scope, Pos(6))
         }
     }
 }
@@ -38492,8 +37490,8 @@ pub mod standalone_word {
 pub mod star {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -38568,8 +37566,8 @@ pub mod star {
 pub mod stress_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -38644,8 +37642,8 @@ pub mod stress_marker {
 pub mod strict_date {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -38720,8 +37718,8 @@ pub mod strict_date {
 pub mod strict_time {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -38796,8 +37794,8 @@ pub mod strict_time {
 pub mod syllable_pause {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -38872,8 +37870,8 @@ pub mod syllable_pause {
 pub mod t_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -38969,45 +37967,39 @@ pub mod t_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `t_prefix`.
         #[must_use]
         pub fn t_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -39015,8 +38007,8 @@ pub mod t_header {
 pub mod t_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -39091,8 +38083,8 @@ pub mod t_prefix {
 pub mod tab {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -39167,8 +38159,8 @@ pub mod tab {
 pub mod tag_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -39243,8 +38235,8 @@ pub mod tag_marker {
 pub mod tape_location_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -39340,45 +38332,39 @@ pub mod tape_location_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `tape_location_prefix`.
         #[must_use]
         pub fn tape_location_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -39386,8 +38372,8 @@ pub mod tape_location_header {
 pub mod tape_location_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -39462,8 +38448,8 @@ pub mod tape_location_prefix {
 pub mod text_segment {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -39538,8 +38524,8 @@ pub mod text_segment {
 pub mod text_with_bullets {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -39692,53 +38678,46 @@ pub mod text_with_bullets {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// The child `space`.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(2), Pos(3)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(2))
+                    scope::member(scope, Pos(2))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group1<'v, T> {
         /// The child `bullet`.
         #[must_use]
         pub fn bullet(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Repeated: The child `space`.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -39746,29 +38725,26 @@ pub mod text_with_bullets {
     #[derive(Clone, Debug)]
     pub enum Choice0<'v, T> {
         /// The child `text_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// Parts in order.
         Alternative1(Group1<'v, T>),
         /// The child `continuation`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<'v, T: Copy + 'v> Choice0<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(4)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(4))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(3)).contains(position) {
-                        Self::Alternative1(Group1 { children, scope: *scope })
+                        Self::Alternative1(Group1 { scope: *scope })
                     } else {
-                        Self::Alternative2(scope::member(children, scope, Pos(3)))
+                        Self::Alternative2(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -39778,45 +38754,39 @@ pub mod text_with_bullets {
     /// The child `space`.
     #[derive(Clone, Debug)]
     pub struct Repeat1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat1<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(6), Pos(7)),
                     &[RepeatId(1), RepeatId(2)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(6))
+                    scope::member(scope, Pos(6))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group2<'v, T> {
         /// The child `bullet`.
         #[must_use]
         pub fn bullet(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
         /// Repeated: The child `space`.
         #[must_use]
         pub const fn part1(&self) -> Repeat1<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat1 { children, scope: *scope }
+            Repeat1 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -39824,29 +38794,26 @@ pub mod text_with_bullets {
     #[derive(Clone, Debug)]
     pub enum Choice1<'v, T> {
         /// The child `text_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// Parts in order.
         Alternative1(Group2<'v, T>),
         /// The child `continuation`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<'v, T: Copy + 'v> Choice1<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(4), Pos(8)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(4), Pos(8))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(4)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(7)).contains(position) {
-                        Self::Alternative1(Group2 { children, scope: *scope })
+                        Self::Alternative1(Group2 { scope: *scope })
                     } else {
-                        Self::Alternative2(scope::member(children, scope, Pos(7)))
+                        Self::Alternative2(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -39856,45 +38823,39 @@ pub mod text_with_bullets {
     /// One of several alternatives.
     #[derive(Clone, Debug)]
     pub struct Repeat2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat2<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Choice1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(4), Pos(8)),
                     &[RepeatId(1)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Choice1::read(children, scope)
+                    Choice1::read(scope)
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Choice0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
         /// Repeated: One of several alternatives.
         #[must_use]
         pub const fn part1(&self) -> Repeat2<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat2 { children, scope: *scope }
+            Repeat2 { scope: *scope }
         }
     }
 }
@@ -39902,8 +38863,8 @@ pub mod text_with_bullets {
 pub mod text_with_bullets_and_pics {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -40109,97 +39070,84 @@ pub mod text_with_bullets_and_pics {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// The child `space`.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(2), Pos(3)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(2))
+                    scope::member(scope, Pos(2))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group1<'v, T> {
         /// The child `bullet`.
         #[must_use]
         pub fn bullet(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Repeated: The child `space`.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
     /// The child `space`.
     #[derive(Clone, Debug)]
     pub struct Repeat1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat1<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(4), Pos(5)),
                     &[RepeatId(1)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(4))
+                    scope::member(scope, Pos(4))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group2<'v, T> {
         /// The child `inline_pic`.
         #[must_use]
         pub fn inline_pic(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// Repeated: The child `space`.
         #[must_use]
         pub const fn part1(&self) -> Repeat1<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat1 { children, scope: *scope }
+            Repeat1 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -40207,33 +39155,30 @@ pub mod text_with_bullets_and_pics {
     #[derive(Clone, Debug)]
     pub enum Choice0<'v, T> {
         /// The child `text_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// Parts in order.
         Alternative1(Group1<'v, T>),
         /// Parts in order.
         Alternative2(Group2<'v, T>),
         /// The child `continuation`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<'v, T: Copy + 'v> Choice0<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(6)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(6))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(3)).contains(position) {
-                        Self::Alternative1(Group1 { children, scope: *scope })
+                        Self::Alternative1(Group1 { scope: *scope })
                     } else if scope::Span::new(Pos(3), Pos(5)).contains(position) {
-                        Self::Alternative2(Group2 { children, scope: *scope })
+                        Self::Alternative2(Group2 { scope: *scope })
                     } else {
-                        Self::Alternative3(scope::member(children, scope, Pos(5)))
+                        Self::Alternative3(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -40243,89 +39188,77 @@ pub mod text_with_bullets_and_pics {
     /// The child `space`.
     #[derive(Clone, Debug)]
     pub struct Repeat2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat2<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(8), Pos(9)),
                     &[RepeatId(2), RepeatId(3)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(8))
+                    scope::member(scope, Pos(8))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group3<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group3<'v, T> {
         /// The child `bullet`.
         #[must_use]
         pub fn bullet(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(7))
+            scope::member(scope, Pos(7))
         }
         /// Repeated: The child `space`.
         #[must_use]
         pub const fn part1(&self) -> Repeat2<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat2 { children, scope: *scope }
+            Repeat2 { scope: *scope }
         }
     }
     /// The child `space`.
     #[derive(Clone, Debug)]
     pub struct Repeat3<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat3<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(10), Pos(11)),
                     &[RepeatId(2), RepeatId(4)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(10))
+                    scope::member(scope, Pos(10))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group4<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group4<'v, T> {
         /// The child `inline_pic`.
         #[must_use]
         pub fn inline_pic(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(9))
+            scope::member(scope, Pos(9))
         }
         /// Repeated: The child `space`.
         #[must_use]
         pub const fn part1(&self) -> Repeat3<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat3 { children, scope: *scope }
+            Repeat3 { scope: *scope }
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -40333,33 +39266,30 @@ pub mod text_with_bullets_and_pics {
     #[derive(Clone, Debug)]
     pub enum Choice1<'v, T> {
         /// The child `text_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// Parts in order.
         Alternative1(Group3<'v, T>),
         /// Parts in order.
         Alternative2(Group4<'v, T>),
         /// The child `continuation`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<'v, T: Copy + 'v> Choice1<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(6), Pos(12)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(6), Pos(12))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(6), Pos(7)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(6)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(7), Pos(9)).contains(position) {
-                        Self::Alternative1(Group3 { children, scope: *scope })
+                        Self::Alternative1(Group3 { scope: *scope })
                     } else if scope::Span::new(Pos(9), Pos(11)).contains(position) {
-                        Self::Alternative2(Group4 { children, scope: *scope })
+                        Self::Alternative2(Group4 { scope: *scope })
                     } else {
-                        Self::Alternative3(scope::member(children, scope, Pos(11)))
+                        Self::Alternative3(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -40369,45 +39299,39 @@ pub mod text_with_bullets_and_pics {
     /// One of several alternatives.
     #[derive(Clone, Debug)]
     pub struct Repeat4<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat4<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Choice1<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(6), Pos(12)),
                     &[RepeatId(2)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Choice1::read(children, scope)
+                    Choice1::read(scope)
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Choice0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice0::read(children, scope)
+            Choice0::read(scope)
         }
         /// Repeated: One of several alternatives.
         #[must_use]
         pub const fn part1(&self) -> Repeat4<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat4 { children, scope: *scope }
+            Repeat4 { scope: *scope }
         }
     }
 }
@@ -40415,8 +39339,8 @@ pub mod text_with_bullets_and_pics {
 pub mod thumbnail_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -40509,45 +39433,39 @@ pub mod thumbnail_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `thumbnail_prefix`.
         #[must_use]
         pub fn thumbnail_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `free_text`.
         #[must_use]
         pub fn free_text(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -40555,8 +39473,8 @@ pub mod thumbnail_header {
 pub mod thumbnail_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -40631,8 +39549,8 @@ pub mod thumbnail_prefix {
 pub mod tier_body {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -40737,56 +39655,47 @@ pub mod tier_body {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `langcode`.
         #[must_use]
         pub fn langcode(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Field `linkers`: Optional: The child `linkers`.
         #[must_use]
         pub fn linkers(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Field `language_code`: Optional: Parts in order.
         #[must_use]
         pub fn language_code(&self) -> Option<Group1<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(1), Pos(3)))
-                .is_some()
-            {
-                Some(Group1 { children, scope: *scope })
+            if scope::first_position(scope, scope::Span::new(Pos(1), Pos(3))).is_some() {
+                Some(Group1 { scope: *scope })
             } else {
                 None
             }
@@ -40794,16 +39703,14 @@ pub mod tier_body {
         /// Field `content`: The child `contents`.
         #[must_use]
         pub fn content(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// Field `ending`: The child `utterance_end`.
         #[must_use]
         pub fn ending(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
     }
 }
@@ -40811,8 +39718,8 @@ pub mod tier_body {
 pub mod tier_sep {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -40900,38 +39807,33 @@ pub mod tier_sep {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `colon`.
         #[must_use]
         pub fn colon(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tab`.
         #[must_use]
         pub fn tab(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `sep_trailing_space`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -40939,8 +39841,8 @@ pub mod tier_sep {
 pub mod tilde {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -41015,8 +39917,8 @@ pub mod tilde {
 pub mod tim_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -41112,45 +40014,39 @@ pub mod tim_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `tim_tier_prefix`.
         #[must_use]
         pub fn tim_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -41158,8 +40054,8 @@ pub mod tim_dependent_tier {
 pub mod tim_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -41234,8 +40130,8 @@ pub mod tim_tier_prefix {
 pub mod time_duration_contents {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -41318,9 +40214,8 @@ pub mod time_duration_contents {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -41328,25 +40223,22 @@ pub mod time_duration_contents {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `strict_time`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `generic_time`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(2)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(2))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -41358,8 +40250,8 @@ pub mod time_duration_contents {
 pub mod time_duration_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -41455,45 +40347,39 @@ pub mod time_duration_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `time_duration_prefix`.
         #[must_use]
         pub fn time_duration_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `time_duration_contents`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -41501,8 +40387,8 @@ pub mod time_duration_header {
 pub mod time_duration_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -41577,8 +40463,8 @@ pub mod time_duration_prefix {
 pub mod time_start_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -41674,45 +40560,39 @@ pub mod time_start_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `time_start_prefix`.
         #[must_use]
         pub fn time_start_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `time_duration_contents`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -41720,8 +40600,8 @@ pub mod time_start_header {
 pub mod time_start_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -41796,8 +40676,8 @@ pub mod time_start_prefix {
 pub mod trailing_compound_markers {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -41880,53 +40760,46 @@ pub mod trailing_compound_markers {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// The child `"+"`.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(2)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(1))
+                    scope::member(scope, Pos(1))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `"+"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: The child `"+"`.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -41934,8 +40807,8 @@ pub mod trailing_compound_markers {
 pub mod trailing_off {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -42010,8 +40883,8 @@ pub mod trailing_off {
 pub mod trailing_off_question {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -42086,8 +40959,8 @@ pub mod trailing_off_question {
 pub mod transcriber_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -42183,45 +41056,39 @@ pub mod transcriber_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `transcriber_prefix`.
         #[must_use]
         pub fn transcriber_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -42229,8 +41096,8 @@ pub mod transcriber_header {
 pub mod transcriber_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -42305,8 +41172,8 @@ pub mod transcriber_prefix {
 pub mod transcription_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -42402,45 +41269,39 @@ pub mod transcription_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `transcription_prefix`.
         #[must_use]
         pub fn transcription_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `transcription_option`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -42448,8 +41309,8 @@ pub mod transcription_header {
 pub mod transcription_option {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -42571,9 +41432,8 @@ pub mod transcription_option {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -42581,49 +41441,46 @@ pub mod transcription_option {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `"eye_dialect"`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `"partial"`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `"full"`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `"detailed"`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `"coarse"`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `"checked"`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// The child `"anonymized"`.
-        Alternative6(scope::Member<T>),
+        Alternative6(scope::SelectedMember<T>),
         /// The child `generic_transcription`.
-        Alternative7(scope::Member<T>),
+        Alternative7(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(8)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(8))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(3)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(4)))
+                        Self::Alternative4(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(6)).contains(position) {
-                        Self::Alternative5(scope::member(children, scope, Pos(5)))
+                        Self::Alternative5(selection.last())
                     } else if scope::Span::new(Pos(6), Pos(7)).contains(position) {
-                        Self::Alternative6(scope::member(children, scope, Pos(6)))
+                        Self::Alternative6(selection.last())
                     } else {
-                        Self::Alternative7(scope::member(children, scope, Pos(7)))
+                        Self::Alternative7(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -42635,8 +41492,8 @@ pub mod transcription_option {
 pub mod transcription_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -42711,8 +41568,8 @@ pub mod transcription_prefix {
 pub mod types_activity {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -42787,8 +41644,8 @@ pub mod types_activity {
 pub mod types_design {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -42863,8 +41720,8 @@ pub mod types_design {
 pub mod types_group {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -42939,8 +41796,8 @@ pub mod types_group {
 pub mod types_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -43088,112 +41945,96 @@ pub mod types_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `types_design`.
         #[must_use]
         pub fn types_design(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
         /// The child `comma`.
         #[must_use]
         pub fn comma(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part3(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
         /// The child `types_activity`.
         #[must_use]
         pub fn types_activity(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(6))
+            scope::member(scope, Pos(6))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part5(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(7))
+            scope::member(scope, Pos(7))
         }
         /// The child `comma`.
         #[must_use]
         pub fn part6(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(8))
+            scope::member(scope, Pos(8))
         }
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part7(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(9))
+            scope::member(scope, Pos(9))
         }
         /// The child `types_group`.
         #[must_use]
         pub fn types_group(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(10))
+            scope::member(scope, Pos(10))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `types_prefix`.
         #[must_use]
         pub fn types_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `value_header_sep`.
         #[must_use]
         pub fn value_header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part2(&self) -> Option<Group1<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(2), Pos(11)))
-                .is_some()
+            if scope::first_position(scope, scope::Span::new(Pos(2), Pos(11))).is_some()
             {
-                Some(Group1 { children, scope: *scope })
+                Some(Group1 { scope: *scope })
             } else {
                 None
             }
@@ -43201,9 +42042,8 @@ pub mod types_header {
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(11))
+            scope::member(scope, Pos(11))
         }
     }
 }
@@ -43211,8 +42051,8 @@ pub mod types_header {
 pub mod types_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -43287,8 +42127,8 @@ pub mod types_prefix {
 pub mod underline_begin {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -43363,8 +42203,8 @@ pub mod underline_begin {
 pub mod underline_end {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -43439,8 +42279,8 @@ pub mod underline_end {
 pub mod underscore {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -43518,9 +42358,8 @@ pub mod underscore {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> scope::Member<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            scope::member(children, scope, Pos(0))
+            let scope = &self.walk.scope();
+            scope::member(scope, Pos(0))
         }
     }
 }
@@ -43528,8 +42367,8 @@ pub mod underscore {
 pub mod unlinked_value {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -43604,8 +42443,8 @@ pub mod unlinked_value {
 pub mod unmarked_ending {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -43680,8 +42519,8 @@ pub mod unmarked_ending {
 pub mod unsupported_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -43769,38 +42608,33 @@ pub mod unsupported_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `unsupported_tier_prefix`.
         #[must_use]
         pub fn unsupported_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -43808,8 +42642,8 @@ pub mod unsupported_dependent_tier {
 pub mod unsupported_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -43902,45 +42736,39 @@ pub mod unsupported_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `unsupported_header_prefix`.
         #[must_use]
         pub fn unsupported_header_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `rest_of_line`.
         #[must_use]
         pub fn rest_of_line(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -43948,8 +42776,8 @@ pub mod unsupported_header {
 pub mod unsupported_header_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -44024,8 +42852,8 @@ pub mod unsupported_header_prefix {
 pub mod unsupported_line {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -44103,24 +42931,21 @@ pub mod unsupported_line {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
     }
 }
@@ -44128,8 +42953,8 @@ pub mod unsupported_line {
 pub mod unsupported_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -44204,8 +43029,8 @@ pub mod unsupported_tier_prefix {
 pub mod uptake_symbol {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -44280,8 +43105,8 @@ pub mod uptake_symbol {
 pub mod utf8_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -44364,31 +43189,27 @@ pub mod utf8_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `"@UTF8"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
 }
@@ -44396,8 +43217,8 @@ pub mod utf8_header {
 pub mod utterance {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -44546,53 +43367,46 @@ pub mod utterance {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// The child `act_dependent_tier` or `add_dependent_tier` or `alt_dependent_tier` or `cod_dependent_tier` or `coh_dependent_tier` or `com_dependent_tier` or `def_dependent_tier` or `eng_dependent_tier` or `err_dependent_tier` or `exp_dependent_tier` or `fac_dependent_tier` or `flo_dependent_tier` or `gls_dependent_tier` or `gpx_dependent_tier` or `gra_dependent_tier` or `int_dependent_tier` or `mod_dependent_tier` or `modsyl_dependent_tier` or `mor_dependent_tier` or `ort_dependent_tier` or `par_dependent_tier` or `pho_dependent_tier` or `phoaln_dependent_tier` or `phoint_dependent_tier` or `phosyl_dependent_tier` or `sin_dependent_tier` or `sit_dependent_tier` or `spa_dependent_tier` or `tim_dependent_tier` or `unsupported_dependent_tier` or `wor_dependent_tier` or `x_dependent_tier`.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(1), Pos(2)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(1))
+                    scope::member(scope, Pos(1))
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// The child `main_tier`.
         #[must_use]
         pub fn main_tier(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Repeated: The child `act_dependent_tier` or `add_dependent_tier` or `alt_dependent_tier` or `cod_dependent_tier` or `coh_dependent_tier` or `com_dependent_tier` or `def_dependent_tier` or `eng_dependent_tier` or `err_dependent_tier` or `exp_dependent_tier` or `fac_dependent_tier` or `flo_dependent_tier` or `gls_dependent_tier` or `gpx_dependent_tier` or `gra_dependent_tier` or `int_dependent_tier` or `mod_dependent_tier` or `modsyl_dependent_tier` or `mor_dependent_tier` or `ort_dependent_tier` or `par_dependent_tier` or `pho_dependent_tier` or `phoaln_dependent_tier` or `phoint_dependent_tier` or `phosyl_dependent_tier` or `sin_dependent_tier` or `sit_dependent_tier` or `spa_dependent_tier` or `tim_dependent_tier` or `unsupported_dependent_tier` or `wor_dependent_tier` or `x_dependent_tier`.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
     }
 }
@@ -44600,8 +43414,8 @@ pub mod utterance {
 pub mod utterance_end {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -44737,63 +43551,53 @@ pub mod utterance_end {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// Optional: The child `bullet_separator`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `bullet`.
         #[must_use]
         pub fn bullet(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Optional: The child `break_for_coding` or `broken_question` or `exclamation` or `interrupted_question` or `interruption` or `period` or `question` or `quoted_new_line` or `quoted_period_simple` or `self_interrupted_question` or `self_interruption` or `trailing_off` or `trailing_off_question`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Optional: The child `final_codes`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part2(&self) -> Option<Group1<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(2), Pos(4)))
-                .is_some()
-            {
-                Some(Group1 { children, scope: *scope })
+            if scope::first_position(scope, scope::Span::new(Pos(2), Pos(4))).is_some() {
+                Some(Group1 { scope: *scope })
             } else {
                 None
             }
@@ -44801,16 +43605,14 @@ pub mod utterance_end {
         /// Optional: The child `whitespaces`.
         #[must_use]
         pub fn part3(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(4))
+            scope::member(scope, Pos(4))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(5))
+            scope::member(scope, Pos(5))
         }
     }
 }
@@ -44818,8 +43620,8 @@ pub mod utterance_end {
 pub mod value_header_sep {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -44915,45 +43717,39 @@ pub mod value_header_sep {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `colon`.
         #[must_use]
         pub fn colon(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tab`.
         #[must_use]
         pub fn tab(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `sep_trailing_space`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// Optional: The child `value_lead`.
         #[must_use]
         pub fn part3(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -44961,8 +43757,8 @@ pub mod value_header_sep {
 pub mod value_lead {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -45037,8 +43833,8 @@ pub mod value_lead {
 pub mod video_value {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -45113,8 +43909,8 @@ pub mod video_value {
 pub mod videos_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -45210,45 +44006,39 @@ pub mod videos_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `videos_prefix`.
         #[must_use]
         pub fn videos_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -45256,8 +44046,8 @@ pub mod videos_header {
 pub mod videos_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -45332,8 +44122,8 @@ pub mod videos_prefix {
 pub mod vocative_marker {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -45408,8 +44198,8 @@ pub mod vocative_marker {
 pub mod warning_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -45505,45 +44295,39 @@ pub mod warning_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `warning_prefix`.
         #[must_use]
         pub fn warning_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -45551,8 +44335,8 @@ pub mod warning_header {
 pub mod warning_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -45627,8 +44411,8 @@ pub mod warning_prefix {
 pub mod whitespaces {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -45703,8 +44487,8 @@ pub mod whitespaces {
 pub mod window_header {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -45800,45 +44584,39 @@ pub mod window_header {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `window_prefix`.
         #[must_use]
         pub fn window_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `header_sep`.
         #[must_use]
         pub fn header_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `free_text`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -45846,8 +44624,8 @@ pub mod window_header {
 pub mod window_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -45922,8 +44700,8 @@ pub mod window_prefix {
 pub mod wor_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -46011,38 +44789,33 @@ pub mod wor_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `wor_tier_prefix`.
         #[must_use]
         pub fn wor_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// The child `wor_tier_body`.
         #[must_use]
         pub fn wor_tier_body(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
 }
@@ -46050,8 +44823,8 @@ pub mod wor_dependent_tier {
 pub mod wor_item_separator {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -46126,8 +44899,8 @@ pub mod wor_item_separator {
 pub mod wor_tier_body {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -46387,31 +45160,27 @@ pub mod wor_tier_body {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `langcode`.
         #[must_use]
         pub fn langcode(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -46419,37 +45188,34 @@ pub mod wor_tier_body {
     #[derive(Clone, Debug)]
     pub enum Choice1<T> {
         /// The child `wor_word_item`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `bullet`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `comma`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `tag_marker`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `vocative_marker`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice1<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(2), Pos(7)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(2), Pos(7))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(2), Pos(3)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(2)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(3)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(4)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(6)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(5)))
+                        Self::Alternative3(selection.last())
                     } else {
-                        Self::Alternative4(scope::member(children, scope, Pos(6)))
+                        Self::Alternative4(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -46461,37 +45227,34 @@ pub mod wor_tier_body {
     #[derive(Clone, Debug)]
     pub enum Choice2<T> {
         /// The child `wor_word_item`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `bullet`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `comma`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `tag_marker`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `vocative_marker`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice2<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(8), Pos(13)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(8), Pos(13))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(8), Pos(9)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(8)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(9), Pos(10)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(9)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(10), Pos(11)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(10)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(11), Pos(12)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(11)))
+                        Self::Alternative3(selection.last())
                     } else {
-                        Self::Alternative4(scope::member(children, scope, Pos(12)))
+                        Self::Alternative4(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -46501,99 +45264,85 @@ pub mod wor_tier_body {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group3<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group3<'_, T> {
         /// The child `wor_item_separator`.
         #[must_use]
         pub fn wor_item_separator(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(7))
+            scope::member(scope, Pos(7))
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part1(&self) -> Choice2<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice2::read(children, scope)
+            Choice2::read(scope)
         }
     }
     /// Parts in order.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Group3<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(7), Pos(13)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Group3 { children, scope: *scope }
+                    Group3 { scope: *scope }
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group4<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group4<'_, T> {
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(13))
+            scope::member(scope, Pos(13))
         }
         /// Optional: The child `break_for_coding` or `broken_question` or `exclamation` or `interrupted_question` or `interruption` or `period` or `question` or `quoted_new_line` or `quoted_period_simple` or `self_interrupted_question` or `self_interruption` or `trailing_off` or `trailing_off_question`.
         #[must_use]
         pub fn part1(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(14))
+            scope::member(scope, Pos(14))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group2<'v, T> {
         /// One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Choice1<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice1::read(children, scope)
+            Choice1::read(scope)
         }
         /// Repeated: Parts in order.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part2(&self) -> Option<Group4<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(13), Pos(15)))
-                .is_some()
+            if scope::first_position(scope, scope::Span::new(Pos(13), Pos(15))).is_some()
             {
-                Some(Group4 { children, scope: *scope })
+                Some(Group4 { scope: *scope })
             } else {
                 None
             }
@@ -46606,23 +45355,20 @@ pub mod wor_tier_body {
         /// Parts in order.
         Alternative0(Group2<'v, T>),
         /// The child `break_for_coding` or `broken_question` or `exclamation` or `interrupted_question` or `interruption` or `period` or `question` or `quoted_new_line` or `quoted_period_simple` or `self_interrupted_question` or `self_interruption` or `trailing_off` or `trailing_off_question`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<'v, T: Copy + 'v> Choice0<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(2), Pos(16)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(2), Pos(16))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(2), Pos(15)).contains(position) {
-                        Self::Alternative0(Group2 { children, scope: *scope })
+                        Self::Alternative0(Group2 { scope: *scope })
                     } else {
-                        Self::Alternative1(scope::member(children, scope, Pos(15)))
+                        Self::Alternative1(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -46632,19 +45378,15 @@ pub mod wor_tier_body {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Field `language_code`: Optional: Parts in order.
         #[must_use]
         pub fn language_code(&self) -> Option<Group1<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(0), Pos(2)))
-                .is_some()
-            {
-                Some(Group1 { children, scope: *scope })
+            if scope::first_position(scope, scope::Span::new(Pos(0), Pos(2))).is_some() {
+                Some(Group1 { scope: *scope })
             } else {
                 None
             }
@@ -46652,12 +45394,10 @@ pub mod wor_tier_body {
         /// Optional: One of several alternatives.
         #[must_use]
         pub fn part1(&self) -> Option<Choice0<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(2), Pos(16)))
-                .is_some()
+            if scope::first_position(scope, scope::Span::new(Pos(2), Pos(16))).is_some()
             {
-                Some(Choice0::read(children, scope))
+                Some(Choice0::read(scope))
             } else {
                 None
             }
@@ -46665,9 +45405,8 @@ pub mod wor_tier_body {
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(16))
+            scope::member(scope, Pos(16))
         }
     }
 }
@@ -46675,8 +45414,8 @@ pub mod wor_tier_body {
 pub mod wor_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -46751,8 +45490,8 @@ pub mod wor_tier_prefix {
 pub mod wor_word_item {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -46830,9 +45569,8 @@ pub mod wor_word_item {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> scope::Member<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            scope::member(children, scope, Pos(0))
+            let scope = &self.walk.scope();
+            scope::member(scope, Pos(0))
         }
     }
 }
@@ -46840,8 +45578,8 @@ pub mod wor_word_item {
 pub mod word_body {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -48270,9 +47008,8 @@ pub mod word_body {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -48280,29 +47017,26 @@ pub mod word_body {
     #[derive(Clone, Debug)]
     pub enum Choice1<T> {
         /// The child `word_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `shortening`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `stress_marker`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice1<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(3)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(3))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -48312,22 +47046,19 @@ pub mod word_body {
     /// The child `"+"`.
     #[derive(Clone, Debug)]
     pub struct Repeat0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat0<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(16), Pos(17)),
                     &[RepeatId(0), RepeatId(1)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(16))
+                    scope::member(scope, Pos(16))
                 })
         }
     }
@@ -48336,65 +47067,62 @@ pub mod word_body {
     #[derive(Clone, Debug)]
     pub enum Choice3<T> {
         /// The child `word_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `shortening`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `stress_marker`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `lengthening`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `overlap_point`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `ca_element`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// The child `ca_delimiter`.
-        Alternative6(scope::Member<T>),
+        Alternative6(scope::SelectedMember<T>),
         /// The child `underline_begin`.
-        Alternative7(scope::Member<T>),
+        Alternative7(scope::SelectedMember<T>),
         /// The child `underline_end`.
-        Alternative8(scope::Member<T>),
+        Alternative8(scope::SelectedMember<T>),
         /// The child `syllable_pause`.
-        Alternative9(scope::Member<T>),
+        Alternative9(scope::SelectedMember<T>),
         /// The child `tilde`.
-        Alternative10(scope::Member<T>),
+        Alternative10(scope::SelectedMember<T>),
         /// The child `underscore`.
-        Alternative11(scope::Member<T>),
+        Alternative11(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice3<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(17), Pos(29)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(17), Pos(29))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(17), Pos(18)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(17)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(18), Pos(19)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(18)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(19), Pos(20)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(19)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(20), Pos(21)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(20)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(21), Pos(22)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(21)))
+                        Self::Alternative4(selection.last())
                     } else if scope::Span::new(Pos(22), Pos(23)).contains(position) {
-                        Self::Alternative5(scope::member(children, scope, Pos(22)))
+                        Self::Alternative5(selection.last())
                     } else if scope::Span::new(Pos(23), Pos(24)).contains(position) {
-                        Self::Alternative6(scope::member(children, scope, Pos(23)))
+                        Self::Alternative6(selection.last())
                     } else if scope::Span::new(Pos(24), Pos(25)).contains(position) {
-                        Self::Alternative7(scope::member(children, scope, Pos(24)))
+                        Self::Alternative7(selection.last())
                     } else if scope::Span::new(Pos(25), Pos(26)).contains(position) {
-                        Self::Alternative8(scope::member(children, scope, Pos(25)))
+                        Self::Alternative8(selection.last())
                     } else if scope::Span::new(Pos(26), Pos(27)).contains(position) {
-                        Self::Alternative9(scope::member(children, scope, Pos(26)))
+                        Self::Alternative9(selection.last())
                     } else if scope::Span::new(Pos(27), Pos(28)).contains(position) {
-                        Self::Alternative10(scope::member(children, scope, Pos(27)))
+                        Self::Alternative10(selection.last())
                     } else {
-                        Self::Alternative11(scope::member(children, scope, Pos(28)))
+                        Self::Alternative11(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -48404,30 +47132,26 @@ pub mod word_body {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group1<'v, T> {
         /// The child `"+"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(15))
+            scope::member(scope, Pos(15))
         }
         /// Repeated: The child `"+"`.
         #[must_use]
         pub const fn part1(&self) -> Repeat0<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat0 { children, scope: *scope }
+            Repeat0 { scope: *scope }
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part2(&self) -> Choice3<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice3::read(children, scope)
+            Choice3::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -48435,29 +47159,29 @@ pub mod word_body {
     #[derive(Clone, Debug)]
     pub enum Choice2<'v, T> {
         /// The child `word_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `shortening`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `stress_marker`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `lengthening`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `overlap_point`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `ca_element`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// The child `ca_delimiter`.
-        Alternative6(scope::Member<T>),
+        Alternative6(scope::SelectedMember<T>),
         /// The child `underline_begin`.
-        Alternative7(scope::Member<T>),
+        Alternative7(scope::SelectedMember<T>),
         /// The child `underline_end`.
-        Alternative8(scope::Member<T>),
+        Alternative8(scope::SelectedMember<T>),
         /// The child `syllable_pause`.
-        Alternative9(scope::Member<T>),
+        Alternative9(scope::SelectedMember<T>),
         /// The child `tilde`.
-        Alternative10(scope::Member<T>),
+        Alternative10(scope::SelectedMember<T>),
         /// The child `underscore`.
-        Alternative11(scope::Member<T>),
+        Alternative11(scope::SelectedMember<T>),
         /// Parts in order.
         Alternative12(Group1<'v, T>),
         /// No child of any alternative was placed.
@@ -48465,39 +47189,36 @@ pub mod word_body {
     }
     impl<'v, T: Copy + 'v> Choice2<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(3), Pos(29)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(3), Pos(29))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(3), Pos(4)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(3)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(4), Pos(5)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(4)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(5), Pos(6)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(5)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(6), Pos(7)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(6)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(7), Pos(8)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(7)))
+                        Self::Alternative4(selection.last())
                     } else if scope::Span::new(Pos(8), Pos(9)).contains(position) {
-                        Self::Alternative5(scope::member(children, scope, Pos(8)))
+                        Self::Alternative5(selection.last())
                     } else if scope::Span::new(Pos(9), Pos(10)).contains(position) {
-                        Self::Alternative6(scope::member(children, scope, Pos(9)))
+                        Self::Alternative6(selection.last())
                     } else if scope::Span::new(Pos(10), Pos(11)).contains(position) {
-                        Self::Alternative7(scope::member(children, scope, Pos(10)))
+                        Self::Alternative7(selection.last())
                     } else if scope::Span::new(Pos(11), Pos(12)).contains(position) {
-                        Self::Alternative8(scope::member(children, scope, Pos(11)))
+                        Self::Alternative8(selection.last())
                     } else if scope::Span::new(Pos(12), Pos(13)).contains(position) {
-                        Self::Alternative9(scope::member(children, scope, Pos(12)))
+                        Self::Alternative9(selection.last())
                     } else if scope::Span::new(Pos(13), Pos(14)).contains(position) {
-                        Self::Alternative10(scope::member(children, scope, Pos(13)))
+                        Self::Alternative10(selection.last())
                     } else if scope::Span::new(Pos(14), Pos(15)).contains(position) {
-                        Self::Alternative11(scope::member(children, scope, Pos(14)))
+                        Self::Alternative11(selection.last())
                     } else {
-                        Self::Alternative12(Group1 { children, scope: *scope })
+                        Self::Alternative12(Group1 { scope: *scope })
                     }
                 }
                 None => Self::Absent,
@@ -48507,52 +47228,45 @@ pub mod word_body {
     /// One of several alternatives.
     #[derive(Clone, Debug)]
     pub struct Repeat1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat1<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Choice2<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(3), Pos(29)),
                     &[RepeatId(0)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Choice2::read(children, scope)
+                    Choice2::read(scope)
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Choice1<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice1::read(children, scope)
+            Choice1::read(scope)
         }
         /// Repeated: One of several alternatives.
         #[must_use]
         pub const fn part1(&self) -> Repeat1<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat1 { children, scope: *scope }
+            Repeat1 { scope: *scope }
         }
         /// Optional: The child `trailing_compound_markers`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(29))
+            scope::member(scope, Pos(29))
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -48560,41 +47274,38 @@ pub mod word_body {
     #[derive(Clone, Debug)]
     pub enum Choice4<T> {
         /// The child `overlap_point`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `ca_element`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `ca_delimiter`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `underline_begin`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `syllable_pause`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `underscore`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice4<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(30), Pos(36)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(30), Pos(36))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(30), Pos(31)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(30)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(31), Pos(32)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(31)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(32), Pos(33)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(32)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(33), Pos(34)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(33)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(34), Pos(35)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(34)))
+                        Self::Alternative4(selection.last())
                     } else {
-                        Self::Alternative5(scope::member(children, scope, Pos(35)))
+                        Self::Alternative5(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -48606,41 +47317,38 @@ pub mod word_body {
     #[derive(Clone, Debug)]
     pub enum Choice5<T> {
         /// The child `overlap_point`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `ca_element`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `ca_delimiter`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `underline_begin`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `syllable_pause`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `underscore`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice5<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(36), Pos(42)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(36), Pos(42))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(36), Pos(37)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(36)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(37), Pos(38)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(37)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(38), Pos(39)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(38)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(39), Pos(40)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(39)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(40), Pos(41)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(40)))
+                        Self::Alternative4(selection.last())
                     } else {
-                        Self::Alternative5(scope::member(children, scope, Pos(41)))
+                        Self::Alternative5(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -48650,22 +47358,19 @@ pub mod word_body {
     /// One of several alternatives.
     #[derive(Clone, Debug)]
     pub struct Repeat2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat2<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Choice5<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(36), Pos(42)),
                     &[RepeatId(2)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Choice5::read(children, scope)
+                    Choice5::read(scope)
                 })
         }
     }
@@ -48674,29 +47379,26 @@ pub mod word_body {
     #[derive(Clone, Debug)]
     pub enum Choice6<T> {
         /// The child `word_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `shortening`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `stress_marker`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice6<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(42), Pos(45)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(42), Pos(45))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(42), Pos(43)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(42)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(43), Pos(44)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(43)))
+                        Self::Alternative1(selection.last())
                     } else {
-                        Self::Alternative2(scope::member(children, scope, Pos(44)))
+                        Self::Alternative2(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -48706,22 +47408,19 @@ pub mod word_body {
     /// The child `"+"`.
     #[derive(Clone, Debug)]
     pub struct Repeat3<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat3<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = scope::Member<T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(58), Pos(59)),
                     &[RepeatId(3), RepeatId(4)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    scope::member(children, scope, Pos(58))
+                    scope::member(scope, Pos(58))
                 })
         }
     }
@@ -48730,65 +47429,62 @@ pub mod word_body {
     #[derive(Clone, Debug)]
     pub enum Choice8<T> {
         /// The child `word_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `shortening`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `stress_marker`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `lengthening`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `overlap_point`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `ca_element`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// The child `ca_delimiter`.
-        Alternative6(scope::Member<T>),
+        Alternative6(scope::SelectedMember<T>),
         /// The child `underline_begin`.
-        Alternative7(scope::Member<T>),
+        Alternative7(scope::SelectedMember<T>),
         /// The child `underline_end`.
-        Alternative8(scope::Member<T>),
+        Alternative8(scope::SelectedMember<T>),
         /// The child `syllable_pause`.
-        Alternative9(scope::Member<T>),
+        Alternative9(scope::SelectedMember<T>),
         /// The child `tilde`.
-        Alternative10(scope::Member<T>),
+        Alternative10(scope::SelectedMember<T>),
         /// The child `underscore`.
-        Alternative11(scope::Member<T>),
+        Alternative11(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice8<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(59), Pos(71)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(59), Pos(71))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(59), Pos(60)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(59)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(60), Pos(61)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(60)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(61), Pos(62)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(61)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(62), Pos(63)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(62)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(63), Pos(64)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(63)))
+                        Self::Alternative4(selection.last())
                     } else if scope::Span::new(Pos(64), Pos(65)).contains(position) {
-                        Self::Alternative5(scope::member(children, scope, Pos(64)))
+                        Self::Alternative5(selection.last())
                     } else if scope::Span::new(Pos(65), Pos(66)).contains(position) {
-                        Self::Alternative6(scope::member(children, scope, Pos(65)))
+                        Self::Alternative6(selection.last())
                     } else if scope::Span::new(Pos(66), Pos(67)).contains(position) {
-                        Self::Alternative7(scope::member(children, scope, Pos(66)))
+                        Self::Alternative7(selection.last())
                     } else if scope::Span::new(Pos(67), Pos(68)).contains(position) {
-                        Self::Alternative8(scope::member(children, scope, Pos(67)))
+                        Self::Alternative8(selection.last())
                     } else if scope::Span::new(Pos(68), Pos(69)).contains(position) {
-                        Self::Alternative9(scope::member(children, scope, Pos(68)))
+                        Self::Alternative9(selection.last())
                     } else if scope::Span::new(Pos(69), Pos(70)).contains(position) {
-                        Self::Alternative10(scope::member(children, scope, Pos(69)))
+                        Self::Alternative10(selection.last())
                     } else {
-                        Self::Alternative11(scope::member(children, scope, Pos(70)))
+                        Self::Alternative11(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -48798,30 +47494,26 @@ pub mod word_body {
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group3<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group3<'v, T> {
         /// The child `"+"`.
         #[must_use]
         pub fn part0(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(57))
+            scope::member(scope, Pos(57))
         }
         /// Repeated: The child `"+"`.
         #[must_use]
         pub const fn part1(&self) -> Repeat3<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat3 { children, scope: *scope }
+            Repeat3 { scope: *scope }
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part2(&self) -> Choice8<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice8::read(children, scope)
+            Choice8::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -48829,29 +47521,29 @@ pub mod word_body {
     #[derive(Clone, Debug)]
     pub enum Choice7<'v, T> {
         /// The child `word_segment`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `shortening`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `stress_marker`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// The child `lengthening`.
-        Alternative3(scope::Member<T>),
+        Alternative3(scope::SelectedMember<T>),
         /// The child `overlap_point`.
-        Alternative4(scope::Member<T>),
+        Alternative4(scope::SelectedMember<T>),
         /// The child `ca_element`.
-        Alternative5(scope::Member<T>),
+        Alternative5(scope::SelectedMember<T>),
         /// The child `ca_delimiter`.
-        Alternative6(scope::Member<T>),
+        Alternative6(scope::SelectedMember<T>),
         /// The child `underline_begin`.
-        Alternative7(scope::Member<T>),
+        Alternative7(scope::SelectedMember<T>),
         /// The child `underline_end`.
-        Alternative8(scope::Member<T>),
+        Alternative8(scope::SelectedMember<T>),
         /// The child `syllable_pause`.
-        Alternative9(scope::Member<T>),
+        Alternative9(scope::SelectedMember<T>),
         /// The child `tilde`.
-        Alternative10(scope::Member<T>),
+        Alternative10(scope::SelectedMember<T>),
         /// The child `underscore`.
-        Alternative11(scope::Member<T>),
+        Alternative11(scope::SelectedMember<T>),
         /// Parts in order.
         Alternative12(Group3<'v, T>),
         /// No child of any alternative was placed.
@@ -48859,39 +47551,36 @@ pub mod word_body {
     }
     impl<'v, T: Copy + 'v> Choice7<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(45), Pos(71)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(45), Pos(71))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(45), Pos(46)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(45)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(46), Pos(47)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(46)))
+                        Self::Alternative1(selection.last())
                     } else if scope::Span::new(Pos(47), Pos(48)).contains(position) {
-                        Self::Alternative2(scope::member(children, scope, Pos(47)))
+                        Self::Alternative2(selection.last())
                     } else if scope::Span::new(Pos(48), Pos(49)).contains(position) {
-                        Self::Alternative3(scope::member(children, scope, Pos(48)))
+                        Self::Alternative3(selection.last())
                     } else if scope::Span::new(Pos(49), Pos(50)).contains(position) {
-                        Self::Alternative4(scope::member(children, scope, Pos(49)))
+                        Self::Alternative4(selection.last())
                     } else if scope::Span::new(Pos(50), Pos(51)).contains(position) {
-                        Self::Alternative5(scope::member(children, scope, Pos(50)))
+                        Self::Alternative5(selection.last())
                     } else if scope::Span::new(Pos(51), Pos(52)).contains(position) {
-                        Self::Alternative6(scope::member(children, scope, Pos(51)))
+                        Self::Alternative6(selection.last())
                     } else if scope::Span::new(Pos(52), Pos(53)).contains(position) {
-                        Self::Alternative7(scope::member(children, scope, Pos(52)))
+                        Self::Alternative7(selection.last())
                     } else if scope::Span::new(Pos(53), Pos(54)).contains(position) {
-                        Self::Alternative8(scope::member(children, scope, Pos(53)))
+                        Self::Alternative8(selection.last())
                     } else if scope::Span::new(Pos(54), Pos(55)).contains(position) {
-                        Self::Alternative9(scope::member(children, scope, Pos(54)))
+                        Self::Alternative9(selection.last())
                     } else if scope::Span::new(Pos(55), Pos(56)).contains(position) {
-                        Self::Alternative10(scope::member(children, scope, Pos(55)))
+                        Self::Alternative10(selection.last())
                     } else if scope::Span::new(Pos(56), Pos(57)).contains(position) {
-                        Self::Alternative11(scope::member(children, scope, Pos(56)))
+                        Self::Alternative11(selection.last())
                     } else {
-                        Self::Alternative12(Group3 { children, scope: *scope })
+                        Self::Alternative12(Group3 { scope: *scope })
                     }
                 }
                 None => Self::Absent,
@@ -48901,66 +47590,57 @@ pub mod word_body {
     /// One of several alternatives.
     #[derive(Clone, Debug)]
     pub struct Repeat4<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Repeat4<'v, T> {
         /// The repeated repeat iterations, in order.
         pub fn iter(&self) -> impl Iterator<Item = Choice7<'v, T>> + 'v {
-            let children = self.children;
             scope::iterations(
-                    children,
                     &self.scope,
                     scope::Span::new(Pos(45), Pos(71)),
                     &[RepeatId(3)],
                 )
                 .map(move |scope| {
                     let scope = &scope;
-                    Choice7::read(children, scope)
+                    Choice7::read(scope)
                 })
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group2<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group2<'v, T> {
         /// One of several alternatives.
         #[must_use]
         pub fn part0(&self) -> Choice4<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice4::read(children, scope)
+            Choice4::read(scope)
         }
         /// Repeated: One of several alternatives.
         #[must_use]
         pub const fn part1(&self) -> Repeat2<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat2 { children, scope: *scope }
+            Repeat2 { scope: *scope }
         }
         /// One of several alternatives.
         #[must_use]
         pub fn part2(&self) -> Choice6<T> {
-            let children = self.children;
             let scope = &self.scope;
-            Choice6::read(children, scope)
+            Choice6::read(scope)
         }
         /// Repeated: One of several alternatives.
         #[must_use]
         pub const fn part3(&self) -> Repeat4<'v, T> {
-            let children = self.children;
             let scope = &self.scope;
-            Repeat4 { children, scope: *scope }
+            Repeat4 { scope: *scope }
         }
         /// Optional: The child `trailing_compound_markers`.
         #[must_use]
         pub fn part4(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(71))
+            scope::member(scope, Pos(71))
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -48976,17 +47656,13 @@ pub mod word_body {
     }
     impl<'v, T: Copy + 'v> Choice0<'v, T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &'v [(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(72)),
-            ) {
+        fn read(scope: &scope::Scope<'v, T>) -> Self {
+            match scope::first_position(scope, scope::Span::new(Pos(0), Pos(72))) {
                 Some(position) => {
                     if scope::Span::new(Pos(0), Pos(30)).contains(position) {
-                        Self::Alternative0(Group0 { children, scope: *scope })
+                        Self::Alternative0(Group0 { scope: *scope })
                     } else {
-                        Self::Alternative1(Group2 { children, scope: *scope })
+                        Self::Alternative1(Group2 { scope: *scope })
                     }
                 }
                 None => Self::Absent,
@@ -48998,8 +47674,8 @@ pub mod word_body {
 pub mod word_lang_suffix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -49074,8 +47750,8 @@ pub mod word_lang_suffix {
 pub mod word_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -49167,9 +47843,8 @@ pub mod word_prefix {
         /// The rule's body, read through its parts.
         #[must_use]
         pub fn body(&self) -> Choice0<T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Choice0::read(children, scope)
+            let scope = &self.walk.scope();
+            Choice0::read(scope)
         }
     }
     /// One of the rule's alternatives: the one its first placed child
@@ -49177,29 +47852,26 @@ pub mod word_prefix {
     #[derive(Clone, Debug)]
     pub enum Choice0<T> {
         /// The child `"&-"`.
-        Alternative0(scope::Member<T>),
+        Alternative0(scope::SelectedMember<T>),
         /// The child `"&~"`.
-        Alternative1(scope::Member<T>),
+        Alternative1(scope::SelectedMember<T>),
         /// The child `"&+"`.
-        Alternative2(scope::Member<T>),
+        Alternative2(scope::SelectedMember<T>),
         /// No child of any alternative was placed.
         Absent,
     }
     impl<T: Copy> Choice0<T> {
         /// The alternative of the first child placed in the choice.
-        fn read(children: &[(T, Placement)], scope: &scope::Scope) -> Self {
-            match scope::first_position(
-                children,
-                scope,
-                scope::Span::new(Pos(0), Pos(3)),
-            ) {
-                Some(position) => {
+        fn read(scope: &scope::Scope<'_, T>) -> Self {
+            match scope::select(scope, scope::Span::new(Pos(0), Pos(3))) {
+                Some(selection) => {
+                    let position = selection.position();
                     if scope::Span::new(Pos(0), Pos(1)).contains(position) {
-                        Self::Alternative0(scope::member(children, scope, Pos(0)))
+                        Self::Alternative0(selection.last())
                     } else if scope::Span::new(Pos(1), Pos(2)).contains(position) {
-                        Self::Alternative1(scope::member(children, scope, Pos(1)))
+                        Self::Alternative1(selection.last())
                     } else {
-                        Self::Alternative2(scope::member(children, scope, Pos(2)))
+                        Self::Alternative2(selection.last())
                     }
                 }
                 None => Self::Absent,
@@ -49211,8 +47883,8 @@ pub mod word_prefix {
 pub mod word_segment {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -49287,8 +47959,8 @@ pub mod word_segment {
 pub mod word_with_optional_annotations {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -49384,56 +48056,47 @@ pub mod word_with_optional_annotations {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group1<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group1<'_, T> {
         /// The child `whitespaces`.
         #[must_use]
         pub fn whitespaces(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Field `replacement`: The child `replacement`.
         #[must_use]
         pub fn replacement(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<'v, T: Copy + 'v> Group0<'v, T> {
         /// Field `word`: The child `standalone_word`.
         #[must_use]
         pub fn word(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// Optional: Parts in order.
         #[must_use]
         pub fn part1(&self) -> Option<Group1<'v, T>> {
-            let children = self.children;
             let scope = &self.scope;
-            if scope::first_position(children, scope, scope::Span::new(Pos(1), Pos(3)))
-                .is_some()
-            {
-                Some(Group1 { children, scope: *scope })
+            if scope::first_position(scope, scope::Span::new(Pos(1), Pos(3))).is_some() {
+                Some(Group1 { scope: *scope })
             } else {
                 None
             }
@@ -49441,9 +48104,8 @@ pub mod word_with_optional_annotations {
         /// Field `annotations`: Optional: The child `base_annotations`.
         #[must_use]
         pub fn annotations(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -49451,8 +48113,8 @@ pub mod word_with_optional_annotations {
 pub mod x_dependent_tier {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -49548,45 +48210,39 @@ pub mod x_dependent_tier {
         /// The rule's body, read through its parts.
         #[must_use]
         pub const fn body(&self) -> Group0<'_, T> {
-            let children = self.walk.children();
-            let scope = &scope::Scope::of(children);
-            Group0 { children, scope: *scope }
+            let scope = &self.walk.scope();
+            Group0 { scope: *scope }
         }
     }
     /// Parts of the rule in order.
     #[derive(Clone, Debug)]
     pub struct Group0<'v, T> {
-        children: &'v [(T, Placement)],
-        scope: scope::Scope,
+        scope: scope::Scope<'v, T>,
     }
     impl<T: Copy> Group0<'_, T> {
         /// The child `x_tier_prefix`.
         #[must_use]
         pub fn x_tier_prefix(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(0))
+            scope::member(scope, Pos(0))
         }
         /// The child `tier_sep`.
         #[must_use]
         pub fn tier_sep(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(1))
+            scope::member(scope, Pos(1))
         }
         /// Optional: The child `text_with_bullets`.
         #[must_use]
         pub fn part2(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(2))
+            scope::member(scope, Pos(2))
         }
         /// The child `newline`.
         #[must_use]
         pub fn newline(&self) -> scope::Member<T> {
-            let children = self.children;
             let scope = &self.scope;
-            scope::member(children, scope, Pos(3))
+            scope::member(scope, Pos(3))
         }
     }
 }
@@ -49594,8 +48250,8 @@ pub mod x_dependent_tier {
 pub mod x_tier_prefix {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.
@@ -49670,8 +48326,8 @@ pub mod x_tier_prefix {
 pub mod zero {
     #[allow(unused_imports, reason = "a rule uses the projector pieces its shape needs")]
     use ::tsgu_runtime::{
-        arc, scope, ErrorParent, KindId, KindNode, Placement, PlacedWalk, Pos, RepeatId,
-        Row, RuleData, RuleOf, RuleParent, SourceBindingError,
+        arc, scope, ErrorParent, KindId, KindNode, PlacedWalk, Pos, RepeatId, Row,
+        RuleData, RuleOf, RuleParent, SourceBindingError,
     };
     use super::{ErrorSource, Generated, LanguageNode, SourceBound, SourceSlice};
     /// The rule, as a type: what a walk of its nodes is typed by.

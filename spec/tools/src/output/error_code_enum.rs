@@ -95,9 +95,7 @@ fn push_variant(out: &mut String, entry: RuntimeCode<'_>) {
         out.push_str("#[status(planned)]\n");
     } else if !entry.rules().is_default() {
         // Enforced, but only on request. `else if` because the two are
-        // exclusive by construction: a rule nothing enforces cannot be
-        // enforced under an option, and emitting both would give the derive
-        // macro one variant in two lists.
+        // exclusive: a check that is not enforced has no enabling option.
         out.push_str("#[status(opt_in)]\n");
     }
     let _ = writeln!(out, "{},", entry.variant());
@@ -130,7 +128,7 @@ const ENUM_DOC: &str = "\
 ///
 /// The `#[error_code_enum]` attribute macro derives, from the `#[code(\"...\")]`
 /// attributes below: the serde renames, `as_str`, `parse_exact`,
-/// `Display`, `documentation_url`, `iter` and `planned`. The attributes
+/// `Display`, `documentation_url`, `iter` and `check_status`. The attributes
 /// themselves come from `spec/codes/error-codes.toml`, so the code strings, the
 /// variant names and the enforcement split all have one owner and no gate
 /// standing between two copies of them.

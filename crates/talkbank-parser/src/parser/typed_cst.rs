@@ -3,7 +3,7 @@
 use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 use crate::generated_views::{
     Bound, ConcreteKind, FromKind, Generated, KindNode, LanguageNode, PlacedWalk, RuleParent,
-    SourceBindingError, SourceBound,
+    SourceBindingError, SourceBound, SourceSelectedMember, SourceSlice,
 };
 use crate::parser::node_span::span_of;
 
@@ -77,16 +77,33 @@ pub(in crate::parser) fn required_view_member<'tree, 'source, T>(
 where
     T: BoundKind<'tree>,
 {
-    use crate::generated_views::SourceMember;
+    required_view_slice(member, rule, position)?
+        .typed::<T>()
+        .ok_or(CstFailure::DeterministicRuleMismatch { rule })
+}
+
+/// Lower a chosen singleton using its placed child and its original source.
+pub(in crate::parser) fn selected_view_member<'tree, 'source, T>(
+    member: SourceSelectedMember<'tree, 'source>,
+    rule: &'static str,
+) -> Result<SourceBound<'tree, 'source, T>, CstFailure>
+where
+    T: BoundKind<'tree>,
+{
+    selected_view_slice(member, rule)?
+        .typed::<T>()
+        .ok_or(CstFailure::DeterministicRuleMismatch { rule })
+}
+
+/// A selected singleton always carries the placed child, including a genuine
+/// native MISSING node. Absence belongs to the enclosing choice.
+pub(in crate::parser) fn selected_view_slice<'tree, 'source>(
+    member: SourceSelectedMember<'tree, 'source>,
+    rule: &'static str,
+) -> Result<SourceSlice<'tree, 'source>, CstFailure> {
     match member {
-        SourceMember::Present(child) => child
-            .typed::<T>()
-            .ok_or(CstFailure::DeterministicRuleMismatch { rule }),
-        SourceMember::Missing(_) => Err(CstFailure::RecoveryInsideHealthyTier { rule }),
-        SourceMember::Absent => Err(CstFailure::AbsentRequiredPosition {
-            rule,
-            position: GeneratedPosition::new(position),
-        }),
+        SourceSelectedMember::Present(child) => Ok(child),
+        SourceSelectedMember::Missing(_) => Err(CstFailure::RecoveryInsideHealthyTier { rule }),
     }
 }
 
@@ -107,21 +124,6 @@ where
             Err(CstFailure::RecoveryInsideHealthyTier { rule })
         }
     }
-}
-
-/// [`required_view_member`] for a position that holds any concrete subtype
-/// of a grammar supertype: the supertype's enum, bound to its source.
-pub(in crate::parser) fn required_view_choice<'tree, 'source, K>(
-    member: crate::generated_views::SourceMember<'tree, 'source>,
-    rule: &'static str,
-    position: &'static str,
-) -> Result<K::In<Bound<'source>>, CstFailure>
-where
-    K: FromKind<'tree, Generated>,
-{
-    required_view_slice(member, rule, position)?
-        .typed::<K>()
-        .ok_or(CstFailure::DeterministicRuleMismatch { rule })
 }
 
 /// A placed member whose text is read as it stands: the child present at a

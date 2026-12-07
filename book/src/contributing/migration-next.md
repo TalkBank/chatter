@@ -11,6 +11,23 @@ refusal where it used to get a wrong file. The re2c lexer moved to its own
 crate with renamed token types, and the speaker timing rules gained public
 functions; neither changes a verdict.
 
+## Check enforcement is a property of the code
+
+`ErrorCode::check_status()` returns `CheckStatus` directly. Library callers
+that used `ErrorCode::planned()` or `ErrorCode::opt_in()` can filter
+`ErrorCode::iter()` by that status. Other registries declared with
+`#[error_code_enum]` expose the same method with their own
+`<Enum>CheckStatus` type.
+
+## Repair application requires admitted edits
+
+`SelectedRepairs::admit()` returns `RepairAdmission`. Call
+`into_parts()` to obtain health refusals and an optional `AdmittedRepairs`
+plan. Report the refusals even when the plan is absent. A present plan
+owns at least one edit and exposes `edits()` for reporting before
+`apply_verified()` consumes it. A caller that previously checked
+`SelectedRepairs::is_empty()` can go directly to admission.
+
 ## The laugh and yawn marks are new characters
 
 Two CA marks changed character. The old ones were Greek capitals, so a
@@ -348,6 +365,10 @@ the merged output E552. The media obligation is a closed set:
   cause: `MediaSettleError::Untimed` becomes `UntimedLinkedInput { input }`
   when an input's untimed linked declaration is pending, and
   `UntimedLinkedDraft` when the draft's own declaration is linked.
+- `settle_media()` returns the `MediaSettlementOutcome` by value. Read the
+  receipt and its discharged obligations through `draft.media_settlement()`
+  or `merged.media_settlement()`. A repeat call reuses a current outcome.
+  Call again after a terminal-bullet edit to refresh the timing observation.
 
 If you predicted the merge's timing and cleared `unlinked` yourself before
 merging, admit the input with `validate_construction_deferring_timing`
@@ -510,9 +531,16 @@ admitted interval; the written offsets are `WrittenTiming`.
 - Rediarization: `FlagReason` has a new variant, `NonPositiveBullet`
   (serialized `non_positive_bullet`), for an empty or backward bullet that
   used to be reported as `NoOverlappingTurn`; an exhaustive match adds an
-  arm. `utterance_split::WordSpeakerSplitRefusal` likewise gains
-  `NonPositiveWord { slot, reason }`. Neither is reachable for a validated
-  input.
+  arm. `utterance_split::WordSpeakerSplitRefusal::IncompleteWordTiming`
+  carries the assessment's `NonEmptyVec<WorTimingSequenceIssue>`. Use
+  `issues.as_slice()` to inspect the issues or `issues.into_vec()` to take
+  the underlying vector. Complete slots pass their `MediaTiming` directly
+  to ownership measurement, so exhaustive matches can drop `NonPositiveWord`.
+- Rediarization's `parse_turns_json` returns the admitted `DiarizationTimeline`
+  with its optional producer label. `RediarizeOutcome` borrows that label
+  and is the serializable summary. Read counts and findings through its
+  accessors. Rejected bullet source is refused during input admission, so
+  exhaustive matches can drop `FlagReason::UnparsedBullet`.
 - `join_retrace`: the joined utterance's bullet is the hull of the two
   bullets (earliest start to latest end) rather than the first start to the
   second end, and a pair whose bullets are not both intervals is no longer
@@ -875,18 +903,24 @@ transcript wrote (`Number`, ..., `ParticipantRole`), which is `Known(K)` or
   `Utterance::baseline_language` exposes the model's baseline decision.
 - Vetted language repairs in `talkbank_transform`: one engine,
   `vetted_repair::run_vetted_repair`, with `DropRedundantPrecodes` or
-  `TagLanguages`, returning `RepairOutcome { changed, left, unmatched }`.
+  `TagLanguages`, returning `CompletedVettedRepair` with the editing draft and
+  `RepairOutcome { changed, left, unmatched }`.
   Records are keyed by `MainTierLine`; two records for one line are refused
   and records matching no utterance are reported. `language_vetting` holds
   the one wire record (`EvidenceRecord`, `ReadRecord`, `ItemsByLine`,
-  `Vettings`, `VettedEdit`, `Unbound`, `SourceDigest`), written by
-  `chatter-languages` and read by the repairs; `SourceBoundEdit::bind` binds
-  a file's source, model and vettings. Also new:
+  `Vettings`, `NotVetted`, `SourceDigest`), written by
+  `chatter-languages` and read by the repairs. `SourceBoundEdit::bind` and
+  `bind_order` consume a fresh draft and attach the corresponding evidence.
+  `begin_edit` consumes the fresh draft for edits that use the model alone.
+  `run_vetted_repair` admits all utterance
+  locations before applying its plan and reports location and declaration
+  failures through `VettedRepairRefusal`. Also new:
   `primary_language::promote_primary_language`; in the model,
   `DeclaredLanguage::promote` (`Promotion`, `PromotedLanguages`),
   `TierContent::reexpress_utterance_language` (`PrecodeReexpression`),
   `ChatFile::replace_language_declaration`,
-  `LanguageMetadata::shortcut_words_changed` and
+  `Utterance::compare_language_declarations`, `Utterance::write_switch_language`,
+  `ShortcutImpact` and
   `LanguageSource::is_shortcut`.
 - `chatter-languages --format precodes|unmarked` records carry `items` and a
   main-tier `line`; `role` is `null` for an undeclared code and `file` is

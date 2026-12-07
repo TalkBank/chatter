@@ -10,8 +10,8 @@ mod json_import;
 mod json_wire;
 mod repair;
 mod timing;
-use failure::ValidationFailureEvidence;
 pub(super) use failure::ValidationFailureReason;
+use failure::{CheckedTiming, ValidationFailureEvidence};
 pub use failure::{
     ClassifiedFailure, FailureOutcome, FailureVerdict, InvalidModel, ValidationFailure,
 };
@@ -180,10 +180,12 @@ impl ValidChatFile {
         &self.diagnostics
     }
 
-    /// Every utterance in file order, each with the alignments validation
-    /// checked: no `Option`, since a valid file was aligned before it was
-    /// validated.
-    pub fn aligned_utterances(&self) -> impl Iterator<Item = AlignedUtterance<'_>> {
+    /// Every utterance in file order with the alignment validation checked.
+    /// If an internal invariant fails, the unaligned turn remains visible as
+    /// `Err` at its original position.
+    pub fn aligned_utterances(
+        &self,
+    ) -> impl Iterator<Item = Result<AlignedUtterance<'_>, &crate::Utterance>> {
         self.document.utterances().map(AlignedUtterance::new)
     }
 }
@@ -293,6 +295,22 @@ impl ValidationRecord {
             self.name,
         )
     }
+
+    /// Finish regeneration admission with the linked media obligation, if any.
+    fn into_regeneration(self, media: Option<DeferredMedia>) -> TimingRegenerationAdmission {
+        match media {
+            Some(DeferredMedia::UntimedLinked(obligation)) => {
+                TimingRegenerationAdmission::Pending(self.into_pending_timing(obligation))
+            }
+            None | Some(DeferredMedia::LinkagePending(_)) => {
+                TimingRegenerationAdmission::Ready(self.into_valid())
+            }
+        }
+    }
+
+    fn into_pending_timing(self, obligation: MediaTimingObligation) -> PendingTimingChatFile {
+        PendingTimingChatFile::new(self.document, obligation, self.diagnostics, self.name)
+    }
 }
 
 /// Construction input whose actual lines have passed the recovery check.
@@ -317,12 +335,11 @@ impl UnreadableConstruction {
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> ValidationFailure {
-        let diagnostic = self.recovered.unparsed_line_diagnostic();
-        errors.report_ref(&diagnostic);
-        ValidationFailure::new(
+        ValidationFailure::unreadable_construction(
             self.document,
-            ValidationFailureEvidence::missing_parse(diagnostic),
+            self.recovered,
             rules,
+            errors,
             name,
         )
     }
@@ -379,7 +396,7 @@ impl PreparedConstruction {
     ) -> Result<Self, ValidationFailure> {
         AdmittedConstruction::admit(document)
             .map(AdmittedConstruction::prepare_authored)
-            .map_err(|refused| Self::withdraw_failure(refused.into_failure(rules, errors, name)))
+            .map_err(|refused| refused.into_failure(rules, errors, name))
     }
 
     fn validate(
@@ -388,10 +405,7 @@ impl PreparedConstruction {
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> Result<ValidChatFile, ValidationFailure> {
-        self.0
-            .align_retained()
-            .validate(rules, errors, name)
-            .map_err(Self::withdraw_failure)
+        self.0.align_retained().validate(rules, errors, name)
     }
 
     fn validate_regenerating(
@@ -399,10 +413,7 @@ impl PreparedConstruction {
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> Result<TimingRegenerationAdmission, ValidationFailure> {
-        self.0
-            .align_retained()
-            .validate_regenerating(errors, name)
-            .map_err(Self::withdraw_failure)
+        self.0.align_retained().validate_regenerating(errors, name)
     }
 
     fn validate_deferring(
@@ -414,16 +425,6 @@ impl PreparedConstruction {
         self.0
             .align_retained()
             .validate_deferring(rules, errors, name)
-            .map_err(Self::withdraw_failure)
-    }
-
-    fn withdraw_failure(mut failure: ValidationFailure) -> ValidationFailure {
-        for line in failure.document.lines_mut() {
-            if let crate::Line::Utterance(utterance) = line {
-                utterance.withdraw_construction_runtime();
-            }
-        }
-        failure
     }
 }
 
@@ -438,8 +439,8 @@ impl ChatFile {
     /// recovery node) is refused before alignment, whether or not anything
     /// reported it, and recorded parser recovery inside a line still rejects.
     /// Unknown utterances are checked as new constructions. Only success
-    /// returns construction admission, inside an immutable proof. Failure
-    /// returns the payload without newly granted runtime authority.
+    /// returns validity. Failure keeps the observed computations in an
+    /// immutable rejection, with no mutation or output authority.
     pub fn validate_construction(
         self,
         rules: RuleSelection,
@@ -507,7 +508,7 @@ impl ChatFile {
     /// `into_unchecked`, or assembled by hand) is checked as a new
     /// construction, parser provenance is kept, and a recorded parser
     /// recovery still refuses, since no withdrawal removes one.
-    /// Failure withdraws the construction authority it granted.
+    /// A failure retains the immutable observation.
     /// [`InvalidModel::into_timing_regeneration`] is the consuming
     /// route that never releases the model.
     #[deprecated(note = "a refused model: `ValidationFailure::classify`, then \
@@ -574,10 +575,16 @@ impl AlignedChatFile {
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> Result<ValidChatFile, ValidationFailure> {
-        self.validate_owned(rules, errors, name, |document, utterances, sink, end| {
-            document.validate_complete(utterances, rules, sink, name, end);
-        })
-        .map(|(record, ())| record.into_valid())
+        self.validate_owned(
+            rules,
+            errors,
+            name,
+            |document, utterances, sink, end| {
+                document.validate_complete(utterances, rules, sink, name, end)
+            },
+            CheckedTiming::Reported,
+        )
+        .map(|(record, _)| record.into_valid())
     }
 
     /// Validate for timing regeneration: complete default rules, with an
@@ -587,25 +594,16 @@ impl AlignedChatFile {
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> Result<TimingRegenerationAdmission, ValidationFailure> {
-        let (record, pending) = self.validate_owned(
+        let (record, media) = self.validate_owned(
             RuleSelection::new(),
             errors,
             name,
             |document, utterances, sink, end| {
                 document.validate_regenerating_timing(utterances, sink, name, end)
             },
+            CheckedTiming::Reported,
         )?;
-        Ok(match pending {
-            Some(header_location) => {
-                TimingRegenerationAdmission::Pending(PendingTimingChatFile::new(
-                    record.document,
-                    header_location,
-                    record.diagnostics,
-                    record.name,
-                ))
-            }
-            None => TimingRegenerationAdmission::Ready(record.into_valid()),
-        })
+        Ok(record.into_regeneration(media))
     }
 
     /// Validate for a successor transform under `rules`, with the timing
@@ -620,10 +618,15 @@ impl AlignedChatFile {
         errors: &impl ErrorSink,
         name: TranscriptName<'_>,
     ) -> Result<DeferredTimingChatFile, ValidationFailure> {
-        let (record, deferred) =
-            self.validate_owned(rules, errors, name, |document, utterances, sink, end| {
+        let (record, deferred) = self.validate_owned(
+            rules,
+            errors,
+            name,
+            |document, utterances, sink, end| {
                 document.validate_deferring_timing(utterances, rules, sink, name, end)
-            })?;
+            },
+            |_| CheckedTiming::Deferred,
+        )?;
         Ok(record.into_deferred(deferred))
     }
 
@@ -641,6 +644,7 @@ impl AlignedChatFile {
             &RecordingSink<'_, S>,
             crate::model::DocumentEnd,
         ) -> Outcome,
+        refused: impl FnOnce(Outcome) -> CheckedTiming,
     ) -> Result<(ValidationRecord, Outcome), ValidationFailure> {
         let Self {
             document,
@@ -655,8 +659,8 @@ impl AlignedChatFile {
         let coverage = utterances.coverage();
         end.admit_text(&document, &sink);
         let outcome = check(&document, utterances, &sink, end);
-        match ValidationFailureEvidence::admit(collected.into_vec(), coverage) {
-            Ok(diagnostics) => Ok((
+        match ValidationFailureEvidence::admit(collected.into_vec(), coverage, outcome, refused) {
+            Ok((diagnostics, outcome)) => Ok((
                 ValidationRecord {
                     document,
                     diagnostics: diagnostics.into_diagnostics(),
@@ -681,11 +685,16 @@ impl std::borrow::Borrow<ChatFile> for AlignedChatFile {
 #[derive(Debug, Clone, Copy)]
 pub struct AlignedUtterance<'file> {
     utterance: &'file crate::Utterance,
+    alignments: &'file crate::model::AlignmentSet,
 }
 
 impl<'file> AlignedUtterance<'file> {
-    const fn new(utterance: &'file crate::Utterance) -> Self {
-        Self { utterance }
+    fn new(utterance: &'file crate::Utterance) -> Result<Self, &'file crate::Utterance> {
+        let alignments = utterance.alignments().ok_or(utterance)?;
+        Ok(Self {
+            utterance,
+            alignments,
+        })
     }
 
     /// The utterance.
@@ -696,8 +705,8 @@ impl<'file> AlignedUtterance<'file> {
 
     /// The utterance's alignments, as the alignment phase computed them.
     #[must_use]
-    pub fn alignments(self) -> std::borrow::Cow<'file, crate::model::AlignmentSet> {
-        self.utterance.aligned_alignments()
+    pub const fn alignments(self) -> &'file crate::model::AlignmentSet {
+        self.alignments
     }
 }
 

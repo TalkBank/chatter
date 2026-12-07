@@ -401,6 +401,7 @@ impl<'main> WorMainTierProjection<'main> {
     ///
     /// The visible word text is display material. Lexical identity remains on
     /// the borrowed main-tier word and the inline bullet carries timing.
+    /// Utterance language stays on the main tier.
     /// A main-tier `xxx`, `yyy` or `www` yields its optional slot only when
     /// it carries an inline time, so a tier that times none is generated
     /// exactly as a tier with no such marker.
@@ -427,18 +428,8 @@ impl<'main> WorMainTierProjection<'main> {
             })
             .collect();
 
-        WorTier {
-            language_code: self
-                .main
-                .content
-                .language_code
-                .as_ref()
-                .map(|precode| precode.code.clone()),
-            items,
-            terminator: self.main.content.terminator.clone(),
-            // A projection is generated from the main tier, not read from source.
-            location: crate::Location::Unlocated,
-        }
+        WorTier::new(crate::Location::Unlocated, items)
+            .with_terminator(self.main.content.terminator.clone())
     }
 
     /// Bind a parsed `%wor` timing sidecar to this exact main-tier projection.
@@ -486,13 +477,13 @@ impl<'main> WorMainTierProjection<'main> {
                 WorMainTierProjectionItem::Separator(..) => {}
             }
         }
-        placement.finish(policy, main_count)?;
+        let counts = placement.finish(policy, main_count)?;
 
         Ok(CountMatchedWorTimings {
             policy,
             tier: wor,
             slots,
-            stretches,
+            stretches: super::PlacedWorStretches::new(counts.stretches, stretches),
         })
     }
 }

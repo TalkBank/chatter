@@ -40,10 +40,11 @@ use super::traits::{
     AlignableTier, EqualPositionRows, PositionAdmission, TierAlignmentResult, positional_rows,
 };
 use super::types::AlignmentPair;
-use crate::model::MainTier;
+use super::{NativePairing, PhoPairing};
 use crate::model::dependent_tier::{
     PhonItemIndex, PhonSource, PhonologyTierRef, SourceAdmission, VerdictOnly,
 };
+use crate::model::{MainTier, Utterance};
 use crate::validation::utterance::JudgedPhonTier;
 use crate::{ErrorCode, ParseError};
 use schemars::JsonSchema;
@@ -77,6 +78,22 @@ pub type PhoAlignment = PhonologyAlignment<PhoItemIndex>;
 
 /// Main-tier to `%mod` alignment: targets are [`ModItemIndex`].
 pub type ModAlignment = PhonologyAlignment<ModItemIndex>;
+
+impl Utterance {
+    /// Borrow the attached native main-to-`%pho` rows or blocked findings.
+    /// Returns `None` when there is no native computation to present.
+    #[must_use]
+    pub fn pho_pairing(&self) -> Option<NativePairing<'_, PhoPairing<'_>>> {
+        let alignment = self.alignments()?.pho.as_ref()?;
+        NativePairing::from_native(&alignment.rows, alignment.errors(), || {
+            Some(PhoPairing::bind(
+                &self.main.content.content,
+                self.pho_tier()?.items.as_slice(),
+                alignment.errors(),
+            ))
+        })
+    }
+}
 
 impl<I: PhonItemIndex> PhonologyAlignment<I> {
     /// The alignment that was not computed because parse health does not

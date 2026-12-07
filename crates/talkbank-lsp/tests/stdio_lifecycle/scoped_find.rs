@@ -7,16 +7,16 @@ const SOURCE: &str = include_str!("../../../../corpus/reference/core/basic-conve
 const URI: &str = "file:///scoped-search.cha";
 const COMMENT: &str = "%com:\t😀 İ K café 😀 éé banana .";
 
-fn search(editor: &mut Editor, id: u64, query: &str, regex: bool) -> Value {
+fn search(editor: &mut Editor, id: u64, query: &str, regex: bool, scope: &str) -> Value {
     editor.send(
         json!({"jsonrpc":"2.0","id":id,"method":"workspace/executeCommand",
         "params":{"command":"talkbank/scopedFind","arguments":[{
-            "uri":URI,"query":query,"regex":regex,"scope":"com","speakers":["CHI"]}]}}),
+            "uri":URI,"query":query,"regex":regex,"scope":scope,"speakers":["CHI"]}]}}),
     );
     editor.response(id)
 }
 
-/// Guards: scoped search retains original UTF-16 coordinates for Unicode matching, overlapping literal hits and ranged editor changes.
+/// Guards: scoped search retains original UTF-16 coordinates for Unicode matching, overlapping literal hits tier scopes, invalid patterns and ranged editor changes.
 /// Kind: journey
 /// Not a type: source/index ownership prevents mixed buffers, while Unicode regex equivalence, overlapping-hit policy, serialized columns and applied protocol edits remain dynamic.
 /// State: real servers exercise LF, CRLF and CR using one reference-derived comment payload and its explicit ranged edit.
@@ -51,7 +51,7 @@ fn scoped_find_unicode_results_follow_source_and_ranged_edits() {
         .into_iter()
         .enumerate()
         {
-            let response = search(&mut editor, index as u64 + 2, query, regex);
+            let response = search(&mut editor, index as u64 + 2, query, regex, "com");
             assert!(response.get("error").is_none(), "{response}");
             let expected: Vec<_> = columns
                 .into_iter()
@@ -69,17 +69,35 @@ fn scoped_find_unicode_results_follow_source_and_ranged_edits() {
                 "{ending:?} query={query:?}"
             );
         }
-        let invalid = search(&mut editor, 20, "[", true);
-        assert!(invalid.get("error").is_some(), "{invalid}");
+        let invalid = search(&mut editor, 20, "[", true, "com");
+        assert!(
+            invalid["error"]["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("Invalid regex:")),
+            "{invalid}"
+        );
         assert!(invalid.get("result").is_none(), "{invalid}");
+        let main = search(&mut editor, 23, "CAFÉ", false, "main");
+        let all = search(&mut editor, 24, "CAFÉ", false, "all");
+        assert_eq!(main["result"], json!([]));
+        assert_eq!(
+            all["result"],
+            json!([{
+                "range":{"start":{"line":line,"character":13},"end":{"line":line,"character":17}},
+                "tier":"com","speaker":"CHI","line_text":COMMENT
+            }])
+        );
         editor.send(
             json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
             "textDocument":{"uri":URI,"version":2},"contentChanges":[{
             "range":{"start":{"line":line,"character":13},"end":{"line":line,"character":17}},
             "text":"cafe"}]}}),
         );
-        assert_eq!(search(&mut editor, 21, "CAFÉ", false)["result"], json!([]));
-        let changed = search(&mut editor, 22, "CAFE", false);
+        assert_eq!(
+            search(&mut editor, 21, "CAFÉ", false, "com")["result"],
+            json!([])
+        );
+        let changed = search(&mut editor, 22, "CAFE", false, "com");
         assert!(changed.get("error").is_none(), "{changed}");
         assert_eq!(
             changed["result"],
@@ -128,11 +146,14 @@ fn scoped_find_multiline_ranges_apply_to_the_original_source() {
         let pattern = r"gesturing\s+😀 toward";
         let expected = json!([{"range":expected_range,"tier":"com","speaker":"CHI",
             "line_text":comment}]);
-        let found = search(&mut editor, 2, pattern, true);
+        let found = search(&mut editor, 2, pattern, true, "com");
         assert_eq!(found["result"], expected, "{ending:?}: {found}");
         let literal = format!("gesturing{ending}\t😀 toward");
-        assert_eq!(search(&mut editor, 3, &literal, false)["result"], expected);
-        let zero = search(&mut editor, 4, "^", true);
+        assert_eq!(
+            search(&mut editor, 3, &literal, false, "com")["result"],
+            expected
+        );
+        let zero = search(&mut editor, 4, "^", true, "com");
         assert_eq!(
             zero["result"][0]["range"],
             json!({
@@ -140,7 +161,7 @@ fn scoped_find_multiline_ranges_apply_to_the_original_source() {
         );
         if ending == "\r\n" {
             for (id, partial) in [(5, r"gesturing\r"), (6, r"\n\t😀 toward")] {
-                let refused = search(&mut editor, id, partial, true);
+                let refused = search(&mut editor, id, partial, true, "com");
                 assert!(refused.get("error").is_some(), "{refused}");
                 assert!(
                     refused["error"]["message"]
@@ -157,9 +178,12 @@ fn scoped_find_multiline_ranges_apply_to_the_original_source() {
             "textDocument":{"uri":URI,"version":2},"contentChanges":[{
             "range":found["result"][0]["range"],"text":"gesturing toward"}]}}),
         );
-        assert_eq!(search(&mut editor, 7, pattern, true)["result"], json!([]));
         assert_eq!(
-            search(&mut editor, 8, "gesturing toward", false)["result"],
+            search(&mut editor, 7, pattern, true, "com")["result"],
+            json!([])
+        );
+        assert_eq!(
+            search(&mut editor, 8, "gesturing toward", false, "com")["result"],
             json!([{
                 "range":{"start":{"line":line,"character":column},
                          "end":{"line":line,"character":column+16}},

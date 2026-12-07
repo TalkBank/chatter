@@ -14,7 +14,7 @@
 //! | `#[derive(SemanticEq)]` | `SemanticEq` + `SemanticDiff` | Compare AST nodes ignoring spans and metadata |
 //! | `#[derive(SpanShift)]` | `SpanShift` | Translate document spans through a checked map |
 //! | `#[derive(ValidationTagged)]` | `ValidationTagged` | Map enum variants to `ValidationTag::{Clean,Warning,Error}` |
-//! | `#[error_code_enum]` | (attribute) | Generate exact code parsing, ordered enumeration, status lists and serde glue |
+//! | `#[error_code_enum]` | (attribute) | Generate exact code parsing, ordered enumeration, enforcement and serde glue |
 //!
 //! # Contract with consuming crates
 //!
@@ -315,6 +315,7 @@ pub fn derive_validation_tagged(input: TokenStream) -> TokenStream {
 /// - **`fn parse_exact(code: &str) -> Option<Self>`** -- parses a code string,
 ///   refusing one that names no variant. There is deliberately no coercing form.
 /// - **`impl Display`** -- formats as the code string.
+/// - **`check_status()`** -- returns a variant of the generated `<Enum>CheckStatus` type.
 /// - **`const DOCUMENTATION_BASE: &str`** and **`fn documentation_url(&self) -> String`**
 ///   -- the code's page, `<DOCUMENTATION_BASE><code>.md`, in the public repository.
 ///

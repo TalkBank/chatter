@@ -1,20 +1,32 @@
 //! Evidence retained when model validation cannot issue an accepted document.
 
-use super::{RejectedChatFile, SharedValidationFailure, TimingRegenerationAdmission};
+use super::{
+    DeferredMedia, DeferredTiming, DeferredTimingChatFile, RejectedChatFile,
+    SharedValidationFailure, TimingRegenerationAdmission, ValidationRecord,
+};
 use crate::model::{OwnedTranscriptName, TranscriptName, UtteranceCoverage};
+use crate::validation::SpeakerTimingFinding;
 use crate::validation::shared::{RejectedValidation, SharedValidationRecord};
 use crate::{
-    ChatFile, CompletedDiagnostics, ErrorSink, InternalFailure, ParseError, RuleSelection,
+    ChatFile, CompletedDiagnostics, ErrorCode, ErrorSink, InternalFailure, ParseError,
+    RuleSelection,
 };
 use std::num::NonZeroUsize;
 
 /// Rejected model and its evidence, retained for inspection or repair.
 #[derive(Debug)]
 pub struct ValidationFailure {
-    pub(super) document: Box<ChatFile>,
-    evidence: ValidationFailureEvidence,
+    payload: Box<RejectedPayload>,
     rules: RuleSelection,
     name: OwnedTranscriptName,
+}
+
+/// The model and its observations move together in the allocation already
+/// needed for a refusal's document. Nested parse outcomes stay small.
+#[derive(Debug)]
+struct RejectedPayload {
+    document: ChatFile,
+    evidence: ValidationFailureEvidence,
 }
 
 /// A validation refusal carries the typed evidence produced by admission.
@@ -28,7 +40,18 @@ pub(super) enum ValidationFailureEvidence {
     Invalid {
         diagnostics: CompletedDiagnostics,
         errors: NonZeroUsize,
+        timing: CheckedTiming,
     },
+}
+
+/// What the completed check did with its timing requirements.
+#[derive(Debug)]
+pub(super) enum CheckedTiming {
+    /// Speaker timing is attached to individual findings. Media can remain a
+    /// merge obligation even without a diagnostic (an untimed unlinked file).
+    Reported(Option<DeferredMedia>),
+    /// Deferral has already removed the timing requirements from diagnostics.
+    Deferred,
 }
 
 impl ValidationFailureEvidence {
@@ -44,10 +67,12 @@ impl ValidationFailureEvidence {
     }
 
     /// Classify intrinsic failures and count error findings in one pass.
-    pub(super) fn admit(
+    pub(super) fn admit<Outcome>(
         diagnostics: Vec<ParseError>,
         coverage: UtteranceCoverage,
-    ) -> Result<CompletedDiagnostics, Self> {
+        outcome: Outcome,
+        refused: impl FnOnce(Outcome) -> CheckedTiming,
+    ) -> Result<(CompletedDiagnostics, Outcome), Self> {
         let (diagnostics, errors) = Self::observe(diagnostics).map_err(Self::Internal)?;
         match (coverage, errors) {
             (UtteranceCoverage::Incomplete, errors) => Err(Self::Incomplete {
@@ -57,8 +82,9 @@ impl ValidationFailureEvidence {
             (UtteranceCoverage::Complete, Some(errors)) => Err(Self::Invalid {
                 diagnostics,
                 errors,
+                timing: refused(outcome),
             }),
-            (UtteranceCoverage::Complete, None) => Ok(diagnostics),
+            (UtteranceCoverage::Complete, None) => Ok((diagnostics, outcome)),
         }
     }
 
@@ -117,8 +143,7 @@ impl ValidationFailure {
         name: TranscriptName<'_>,
     ) -> Self {
         Self {
-            document: Box::new(document),
-            evidence,
+            payload: Box::new(RejectedPayload { document, evidence }),
             rules,
             name: name.to_owned_name(),
         }
@@ -138,21 +163,48 @@ impl ValidationFailure {
         )
     }
 
+    /// Report the recovery already observed during construction admission.
+    pub(crate) fn unreadable_construction(
+        document: ChatFile,
+        recovered: crate::RecoveredContent,
+        rules: RuleSelection,
+        errors: &impl ErrorSink,
+        name: TranscriptName<'_>,
+    ) -> Self {
+        let diagnostic = recovered.unparsed_line_diagnostic();
+        errors.report_ref(&diagnostic);
+        Self::new(
+            document,
+            ValidationFailureEvidence::missing_parse(diagnostic),
+            rules,
+            name,
+        )
+    }
+
     /// Inspect the original rejected model.
     #[must_use]
     pub fn document(&self) -> &ChatFile {
-        &self.document
+        &self.payload.document
+    }
+
+    /// The speaker timing findings recorded by this attempt, in diagnostic
+    /// order. Findings deferred by the selected phase are not reported here.
+    pub fn speaker_timing_findings(&self) -> impl Iterator<Item = &SpeakerTimingFinding> {
+        self.diagnostics()
+            .iter()
+            .filter_map(ParseError::speaker_timing)
     }
 
     /// Share the complete immutable rejection record without copying the AST.
     #[must_use]
     pub fn into_shared(self) -> SharedValidationFailure {
-        let state = RejectedValidation::new(self.evidence.reason());
+        let RejectedPayload { document, evidence } = *self.payload;
+        let state = RejectedValidation::new(evidence.reason());
         SharedValidationRecord::new(
-            *self.document,
+            document,
             self.rules,
             self.name,
-            self.evidence.into_diagnostics(),
+            evidence.into_diagnostics(),
             state,
         )
     }
@@ -160,7 +212,7 @@ impl ValidationFailure {
     /// Release unrestricted ownership after withdrawing runtime evidence.
     #[must_use]
     pub fn into_unchecked(self) -> ChatFile {
-        self.document.into_unadmitted()
+        self.payload.document.into_unadmitted()
     }
 
     /// Split this refusal by its reason, so an operation that only one
@@ -169,7 +221,7 @@ impl ValidationFailure {
     /// ([`InvalidModel`]).
     #[must_use]
     pub fn classify(self) -> ClassifiedFailure {
-        match self.evidence.reason() {
+        match self.payload.evidence.reason() {
             ValidationFailureReason::InternalFailure => ClassifiedFailure::Internal(self),
             ValidationFailureReason::IncompleteParse => ClassifiedFailure::Incomplete(self),
             ValidationFailureReason::Invalidity => ClassifiedFailure::Invalid(InvalidModel(self)),
@@ -198,7 +250,7 @@ impl ValidationFailure {
     /// }
     /// ```
     pub const fn into_rejection(self) -> Result<RejectedChatFile, Self> {
-        match self.evidence.reason() {
+        match self.payload.evidence.reason() {
             ValidationFailureReason::InternalFailure => Err(self),
             ValidationFailureReason::IncompleteParse | ValidationFailureReason::Invalidity => {
                 Ok(RejectedChatFile::new(self))
@@ -206,20 +258,21 @@ impl ValidationFailure {
         }
     }
 
-    pub(super) fn into_repair_parts(self) -> (Box<ChatFile>, Vec<ParseError>) {
-        (self.document, self.evidence.into_diagnostics())
+    pub(super) fn into_repair_parts(self) -> (ChatFile, Vec<ParseError>) {
+        let RejectedPayload { document, evidence } = *self.payload;
+        (document, evidence.into_diagnostics())
     }
 
     /// All diagnostics, including warnings, emitted during the attempt.
     #[must_use]
     pub fn diagnostics(&self) -> &[ParseError] {
-        self.evidence.diagnostics()
+        self.payload.evidence.diagnostics()
     }
 
     /// Consume a failed model and retain its original diagnostic batch.
     #[must_use]
     pub fn into_diagnostics(self) -> Vec<ParseError> {
-        self.evidence.into_diagnostics()
+        self.payload.evidence.into_diagnostics()
     }
 
     /// Release the internal failure when admission observed a tool fault.
@@ -228,7 +281,7 @@ impl ValidationFailure {
     /// # Errors
     /// Returns the original input rejection if validation did not observe a tool fault.
     pub fn into_internal_failure(self) -> Result<InternalFailure, Self> {
-        match self.evidence {
+        match self.payload.evidence {
             ValidationFailureEvidence::Internal(failure) => Ok(failure),
             ValidationFailureEvidence::Incomplete { .. }
             | ValidationFailureEvidence::Invalid { .. } => Err(self),
@@ -250,13 +303,13 @@ impl ValidationFailure {
     /// Whether unknown or recovered tier provenance prevented full checking.
     #[must_use]
     pub fn has_incomplete_parse(&self) -> bool {
-        self.evidence.reason() == ValidationFailureReason::IncompleteParse
+        self.payload.evidence.reason() == ValidationFailureReason::IncompleteParse
     }
 
     /// Whether the tool failed instead of completing a validity determination.
     #[must_use]
     pub fn has_internal_failure(&self) -> bool {
-        self.evidence.reason() == ValidationFailureReason::InternalFailure
+        self.payload.evidence.reason() == ValidationFailureReason::InternalFailure
     }
 
     /// What this failure says about the transcript: the one classification
@@ -268,7 +321,7 @@ impl ValidationFailure {
     /// undetermined.
     #[must_use]
     pub const fn verdict(&self) -> FailureVerdict {
-        match &self.evidence {
+        match &self.payload.evidence {
             ValidationFailureEvidence::Invalid { errors, .. }
             | ValidationFailureEvidence::Incomplete {
                 errors: Some(errors),
@@ -290,7 +343,7 @@ impl ValidationFailure {
     /// tool failed).
     #[must_use]
     pub fn into_outcome(self) -> FailureOutcome {
-        match self.evidence {
+        match self.payload.evidence {
             ValidationFailureEvidence::Invalid { errors, .. }
             | ValidationFailureEvidence::Incomplete {
                 errors: Some(errors),
@@ -341,7 +394,7 @@ pub enum FailureVerdict {
 
 impl std::fmt::Display for ValidationFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.evidence.reason() {
+        match self.payload.evidence.reason() {
             ValidationFailureReason::InternalFailure => {
                 write!(f, "internal tool failure; CHAT validity was not determined")?;
             }
@@ -384,12 +437,10 @@ impl InvalidModel {
     /// Consume the refusal straight into timing regeneration admission, for
     /// an operation that will produce the timing whose absence (E544)
     /// refused it. The model moves with the parse provenance validation
-    /// observed, so it never passes through an unchecked [`ChatFile`];
-    /// admission then runs the default rules once more with an untimed
-    /// media declaration kept as an obligation
-    /// ([`ChatFile::validate_for_timing_regeneration`]), under the failure's
-    /// name. The failed attempt's rule selection does not carry over:
-    /// regeneration always checks the default rules.
+    /// observed, and uses the failure's recorded name. Regeneration requires
+    /// the default rules, including speaker timing and linkage contradictions.
+    /// A completed check covering those requirements can be reused. Other
+    /// refusals need fresh regeneration admission.
     ///
     /// # Errors
     /// The new refusal when the model is invalid for a reason other than
@@ -398,40 +449,103 @@ impl InvalidModel {
         self,
         errors: &impl ErrorSink,
     ) -> Result<TimingRegenerationAdmission, ValidationFailure> {
-        let ValidationFailure { document, name, .. } = self.0;
-        // The consuming route this deprecation points to: the shared body.
+        let mut failure = self.0;
+        if failure.rules == RuleSelection::new()
+            && let ValidationFailureEvidence::Invalid {
+                diagnostics,
+                errors: error_count,
+                timing: CheckedTiming::Reported(media),
+            } = &mut failure.payload.evidence
+        {
+            let Some(DeferredMedia::UntimedLinked(obligation)) = media else {
+                // With no untimed linked declaration, every finding still applies.
+                for diagnostic in diagnostics.diagnostics() {
+                    errors.report_ref(diagnostic);
+                }
+                return Err(failure);
+            };
+            let omitted = diagnostics.report_retaining(errors, |diagnostic| {
+                diagnostic.code != ErrorCode::MediaLinkageWithoutTiming
+            });
+            if let Some(remaining) = NonZeroUsize::new(error_count.get() - omitted) {
+                *error_count = remaining;
+                return Err(failure);
+            }
+            let obligation = obligation.clone();
+            let RejectedPayload { document, evidence } = *failure.payload;
+            let record = ValidationRecord {
+                document,
+                diagnostics: evidence.into_diagnostics(),
+                rules: failure.rules,
+                name: failure.name,
+            };
+            return Ok(TimingRegenerationAdmission::Pending(
+                record.into_pending_timing(obligation),
+            ));
+        }
+
+        // Another rule selection or merge deferral cannot stand in for this check.
+        let ValidationFailure { payload, name, .. } = failure;
         #[allow(deprecated)]
-        let admitted = document.validate_for_timing_regeneration(errors, name.borrow());
-        admitted
+        let admission = payload
+            .document
+            .validate_for_timing_regeneration(errors, name.borrow());
+        admission
     }
 
     /// Consume the refusal into admission with deferred timing, for a
     /// successor transform (a structural merge) that will discharge the
     /// timing requirements that refused it: an untimed linked-media
-    /// declaration (E544) and speaker timing findings (E362 document order,
+    /// declaration (E544), pending linkage for an unlinked declaration
+    /// (including E552), and speaker timing findings (E362 document order,
     /// E701, E704).
     ///
-    /// The model moves with the parse provenance validation observed, as in
-    /// [`Self::into_timing_regeneration`], into
-    /// [`ChatFile::validate_construction_deferring_timing`] under the
-    /// failure's rules and name: the complete check sequence runs once more,
-    /// with those requirements handed back as [`super::DeferredTiming`]
-    /// instead of reported. Every other finding still refuses. A caller that
-    /// has not validated yet admits with that method directly.
+    /// The same immutable model, alignment, rules, name and completed
+    /// validation findings are retained. Only the timing requirements become
+    /// obligations. A caller that has yet to validate can instead use
+    /// [`ChatFile::validate_construction_deferring_timing`].
     ///
     /// # Errors
-    /// The new refusal when the model is invalid for any other reason.
+    /// A refusal with the remaining diagnostics if any other error persists.
     pub fn into_deferred_timing(
         self,
         errors: &impl ErrorSink,
-    ) -> Result<super::DeferredTimingChatFile, ValidationFailure> {
-        let ValidationFailure {
+    ) -> Result<DeferredTimingChatFile, ValidationFailure> {
+        let mut failure = self.0;
+        let ValidationFailureEvidence::Invalid {
+            diagnostics,
+            errors: error_count,
+            timing,
+        } = &mut failure.payload.evidence
+        else {
+            return Err(failure);
+        };
+        let CheckedTiming::Reported(media) = std::mem::replace(timing, CheckedTiming::Deferred)
+        else {
+            // A refusal from deferring already has exactly the remaining findings.
+            for diagnostic in diagnostics.diagnostics() {
+                errors.report_ref(diagnostic);
+            }
+            return Err(failure);
+        };
+        let (mut speaker_timing, deferred_errors) =
+            diagnostics.defer_timing(media.as_ref(), errors);
+        let remaining = error_count.get() - deferred_errors;
+        if let Some(remaining) = NonZeroUsize::new(remaining) {
+            *error_count = remaining;
+            return Err(failure);
+        }
+        // Reporting groups by rule. Deferral exposes the walk's file order.
+        speaker_timing.sort_by(SpeakerTimingFinding::cmp_file_order);
+        let deferred = DeferredTiming::new(media, speaker_timing);
+        let RejectedPayload { document, evidence } = *failure.payload;
+        Ok(DeferredTimingChatFile::new(
             document,
-            rules,
-            name,
-            ..
-        } = self.0;
-        (*document).validate_construction_deferring_timing(rules, errors, name.borrow())
+            deferred,
+            evidence.into_diagnostics(),
+            failure.rules,
+            failure.name,
+        ))
     }
 
     /// The refusal itself, for any other use of a failure.

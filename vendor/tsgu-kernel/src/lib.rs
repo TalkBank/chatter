@@ -28,6 +28,9 @@
 //! without recovery and the walk ends in an accepting state, otherwise
 //! flagged when the parser marked some child as an ERROR or MISSING, and a
 //! disagreement between the table and the parser when it marked none.
+//! A clean walk yields its exact accepting run
+//! (`lemma_clean_has_accepting_run`), so cleanliness is equivalent to
+//! acceptance by the table (`lemma_clean_iff_accepting_run`).
 //! [`Table::verdict`] reports that same verdict without building the placed
 //! list.
 //!
@@ -43,15 +46,15 @@
 //! the points of either are the rows and columns [`rows`] and [`column`]
 //! specify.
 //!
-//! [`prepare`] holds two decisions of grammar preparation that the generator
-//! makes (which alias is a symbol's default, and whether a rule body can
-//! match nothing), each proved against its specification.
-//!
 //! Everything inside `verus!` is ordinary Rust once the specifications are
 //! erased, so the crate builds with a stable toolchain and no Verus.
 use vstd::prelude::*;
 
-pub mod prepare;
+mod edit;
+pub use edit::*;
+
+pub mod projection;
+mod recovery;
 
 verus! {
 
@@ -82,11 +85,11 @@ pub struct Arc {
 /// One position of a table: its transitions, whether the rule may end
 /// there, and whether a skip may pass over it.
 ///
-/// The transitions are constant data: a table is written down once, by a
-/// generator, and checked where it is written (see [`Table::new`]).
+/// A generated table checks these rows as constants. A table built from
+/// local rows borrows them for the duration of the walk.
 #[derive(Clone, Copy, Debug)]
-pub struct Row {
-    pub arcs: &'static [Arc],
+pub struct Row<'rows> {
+    pub arcs: &'rows [Arc],
     pub accepting: bool,
     pub required: bool,
 }
@@ -115,7 +118,7 @@ pub enum TableError {
 }
 
 /// The first malformed row at or after `p`, scanning in order.
-pub open spec fn first_bad_row(rows: Seq<Row>, size: int, p: int) -> Option<int>
+pub open spec fn first_bad_row(rows: Seq<Row<'_>>, size: int, p: int) -> Option<int>
     decreases rows.len() - p,
 {
     if p < 0 || p >= rows.len() {
@@ -129,7 +132,7 @@ pub open spec fn first_bad_row(rows: Seq<Row>, size: int, p: int) -> Option<int>
 
 /// Why [`Table::new`] refuses these inputs, if it does: the first malformed
 /// state, in the order the constructor checks them.
-pub open spec fn refusal(start: Seq<Arc>, rows: Seq<Row>) -> Option<TableError> {
+pub open spec fn refusal(start: Seq<Arc>, rows: Seq<Row<'_>>) -> Option<TableError> {
     let size = rows.len() as int;
     if !row_ok(start, size) {
         Some(TableError::BadArcs(State::Start))
@@ -250,10 +253,10 @@ const fn same_arc(a: Arc, b: Arc) -> (same: bool)
 /// checked constructors ensure every value satisfies [`Table::wf`], which
 /// Verus carries as the type's invariant.
 #[derive(Debug)]
-pub struct Table {
-    start: &'static [Arc],
+pub struct Table<'rows> {
+    start: &'rows [Arc],
     start_accepting: bool,
-    rows: &'static [Row],
+    rows: &'rows [Row<'rows>],
 }
 
 /// The outcome of scanning a state's successors for a one-position skip.
@@ -275,7 +278,7 @@ pub open spec fn combine(scan: Scan, next: Option<(Pos, Arc)>) -> Scan {
     }
 }
 
-impl Table {
+impl<'rows> Table<'rows> {
     /// Deterministic, with every target and flag in range.
     #[verifier::type_invariant]
     pub closed spec fn wf(self) -> bool {
@@ -326,7 +329,7 @@ impl Table {
     ///
     /// [`TableError::BadArcs`] naming the first state whose transitions are
     /// out of order or out of range.
-    pub const fn new(start: &'static [Arc], start_accepting: bool, rows: &'static [Row]) -> (made: Result<Self, TableError>)
+    pub const fn new(start: &'rows [Arc], start_accepting: bool, rows: &'rows [Row<'rows>]) -> (made: Result<Self, TableError>)
         ensures
             // A table is exactly the automaton its inputs describe: every
             // state's transitions and every flag, read through the same
@@ -570,7 +573,7 @@ pub enum Placement {
 }
 
 /// **The specification of one step**: where a child goes from a state.
-pub open spec fn spec_step(table: Table, state: State, child: Child) -> Placement {
+pub open spec fn spec_step(table: Table<'_>, state: State, child: Child) -> Placement {
     match child {
         Child::Extra => Placement::Extra,
         Child::Error => Placement::Listed(Recovery::Error),
@@ -601,7 +604,7 @@ pub open spec fn state_of(placements: Seq<Placement>) -> State
 
 /// **The specification of the walk**: each child placed by `spec_step` from
 /// the state the earlier placements leave.
-pub open spec fn spec_walk(table: Table, children: Seq<Child>) -> Seq<Placement>
+pub open spec fn spec_walk(table: Table<'_>, children: Seq<Child>) -> Seq<Placement>
     decreases children.len(),
 {
     if children.len() == 0 {
@@ -622,7 +625,7 @@ pub open spec fn quiet(placement: Placement) -> bool {
 }
 
 /// **The specification of the clean flag.**
-pub open spec fn clean_spec(table: Table, placements: Seq<Placement>) -> bool {
+pub open spec fn clean_spec(table: Table<'_>, placements: Seq<Placement>) -> bool {
     (forall|i: int| 0 <= i < placements.len() ==> quiet(#[trigger] placements[i])) && table.accepts(
         state_of(placements),
     )
@@ -649,7 +652,7 @@ pub enum Verdict {
 }
 
 /// **The specification of the verdict.**
-pub open spec fn verdict_spec(table: Table, children: Seq<Child>) -> Verdict {
+pub open spec fn verdict_spec(table: Table<'_>, children: Seq<Child>) -> Verdict {
     if clean_spec(table, spec_walk(table, children)) {
         Verdict::Clean
     } else if exists|k: int| 0 <= k < children.len() && marked(#[trigger] children[k]) {
@@ -706,7 +709,7 @@ impl<T> Reconstruction<T> {
     }
 }
 
-impl Table {
+impl Table<'_> {
     /// **One step.** Where a child goes from a state: `spec_step`, executed.
     /// A placed child's transition targets a position of the table, so the
     /// state after it is valid.
@@ -932,7 +935,7 @@ pub open spec fn has_arc(arcs: Seq<Arc>, a: Arc) -> bool {
 /// transition, and every other child is a member that is not MISSING and
 /// takes a transition on its kind out of the state before it. (Whether it is a sentence is `table.accepts` of
 /// `run_state(run)`.)
-pub open spec fn is_run(table: Table, children: Seq<Child>, run: Seq<Option<Arc>>) -> bool
+pub open spec fn is_run(table: Table<'_>, children: Seq<Child>, run: Seq<Option<Arc>>) -> bool
     decreases children.len(),
 {
     children.len() == run.len() && (children.len() == 0 || {
@@ -963,7 +966,7 @@ pub open spec fn of_run(run: Seq<Option<Arc>>) -> Seq<Placement> {
 /// **Soundness on sentences.** If the children have a run, the walk's
 /// placements are that run, and the walk is clean exactly when the run ends
 /// in an accepting state.
-pub proof fn lemma_run_is_walked(table: Table, children: Seq<Child>, run: Seq<Option<Arc>>)
+pub proof fn lemma_run_is_walked(table: Table<'_>, children: Seq<Child>, run: Seq<Option<Arc>>)
     requires
         table.wf(),
         is_run(table, children, run),
@@ -996,7 +999,7 @@ pub proof fn lemma_run_is_walked(table: Table, children: Seq<Child>, run: Seq<Op
 
 /// **A run is unique**: determinism leaves no choice.
 pub proof fn lemma_run_unique(
-    table: Table,
+    table: Table<'_>,
     children: Seq<Child>,
     one: Seq<Option<Arc>>,
     two: Seq<Option<Arc>>,
@@ -1016,422 +1019,107 @@ pub proof fn lemma_run_unique(
     assert(one =~= two);
 }
 
-/// A claim about how an old text became a new one, in bytes: the bytes
-/// `start..old_end` of the old text were replaced by the bytes
-/// `start..new_end` of the new one, and nothing else changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ByteEdit {
-    pub start: usize,
-    pub old_end: usize,
-    pub new_end: usize,
-}
-
-/// A row and a column of a text, both counted in bytes: the row is the
-/// number of line feeds before an offset, the column the bytes since the
-/// last one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BytePoint {
-    pub row: usize,
-    pub column: usize,
-}
-
-/// An edit with the point of each of its three offsets, as
-/// [`check_edit`] and [`derive_edit`] return it. Its fields are public so a
-/// caller can read them; a value built by hand carries neither proof.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PlacedEdit {
-    pub range: ByteEdit,
-    pub start: BytePoint,
-    pub old_end: BytePoint,
-    pub new_end: BytePoint,
-}
-
-/// Why a claimed edit was refused: the first of these that holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EditError {
-    /// The offsets are not ordered `start <= old_end` and `start <= new_end`.
-    Unordered,
-    /// The edit reaches past the end of the old text or of the new one.
-    OutOfBounds,
-    /// The old length, less the removed bytes, plus the inserted bytes, is
-    /// not the new length.
-    LengthMismatch,
-    /// The bytes the edit says are unchanged (before its start, and after
-    /// its end) differ between the two texts.
-    Diverges,
-}
-
-/// The first `n` bytes of both texts are the same.
-pub open spec fn same_prefix(old: Seq<u8>, new: Seq<u8>, n: int) -> bool {
-    &&& 0 <= n <= old.len()
-    &&& n <= new.len()
-    &&& forall|i: int| 0 <= i < n ==> #[trigger] old[i] == new[i]
-}
-
-/// The last `k` bytes of both texts are the same.
-pub open spec fn same_suffix(old: Seq<u8>, new: Seq<u8>, k: int) -> bool {
-    &&& 0 <= k <= old.len()
-    &&& k <= new.len()
-    &&& forall|j: int| old.len() - k <= j < old.len() ==> #[trigger] old[j] == new[j - old.len() + new.len()]
-}
-
-/// **The specification of a sound edit**: its offsets are ordered and in
-/// bounds, and every byte outside it is the same in both texts. Replacing
-/// `old[start..old_end]` by `new[start..new_end]` then turns `old` into
-/// `new` ([`lemma_edit_applies`]).
-pub open spec fn edit_sound(old: Seq<u8>, new: Seq<u8>, edit: ByteEdit) -> bool {
-    &&& edit.start <= edit.old_end <= old.len()
-    &&& edit.start <= edit.new_end <= new.len()
-    &&& old.len() - edit.old_end == new.len() - edit.new_end
-    &&& same_prefix(old, new, edit.start as int)
-    &&& same_suffix(old, new, old.len() - edit.old_end)
-}
-
-/// **A sound edit, applied to the old text, is the new text.**
-pub proof fn lemma_edit_applies(old: Seq<u8>, new: Seq<u8>, edit: ByteEdit)
+/// A successful lookup names an actual transition of the requested kind.
+proof fn lemma_lookup_finds_arc(arcs: Seq<Arc>, kind: KindId, from: int, arc: Arc)
     requires
-        edit_sound(old, new, edit),
+        0 <= from,
+        lookup_from(arcs, kind, from) == Some(arc),
     ensures
-        new == old.subrange(0, edit.start as int) + new.subrange(edit.start as int, edit.new_end as int)
-            + old.subrange(edit.old_end as int, old.len() as int),
+        has_arc(arcs, arc),
+        arc.kind == kind,
+    decreases arcs.len() - from,
 {
-    let applied = old.subrange(0, edit.start as int) + new.subrange(edit.start as int, edit.new_end as int)
-        + old.subrange(edit.old_end as int, old.len() as int);
-    assert(applied.len() == new.len());
-    assert forall|j: int| 0 <= j < new.len() implies applied[j] == new[j] by {
-        if j < edit.start {
-            assert(old[j] == new[j]);
-        } else if j >= edit.new_end {
-            let at = j - new.len() + old.len();
-            assert(old[at] == new[at - old.len() + new.len()]);
-        }
-    }
-    assert(applied =~= new);
-}
-
-/// **The specification of the check**: why a claimed edit is refused, if it
-/// is. `None` exactly when the edit is sound.
-pub open spec fn edit_refusal(old: Seq<u8>, new: Seq<u8>, edit: ByteEdit) -> Option<EditError> {
-    if edit.start > edit.old_end || edit.start > edit.new_end {
-        Some(EditError::Unordered)
-    } else if edit.old_end > old.len() || edit.new_end > new.len() {
-        Some(EditError::OutOfBounds)
-    } else if old.len() - edit.old_end != new.len() - edit.new_end {
-        Some(EditError::LengthMismatch)
-    } else if !(same_prefix(old, new, edit.start as int) && same_suffix(old, new, old.len() - edit.old_end)) {
-        Some(EditError::Diverges)
-    } else {
-        None
+    if arcs[from].kind != kind {
+        lemma_lookup_finds_arc(arcs, kind, from + 1, arc);
     }
 }
 
-/// **The specification of a row**: the line feeds among the first `at`
-/// bytes.
-pub open spec fn rows(text: Seq<u8>, at: int) -> int
-    decreases at,
-{
-    if at <= 0 {
-        0
-    } else {
-        rows(text, at - 1) + if text[at - 1] == 10u8 { 1int } else { 0int }
-    }
-}
-
-/// **The specification of a column**: the bytes since the last line feed
-/// among the first `at` bytes.
-pub open spec fn column(text: Seq<u8>, at: int) -> int
-    decreases at,
-{
-    if at <= 0 {
-        0
-    } else if text[at - 1] == 10u8 {
-        0
-    } else {
-        column(text, at - 1) + 1
-    }
-}
-
-/// The point of offset `at` of a text.
-pub open spec fn point_is(text: Seq<u8>, at: int, point: BytePoint) -> bool {
-    point.row == rows(text, at) && point.column == column(text, at)
-}
-
-/// The points of a placed edit are those of its offsets: the start and the
-/// old end in the old text, the new end in the new one.
-pub open spec fn placed(old: Seq<u8>, new: Seq<u8>, edit: PlacedEdit) -> bool {
-    &&& point_is(old, edit.range.start as int, edit.start)
-    &&& point_is(old, edit.range.old_end as int, edit.old_end)
-    &&& point_is(new, edit.range.new_end as int, edit.new_end)
-}
-
-/// The point of offset `to`, continued from the point of an earlier offset
-/// `from` of the same text.
-const fn advance(text: &[u8], from: usize, to: usize, at: BytePoint) -> (reached: BytePoint)
+/// Recover the run from a quiet walk. A quiet prefix may still need
+/// more children before its state is accepting.
+proof fn lemma_quiet_walk_has_run(table: Table<'_>, children: Seq<Child>) -> (run: Seq<Option<Arc>>)
     requires
-        from <= to <= text.len(),
-        point_is(text@, from as int, at),
-        at.row <= from,
-        at.column <= from,
+        forall|i: int| 0 <= i < spec_walk(table, children).len() ==>
+            quiet(#[trigger] spec_walk(table, children)[i]),
     ensures
-        point_is(text@, to as int, reached),
-        reached.row <= to,
-        reached.column <= to,
+        is_run(table, children, run),
+        of_run(run) == spec_walk(table, children),
+        run_state(run) == state_of(spec_walk(table, children)),
+    decreases children.len(),
 {
-    let mut row = at.row;
-    let mut col = at.column;
-    let mut i = from;
-    while i < to
-        invariant
-            from <= i <= to,
-            to <= text.len(),
-            row == rows(text@, i as int),
-            col == column(text@, i as int),
-            row <= i,
-            col <= i,
-        decreases to - i,
-    {
-        if text[i] == 10u8 {
-            row += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-        i += 1;
+    let placements = spec_walk(table, children);
+    if children.len() == 0 {
+        let empty = Seq::empty();
+        assert(of_run(empty) =~= placements);
+        return empty;
     }
-    BytePoint { row, column: col }
-}
 
-/// The three points of a sound edit, each computed from its text.
-const fn place_edit(old: &[u8], new: &[u8], range: ByteEdit) -> (edit: PlacedEdit)
-    requires
-        range.start <= range.old_end <= old.len(),
-        range.new_end <= new.len(),
-    ensures
-        edit.range == range,
-        placed(old@, new@, edit),
-{
-    let origin = BytePoint { row: 0, column: 0 };
-    let start = advance(old, 0, range.start, origin);
-    let old_end = advance(old, range.start, range.old_end, start);
-    let new_end = advance(new, 0, range.new_end, origin);
-    PlacedEdit { range, start, old_end, new_end }
-}
-
-/// Whether the first `n` bytes of both texts are the same.
-const fn prefix_agrees(old: &[u8], new: &[u8], n: usize) -> (yes: bool)
-    requires
-        n <= old.len(),
-        n <= new.len(),
-    ensures
-        yes == same_prefix(old@, new@, n as int),
-{
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            i <= n,
-            n <= old.len(),
-            n <= new.len(),
-            same_prefix(old@, new@, i as int),
-        decreases n - i,
-    {
-        if old[i] != new[i] {
-            assert(old@[i as int] != new@[i as int]);
-            return false;
-        }
-        i += 1;
+    let prefix = children.drop_last();
+    let earlier = spec_walk(table, prefix);
+    let state = state_of(earlier);
+    let child = children.last();
+    let step = spec_step(table, state, child);
+    assert forall|i: int| 0 <= i < earlier.len() implies quiet(#[trigger] earlier[i]) by {
+        assert(placements[i] == earlier[i]);
     }
-    true
-}
-
-/// Whether the last `k` bytes of both texts are the same.
-const fn suffix_agrees(old: &[u8], new: &[u8], k: usize) -> (yes: bool)
-    requires
-        k <= old.len(),
-        k <= new.len(),
-    ensures
-        yes == same_suffix(old@, new@, k as int),
-{
-    let mut i: usize = 0;
-    while i < k
-        invariant
-            i <= k,
-            k <= old.len(),
-            k <= new.len(),
-            same_suffix(old@, new@, i as int),
-        decreases k - i,
-    {
-        if old[old.len() - 1 - i] != new[new.len() - 1 - i] {
-            assert(old@[old.len() - 1 - i] != new@[(old.len() - 1 - i) - old.len() + new.len()]);
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// **The check.** Whether a claimed edit turns `old` into `new`, with its
-/// points if it does and the first reason it does not otherwise.
-///
-/// # Errors
-///
-/// The [`edit_refusal`] of an edit that is not sound.
-pub const fn check_edit(old: &[u8], new: &[u8], claim: ByteEdit) -> (checked: Result<PlacedEdit, EditError>)
-    ensures
-        checked is Ok <==> edit_sound(old@, new@, claim),
-        match checked {
-            Ok(edit) => edit.range == claim && placed(old@, new@, edit),
-            Err(why) => edit_refusal(old@, new@, claim) == Some(why),
+    assert(quiet(placements[earlier.len() as int]));
+    let taken = match (child, step) {
+        (Child::Extra, Placement::Extra) => None,
+        (Child::Member { kind, lexical: Lexical::Concrete }, Placement::Placed { arc, .. }) => {
+            let arcs = table.arcs(state);
+            lemma_lookup_finds_arc(arcs, kind, 0, arc);
+            Some(arc)
         },
-{
-    if claim.start > claim.old_end || claim.start > claim.new_end {
-        return Err(EditError::Unordered);
-    }
-    if claim.old_end > old.len() || claim.new_end > new.len() {
-        return Err(EditError::OutOfBounds);
-    }
-    if old.len() - claim.old_end != new.len() - claim.new_end {
-        return Err(EditError::LengthMismatch);
-    }
-    if !(prefix_agrees(old, new, claim.start) && suffix_agrees(old, new, old.len() - claim.old_end)) {
-        return Err(EditError::Diverges);
-    }
-    Ok(place_edit(old, new, claim))
+        _ => {
+            assert(false);
+            None
+        },
+    };
+    let prior = lemma_quiet_walk_has_run(table, prefix);
+    let run = prior.push(taken);
+    assert(run.drop_last() =~= prior);
+    assert(placements.drop_last() =~= earlier);
+    assert(of_run(run) =~= placements);
+    run
 }
 
-/// A byte that continues a UTF-8 character rather than beginning one.
-pub open spec fn continues(byte: u8) -> bool {
-    byte & 0xC0 == 0x80
-}
-
-/// An offset where a character may begin: the end of the text, or a byte
-/// that does not continue a character.
-pub open spec fn boundary(text: Seq<u8>, at: int) -> bool {
-    at == text.len() || (0 <= at < text.len() && !continues(text[at]))
-}
-
-const fn is_boundary(text: &[u8], at: usize) -> (yes: bool)
+/// A clean verdict supplies an accepting run, with the exact arcs and
+/// extras recorded by the walk.
+pub proof fn lemma_clean_has_accepting_run(
+    table: Table<'_>,
+    children: Seq<Child>,
+) -> (run: Seq<Option<Arc>>)
     requires
-        at <= text.len(),
+        verdict_spec(table, children) == Verdict::Clean,
     ensures
-        yes == boundary(text@, at as int),
+        is_run(table, children, run),
+        table.accepts(run_state(run)),
+        of_run(run) == spec_walk(table, children),
 {
-    at == text.len() || text[at] & 0xC0 != 0x80
+    lemma_quiet_walk_has_run(table, children)
 }
 
-/// **The specification of the derived prefix**: no longer common prefix
-/// ends on a character boundary of both texts.
-pub open spec fn prefix_maximal(old: Seq<u8>, new: Seq<u8>, start: int) -> bool {
-    forall|p: int| start < p && #[trigger] same_prefix(old, new, p) ==> !(boundary(old, p) && boundary(new, p))
-}
-
-/// **The specification of the derived suffix**: within what the prefix
-/// left of the shorter text, no longer common suffix begins on a character
-/// boundary of both texts.
-pub open spec fn suffix_maximal(old: Seq<u8>, new: Seq<u8>, edit: ByteEdit) -> bool {
-    forall|k: int|
-        old.len() - edit.old_end < k && k + edit.start <= old.len() && k + edit.start <= new.len()
-            && #[trigger] same_suffix(old, new, k) ==> !(boundary(old, old.len() - k) && boundary(
-            new,
-            new.len() - k,
-        ))
-}
-
-/// **The derived edit.** The edit between two whole texts.
-///
-/// It is what lies between their longest common prefix and, in what that
-/// leaves of the shorter text, their longest common suffix, each cut back
-/// to an offset that is a character boundary in both texts (or to
-/// nothing). The suffix is searched only past the prefix, so the two never
-/// overlap.
-#[must_use]
-pub const fn derive_edit(old: &[u8], new: &[u8]) -> (edit: PlacedEdit)
+/// A table judges a child list clean exactly when it has an accepting run.
+/// For admitted tables, `lemma_run_unique` gives uniqueness of that run.
+pub proof fn lemma_clean_iff_accepting_run(table: Table<'_>, children: Seq<Child>)
+    requires
+        table.wf(),
     ensures
-        edit_sound(old@, new@, edit.range),
-        placed(old@, new@, edit),
-        edit.range.start == 0 || (boundary(old@, edit.range.start as int) && boundary(new@, edit.range.start as int)),
-        boundary(old@, edit.range.old_end as int) && boundary(new@, edit.range.new_end as int),
-        prefix_maximal(old@, new@, edit.range.start as int),
-        suffix_maximal(old@, new@, edit.range),
+        (verdict_spec(table, children) == Verdict::Clean) == (exists|run: Seq<Option<Arc>>|
+            #[trigger] is_run(table, children, run) && table.accepts(run_state(run))),
 {
-    let shorter = if old.len() < new.len() { old.len() } else { new.len() };
-    let mut start: usize = 0;
-    while start < shorter && old[start] == new[start]
-        invariant
-            start <= shorter,
-            shorter <= old.len(),
-            shorter <= new.len(),
-            same_prefix(old@, new@, start as int),
-        decreases shorter - start,
+    if verdict_spec(table, children) == Verdict::Clean {
+        let run = lemma_clean_has_accepting_run(table, children);
+        assert(is_run(table, children, run) && table.accepts(run_state(run)));
+    } else if exists|run: Seq<Option<Arc>>| #[trigger] is_run(table, children, run)
+        && table.accepts(run_state(run))
     {
-        start += 1;
+        let run = choose|run: Seq<Option<Arc>>| #[trigger] is_run(table, children, run)
+            && table.accepts(run_state(run));
+        lemma_run_is_walked(table, children, run);
     }
-    let ghost longest = start as int;
-    assert forall|p: int| longest < p implies !#[trigger] same_prefix(old@, new@, p) by {
-        if p <= old.len() && p <= new.len() {
-            assert(old@[longest] != new@[longest]);
-        }
-    }
-    while start > 0 && !(is_boundary(old, start) && is_boundary(new, start))
-        invariant
-            start <= longest,
-            longest <= shorter,
-            shorter <= old.len(),
-            shorter <= new.len(),
-            same_prefix(old@, new@, start as int),
-            forall|p: int| start < p <= longest ==> !(#[trigger] boundary(old@, p) && boundary(new@, p)),
-        decreases start,
-    {
-        start -= 1;
-    }
-    let mut kept: usize = 0;
-    while kept < shorter - start && old[old.len() - 1 - kept] == new[new.len() - 1 - kept]
-        invariant
-            kept <= shorter - start,
-            start <= shorter,
-            shorter <= old.len(),
-            shorter <= new.len(),
-            same_suffix(old@, new@, kept as int),
-        decreases shorter - start - kept,
-    {
-        kept += 1;
-    }
-    let ghost furthest = kept as int;
-    assert forall|k: int| furthest < k && k <= shorter - start implies !#[trigger] same_suffix(old@, new@, k) by {
-        let at = old.len() - 1 - furthest;
-        assert(old@[at] != new@[at - old.len() + new.len()]);
-    }
-    while kept > 0 && !(is_boundary(old, old.len() - kept) && is_boundary(new, new.len() - kept))
-        invariant
-            kept <= furthest,
-            furthest <= shorter - start,
-            start <= shorter,
-            shorter <= old.len(),
-            shorter <= new.len(),
-            same_suffix(old@, new@, kept as int),
-            forall|k: int|
-                kept < k <= furthest ==> !(#[trigger] boundary(old@, old.len() - k) && boundary(new@, new.len() - k)),
-        decreases kept,
-    {
-        kept -= 1;
-    }
-    let range = ByteEdit { start, old_end: old.len() - kept, new_end: new.len() - kept };
-    place_edit(old, new, range)
 }
 
 } // verus!
-
-impl core::fmt::Display for EditError {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str(match self {
-            Self::Unordered => "the edit's byte offsets are out of order",
-            Self::OutOfBounds => "the edit reaches past the end of a text",
-            Self::LengthMismatch => "the edit does not turn the old length into the new one",
-            Self::Diverges => "the bytes outside the edit differ between the two texts",
-        })
-    }
-}
-
-impl core::error::Error for EditError {}
 
 #[cfg(test)]
 mod tests;

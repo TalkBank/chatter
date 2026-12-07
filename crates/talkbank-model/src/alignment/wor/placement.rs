@@ -5,8 +5,8 @@ use std::iter::Peekable;
 
 use super::projection::{ProjectedWorStretch, ProjectedWorWord};
 use super::{
-    CountMatchedWorSlot, CountMatchedWorStretch, MainWorSlotCount, WorSlotMembershipPolicy,
-    WorTierSlotCount, WorTimingDrift, WorUntranscribedPlacement,
+    CountMatchedWorSlot, CountMatchedWorStretch, MainWorSlotCount, MainWorStretchCount,
+    WorSlotMembershipPolicy, WorTierSlotCount, WorTimingDrift, WorUntranscribedPlacement,
 };
 use crate::model::dependent_tier::wor::WorRecordedSlot;
 
@@ -32,6 +32,11 @@ pub(super) enum PlacedWorSlot<'source> {
     Stretch(CountMatchedWorStretch<'source>),
 }
 
+pub(super) struct PlacementCounts {
+    pub(super) words: MainWorSlotCount,
+    pub(super) stretches: MainWorStretchCount,
+}
+
 /// Both the allocation-free report and the pair collector consume this same
 /// placement. A run of optional slots can bind all or none of its entries.
 /// A nonempty proper subset lacks a unique assignment.
@@ -39,6 +44,7 @@ pub(super) struct WorPlacement<'source, Slots: Iterator<Item = WorRecordedSlot<'
     recorded: Peekable<Slots>,
     paired_words: usize,
     paired_stretches: usize,
+    main_stretches: MainWorStretchCount,
     state: PlacementState,
 }
 
@@ -48,6 +54,7 @@ impl<'source, Slots: Iterator<Item = WorRecordedSlot<'source>>> WorPlacement<'so
             recorded: recorded.peekable(),
             paired_words: 0,
             paired_stretches: 0,
+            main_stretches: MainWorStretchCount(0),
             state: PlacementState::Matching(StretchRun::NoSuppliedSlot),
         }
     }
@@ -87,6 +94,7 @@ impl<'source, Slots: Iterator<Item = WorRecordedSlot<'source>>> WorPlacement<'so
         let PlacementState::Matching(run) = &mut self.state else {
             return;
         };
+        let index = self.main_stretches.observe_next();
         match self.recorded.peek().copied() {
             // A written marker binds only the main-tier marker of its own
             // kind: `yyy` written where the main tier has `xxx` has no
@@ -102,6 +110,7 @@ impl<'source, Slots: Iterator<Item = WorRecordedSlot<'source>>> WorPlacement<'so
                 self.paired_stretches += 1;
                 pair(PlacedWorSlot::Stretch(CountMatchedWorStretch {
                     main,
+                    index,
                     bullet,
                 }));
             }
@@ -115,17 +124,21 @@ impl<'source, Slots: Iterator<Item = WorRecordedSlot<'source>>> WorPlacement<'so
         }
     }
 
-    /// The number of placed word pairs, or the drift that refused placement.
-    /// A placed stretch is no word and is never part of the returned count.
+    /// Retain the distinct word and stretch populations after unique placement.
     pub(super) fn finish(
         mut self,
         policy: WorSlotMembershipPolicy,
         lexical_count: MainWorSlotCount,
-    ) -> Result<MainWorSlotCount, WorTimingDrift> {
+    ) -> Result<PlacementCounts, WorTimingDrift> {
         let failure = match self.state {
             PlacementState::Refused(failure) => failure,
             PlacementState::Matching(_) => match self.recorded.peek() {
-                None => return Ok(MainWorSlotCount(self.paired_words)),
+                None => {
+                    return Ok(PlacementCounts {
+                        words: MainWorSlotCount(self.paired_words),
+                        stretches: self.main_stretches,
+                    });
+                }
                 Some(WorRecordedSlot::Untranscribed(..)) => {
                     PlacementFailure::Untranscribed(WorUntranscribedPlacement::Unmatched)
                 }

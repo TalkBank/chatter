@@ -123,7 +123,7 @@ mod read;
 pub use edit::{ChatFileEdit, EditedChatFile, RefusedChatEdit};
 pub use observation::ValidationAttempt;
 pub use parsed::ParsedChatFile;
-pub use read::{ErrorFreeChatRef, ErrorFreeDocument};
+pub use read::{ErrorFreeChatRef, ErrorFreeDocument, ErrorFreeLine, ErrorFreeLines};
 
 /// A document whose parse produced no Error-severity diagnostic and whose
 /// model holds no recovery node.
@@ -809,6 +809,26 @@ impl<'file> ErrorFreeUtterance<'file> {
     #[must_use]
     pub const fn utterance(self) -> &'file crate::model::Utterance {
         self.0
+    }
+
+    /// Admit the written terminal bullet as a positive interval.
+    /// An unoccupied slot has no interval. Structural admission has
+    /// already refused rejected bullet source.
+    ///
+    /// # Errors
+    ///
+    /// The written interval is empty or backward.
+    pub fn terminal_timing(
+        self,
+    ) -> Result<Option<crate::model::MediaTiming>, crate::model::NonPositiveTiming> {
+        self.0
+            .main
+            .content
+            .bullet
+            .as_ref()
+            .and_then(crate::model::BulletState::as_parsed)
+            .map(|bullet| bullet.timing.try_admit())
+            .transpose()
     }
 }
 

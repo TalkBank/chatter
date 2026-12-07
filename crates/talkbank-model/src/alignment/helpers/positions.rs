@@ -1,6 +1,7 @@
 //! Typed payloads emitted by the single positional alignment traversal.
 #![deny(clippy::wildcard_enum_match_arm)]
 
+use crate::model::dependent_tier::wor::WorSeparator;
 use crate::model::{Action, Annotated, Pause, ReplacedWord, Separator, Word};
 
 use super::count::TierPosition;
@@ -8,7 +9,6 @@ use super::descent::AtomicUnit;
 use super::domain::PositionalDomain;
 use super::measurement::{AtomicFor, Mor, Pho, Sin, TraversalDomain};
 use super::position_word::{MorWord, SelectedWord, SpokenWord};
-use super::rules::is_tag_marker_separator;
 use super::to_chat_display_string as to_string;
 use std::ops::ControlFlow;
 
@@ -18,6 +18,32 @@ pub(super) enum PositionLeaf<'a> {
     Pause(&'a Pause),
     Action(&'a Action),
     AnnotatedAction(&'a Annotated<Action>),
+}
+
+/// A main-tier tag separator admitted as a morphology position.
+#[derive(Clone, Copy)]
+pub struct MorTagPosition<'a> {
+    source: &'a Separator,
+    glyph: WorSeparator,
+}
+
+impl<'a> MorTagPosition<'a> {
+    fn admit(source: &'a Separator) -> Option<Self> {
+        let (glyph, _) = WorSeparator::from_main(source)?;
+        Some(Self { source, glyph })
+    }
+
+    /// The exact separator from the main tier.
+    #[must_use]
+    pub const fn separator(self) -> &'a Separator {
+        self.source
+    }
+
+    /// The canonical CHAT glyph, available without rendering or allocation.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        self.glyph.as_str()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -49,7 +75,7 @@ pub(super) trait PositionDomain: TraversalDomain + Copy {
 }
 
 impl PositionDomain for Mor {
-    type Other<'a> = &'a Separator;
+    type Other<'a> = MorTagPosition<'a>;
     type Word<'a> = MorWord<'a>;
     fn authored_word(word: SelectedWord<'_, Self>) -> MorWord<'_> {
         MorWord::Authored(word)
@@ -75,8 +101,8 @@ impl PositionDomain for Mor {
     ) -> ControlFlow<B> {
         match leaf {
             PositionLeaf::Separator(sep) => {
-                if is_tag_marker_separator(sep) {
-                    sink(AlignablePosition::Other(sep))?;
+                if let Some(tag) = MorTagPosition::admit(sep) {
+                    sink(AlignablePosition::Other(tag))?;
                 }
             }
             PositionLeaf::Pause(_) | PositionLeaf::Action(_) | PositionLeaf::AnnotatedAction(_) => {
@@ -89,9 +115,9 @@ impl PositionDomain for Mor {
         match never {}
     }
 
-    fn render_other(sep: &Separator) -> TierPosition {
+    fn render_other(tag: MorTagPosition<'_>) -> TierPosition {
         TierPosition {
-            text: to_string(sep),
+            text: tag.text().to_owned(),
             description: None,
         }
     }

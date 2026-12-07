@@ -85,8 +85,8 @@ pub use scoped_label::{InvalidScopedLabel, LongFeatureLabel};
 pub use separator::*;
 pub use spoken_words::{SaidWord, SpokenItem, SpokenReading, SpokenWords};
 pub use structure::{
-    AngleAnnotations, AngleRef, ContainerMut, ContentStructure, Descend, GroupKind, GroupMut,
-    GroupRef, LeafContent, LeafRef, QuotationRef, RetraceRef, WordRef,
+    AngleAnnotations, AngleRef, ContainerMut, ContentNesting, ContentStructure, Descend, GroupKind,
+    GroupMut, GroupRef, LeafContent, LeafRef, QuotationRef, RetraceRef, WordRef,
 };
 pub use terminator::*;
 pub use tier_content::*;

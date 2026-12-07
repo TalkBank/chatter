@@ -23,6 +23,7 @@ use talkbank_parser::TreeSitterParser;
 use talkbank_parser_re2c::Re2cParser;
 
 mod comparison;
+mod coverage_probe;
 mod language_precodes;
 mod marker_chain;
 mod phonological_pauses;

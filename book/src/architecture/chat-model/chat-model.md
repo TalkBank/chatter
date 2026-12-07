@@ -1218,9 +1218,10 @@ stateDiagram-v2
 ```
 
 The attached alignment metadata is uncomputed or computed, privately.
-`alignments()` lends the computed set, if any; on a `ValidChatFile`,
-`aligned_utterances()` lends it with no `Option`, since a valid file was
-aligned before it was validated. `alignment_errors()` streams findings from the
+`alignments()` lends the computed set, if present. On a `ValidChatFile`,
+`aligned_utterances()` admits each turn to an `AlignedUtterance` that holds
+both borrows. An unexpectedly uncomputed turn stays at its original position
+as an error. `alignment_errors()` streams findings from the
 computed set. The result owns those findings directly, removing the duplicate
 diagnostic vector and its cloned errors. Import discards serialized
 alignments; validation computes fresh evidence for the current owner before

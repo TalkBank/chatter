@@ -214,9 +214,8 @@ pub(crate) fn check_dependent_tier_structure<'a>(
     for tier in gra.parsed() {
         // Dropping a relation cannot create a second root or close a cycle.
         // Whole-tier checks also need evidence that no relation was dropped.
-        let structure = GraStructure::analyze(tier);
-        structure.report_monotone(errors);
-        if let Some(whole) = structure.into_whole(utterance.alignment_errors()) {
+        let candidate = GraStructure::analyze(tier).report_monotone(errors);
+        if let Some(whole) = candidate.into_whole(utterance.alignment_errors()) {
             whole.validate_whole_tier(errors);
         }
     }

@@ -101,8 +101,9 @@ it does not have. There are two routes:
   `SpeakerTimingFinding` of the draft by editing its `turn`
   (`FindingTurn::Previous` or `Current`); the target is that turn's output
   position, so a repair cannot touch an utterance its finding does not name.
-  The cheap refusals (no such utterance, no parsed bullet) come before the
-  walk that checks the finding still holds by its `FindingKey`.
+  Target admission checks for an existing parsed bullet before the timeline
+  walk. The walk stops at the finding's current turn and keeps the bound
+  target for commit. A refused edit preserves the draft's parse evidence.
 - `set_terminal_bullet(output, bullet, reason)` and
   `withdraw_terminal_bullet(output, reason)` edit output position `output`
   (an `OutputIdx`) for the caller's own reason.

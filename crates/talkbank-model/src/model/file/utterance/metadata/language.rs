@@ -191,28 +191,33 @@ impl<'input> UtteranceLanguageInput<'input> {
         &self,
         mut visit: impl FnMut(WordLanguageInfo) -> ControlFlow<B>,
     ) -> ControlFlow<B> {
-        use crate::alignment::helpers::{WordItem, try_walk_words_scoped};
-
         let resolution = LanguageResolutionScope::new(self.baseline.code(), self.declaration);
-        try_walk_words_scoped(
-            &self.utterance.main.content.content,
-            None,
-            &mut |leaf, scope| {
-                let word = match leaf {
-                    WordItem::Word(word) => word,
-                    WordItem::ReplacedWord(replaced) => &replaced.word,
-                    WordItem::Separator(_) => return ControlFlow::Continue(()),
-                };
-                let governor = GoverningMarker::of(word, scope.span());
-                let outcome = governor.resolve_in_scope(&resolution);
-                let source = governor.source(&outcome.resolution, &self.baseline);
-                visit(WordLanguageInfo::new(
-                    resolution_to_metadata_languages(outcome.resolution),
-                    source,
-                ))
-            },
-        )
+        visit_governing_words(self.utterance, |governor| {
+            let outcome = governor.resolve_in_scope(&resolution);
+            let source = governor.source(&outcome.resolution, &self.baseline);
+            visit(WordLanguageInfo::new(
+                resolution_to_metadata_languages(outcome.resolution),
+                source,
+            ))
+        })
     }
+}
+
+/// Visit canonical words with the mark that governs each one's language.
+pub(super) fn visit_governing_words<'word, B>(
+    utterance: &'word Utterance,
+    mut visit: impl FnMut(GoverningMarker<'word>) -> ControlFlow<B>,
+) -> ControlFlow<B> {
+    use crate::alignment::helpers::{WordItem, try_walk_words_scoped};
+
+    try_walk_words_scoped(&utterance.main.content.content, None, &mut |leaf, scope| {
+        let word = match leaf {
+            WordItem::Word(word) => word,
+            WordItem::ReplacedWord(replaced) => &replaced.word,
+            WordItem::Separator(_) => return ControlFlow::Continue(()),
+        };
+        visit(GoverningMarker::of(word, scope.span()))
+    })
 }
 
 impl Serialize for UtteranceLanguageInput<'_> {

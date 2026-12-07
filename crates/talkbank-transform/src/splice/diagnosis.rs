@@ -9,7 +9,7 @@ use talkbank_model::{BuiltSourceParse, ErrorCode, ErrorCollector, LenientChatFil
 use talkbank_parser::{TreeSitterParser, generated_views::ParsedSource};
 
 mod phases;
-pub use phases::{AdmittedRepairs, SelectedRepairs, VerifiedRepairs};
+pub use phases::{AdmittedRepairs, RepairAdmission, SelectedRepairs, VerifiedRepairs};
 
 enum DiagnosisSource<'source> {
     Parsed(ParsedSource<'source>),

@@ -52,6 +52,59 @@ impl CompletedDiagnostics {
         &self.0
     }
 
+    /// Keep and report the findings still applicable to the next phase.
+    /// Filtering preserves completion evidence and diagnostic order.
+    pub(crate) fn report_retaining(
+        &mut self,
+        errors: &impl crate::ErrorSink,
+        keep: impl Fn(&ParseError) -> bool,
+    ) -> usize {
+        let before = self.0.len();
+        self.0.retain(|diagnostic| {
+            if keep(diagnostic) {
+                errors.report_ref(diagnostic);
+                true
+            } else {
+                false
+            }
+        });
+        before - self.0.len()
+    }
+
+    /// Move the speaker timing observations out of the admitted diagnostic
+    /// batch, dropping their diagnostics and the media finding that the
+    /// retained obligation can discharge.
+    /// The remaining diagnostics keep their order and completion evidence.
+    pub(crate) fn defer_timing(
+        &mut self,
+        media: Option<&crate::validation::DeferredMedia>,
+        errors: &impl crate::ErrorSink,
+    ) -> (Vec<crate::validation::SpeakerTimingFinding>, usize) {
+        use crate::validation::DeferredMedia;
+        let media_code = match media {
+            Some(DeferredMedia::UntimedLinked(_)) => {
+                Some(crate::ErrorCode::MediaLinkageWithoutTiming)
+            }
+            Some(DeferredMedia::LinkagePending(_)) => {
+                Some(crate::ErrorCode::MediaUnlinkedWithTiming)
+            }
+            None => None,
+        };
+        let mut speaker_timing = Vec::new();
+        let mut deferred_errors = 0;
+        self.0.retain_mut(|diagnostic| {
+            if let Some(finding) = diagnostic.speaker_timing.take() {
+                speaker_timing.push(*finding);
+            } else if Some(diagnostic.code) != media_code {
+                errors.report_ref(diagnostic);
+                return true;
+            }
+            deferred_errors += 1;
+            false
+        });
+        (speaker_timing, deferred_errors)
+    }
+
     /// Discard completion evidence and recover the original diagnostics.
     #[must_use]
     pub fn into_diagnostics(self) -> Vec<ParseError> {

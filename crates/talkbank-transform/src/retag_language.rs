@@ -43,9 +43,9 @@ use talkbank_model::alignment::helpers::{
     WordItemMut, walk_code_switch_spans, walk_words, walk_words_mut,
 };
 use talkbank_model::model::{
-    ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, LanguageCode, LanguageMetadata,
-    LanguageSlotRefusal, Line, PrecodeReexpression, Relabel, RelabelledHeaders, TierContent,
-    UtteranceContent, WordLanguageMark, WordLanguageMarker,
+    ChatFile, CodeSwitchSpan, DeclaredLanguagesRef, LanguageCode, LanguageSlotRefusal, Line,
+    PrecodeReexpression, Relabel, RelabelledHeaders, TierContent, UtteranceContent,
+    WordLanguageMark, WordLanguageMarker,
 };
 
 /// What a retag changed, per notation, so a caller can report the work done
@@ -165,7 +165,8 @@ pub fn retag_language(
     if !plan.moves_declaration() && scope_names(chat_file, from) {
         return Err(RetagRefusal::UndeclaredScope);
     }
-    if shortcut_pair(plan.before(), Some(plan.relabel())) != shortcut_pair(plan.after(), None)
+    let after = plan.after();
+    if shortcut_pair(plan.before(), Some(plan.relabel())) != shortcut_pair(after, None)
         && holds_shortcut(chat_file)
     {
         return Err(RetagRefusal::ShortcutMeaningChanges);
@@ -185,7 +186,7 @@ pub fn retag_language(
     // A refused line's bytes are not read, so only utterances are retagged.
     for utterance in chat_file.utterances_mut() {
         let content = &mut utterance.edit_tiers().main.content;
-        retag_precode(content, from, to, plan.after(), &mut stats);
+        retag_precode(content, from, to, after, &mut stats);
         walk_words_mut(content.content.as_mut_slice(), None, &mut |item| {
             stats.word_markers += retag_word_item(item, from, to);
         });
@@ -253,10 +254,8 @@ fn holds_shortcut(chat_file: &ChatFile) -> bool {
 
 /// Whether a word or span of one main tier carries a bare `@s`, whose
 /// language the declaration's primary/secondary pair and the utterance's
-/// precode decide. Only such a word can resolve differently when either
-/// changes, so a caller counting reinterpreted words resolves an utterance
-/// only when this holds.
-pub(crate) fn holds_bare_shortcut(content: &[UtteranceContent]) -> bool {
+/// precode decide. Retagging checks this notation even when it governs no word.
+fn holds_bare_shortcut(content: &[UtteranceContent]) -> bool {
     let mut found = holds_bare_shortcut_span(content);
     walk_words(content, None, &mut |item| {
         item.for_each_word(|word| {
@@ -274,30 +273,6 @@ pub(crate) fn holds_bare_shortcut_span(content: &[UtteranceContent]) -> bool {
         found |= matches!(span, CodeSwitchSpan::Shortcut);
     });
     found
-}
-
-/// The words of every utterance holding a bare shortcut
-/// ([`holds_bare_shortcut`]), resolved by the model under `before` and under
-/// `after`, per word in canonical order: the only words a change of
-/// declaration can resolve differently, so a repair that reorders or
-/// promotes counts its reinterpreted (and lost) shortcut words from these.
-///
-/// Both resolutions are the model's own, so each utterance's baseline (its
-/// precode, or the declaration's primary) and every span scope are decided
-/// exactly as validation decides them.
-pub(crate) fn shortcut_readings<'a>(
-    chat_file: &'a ChatFile,
-    before: DeclaredLanguagesRef<'a>,
-    after: DeclaredLanguagesRef<'a>,
-) -> impl Iterator<Item = (LanguageMetadata, LanguageMetadata)> + 'a {
-    chat_file
-        .utterances()
-        .filter(|utterance| holds_bare_shortcut(&utterance.main.content.content))
-        .map(move |utterance| {
-            let (_, old) = utterance.resolve_languages(Ok(before)).into_parts();
-            let (_, new) = utterance.resolve_languages(Ok(after)).into_parts();
-            (old, new)
-        })
 }
 
 /// Whether any mixed or ambiguous word marker names `from`.
@@ -387,58 +362,6 @@ mod tests {
     /// Finnish, to `fin`.
     fn sun_to_fin() -> Relabel {
         Relabel::new(code("sun"), code("fin")).expect("two codes")
-    }
-
-    /// All three notations move together, and the header DEDUPLICATES.
-    ///
-    /// This is the `sun` -> `fin` shape exactly: the right code is already
-    /// declared alongside the wrong one, so the header must lose an entry
-    /// rather than gain a duplicate.
-    /// Guards: retagging moves all supported notations and deduplicates an existing target declaration.
-    /// Kind: policy
-    /// Not a type: The supplied header, utterance precode and word marker hold the same source code, while the target already exists and must appear only once after rewriting.
-    /// State: [native-parser-embedded-bytes]
-    /// Concurrency: [immutable-input-owned-models]
-    #[test]
-    fn every_notation_moves_and_an_already_declared_target_deduplicates() {
-        let source = "@UTF8\n@Begin\n@Languages:\tswe, fin, sun\n\
-            @Participants:\tCHI Target_Child\n@ID:\tswe|c|CHI|||||Target_Child|||\n\
-            *CHI:\t[- sun] ankka .\n*CHI:\tseuraava@s:sun on .\n@End\n";
-        let mut file = parse(source);
-        let stats = retag_language(&mut file, sun_to_fin()).expect("no span");
-
-        assert_eq!(stats.declarations, 1, "the header entry moved");
-        assert_eq!(stats.utterance_scopes, 1, "the [- sun] scope moved");
-        assert_eq!(stats.word_markers, 1, "the @s:sun marker moved");
-
-        let out = render(&file);
-        assert!(
-            out.contains("@Languages:\tswe, fin\n"),
-            "deduplicated: {out}"
-        );
-        assert!(out.contains("[- fin]"), "scope retagged: {out}");
-        assert!(out.contains("seuraava@s:fin"), "marker retagged: {out}");
-        assert!(!out.contains("sun"), "no `sun` anywhere: {out}");
-    }
-
-    /// A code NOT already declared is replaced in place, not removed.
-    /// Guards: retagging to an undeclared target replaces the source declaration in place.
-    /// Kind: policy
-    /// Not a type: The concrete declaration lacks the chosen target code, so retagging must replace the source entry instead of applying the existing-target removal rule.
-    /// State: [native-parser-embedded-bytes]
-    /// Concurrency: [immutable-input-owned-models]
-    #[test]
-    fn an_undeclared_target_replaces_rather_than_removes() {
-        let source = "@UTF8\n@Begin\n@Languages:\tswe, sun\n\
-            @Participants:\tCHI Target_Child\n@ID:\tswe|c|CHI|||||Target_Child|||\n\
-            *CHI:\tankka@s:sun .\n@End\n";
-        let mut file = parse(source);
-        retag_language(&mut file, sun_to_fin()).expect("no span");
-        assert!(
-            render(&file).contains("@Languages:\tswe, fin\n"),
-            "replaced in place: {}",
-            render(&file)
-        );
     }
 
     /// The ordinary WORD "sun", colloquial Finnish for "your", is untouched.

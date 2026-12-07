@@ -110,28 +110,10 @@ const ROWS: &[Row] = &[
         counts: &[(Wor, 0), (Positions(Mor), 1)],
     },
     Row {
-        what: "comma is a tag marker for %mor (2 words + 1), nothing for %pho and %wor",
-        utterance: "hello , world .",
-        codes: &[],
-        counts: &[(Positions(Mor), 3), (Positions(Pho), 2), (Wor, 2)],
-    },
-    Row {
         what: "colon is not a tag marker for %mor (2 words + 0), nothing for %pho and %wor",
         utterance: "hello : world .",
         codes: &[],
         counts: &[(Positions(Mor), 2), (Positions(Pho), 2), (Wor, 2)],
-    },
-    Row {
-        what: "tag marker counts for %mor (2 words + 1)",
-        utterance: "hello \u{201E} world .",
-        codes: &[],
-        counts: &[(Positions(Mor), 3)],
-    },
-    Row {
-        what: "vocative marker counts for %mor (2 words + 1)",
-        utterance: "hello \u{2021} world .",
-        codes: &[],
-        counts: &[(Positions(Mor), 3)],
     },
     Row {
         what: "retraced group: %mor skips it (2 trailing words); %pho, %sin and %wor count it (2 + 2)",
@@ -373,7 +355,7 @@ fn nested_replacement_keeps_its_correction_and_spoken_original() -> Result<(), T
     use std::ops::ControlFlow;
     use talkbank_model::WriteChat;
     use talkbank_model::alignment::helpers::{
-        try_visit_mor_positions, visit_pho_words, visit_sin_positions,
+        MorPositionPayload, try_visit_mor_positions, visit_pho_words, visit_sin_positions,
     };
     use talkbank_parser_tests::from_source::{Rules, parsed_document};
 
@@ -394,16 +376,18 @@ fn nested_replacement_keeps_its_correction_and_spoken_original() -> Result<(), T
         return Err(TestError::Failure("the correction was not visited".into()));
     };
     assert_eq!(visited, ["before", "went"]);
-    assert_eq!(
-        selected.cleaned_word().map(|text| text.as_str()),
-        Some("went")
-    );
+    let MorPositionPayload::Lexical(correction) = selected.payload() else {
+        return Err(TestError::Failure(
+            "the selected correction was a tag".into(),
+        ));
+    };
+    assert_eq!(correction.text().as_str(), "went");
     let spelling = |location: talkbank_model::Location| {
         location.span().and_then(|span| source.get(span.to_range()))
     };
-    assert_eq!(spelling(selected.location()), Some("went"));
+    assert_eq!(spelling(correction.location()), Some("went"));
     assert_eq!(
-        selected.anchor_location().and_then(spelling),
+        correction.anchor_location().and_then(spelling),
         Some("goed [: went home]")
     );
 

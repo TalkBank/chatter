@@ -1,69 +1,85 @@
-//! `%gra` hover resolver, shows the grammatical relation with dependency context.
-//!
-//! Resolves the `%gra` relation under the cursor (e.g. `1|2|NSUBJ`), then looks
-//! up the aligned `%mor` item and main-tier word to provide a rich hover card
-//! showing the full dependency triple alongside the word and its morphology.
+//! Present the relation and its model-owned dependency neighborhood.
 
-use super::helpers::format_mor_word_label;
+use std::convert::Infallible;
+
 use crate::alignment::formatters::format_mor_item;
 use crate::alignment::types::AlignmentHoverInfo;
-use crate::alignment::view::{GraView, NativeUtteranceView};
-use talkbank_model::alignment::GraHeadRef;
-use talkbank_model::model::WriteChat;
+use crate::alignment::view::{GraHover, GraView, NativeUtteranceView};
+use talkbank_model::alignment::{GraHeadRef, GraNeighborhoodHead};
+use talkbank_model::model::{
+    ChatString, ChatWriter, GrammaticalRelation, MorChunkPosition, WriteChat,
+};
 
 /// Build hover info for a `%gra` relation under the cursor.
 pub fn find_gra_tier_hover_info(
     source_view: &NativeUtteranceView<'_>,
 ) -> Option<AlignmentHoverInfo> {
-    let utterance = source_view.utterance();
-    let gra_tier = utterance.gra_tier()?;
     let view = GraView::new(source_view)?;
-    let selected = view.at_target()?;
-    let gra_relation = selected.relation();
-
-    // Get mor tier to resolve word stems
-    let mor_tier = utterance.mor_tier();
-
-    // The dependent's position is 1-indexed over the %mor chunk sequence;
-    // `format_mor_word_label` does the chunk projection.
-    let word_stem = format_mor_word_label(mor_tier, gra_relation.index());
-
-    // The head is ROOT or another word's position.
-    let head_stem = match gra_relation.head() {
-        GraHeadRef::Root => "ROOT".to_string(),
-        GraHeadRef::Word(idx) => format_mor_word_label(mor_tier, idx),
+    let info = match view.at_hover()? {
+        GraHover::Linked { neighborhood, host } => {
+            let head = match neighborhood.head() {
+                GraNeighborhoodHead::Root => "ROOT".into(),
+                GraNeighborhoodHead::Chunk(chunk) => chunk_label(chunk),
+                GraNeighborhoodHead::Unresolved(index) => format!("word {index}"),
+            };
+            let mut info = relation_hover(
+                neighborhood.relation(),
+                chunk_label(neighborhood.source()),
+                head,
+            );
+            if !neighborhood.dependents().is_empty() {
+                let text = ChatString::render(|text| {
+                    for (ordinal, dependent) in neighborhood.dependents().iter().enumerate() {
+                        if ordinal > 0 {
+                            text.write_str(", ")?;
+                        }
+                        write_chunk_label(dependent.chunk(), text)?;
+                        text.write_str(" (")?;
+                        dependent.relation().write_chat(text)?;
+                        text.write_str(")")?;
+                    }
+                    Ok(())
+                });
+                info.details.push(("Dependents".into(), text));
+            }
+            if let Some((item, source)) = host {
+                info.aligned_to_mor = Some(format_mor_item(item));
+                info.aligned_to_main = Some(source.to_chat_string());
+            }
+            info
+        }
+        GraHover::Local(relation) => {
+            let head = match relation.head() {
+                GraHeadRef::Root => "ROOT".into(),
+                GraHeadRef::Word(index) => format!("word {index}"),
+            };
+            relation_hover(relation, format!("word {}", relation.index()), head)
+        }
     };
-
-    // Find all children (words that depend on this word)
-    let children: Vec<String> = gra_tier
-        .relations()
-        .iter()
-        .filter(|r| r.head() == GraHeadRef::Word(gra_relation.index()))
-        .map(|r| {
-            let child_stem = format_mor_word_label(mor_tier, r.index());
-            format!("{} ({})", child_stem, r.relation())
-        })
-        .collect();
-
-    // Build hover info
-    let mut details = vec![
-        ("Word".to_string(), word_stem),
-        ("Relation".to_string(), gra_relation.relation().to_string()),
-        ("Head".to_string(), head_stem),
-    ];
-
-    // Add children if any
-    if !children.is_empty() {
-        details.push(("Dependents".to_string(), children.join(", ")));
-    }
-
-    let mut info = AlignmentHoverInfo::new("Grammatical Relation", gra_relation.to_string())
-        .with_details(details);
-
-    if let Some(host) = selected.host() {
-        info.aligned_to_mor = Some(format_mor_item(host.item()));
-        info.aligned_to_main = Some(host.source().to_chat_string());
-    }
-
     Some(info)
+}
+
+fn relation_hover(
+    relation: &GrammaticalRelation,
+    word: String,
+    head: String,
+) -> AlignmentHoverInfo {
+    AlignmentHoverInfo::new("Grammatical Relation", relation.to_string()).with_details(vec![
+        ("Word".into(), word),
+        ("Relation".into(), relation.relation().to_string()),
+        ("Head".into(), head),
+    ])
+}
+
+fn chunk_label(chunk: MorChunkPosition<'_>) -> String {
+    ChatString::render(|text| write_chunk_label(chunk, text))
+}
+
+fn write_chunk_label(chunk: MorChunkPosition<'_>, text: &mut ChatString) -> Result<(), Infallible> {
+    if let Some(lemma) = chunk.chunk().lemma() {
+        text.write_str(lemma)
+    } else {
+        text.write_str("word ")?;
+        (chunk.index().as_usize() + 1).write_chat(text)
+    }
 }

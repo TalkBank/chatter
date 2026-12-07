@@ -46,8 +46,8 @@ pub use catalog::{
     NamedAlternative,
 };
 pub use diagnosis::{
-    AdmittedRepairs, FixCodeSelection, FixDiagnosis, FixFinding, SelectedRepairs, SelectionSkip,
-    SelectionSkipped, VerifiedRepairs,
+    AdmittedRepairs, FixCodeSelection, FixDiagnosis, FixFinding, RepairAdmission, SelectedRepairs,
+    SelectionSkip, SelectionSkipped, VerifiedRepairs,
 };
 pub use engine::{
     EditProvenance, EditTarget, Replacement, SpliceEdit, SpliceError, TransformName, apply_edits,

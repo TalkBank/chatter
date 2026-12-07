@@ -109,7 +109,7 @@ pub use tsgu_kernel::{
 /// saying so. It changes whenever generated code would have to, and only
 /// then: a change of behaviour behind an unchanged signature is caught by
 /// the producer revision instead (see the crate notes).
-pub const CONTRACT: u32 = 4;
+pub const CONTRACT: u32 = 7;
 
 /// What may cross threads, held by the compiler: an implementation below
 /// exists only if its type meets the trait's bounds, for every grammar.

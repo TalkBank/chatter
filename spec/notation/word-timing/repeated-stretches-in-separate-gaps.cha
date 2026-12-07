@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|sample|CHI|||||Target_Child|||
+@Media:	repeated-stretches-in-separate-gaps, audio
+*CHI:	one xxx two xxx three .
+%wor:	one 0_50 two 100_150 xxx 150_200 three 250_300 .
+@End

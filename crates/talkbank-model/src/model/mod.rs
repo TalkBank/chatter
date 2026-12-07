@@ -102,9 +102,10 @@ pub use file::{
     ParseHealthTier, PromotedLanguages, Promotion, ReadChatFile, ReadOnlyChatFile,
     RecordedTranscriptTiming, RecoveredParse, RecoveryFault, RecoveryRecord, RelabelPlan,
     RelabelledHeaders, ResolvedUtteranceLanguages, SelectedMedia, SelectedMediaBullet,
-    SelectedMediaTiming, SwitchLanguage, TranscriptName, TranscriptTimingEvidence, UnheldRecovery,
-    UnplaceableHeader, UnreadableBytes, UnreadableLine, UnvalidatedChatText, Utterance,
-    UtteranceLanguage, UtteranceTiers, WordLanguageMark, select_media_bullet,
+    SelectedMediaTiming, ShortcutImpact, SwitchLanguage, TranscriptName, TranscriptTimingEvidence,
+    UnheldRecovery, UnplaceableHeader, UnreadableBytes, UnreadableLine, UnvalidatedChatText,
+    Utterance, UtteranceDeclarationImpact, UtteranceLanguage, UtteranceTiers, WordLanguageMark,
+    select_media_bullet,
 };
 pub(crate) use file::{TierRecord, UnheldRegions};
 
@@ -377,8 +378,8 @@ pub use content::{
     is_overlap_index_digit,
 };
 pub use content::{
-    AngleAnnotations, AngleRef, ContainerMut, ContentStructure, Descend, GroupKind, GroupMut,
-    GroupRef, LeafContent, LeafRef, QuotationRef, RetraceRef, WordRef,
+    AngleAnnotations, AngleRef, ContainerMut, ContentNesting, ContentStructure, Descend, GroupKind,
+    GroupMut, GroupRef, LeafContent, LeafRef, QuotationRef, RetraceRef, WordRef,
 };
 pub use content::{
     EmptyWordPart, Join, Linkage, PartIndex, PartMaterial, WordComposition, WordPart, WordParts,

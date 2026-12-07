@@ -15,7 +15,7 @@
 //! flowchart TD
 //!     E["evidence file"] -->|"Vettings::read: keyed, conflicts refused"| V["Vettings"]
 //!     F["transcript"] -->|"InPlace::open"| O["in-place edit"]
-//!     O -->|"bind(V): digest of the bytes"| B["VettedEdit"]
+//!     O -->|"bind(V): digest of the bytes"| B["Vetted draft"]
 //!     O -.->|"cannot open"| R["REFUSED, unchanged"]
 //!     B -.->|"not covered"| R
 //!     B -->|"run_vetted_repair"| C{"commit"}
@@ -28,8 +28,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use talkbank_model::model::LanguageDeclarationError;
-use talkbank_transform::language_vetting::{MainTierLine, Unbound, Vettings};
-use talkbank_transform::vetted_repair::{RepairOutcome, VettedRepair, run_vetted_repair};
+use talkbank_transform::language_vetting::{MainTierLine, NotVetted, Vettings};
+use talkbank_transform::vetted_repair::{
+    RepairOutcome, VettedRepair, VettedRepairRefusal, run_vetted_repair,
+};
 
 use super::*;
 
@@ -139,29 +141,29 @@ pub(super) fn run<R: ReportedRepair>(
     let mut refused: Vec<(PathBuf, Refused)> = Vec::new();
 
     for path in files {
-        let Some(mut open) = InPlace::open(&parser, path.clone()) else {
+        let Some(open) = InPlace::open(&parser, path.clone()) else {
             refused.push((path, Refused::NotEditable));
             continue;
         };
-        let edit = match open.bind(&vettings) {
+        let edit = match open.file.bind(&vettings) {
             Ok(edit) => edit,
-            Err(Unbound::NotVetted) => {
+            Err(NotVetted) => {
                 refused.push((path, Refused::NotCovered(R::NOT_COVERED)));
                 continue;
             }
-            Err(Unbound::Unlocated(unlocated)) => {
+        };
+        let (file, outcome) = match run_vetted_repair(repair, edit) {
+            Ok(repaired) => repaired.into_parts(),
+            Err(VettedRepairRefusal::Unlocated(unlocated)) => {
                 eprintln!("ERROR: internal: {}: {unlocated}", path.display());
                 return Err(crate::exit_codes::ReportedFailure::Internal.into());
             }
-        };
-        let outcome = match run_vetted_repair(repair, edit) {
-            Ok(outcome) => outcome,
-            Err(error) => {
+            Err(VettedRepairRefusal::Declaration(error)) => {
                 refused.push((path, Refused::Declaration(error)));
                 continue;
             }
         };
-        match (outcome.changed.is_empty(), open.commit(commit)?) {
+        match (outcome.changed.is_empty(), InPlace { file }.commit(commit)?) {
             (_, Err(error)) => {
                 eprintln!("ERROR: cannot publish {}: {error}", path.display());
                 refused.push((path, Refused::Publication));

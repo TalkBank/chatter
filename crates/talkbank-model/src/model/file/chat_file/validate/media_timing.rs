@@ -342,58 +342,46 @@ impl<'file> MediaTimingScan<'file> {
     }
 }
 
-/// The file's settled media linkage disposition, for a validation phase to
-/// settle. Opaque: the phase reads only what
-/// [`MediaLinkage::untimed_declaration`] or [`MediaLinkage::deferred_media`]
-/// hands it.
+/// The file's settled media linkage, ready for one validation phase.
 pub(super) struct MediaLinkage<'file>(MediaTimingDisposition<'file>);
 
-impl MediaLinkage<'_> {
-    /// Report a contradiction (E552, E752), which every complete or
-    /// regenerating phase reports, and hand back the untimed linked
-    /// declaration (E544's condition) for the phase to settle. An untimed
-    /// `unlinked` declaration is consistent here.
-    pub(super) fn untimed_declaration(self, errors: &impl ErrorSink) -> Option<Location> {
-        match self.0 {
-            MediaTimingDisposition::UntimedDeclaration(location) => Some(location),
-            MediaTimingDisposition::Consistent | MediaTimingDisposition::UntimedUnlinked(_) => None,
-            MediaTimingDisposition::Contradiction(conflict) => {
-                errors.report(conflict.diagnostic());
-                None
-            }
-        }
-    }
+pub(super) enum MediaTimingPolicy {
+    Complete,
+    Regenerating,
+    Deferring,
+}
 
-    /// The merge deferral's reading: hand back the declaration it leaves to
-    /// its successor, and report only a contradiction no successor can
-    /// settle (E752, timing with no `@Media` at all).
-    ///
-    /// - A linked declaration with no timing (E544's condition) is
-    ///   [`DeferredMedia::UntimedLinked`](crate::validation::DeferredMedia::UntimedLinked).
-    /// - An `unlinked` declaration is
-    ///   [`DeferredMedia::LinkagePending`](crate::validation::DeferredMedia::LinkagePending)
-    ///   whether or not this input is timed: an untimed one is consistent
-    ///   now, and a timed one (E552 on its own) is a merge input whose
-    ///   declaration describes its source, not timing the merge tool placed
-    ///   on it. Either way the merged draft's timing decides the linkage,
-    ///   and an unsettled draft is refused.
-    ///
-    /// The outcomes are exclusive, so at most one of these happens.
-    pub(super) fn deferred_media(
+impl MediaLinkage<'_> {
+    /// Emit the phase's findings and carry the obligation a merge can settle.
+    /// Timing without a declaration (E752) always refuses.
+    pub(super) fn settle(
         self,
+        policy: MediaTimingPolicy,
         errors: &impl ErrorSink,
     ) -> Option<crate::validation::DeferredMedia> {
         use crate::validation::DeferredMedia;
         match self.0 {
             MediaTimingDisposition::Consistent => None,
             MediaTimingDisposition::UntimedDeclaration(location) => {
+                if matches!(policy, MediaTimingPolicy::Complete) {
+                    report_missing_media_timing(location, errors);
+                }
                 Some(DeferredMedia::untimed_linked(location))
             }
-            MediaTimingDisposition::UntimedUnlinked(location)
-            | MediaTimingDisposition::Contradiction(TimingConflict::DeclaredUnlinked {
-                location,
-                ..
-            }) => Some(DeferredMedia::linkage_pending(location)),
+            MediaTimingDisposition::UntimedUnlinked(location) => {
+                Some(DeferredMedia::linkage_pending(location))
+            }
+            MediaTimingDisposition::Contradiction(
+                conflict @ TimingConflict::DeclaredUnlinked { location, .. },
+            ) => {
+                if matches!(
+                    policy,
+                    MediaTimingPolicy::Complete | MediaTimingPolicy::Regenerating
+                ) {
+                    errors.report(conflict.diagnostic());
+                }
+                Some(DeferredMedia::linkage_pending(location))
+            }
             MediaTimingDisposition::Contradiction(conflict @ TimingConflict::NoDeclaration(_)) => {
                 errors.report(conflict.diagnostic());
                 None
@@ -416,7 +404,7 @@ fn unlinked_timing(location: Location, surface: &TimingSurface<'_>) -> ParseErro
     media_diagnostic(ErrorCode::MediaUnlinkedWithTiming, location, message)
 }
 
-pub(super) fn report_missing_media_timing(location: Location, errors: &impl ErrorSink) {
+fn report_missing_media_timing(location: Location, errors: &impl ErrorSink) {
     errors.report(media_diagnostic(
         ErrorCode::MediaLinkageWithoutTiming,
         location,

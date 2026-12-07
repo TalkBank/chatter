@@ -20,4 +20,5 @@ CHAT manual:
 | File | What it shows | Must report |
 | --- | --- | --- |
 | `two-roots.cha` | Two relations labelled `ROOT` | E723 line 8 |
+| `two-head-zero-roots.cha` | Two head-zero relations labelled `ROOT` | E723 line 8 |
 | `one-root.cha` | One `ROOT` | nothing |

@@ -321,6 +321,14 @@ pub struct SpeakerTimingFinding {
 }
 
 impl SpeakerTimingFinding {
+    /// Compare findings from the same transcript in the timing walk's order.
+    /// Validation diagnostics can group findings from different turns by rule.
+    #[must_use]
+    pub fn cmp_file_order(&self, other: &Self) -> std::cmp::Ordering {
+        (self.current.idx, self.rule.report_order())
+            .cmp(&(other.current.idx, other.rule.report_order()))
+    }
+
     /// The earlier turn the rule compared against.
     #[must_use]
     pub const fn previous(&self) -> &TimedTurn {
@@ -388,6 +396,14 @@ impl FindingKey {
     #[must_use]
     pub const fn current(self) -> UtteranceIdx {
         self.current
+    }
+
+    /// Observe whether this comparison still fails among a document's
+    /// utterances, starting at its first utterance and walking in file order.
+    /// Later utterances cannot affect the comparison at `current()`.
+    pub fn holds_among<'file>(self, utterances: impl Iterator<Item = &'file Utterance>) -> bool {
+        let through_current = utterances.take(self.current.raw().saturating_add(1));
+        speaker_timing_walk(through_current, |_| {}).any(|located| located.finding.key() == self)
     }
 }
 
@@ -583,7 +599,7 @@ impl ChatFile {
     /// including one with other errors. See [`SpeakerTimingFinding`] for what
     /// "previous" means for each rule.
     pub fn speaker_timing_findings(&self) -> impl Iterator<Item = SpeakerTimingFinding> + '_ {
-        speaker_timing_walk(self, |_| {}).map(|located| located.finding)
+        speaker_timing_walk(self.utterances(), |_| {}).map(|located| located.finding)
     }
 }
 
@@ -593,20 +609,18 @@ impl ChatFile {
 /// before its findings, so validation can bind other per-utterance scans to
 /// this pass.
 fn speaker_timing_walk<'file>(
-    file: &'file ChatFile,
+    utterances: impl Iterator<Item = &'file Utterance>,
     mut observe_turn: impl FnMut(&'file Utterance),
 ) -> impl Iterator<Item = LocatedFinding> {
     let mut timelines = Timelines::default();
-    file.utterances()
-        .enumerate()
-        .flat_map(move |(index, utterance)| {
-            observe_turn(utterance);
-            TurnView::observe(UtteranceIdx::new(index), utterance)
-                .map(|current| timelines.advance(current))
-                .into_iter()
-                .flatten()
-                .flatten()
-        })
+    utterances.enumerate().flat_map(move |(index, utterance)| {
+        observe_turn(utterance);
+        TurnView::observe(UtteranceIdx::new(index), utterance)
+            .map(|current| timelines.advance(current))
+            .into_iter()
+            .flatten()
+            .flatten()
+    })
 }
 
 /// Observe the document in one pass, retaining every speaker timing finding,
@@ -616,7 +630,7 @@ pub(crate) fn observe_temporal_constraints<'file>(
     file: &'file ChatFile,
     observe_turn: impl FnMut(&'file Utterance),
 ) -> SpeakerTimingFindings {
-    SpeakerTimingFindings(speaker_timing_walk(file, observe_turn).collect())
+    SpeakerTimingFindings(speaker_timing_walk(file.utterances(), observe_turn).collect())
 }
 
 /// Every speaker timing finding of one walk, in walk order, not yet settled.

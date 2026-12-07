@@ -81,3 +81,14 @@ a fixed speedup for one. Such experiments need their own supported toolchain,
 target and correctness evidence. Use [Development Checks](dev-checks.md) for
 the normal feedback commands and [CI and Release](ci-and-release.md) for the
 publication checks; timing work does not replace either.
+
+## Identify the slow part of hosted CI
+
+Use `just ci-timings RUN_ID [RUN_ID ...]` to read completed GitHub Actions runs
+with `gh`. Append `/ATTEMPT` to a run ID to inspect a rerun. The command
+reports elapsed workflow time, summed job time, the last job to finish and the
+longest individual job. Parallel jobs can overlap, and a short dependent job
+can finish last. The step medians and ranges use successful attempts grouped by
+workflow, event and branch family. Compare runs from the same workload and
+record whether their caches and runners were comparable before drawing a
+performance conclusion.

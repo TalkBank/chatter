@@ -1,9 +1,10 @@
 //! Completed review of raw producer input, with no new admission authority.
 
-use super::ValidationFailure;
+use super::{AlignmentValidation, ReportCoverage, ValidationFailure};
 use crate::model::TranscriptName;
 use crate::{
-    ChatFile, CompletedDiagnostics, ErrorCollector, InternalFailure, LenientChatFile, RuleSelection,
+    ChatFile, CompletedDiagnostics, ErrorCollector, InternalFailure, LenientChatFile,
+    RuleSelection, SourceChatFile,
 };
 
 /// An immutable review owns the original raw input and completed findings.
@@ -27,25 +28,13 @@ impl ChatFile {
     /// Internal failure retains the same model, findings, rules and name in
     /// `ValidationFailure`. Input findings may remain in a completed review.
     pub fn review_with_policy(
-        mut self,
+        self,
         rules: RuleSelection,
         name: TranscriptName<'_>,
     ) -> Result<ModelReview, ValidationFailure> {
-        let findings = ErrorCollector::new();
-        self.report(
-            super::ReportCoverage::new(rules, super::AlignmentValidation::IncludeTierAlignment),
-            &findings,
-            name,
-        );
-        match CompletedDiagnostics::admit(findings.into_vec()) {
-            Ok(diagnostics) => Ok(ModelReview {
-                document: self,
-                diagnostics,
-                rules,
-                name: name.to_owned_name(),
-            }),
-            Err(failure) => Err(ValidationFailure::from_internal(self, failure, rules, name)),
-        }
+        ModelReview::run(self, rules, name, ChatFile::report).map_err(|(document, failure)| {
+            ValidationFailure::from_internal(document, failure, rules, name)
+        })
     }
 }
 
@@ -56,22 +45,21 @@ impl LenientChatFile {
     /// # Errors
     /// The validator's own failure; validity was not determined.
     pub fn review_with_policy(
-        mut self,
+        self,
         rules: RuleSelection,
         name: TranscriptName<'_>,
     ) -> Result<ModelReview<Self>, InternalFailure> {
-        let findings = ErrorCollector::new();
-        self.report(
-            super::ReportCoverage::new(rules, super::AlignmentValidation::IncludeTierAlignment),
-            &findings,
-            name,
-        );
-        CompletedDiagnostics::admit(findings.into_vec()).map(|diagnostics| ModelReview {
-            document: self,
-            diagnostics,
-            rules,
-            name: name.to_owned_name(),
-        })
+        ModelReview::run(self, rules, name, LenientChatFile::report).map_err(|(_, failure)| failure)
+    }
+}
+
+impl SourceChatFile {
+    pub(crate) fn review_with_policy(
+        self,
+        rules: RuleSelection,
+        name: TranscriptName<'_>,
+    ) -> Result<ModelReview<Self>, InternalFailure> {
+        ModelReview::run(self, rules, name, SourceChatFile::report).map_err(|(_, failure)| failure)
     }
 }
 
@@ -101,7 +89,35 @@ impl ModelReview<LenientChatFile> {
     }
 }
 
+impl ModelReview<SourceChatFile> {
+    /// The original source parse with this review's retained alignment.
+    #[must_use]
+    pub const fn document(&self) -> &crate::ReadOnlyChatFile {
+        self.document.document()
+    }
+}
+
 impl<Document> ModelReview<Document> {
+    fn run(
+        mut document: Document,
+        rules: RuleSelection,
+        name: TranscriptName<'_>,
+        report: impl FnOnce(&mut Document, ReportCoverage, &ErrorCollector, TranscriptName<'_>),
+    ) -> Result<Self, (Document, InternalFailure)> {
+        let findings = ErrorCollector::new();
+        let coverage = ReportCoverage::new(rules, AlignmentValidation::IncludeTierAlignment);
+        report(&mut document, coverage, &findings, name);
+        match CompletedDiagnostics::admit(findings.into_vec()) {
+            Ok(diagnostics) => Ok(Self {
+                document,
+                diagnostics,
+                rules,
+                name: name.to_owned_name(),
+            }),
+            Err(failure) => Err((document, failure)),
+        }
+    }
+
     /// Complete findings after intrinsic internal-failure admission.
     #[must_use]
     pub fn diagnostics(&self) -> &[crate::ParseError] {

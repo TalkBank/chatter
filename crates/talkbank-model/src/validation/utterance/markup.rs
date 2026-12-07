@@ -207,6 +207,8 @@ impl CollectingMarkup {
                 }
                 LeafContent::Pause
                 | LeafContent::Spoken
+                | LeafContent::Freecode(_)
+                | LeafContent::InternalBullet(_)
                 | LeafContent::Notation
                 | LeafContent::Unreadable(_)
                 | LeafContent::OverlapPoint(_) => {}

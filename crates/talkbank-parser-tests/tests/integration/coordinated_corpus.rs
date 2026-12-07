@@ -700,58 +700,54 @@ fn reference_single_splices_refuse_unrebased_donor_heads_and_wrong_counts() {
     );
 }
 
-/// Guards: A host with too few GRA slots refuses coordinated editing atomically.
+/// Guards: A numbered but short GRA tier refuses a splice that begins at its end
+///   or crosses it, reports the exact chunk extent, and preserves both tiers.
 /// Kind: boundary
-/// Not a type: AlignedReferencePair and SplicedBlock admit counted morphology/dependency payloads
-///   before coordinated edits. Raw JSON, unchecked ranges and source-specific head relations remain
-///   admission inputs. Authored error specs must witness GraTierTooShort while both original tier
-///   payloads remain equal after refusal.
-/// State: [diagnostic-corpus-sources]
-/// Concurrency: none
+/// Not a type: HostWindow retains the checked slice partition. The parser can
+///   supply fewer GRA relations than the source MOR clitic structure requires,
+///   and this raw host is refused before that partition exists.
+/// State: One authored E720 transcript supplies written clitic and dependency structure.
+/// Concurrency: Each parser, model and edit belongs to this test.
 #[test]
-fn spec_short_grammatical_tiers_refuse_single_splices_atomically() {
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::specification().expect("spec corpus");
-    let mut refusals = 0;
-    for fixture in corpus.fixtures() {
-        let errors = talkbank_model::ErrorCollector::new();
-        let file = parser.parse_chat_file_streaming(fixture.source(), &errors);
-        for utterance in file.utterances() {
-            let (Some(original_mor), Some(original_gra)) =
-                (utterance.mor_tier(), utterance.gra_tier())
-            else {
-                continue;
-            };
-            let mut end = 0;
-            for (index, item) in original_mor.items().iter().enumerate() {
-                end += item.count_chunks();
-                if end <= original_gra.relations().len() {
-                    continue;
-                }
-                let mut mor = original_mor.clone();
-                let mut gra = original_gra.clone();
-                let refused = mor.splice_coordinated(
+fn authored_short_grammatical_tier_refuses_splices_atomically() {
+    use talkbank_model::{ChatParser, ParseProduct};
+
+    const HOST: &str = include_str!("../../../../spec/rules/E720/clitic-two-relations-missing.cha");
+
+    fn check(parser: &impl ChatParser) {
+        let file = strict_parse(ParseProduct::parse(parser, HOST)).expect("short host parses");
+        let turn = file.utterances().next().expect("host turn");
+        let original_mor = turn.mor_tier().expect("host MOR");
+        let original_gra = turn.gra_tier().expect("host GRA");
+        let block = rooted_block(&original_mor.items()[0]);
+
+        // The first item occupies two chunks. GRA ends after the next item,
+        // so the final two items cross that boundary and the last starts at it.
+        for (range, chunk_offset, old_chunks) in [(1..3, 2, 2), (2..3, 3, 1)] {
+            let mut mor = original_mor.clone();
+            let mut gra = original_gra.clone();
+            assert_eq!(
+                mor.splice_range_coordinated(
                     &mut gra,
-                    index,
-                    rooted_block(item),
+                    range,
+                    block.clone(),
                     SpanRoot::UtteranceRoot,
                     HostRedirects::ByItem,
-                );
-                assert!(
-                    matches!(
-                        refused,
-                        Err(CoordinatedMutationError::GraTierTooShort { .. })
-                    ),
-                    "short host gra admitted: {}: {refused:?}",
-                    fixture.path().display()
-                );
-                assert_eq!(&mor, original_mor, "refusal changed mor");
-                assert_eq!(&gra, original_gra, "refusal changed gra");
-                refusals += 1;
-            }
+                ),
+                Err(CoordinatedMutationError::GraTierTooShort {
+                    gra_len: 3,
+                    needed: 4,
+                    chunk_offset,
+                    old_chunks,
+                })
+            );
+            assert_eq!(&mor, original_mor);
+            assert_eq!(&gra, original_gra);
         }
     }
-    assert!(refusals > 0, "spec data must witness a short host gra tier");
+
+    check(&TreeSitterParser::new().expect("parser"));
+    check(&talkbank_parser_re2c::Re2cParser::new());
 }
 
 /// Guards: Invalid replacement ranges preserve host tiers and legal whole ranges keep heads.

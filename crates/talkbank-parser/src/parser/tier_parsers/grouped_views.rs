@@ -8,7 +8,9 @@ use crate::generated_views::{
     pho_groups, sin_group, sin_grouped_content, sin_groups,
 };
 use crate::parser::node_span::span_of;
-use crate::parser::typed_cst::{require_clean_view, required_view_member, required_view_slice};
+use crate::parser::typed_cst::{
+    require_clean_view, required_view_member, required_view_slice, selected_view_slice,
+};
 use talkbank_model::model::dependent_tier::PhoGroupWords;
 use talkbank_model::model::{NonEmptyVec, PhoItem, PhoWord, SinGroupGestures, SinItem, SinToken};
 
@@ -19,9 +21,9 @@ fn pho_group<'tree>(
     let view = pho_group::SourceView::of(group).map_err(CstFailure::from)?;
     require_clean_view(view.walk(), RULE)?;
     match view.body() {
-        pho_group::Choice0::Alternative0(word) => Ok(PhoItem::Word(pho_word(
-            required_view_slice(word, RULE, "pho_words")?,
-        )?)),
+        pho_group::Choice0::Alternative0(word) => {
+            Ok(PhoItem::Word(pho_word(selected_view_slice(word, RULE)?)?))
+        }
         pho_group::Choice0::Alternative1(group) => {
             let content = required_view_member::<PhoGroupedContentNode>(
                 group.pho_grouped_content(),
@@ -62,7 +64,7 @@ fn sin_group<'tree>(
     require_clean_view(view.walk(), RULE)?;
     match view.body() {
         sin_group::Choice0::Alternative0(word) => Ok(SinItem::Token(sin_token(
-            required_view_slice(word, RULE, "sin_word")?,
+            selected_view_slice(word, RULE)?,
             RULE,
         )?)),
         sin_group::Choice0::Alternative1(group) => {

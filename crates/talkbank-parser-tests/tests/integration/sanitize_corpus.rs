@@ -56,7 +56,6 @@ fn lexical_runs(parser: &impl talkbank_model::ChatParser) {
     let mut formatted = String::new();
     sanitized.write_chat(&mut formatted).unwrap();
     assert_eq!(formatted, output);
-    assert_eq!(sanitized.to_chat_string(), output);
     assert_eq!(
         sanitized.write_chat(&mut ClosedSink),
         Err(SinkError::Closed)

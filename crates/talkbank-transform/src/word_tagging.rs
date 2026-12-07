@@ -41,9 +41,9 @@
 //! ```
 //!
 //! Both walks, the judge's and the writer's, number a word's occurrence
-//! with the one [`WordOccurrences`] counter, so they cannot disagree about
+//! with the one `WordOccurrences` counter, so they cannot disagree about
 //! which word a decision names. The judge folds its admissions into a
-//! [`Verdict`] that starts from the first decision, so no line is ever
+//! `Verdict` that starts from the first decision, so no line is ever
 //! judged with an empty list of words.
 
 use std::collections::btree_map::Entry;
@@ -743,7 +743,7 @@ mod tests {
             // A Danish utterance: Turkish is its shortcut alternate.
             item(13, "gidiyor", 1, "tur"),
         ];
-        let (outcome, out) = run_repair(&TagWordLanguages, SOURCE, "word_decisions", &items);
+        let (outcome, out) = run_repair(&TagWordLanguages, SOURCE, &items);
         let expected = SOURCE
             .replace("yaparsa@s ben", "yaparsa ben")
             .replace("gidiyor hus .", "gidiyor hus@s .")
@@ -822,7 +822,7 @@ mod tests {
             item(8, "Haus", 1, "deu"),
             item(8, "Haus", 1, "dan"),
         ];
-        let (outcome, out) = run_repair(&TagWordLanguages, SOURCE, "word_decisions", &items);
+        let (outcome, out) = run_repair(&TagWordLanguages, SOURCE, &items);
         assert_eq!(out, SOURCE.replace("gidiyor hus .", "gidiyor hus@s ."));
         assert_eq!(
             outcome.left.first().map(|spot| spot.what.clone()),

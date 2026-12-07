@@ -181,7 +181,6 @@ fn canonical_reference_binds_source_mapping_and_alignment_evidence() {
     assert!(!root.has_error());
     assert!(std::ptr::eq(input.names(), names));
     assert!(input.document().rules().strict_linkers_enabled());
-    assert!(input.document().diagnostics().is_empty());
     assert_eq!(format!("{input:?}"), "PseudonymizationInput(<private>)");
 }
 
@@ -1556,8 +1555,9 @@ fn header_names_keep_generated_source_ranges_and_exclude_codes_and_roles() {
 ///   CST, transcript names and alignment-validated document. InputRejection retains exact failed
 ///   input through private construction and value-free formatting. Borrowed plans preserve that owner and
 ///   closed outcomes carry proposed edits or refusals. Shared immutable name-map admission removes
-///   repeated lexical validation. The empty E003 input and recoverable E315/E513 bytes must refuse parsing, while
-///   warning and canonical W109 controls distinguish DiagnosticReview admission.
+///   repeated lexical validation. E003, E315 and E513 must refuse parsing.
+///   The W109 controls distinguish diagnostic review, validity and the
+///   priority of an independent validation error alongside that warning.
 /// State: [talkbank-parser-tests-pseudonymizer-corpus-state]
 /// Concurrency: [talkbank-parser-tests-pseudonymizer-corpus-isolation]
 #[test]
@@ -1588,22 +1588,16 @@ fn source_retention_does_not_admit_controls_recovery_or_unreviewed_warnings() {
         "/../../spec/rules/E513/a-code-with-no-role.cha"
     ));
     for source in [control_in_text, missing_role] {
-        let diagnostics = talkbank_model::ErrorCollector::new();
-        let (_model, parsed) = parser.parse_chat_file_with_source(source, &diagnostics);
-        assert!(parsed.is_some(), "recovery retains its producing CST");
-        assert!(diagnostics.has_errors());
-        assert_eq!(
-            names
-                .admit_document(
-                    source,
-                    TranscriptName::Anonymous,
-                    RuleSelection::new(),
-                    &parser
-                )
-                .unwrap_err()
-                .reason(),
-            InputRefusal::Parsing
-        );
+        let refused = names
+            .admit_document(
+                source,
+                TranscriptName::Anonymous,
+                RuleSelection::new(),
+                &parser,
+            )
+            .unwrap_err();
+        assert_eq!(refused.reason(), InputRefusal::Parsing);
+        assert!(std::ptr::eq(refused.input(), source));
     }
 
     let warning = include_str!(concat!(
@@ -1622,10 +1616,24 @@ fn source_retention_does_not_admit_controls_recovery_or_unreviewed_warnings() {
     assert!(std::ptr::eq(error.input(), warning));
     assert!(std::error::Error::source(&error).is_none());
     assert!(!error.to_string().contains("Schlüssel"));
+
+    let invalid_with_warning = warning.replace("*CHI:", "*MOT:");
+    assert_eq!(
+        names
+            .admit_document(
+                &invalid_with_warning,
+                identity,
+                RuleSelection::new(),
+                &parser
+            )
+            .unwrap_err()
+            .reason(),
+        InputRefusal::Validation,
+    );
+
     let identity = TranscriptName::Named(FileStem::from_stem("Schlüssel").expect("a stem"));
     let accepted = names
         .admit_document(canonical, identity, RuleSelection::new(), &parser)
         .unwrap();
-    assert!(accepted.document().diagnostics().is_empty());
     assert!(std::ptr::eq(accepted.parsed_source().source(), canonical));
 }

@@ -5,8 +5,9 @@
 
 use super::{
     CompleteWorTimingSlots, CorroboratedWorTimingSlot, CorroboratedWorTimings, MainWorSlotCount,
-    WorDurationMs, WorMediaOffsetMs, WorRecordedInterval, WorSlotIndex, WorSlotMembershipPolicy,
-    WorSlotTiming, WorSourceContent, WorUntranscribedStretch,
+    MainWorStretchCount, PlacedWorStretches, WorDurationMs, WorMainStretchDisposition,
+    WorMediaOffsetMs, WorRecordedInterval, WorSlotIndex, WorSlotMembershipPolicy, WorSlotTiming,
+    WorSourceContent, WorUntranscribedStretch,
 };
 use crate::model::{MediaTiming, NonEmptyVec, WorTier, Word};
 
@@ -73,6 +74,12 @@ impl RejectedWorTimingSequence {
     #[must_use]
     pub fn issues(&self) -> &[WorTimingSequenceIssue] {
         self.issues.as_slice()
+    }
+
+    /// Move the ordered, nonempty issues into a consumer's refusal.
+    #[must_use]
+    pub fn into_issues(self) -> NonEmptyVec<WorTimingSequenceIssue> {
+        self.issues
     }
 }
 
@@ -144,7 +151,7 @@ pub struct CompleteWorTimings<'main> {
     policy: WorSlotMembershipPolicy,
     tier: &'main WorTier,
     slots: CompleteWorTimingSlots<'main>,
-    stretches: Vec<WorUntranscribedStretch<'main>>,
+    stretches: PlacedWorStretches<WorUntranscribedStretch<'main>>,
     adjacencies: Vec<WorAdjacentTimingRelation>,
     hull: WorTimingHull,
 }
@@ -173,7 +180,22 @@ impl<'main> CompleteWorTimings<'main> {
     /// adjacencies and the hull, which describe words only.
     #[must_use]
     pub fn untranscribed_stretches(&self) -> &[WorUntranscribedStretch<'main>] {
-        &self.stretches
+        self.stretches.written()
+    }
+
+    /// Number of canonical main-tier stretch markers, including omissions.
+    #[must_use]
+    pub const fn main_stretch_count(&self) -> MainWorStretchCount {
+        self.stretches.count()
+    }
+
+    /// Every main-tier stretch in order for this projection and membership
+    /// policy. The stored positions distinguish an omitted marker from a
+    /// written slot with or without a bullet.
+    pub fn main_stretch_dispositions(
+        &self,
+    ) -> impl ExactSizeIterator<Item = WorMainStretchDisposition<'_, 'main>> + '_ {
+        self.stretches.dispositions()
     }
 
     /// Geometry between every pair of adjacent slots.

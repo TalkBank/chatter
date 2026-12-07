@@ -26,8 +26,9 @@ pub fn run_primary_language(
     commit: Commit,
 ) -> crate::exit_codes::CommandResult {
     let run = WholeFileRun::of(paths, commit, &format!("promoting {to}"), |open| {
-        Ok(match promote_primary_language(open.model_mut(), to)? {
-            PrimaryLanguageOutcome::Promoted(stats) => Repaired::Edited(stats),
+        let mut edit = open.begin_edit();
+        Ok(match promote_primary_language(edit.model_mut(), to)? {
+            PrimaryLanguageOutcome::Promoted(stats) => Repaired::Edited { edit, stats },
             PrimaryLanguageOutcome::AlreadyPrimary => Repaired::Unneeded,
         })
     })?;

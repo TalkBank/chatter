@@ -1,12 +1,57 @@
 //! Shared read capabilities preserve the owning parse and validation states.
 
 use super::{ErrorFreeChatFile, ErrorFreeUtterance, SharedParsedChatFile};
-use crate::model::TranscriptName;
-use crate::validation::{AcceptedValidation, ValidChatFile, ValidationFailure};
-use crate::{ChatFile, ErrorSink, RuleSelection, WriteChat};
+use crate::model::{HeaderLine, TranscriptName};
+use crate::validation::{
+    AcceptedValidation, DeferredTimingChatRef, ValidChatFile, ValidationFailure,
+};
+use crate::{ChatFile, ErrorSink, Line, RuleSelection, WriteChat};
+use std::ops::Range;
 
 mod sealed {
     pub trait Sealed {}
+}
+
+/// A line borrowed from a structurally admitted document.
+#[derive(Clone, Copy, Debug)]
+pub enum ErrorFreeLine<'file> {
+    /// An admitted header at its original source position.
+    Header(&'file HeaderLine),
+    /// An utterance with the source document's structural admission.
+    Utterance(ErrorFreeUtterance<'file>),
+}
+
+/// Ordered lines of a document that has passed structural admission.
+#[derive(Clone, Copy)]
+pub struct ErrorFreeLines<'file>(&'file [Line]);
+
+impl<'file> ErrorFreeLines<'file> {
+    /// Borrow a range of the same admitted lines without walking its prefix.
+    #[must_use]
+    pub fn get(self, range: Range<usize>) -> Option<Self> {
+        self.0.get(range).map(Self)
+    }
+
+    /// Yield admitted headers and utterances in their original order.
+    pub fn iter(self) -> impl Iterator<Item = ErrorFreeLine<'file>> {
+        self.0.iter().filter_map(|line| match line {
+            Line::Header(header) => Some(ErrorFreeLine::Header(header)),
+            Line::Utterance(utterance) => {
+                Some(ErrorFreeLine::Utterance(ErrorFreeUtterance(utterance)))
+            }
+            // Both variants are refused before this view can be borrowed.
+            Line::Unreadable(_) | Line::Record(_) => None,
+        })
+    }
+}
+
+impl<'file> DeferredTimingChatRef<'file> {
+    /// Borrow lines with their structural admission. Timeline obligations
+    /// remain with this document and can still require repair.
+    #[must_use]
+    pub fn error_free_lines(self) -> ErrorFreeLines<'file> {
+        ErrorFreeLines(self.document().lines().as_slice())
+    }
 }
 
 /// Read capability issued only by an owner that holds a [`ValidChatFile`].

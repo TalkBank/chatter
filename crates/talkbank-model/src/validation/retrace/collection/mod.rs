@@ -50,7 +50,9 @@ fn collect(
             | LeafContent::Spoken
             | LeafContent::Interposed(_)
             | LeafContent::Unreadable(_) => LeafKind::RealContent,
-            LeafContent::Notation
+            LeafContent::Freecode(_)
+            | LeafContent::InternalBullet(_)
+            | LeafContent::Notation
             | LeafContent::OverlapPoint(_)
             | LeafContent::UnderlineBegin(_)
             | LeafContent::UnderlineEnd(_) => LeafKind::NonRealContent,

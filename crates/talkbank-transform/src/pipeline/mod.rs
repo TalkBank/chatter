@@ -24,8 +24,7 @@ pub use convert::{InternalCause, JsonRefusal, chat_to_json};
 pub use error::PipelineError;
 pub use indexed::{
     IndexedConstruct, IndexedFreecode, IndexedHeader, IndexedLine, IndexedRetrace,
-    IndexedSourceChat, IndexedUtterance, ModelLineIdx, RetraceNesting, SourceIndexRefusal,
-    SourceText, TimedBullet,
+    IndexedSourceChat, IndexedUtterance, ModelLineIdx, SourceIndexRefusal, TimedBullet,
 };
 pub use io::parse_file_and_validate;
 pub use normalize::{NormalizationSource, normalize_chat};
@@ -35,3 +34,4 @@ pub use parse::{
     parse_and_validate_streaming_with_parser, parse_and_validate_with_parser,
 };
 pub use rewrite::{DroppedContent, Rewrite};
+pub use talkbank_model::SourceText;

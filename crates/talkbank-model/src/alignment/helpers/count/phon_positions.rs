@@ -15,7 +15,7 @@ pub struct PhoPosition<'main> {
     position: AlignablePosition<'main, Pho>,
 }
 
-impl PhoPosition<'_> {
+impl<'a> PhoPosition<'a> {
     /// Index in the complete phonological sequence, including pauses.
     #[must_use]
     pub const fn index(&self) -> MainWordIndex {
@@ -29,6 +29,24 @@ impl PhoPosition<'_> {
             AlignablePosition::Word(word) => word.location(),
             AlignablePosition::Atomic(group) => group.location,
             AlignablePosition::Other(pause) => pause.location,
+        }
+    }
+
+    /// The selected spelling used in an alignment table. Lexical cells omit
+    /// scoped annotations, while groups and pauses keep their CHAT form.
+    pub fn alignment_text(self) -> impl WriteChat + 'a {
+        AlignmentText(self)
+    }
+}
+
+struct AlignmentText<P>(P);
+
+impl WriteChat for AlignmentText<PhoPosition<'_>> {
+    fn write_chat<W: ChatWriter>(&self, writer: &mut W) -> Result<(), W::Error> {
+        match &self.0.position {
+            AlignablePosition::Word(word) => word.word().write_chat(writer),
+            AlignablePosition::Atomic(group) => group.write_chat(writer),
+            AlignablePosition::Other(pause) => pause.write_chat(writer),
         }
     }
 }
@@ -75,7 +93,7 @@ pub struct SinPosition<'main> {
     position: AlignablePosition<'main, Sin>,
 }
 
-impl SinPosition<'_> {
+impl<'a> SinPosition<'a> {
     /// Index in the complete sign sequence.
     #[must_use]
     pub const fn index(&self) -> MainWordIndex {
@@ -90,6 +108,23 @@ impl SinPosition<'_> {
             AlignablePosition::Atomic(group) => group.location,
             AlignablePosition::Other(SignAction::Plain(action)) => action.location,
             AlignablePosition::Other(SignAction::Annotated(action)) => action.location,
+        }
+    }
+
+    /// The selected spelling used in an alignment table. Lexical cells omit
+    /// scoped annotations, while groups and actions keep their CHAT form.
+    pub fn alignment_text(self) -> impl WriteChat + 'a {
+        AlignmentText(self)
+    }
+}
+
+impl WriteChat for AlignmentText<SinPosition<'_>> {
+    fn write_chat<W: ChatWriter>(&self, writer: &mut W) -> Result<(), W::Error> {
+        match &self.0.position {
+            AlignablePosition::Word(word) => word.word().write_chat(writer),
+            AlignablePosition::Atomic(group) => group.write_chat(writer),
+            AlignablePosition::Other(SignAction::Plain(action)) => action.write_chat(writer),
+            AlignablePosition::Other(SignAction::Annotated(action)) => action.write_chat(writer),
         }
     }
 }

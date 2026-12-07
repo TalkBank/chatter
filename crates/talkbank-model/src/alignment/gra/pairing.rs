@@ -2,9 +2,10 @@
 
 use super::GraAlignment;
 use super::rows::{DependencyRows, GraPrefix, NativeGraRows};
-use crate::alignment::{GraHeadRef, GraIndex};
+use crate::alignment::{GraHeadRef, GraIndex, SemanticWordIndex1};
 use crate::model::{
-    GraTier, GrammaticalRelationType, MorChunk, MorChunkPosition, MorTier, Utterance,
+    GraTier, GrammaticalRelation, GrammaticalRelationType, MorChunk, MorChunkPosition, MorTier,
+    Utterance,
 };
 
 /// A missing prerequisite never constructs a tier pairing.
@@ -182,6 +183,49 @@ impl<'a> GraPairing<'a> {
         self.gra.relations().get(index.as_usize())
     }
 
+    /// Resolve one relation's native source, authored head and paired dependents
+    /// in one ordered row traversal. A blocked or one-sided row has no neighborhood.
+    /// A refused head leaves the source and any paired dependents visible.
+    #[must_use]
+    pub fn neighborhood(&self, index: GraIndex) -> Option<GraNeighborhood<'a>> {
+        let source_index = self.rows.source_index(index)?;
+        let relation = self.gra.relations().get(index.as_usize())?;
+        let mut head = match relation.head() {
+            GraHeadRef::Root => GraNeighborhoodHead::Root,
+            GraHeadRef::Word(index) => GraNeighborhoodHead::Unresolved(index),
+        };
+        let mut source = None;
+        let mut dependents = Vec::new();
+        for row in self.table_rows() {
+            let Some(chunk) = row.source_position() else {
+                break;
+            };
+            if chunk.index() == source_index {
+                source = Some(chunk);
+            }
+            if let GraNeighborhoodHead::Unresolved(index) = head
+                && chunk.index() == index.to_chunk_index()
+            {
+                head = GraNeighborhoodHead::Chunk(chunk);
+            }
+            if let Some(dependent) = row.relation()
+                && let GraHeadRef::Word(head) = dependent.head()
+                && head.to_chunk_index() == source_index
+            {
+                dependents.push(GraDependent {
+                    chunk,
+                    relation: dependent.relation(),
+                });
+            }
+        }
+        Some(GraNeighborhood {
+            relation,
+            source: source?,
+            head,
+            dependents,
+        })
+    }
+
     /// Resolve every dependency endpoint once and retain the chunk inventory.
     ///
     /// # Errors
@@ -197,7 +241,8 @@ impl<'a> GraPairing<'a> {
     }
 
     fn computed_dependencies(&self, prefix: &GraPrefix) -> GraDependencies<'a> {
-        let chunks = chunk_inventory(self.mor, Some(prefix.mor_chunks()));
+        let mut chunks = Vec::with_capacity(prefix.mor_chunks());
+        chunks.extend(self.mor.chunks());
         let edges = self
             .gra
             .relations()
@@ -222,51 +267,122 @@ impl<'a> GraPairing<'a> {
     }
 }
 
-/// One canonical chunk inventory bound to the pairing that selected its rows.
+/// A selected native GRA row and the relationships incident to its MOR chunk.
+pub struct GraNeighborhood<'a> {
+    relation: &'a GrammaticalRelation,
+    source: MorChunkPosition<'a>,
+    head: GraNeighborhoodHead<'a>,
+    dependents: Vec<GraDependent<'a>>,
+}
+
+impl<'a> GraNeighborhood<'a> {
+    /// The authored relation selected by row position.
+    #[must_use]
+    pub const fn relation(&self) -> &'a GrammaticalRelation {
+        self.relation
+    }
+
+    /// The actual paired chunk, with its optional MOR item host.
+    #[must_use]
+    pub const fn source(&self) -> MorChunkPosition<'a> {
+        self.source
+    }
+
+    /// The selected relation's head, retaining unresolved authored references.
+    #[must_use]
+    pub const fn head(&self) -> GraNeighborhoodHead<'a> {
+        self.head
+    }
+
+    /// Native paired dependents, in row order.
+    #[must_use]
+    pub fn dependents(&self) -> &[GraDependent<'a>] {
+        &self.dependents
+    }
+}
+
+/// The authored head interpreted in this neighborhood's chunk inventory.
+#[derive(Clone, Copy)]
+pub enum GraNeighborhoodHead<'a> {
+    /// The relation names ROOT.
+    Root,
+    /// The head names an actual morphology chunk.
+    Chunk(MorChunkPosition<'a>),
+    /// The authored index names no chunk in the tier.
+    Unresolved(SemanticWordIndex1),
+}
+
+/// A paired dependent's chunk and the label of its link to the selected source.
+pub struct GraDependent<'a> {
+    chunk: MorChunkPosition<'a>,
+    relation: &'a GrammaticalRelationType,
+}
+
+impl<'a> GraDependent<'a> {
+    /// The child's chunk belongs to the same native pairing.
+    #[must_use]
+    pub const fn chunk(&self) -> MorChunkPosition<'a> {
+        self.chunk
+    }
+    /// The actual authored relation label.
+    #[must_use]
+    pub const fn relation(&self) -> &'a GrammaticalRelationType {
+        self.relation
+    }
+}
+
+/// A native presentation of the chunk and relation rows.
 pub struct GraTable<'a> {
     pairing: GraPairing<'a>,
-    chunks: Vec<MorChunk<'a>>,
 }
 /// Actual borrowed display payloads for one alignment row.
 pub struct GraTableRow<'a> {
-    source: Option<MorChunk<'a>>,
-    relation: Option<&'a crate::model::GrammaticalRelation>,
+    source: Option<MorChunkPosition<'a>>,
+    relation: Option<(GraIndex, &'a crate::model::GrammaticalRelation)>,
 }
 impl<'a> GraTableRow<'a> {
     /// The selected morphology chunk, or an unavailable source side.
     #[must_use]
     pub const fn source(&self) -> Option<MorChunk<'a>> {
+        match self.source {
+            Some(position) => Some(position.chunk()),
+            None => None,
+        }
+    }
+    /// The chunk's typed index, item host and borrowed payload.
+    #[must_use]
+    pub const fn source_position(&self) -> Option<MorChunkPosition<'a>> {
         self.source
     }
     /// The selected authored relation, or an unavailable target side.
     #[must_use]
     pub const fn relation(&self) -> Option<&'a crate::model::GrammaticalRelation> {
-        self.relation
+        match self.relation {
+            Some((_, relation)) => Some(relation),
+            None => None,
+        }
+    }
+    /// The zero-based position in the GRA tier. The relation itself carries
+    /// its authored dependency indices.
+    #[must_use]
+    pub const fn relation_index(&self) -> Option<GraIndex> {
+        match self.relation {
+            Some((index, _)) => Some(index),
+            None => None,
+        }
     }
 }
 impl<'a> GraPairing<'a> {
-    /// Materialize the canonical chunk sequence once for all presentation rows.
+    /// Present the attached native rows without materializing a chunk inventory.
     #[must_use]
     pub fn into_table(self) -> GraTable<'a> {
-        let capacity = self.rows.cardinality().map(|counts| counts.mor_chunks());
-        let chunks = chunk_inventory(self.mor, capacity);
-        GraTable {
-            pairing: self,
-            chunks,
-        }
+        GraTable { pairing: self }
     }
 }
 impl<'a> GraTable<'a> {
     /// Borrow the payloads selected by the attached relationship's actual rows.
-    pub fn rows(&self) -> impl Iterator<Item = GraTableRow<'a>> + '_ {
-        self.pairing.alignment.pairs().map(|pair| GraTableRow {
-            source: pair
-                .mor_chunk_index
-                .and_then(|index| self.chunks.get(index.as_usize()).copied()),
-            relation: pair
-                .gra_index
-                .and_then(|index| self.pairing.gra.relations().get(index.as_usize())),
-        })
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = GraTableRow<'a>> + '_ {
+        self.pairing.table_rows()
     }
     /// Findings retained by the same result as the presented rows.
     #[must_use]
@@ -275,13 +391,17 @@ impl<'a> GraTable<'a> {
     }
 }
 
-/// A producer-issued capacity reuses its completed count without another MOR walk.
-/// A blocked relationship has no completed count and grows from its chunk iterator.
-fn chunk_inventory(mor: &MorTier, capacity: Option<usize>) -> Vec<MorChunk<'_>> {
-    let mut chunks = match capacity {
-        Some(count) => Vec::with_capacity(count),
-        None => Vec::new(),
-    };
-    chunks.extend(mor.chunks());
-    chunks
+impl<'a> GraPairing<'a> {
+    fn table_rows(&self) -> impl ExactSizeIterator<Item = GraTableRow<'a>> + '_ {
+        // Native rows advance each populated side in its own tier order.
+        // A blocked alignment has no rows and consumes neither iterator.
+        let mut chunks = self.mor.chunk_positions();
+        let mut relations = self.gra.relations().iter();
+        self.alignment.pairs().map(move |pair| GraTableRow {
+            source: pair.mor_chunk_index.and_then(|_| chunks.next()),
+            relation: pair
+                .gra_index
+                .and_then(|index| relations.next().map(|relation| (index, relation))),
+        })
+    }
 }

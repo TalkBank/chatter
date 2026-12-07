@@ -1,7 +1,7 @@
 //! Registry emission accepts only a complete, ordered metadata owner.
 
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{format_ident, quote};
 
 use crate::registry::{CompleteRegistry, Enforcement, RegistryVariant};
 
@@ -29,6 +29,7 @@ fn variant_array<'a>(
 /// Emit the admitted registry without reinterpreting syntax or status metadata.
 pub(crate) fn emit_registry(registry: &CompleteRegistry) -> TokenStream {
     let name = registry.name();
+    let status_name = format_ident!("{name}CheckStatus");
     let vis = registry.visibility();
     let attrs = registry.attributes();
     let configuration = registry.configuration();
@@ -51,9 +52,17 @@ pub(crate) fn emit_registry(registry: &CompleteRegistry) -> TokenStream {
         let configuration = variant.configuration();
         quote! { #configuration #code => ::core::option::Option::Some(#name::#ident) }
     });
+    let status_arms = variants.iter().map(|variant| {
+        let ident = variant.name();
+        let configuration = variant.configuration();
+        let status = match variant.enforcement() {
+            Enforcement::Active => quote!(Active),
+            Enforcement::OptIn => quote!(OptIn),
+            Enforcement::Planned => quote!(Planned),
+        };
+        quote! { #configuration Self::#ident => #status_name::#status }
+    });
     let (all, count) = variant_array(variants.iter());
-    let (planned, planned_count) = variant_array(registry.variants_in(Enforcement::Planned));
-    let (opt_in, opt_in_count) = variant_array(registry.variants_in(Enforcement::OptIn));
     quote! {
         #(#attrs)*
         #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug,
@@ -61,6 +70,19 @@ pub(crate) fn emit_registry(registry: &CompleteRegistry) -> TokenStream {
             ::core::cmp::Ord, ::core::hash::Hash, ::serde::Serialize,
             ::serde::Deserialize, ::schemars::JsonSchema)]
         #vis enum #name { #(#enum_variants,)* }
+
+        #configuration
+        /// How a registry entry is enforced.
+        #[derive(::core::clone::Clone, ::core::marker::Copy, ::core::fmt::Debug,
+            ::core::cmp::PartialEq, ::core::cmp::Eq)]
+        #vis enum #status_name {
+            /// The check is enforced by default.
+            Active,
+            /// The check requires a rule option to be enabled.
+            OptIn,
+            /// The check is documented and is not enforced by the validator.
+            Planned,
+        }
 
         // Syntax admission proves the sentinel is declared; target compilation
         // additionally proves that configuration has not removed it.
@@ -109,14 +131,10 @@ pub(crate) fn emit_registry(registry: &CompleteRegistry) -> TokenStream {
                 Self::all().iter()
             }
 
-            /// Documented variants not yet enforced by the validator.
-            pub fn planned() -> &'static [Self; #planned_count] {
-                &#planned
-            }
-
-            /// Enforced variants requiring an explicit rule option.
-            pub fn opt_in() -> &'static [Self; #opt_in_count] {
-                &#opt_in
+            /// The single enforcement status admitted for this code.
+            #[must_use]
+            pub const fn check_status(&self) -> #status_name {
+                match self { #(#status_arms,)* }
             }
         }
 

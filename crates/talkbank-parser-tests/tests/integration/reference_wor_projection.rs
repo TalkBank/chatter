@@ -8,8 +8,8 @@ use talkbank_model::alignment::{
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
 
-/// Guards: Generated WOR tiers keep terminators, language precodes, structural roots,
-///   separators and inline timing. A timed utterance need not supply word intervals.
+/// Guards: Generated WOR tiers keep terminators, structural roots, separators and inline timing.
+///   A timed utterance need not supply word intervals.
 /// Kind: transcript
 /// Not a type: Selection and timing corroboration consume the same projection.
 ///   The authored groups, lexical spellings and bullets still determine which
@@ -46,15 +46,6 @@ fn generated_wor_retains_its_projection_and_inline_timing() {
                 identity_example.get_or_insert(*root);
             }
             let generated = projection.generate_tier();
-            assert_eq!(
-                generated.language_code,
-                utterance
-                    .main
-                    .content
-                    .language_code
-                    .as_ref()
-                    .map(|precode| precode.code.clone())
-            );
             assert_eq!(generated.terminator, utterance.main.content.terminator);
             assert!(
                 generated.location.span().is_none(),
@@ -134,12 +125,30 @@ pub(super) fn check_recorded(
         check_geometry
     } else if path.ends_with("tiers/wor-timing-partial.cha") {
         check_partial
+    } else if path.ends_with("tiers/wor.cha") {
+        check_precode_serialization
     } else {
         return;
     };
     for model in models {
         check(model.document());
     }
+}
+
+/// Compare generation and serialization on the bilingual timing control.
+fn check_precode_serialization(file: &talkbank_model::model::ChatFile) {
+    use talkbank_model::model::WriteChat;
+
+    let utterance = file.utterances().last().expect("authored bilingual turn");
+    let recorded = utterance.wor_tier().expect("authored timed word tier");
+    assert_eq!(
+        recorded.to_chat_string(),
+        "%wor:\t[- zho] 球 \u{15}2000_2400\u{15} ."
+    );
+    assert_eq!(
+        utterance.main.generate_wor_tier().to_chat_string(),
+        "%wor:\t球 ."
+    );
 }
 
 fn check_drift(file: &talkbank_model::model::ChatFile) {

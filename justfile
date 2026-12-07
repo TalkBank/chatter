@@ -118,6 +118,31 @@ _test tier *packages:
 # Run the full workspace test suite via cargo. The inner loop.
 test: (_test "inner-loop")
 
+[doc("Run the focused source-bound merge, gem and transform contracts.")]
+test-merge:
+    python3 scripts/run_focused_tests.py talkbank-parser-tests transform_corpus::merge_contracts:: --test integration
+    python3 scripts/run_focused_tests.py talkbank-parser-tests gem_ --test integration
+    python3 scripts/run_focused_tests.py talkbank-transform transcript_merge_tests:: --test integration
+
+# Qualify shared track ownership at both whole-utterance and word-level entry points.
+test-rediarize:
+    python3 scripts/run_focused_tests.py talkbank-transform rediarize:: --lib
+    python3 scripts/run_focused_tests.py talkbank-parser-tests transform_corpus::rediarize_contracts:: --test integration
+    python3 scripts/run_focused_tests.py talkbank-chatter rediarize_tests:: --test integration
+    just test-utterance-split
+
+# Verify indexed spans, bullet observation, and error-free admission.
+test-source-index:
+    python3 scripts/run_focused_tests.py talkbank-transform indexed_source:: --test integration
+    python3 scripts/run_focused_tests.py talkbank-parser-tests content_structure_public_view:: --test integration
+    python3 scripts/run_focused_tests.py talkbank-parser-tests transform_corpus::serialization_sink_contracts::bullet_body_contracts:: --test integration
+    python3 scripts/run_focused_tests.py talkbank-transform json_tests::recovered_bullet_and_codeless_freecode_from_json_are_refused_structurally --test integration
+
+# Verify split boundaries and source-affiliated timing and speaker output.
+test-utterance-split:
+    python3 scripts/run_focused_tests.py talkbank-transform utterance_split:: --lib
+    python3 scripts/run_focused_tests.py talkbank-parser-tests transform_corpus::utterance_split_contracts:: --test integration
+
 # The whole workspace's compiled tests at the STRICT tier, with snapshot
 # hygiene, in one run (see `_test`). Needs cargo-insta. CI runs this on Linux,
 # and Cross-platform on macOS and Windows.
@@ -232,6 +257,38 @@ coverage:
 coverage-authored OUT:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/measure_authored_coverage.py {{ quote(OUT) }}
 
+[doc("Rank missed authored coverage by file.")]
+coverage-worklist REPORT SCOPE="" LIMIT="20":
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/coverage_worklist.py {{ quote(REPORT) }} --scope {{ quote(SCOPE) }} --limit {{ quote(LIMIT) }}
+
+[doc("Emit the verified coverage targets in a file or directory as TSV.")]
+coverage-targets REPORT SCOPE="":
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/coverage_worklist.py {{ quote(REPORT) }} --scope {{ quote(SCOPE) }} --targets
+
+[doc("Compare two authored coverage receipts on unchanged source files.")]
+coverage-compare BEFORE AFTER SCOPE="" LIMIT="20":
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/coverage_worklist.py {{ quote(AFTER) }} --before {{ quote(BEFORE) }} --scope {{ quote(SCOPE) }} --limit {{ quote(LIMIT) }}
+
+[doc("Measure which authored coverage gaps one exact test reaches using the recorded executable.")]
+coverage-journey REPORT SCRATCH SCOPE SUITE TEST:
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/coverage_journey.py {{ quote(REPORT) }} {{ quote(SCRATCH) }} {{ quote(SCOPE) }} {{ quote(SUITE) }} {{ quote(TEST) }}
+
+[doc("Search a scoped coverage receipt for a qualified variant of an authored CHAT seed.")]
+coverage-search REPORT SEED OUT SCOPE PAUSE LIMIT="32" DEPTH="2":
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/coverage_search.py {{ quote(REPORT) }} {{ quote(SEED) }} {{ quote(OUT) }} {{ quote(SCOPE) }} --pause {{ quote(PAUSE) }} --limit {{ quote(LIMIT) }} --depth {{ quote(DEPTH) }}
+
+[doc("Search for authored coverage witnesses using grammar-derived terminator replacements.")]
+coverage-search-terminators REPORT SEED OUT SCOPE LIMIT="64" DEPTH="1":
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/coverage_search.py {{ quote(REPORT) }} {{ quote(SEED) }} {{ quote(OUT) }} {{ quote(SCOPE) }} --terminators --limit {{ quote(LIMIT) }} --depth {{ quote(DEPTH) }}
+
+[doc("Qualify grammar-derived terminator variants using both parsers and CLAN CHECK.")]
+check-terminator-variants SEED SCRATCH LIMIT="64":
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/check_terminator_variants.py {{ quote(SEED) }} {{ quote(SCRATCH) }} --limit {{ quote(LIMIT) }}
+
+[doc("Qualify the witness search with an authored timed-pause control.")]
+check-coverage-search REPORT:
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/check_coverage_search.py {{ quote(REPORT) }}
+
 # Turn an llvm-cov export into an attribution worklist: which functions nothing
 # runs, which branches never declined, and how much of the coverage rests on
 # tests that FABRICATE their input rather than parsing CHAT.
@@ -258,6 +315,15 @@ check-coverage-attribution:
 # of which lines are uncovered). Opens the report when it finishes.
 coverage-html:
     cargo llvm-cov --workspace --html --open
+
+[doc("Summarize completed GitHub Actions runs by elapsed workflow, job and step time.")]
+[positional-arguments]
+ci-timings +RUNS:
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/ci_timings.py "$@"
+
+[doc("Find minimum literal derivations per alternative in a named CHAT grammar rule.")]
+grammar-minima RULE:
+    uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/grammar_minima.py {{ quote(RULE) }}
 
 # Documentation gate: build the workspace docs with every rustdoc warning
 # (missing docs, broken intra-doc links, private-item links, redundant link
@@ -767,9 +833,8 @@ schema-gen:
 traversal-gen:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/regenerate_traversal.py
 
-# The committed views module and vendored runtime are of the pinned producer
-# commit, and no vendored file was edited (`vendor-runtime --verify --module`).
-# Needs `TSGU_DIR`, like `traversal-gen`; writes nothing.
+# Replay the module and vendor stamps against the pinned producer and check the
+# vendored file hashes. Needs `TSGU_DIR`; leaves repository artifacts untouched.
 [doc("Verify the views module and vendored runtime against the pinned producer.")]
 traversal-verify:
     uv run --locked --project "{{ justfile_directory() }}/scripts" python scripts/regenerate_traversal.py --verify

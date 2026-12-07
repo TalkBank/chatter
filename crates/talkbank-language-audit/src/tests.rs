@@ -576,10 +576,15 @@ fn letters_are_weighed_by_script() {
 /// Concurrency: none
 #[test]
 fn redundant_precodes_on_their_own_language_are_confirmed() {
-    let vetting = vet_fixture(
-        "reversed-languages.cha",
-        &Doubles::open_says(&[(Detectable::from(Language::German), 0.9)]),
-    );
+    let vetting = with_fixture("reversed-languages.cha", |file| {
+        let detectors = Doubles::open_says(&[(Detectable::from(Language::German), 0.9)]);
+        let vetting = vet_precodes(file, &detectors).expect("fixture declares its languages");
+        assert_eq!(
+            vetting.source,
+            talkbank_transform::language_vetting::SourceDigest::of(file.source())
+        );
+        vetting
+    });
     assert_eq!(
         readings(&vetting),
         vec![
@@ -587,16 +592,6 @@ fn redundant_precodes_on_their_own_language_are_confirmed() {
             (18, Some(DeclaredRole::Primary), PrecodeEvidence::Confirmed),
             (19, Some(DeclaredRole::Primary), PrecodeEvidence::Confirmed),
         ]
-    );
-    let source = std::fs::read_to_string(
-        talkbank_repo::root()
-            .expect("chatter checkout")
-            .join("test-fixtures/language-audit/reversed-languages.cha"),
-    )
-    .expect("fixture readable");
-    assert_eq!(
-        vetting.source,
-        talkbank_transform::language_vetting::SourceDigest::of(&source)
     );
 }
 

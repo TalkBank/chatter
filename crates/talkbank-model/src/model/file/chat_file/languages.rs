@@ -1,6 +1,7 @@
 //! Admission of the current file's language declaration, without a stale cache.
 
 use super::ChatFile;
+use crate::model::header::RelabelOutcome;
 use crate::model::{Header, LanguageCode, Relabel};
 
 /// A nonempty ordered declaration, distinct from an observed header's raw list.
@@ -52,16 +53,15 @@ impl DeclaredLanguages {
     /// lists ([`Relabel`]): a target already declared merges with the source
     /// at the EARLIER of the two positions, so `sun, swe, fin` relabelled
     /// `sun` to `fin` is `fin, swe` and the primary language stays the same
-    /// language under its right name. The primary position always survives,
-    /// so the declaration cannot become empty.
-    pub(crate) fn relabelled(&self, relabel: &Relabel) -> Self {
-        // A declaration that does not name the source is not relabelled: a
-        // repeated target in it is the file's own, not a merge.
+    /// language under its right name. The primary position always survives.
+    /// An absent source leaves the declaration as written, including any
+    /// repeated target.
+    fn relabelled(&self, relabel: &Relabel) -> Option<Self> {
         if !self.as_ref().contains(relabel.source()) {
-            return self.clone();
+            return None;
         }
         let (primary, mut merge) = relabel.merge_after(&self.primary);
-        Self {
+        Some(Self {
             primary: primary.clone(),
             additional: self
                 .additional
@@ -69,7 +69,7 @@ impl DeclaredLanguages {
                 .filter_map(|code| merge.next(code))
                 .cloned()
                 .collect(),
-        }
+        })
     }
 }
 
@@ -82,7 +82,7 @@ impl DeclaredLanguages {
 pub struct RelabelPlan {
     relabel: Relabel,
     before: DeclaredLanguages,
-    after: DeclaredLanguages,
+    replacement: Option<DeclaredLanguages>,
 }
 
 impl RelabelPlan {
@@ -101,13 +101,13 @@ impl RelabelPlan {
     /// The declaration as the relabel leaves it.
     #[must_use]
     pub fn after(&self) -> DeclaredLanguagesRef<'_> {
-        self.after.as_ref()
+        self.replacement.as_ref().unwrap_or(&self.before).as_ref()
     }
 
     /// Whether the declaration names the source, so writing changes it.
     #[must_use]
-    pub fn moves_declaration(&self) -> bool {
-        self.before().contains(self.relabel.source())
+    pub const fn moves_declaration(&self) -> bool {
+        self.replacement.is_some()
     }
 }
 
@@ -300,6 +300,10 @@ impl<'a> InForceLanguage<'a> {
 }
 
 impl<'a> SwitchLanguage<'a> {
+    pub(crate) const fn declaration(self) -> DeclaredLanguagesRef<'a> {
+        self.declaration
+    }
+
     /// The declared code.
     #[must_use]
     pub const fn code(self) -> &'a LanguageCode {
@@ -647,11 +651,11 @@ impl ChatFile {
     /// The file has no single usable `@Languages` declaration.
     pub fn plan_relabel(&self, relabel: Relabel) -> Result<RelabelPlan, LanguageDeclarationError> {
         let before = self.language_declaration()?.to_owned();
-        let after = before.relabelled(&relabel);
+        let replacement = before.relabelled(&relabel);
         Ok(RelabelPlan {
             relabel,
             before,
-            after,
+            replacement,
         })
     }
 
@@ -666,15 +670,18 @@ impl ChatFile {
         &mut self,
         plan: &RelabelPlan,
     ) -> Result<RelabelledHeaders, LanguageDeclarationError> {
-        let declarations = usize::from(plan.moves_declaration());
-        if plan.moves_declaration() {
-            self.replace_language_declaration(plan.after())?;
-        }
+        let declarations = match &plan.replacement {
+            Some(replacement) => {
+                self.replace_language_declaration(replacement.as_ref())?;
+                1
+            }
+            None => 0,
+        };
         let mut id_languages = 0;
         for line in self.lines_mut() {
             if let crate::model::Line::Header(header) = line
                 && let Header::ID(id) = header.header_mut()
-                && id.language.relabel(plan.relabel())
+                && matches!(id.language.relabel(plan.relabel()), RelabelOutcome::Applied)
             {
                 id_languages += 1;
             }
@@ -741,16 +748,18 @@ mod admission_tests {
 
     /// Guards: Relabelling merges a code already declared at the EARLIER of the two positions,
     ///   so the primary (and every role before the merge point) keeps its language; a
-    ///   declaration that does not name the source is unchanged, even one that repeats the
-    ///   target; and a code is never relabelled as itself.
+    ///   list that does not name the source retains all positions, even if it repeats the
+    ///   target. The copied declaration and the in-place ID field preserve the same order.
     /// Kind: policy
-    /// Not a type: Declaration order carries meaning (primary, then the bare `@s` alternate) that
-    ///   the non-empty type cannot state; the concrete positions of the two codes decide the merge.
-    ///   The identity refusal is `Relabel`'s validating constructor.
+    /// Not a type: The merge cursor preserves a single target in both writers. The concrete
+    ///   positions of source and target decide which position survives, including the participant's
+    ///   first language and the transcript's bare `@s` alternate.
     /// State: none
     /// Concurrency: none
     #[test]
     fn relabel_merges_at_the_earlier_position() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::model::{IdLanguages, LanguageCodes};
+
         let codes = |list: &[&str]| -> Result<DeclaredLanguages, Box<dyn std::error::Error>> {
             let parsed = list
                 .iter()
@@ -758,32 +767,38 @@ mod admission_tests {
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(DeclaredLanguages::new(parsed)?)
         };
+        let id_field = |declaration: &DeclaredLanguages| {
+            IdLanguages::from(LanguageCodes::new(declaration.iter().cloned().collect()))
+        };
         let (sun, fin) = (LanguageCode::new("sun")?, LanguageCode::new("fin")?);
-        let relabel = Relabel::new(sun, fin.clone())?;
+        let relabel = Relabel::new(sun, fin)?;
         for (before, after) in [
             // The primary is relabelled into a later code: it keeps first place.
             (&["sun", "swe", "fin"][..], &["fin", "swe"][..]),
             // Relabelled into the primary: the later entry is the duplicate.
-            (&["fin", "swe", "sun"][..], &["fin", "swe"][..]),
+            (&["fin", "swe", "sun", "fin"][..], &["fin", "swe"][..]),
             // Two additional codes: the earlier place survives.
             (&["swe", "sun", "fin"][..], &["swe", "fin"][..]),
             (&["swe", "fin", "sun"][..], &["swe", "fin"][..]),
             // Not yet declared: replaced in place.
             (&["swe", "sun"][..], &["swe", "fin"][..]),
-            // The source not declared: nothing moves, a repeated target included.
-            (&["swe", "fin"][..], &["swe", "fin"][..]),
-            (&["fin", "swe", "fin"][..], &["fin", "swe", "fin"][..]),
         ] {
+            let declared = codes(before)?;
+            let expected = codes(after)?;
+            let mut id = id_field(&declared);
             assert_eq!(
-                codes(before)?.relabelled(&relabel),
-                codes(after)?,
+                declared.relabelled(&relabel).as_ref(),
+                Some(&expected),
                 "{before:?}"
             );
+            assert!(matches!(id.relabel(&relabel), RelabelOutcome::Applied));
+            assert!(id.codes().iter().eq(expected.iter()), "{before:?}");
         }
-        assert_eq!(
-            Relabel::new(fin.clone(), fin.clone()),
-            Err(crate::model::SameCode(fin))
-        );
+        let absent_source = codes(&["fin", "swe", "fin"])?;
+        let mut id = id_field(&absent_source);
+        assert_eq!(absent_source.relabelled(&relabel), None);
+        assert!(matches!(id.relabel(&relabel), RelabelOutcome::SourceAbsent));
+        assert!(id.codes().iter().eq(absent_source.iter()));
         Ok(())
     }
 

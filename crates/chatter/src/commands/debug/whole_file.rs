@@ -15,7 +15,7 @@ use super::*;
 /// What a whole-file repair did to one file's model.
 pub(super) enum Repaired<S> {
     /// The model was edited, as the stats say.
-    Edited(S),
+    Edited { edit: InPlace<Editing>, stats: S },
     /// The file already says what the repair would make it say.
     Unneeded,
 }
@@ -63,7 +63,7 @@ impl<S, R: fmt::Display> WholeFileRun<S, R> {
         paths: &[PathBuf],
         commit: Commit,
         what: &str,
-        mut repair: impl FnMut(&mut InPlace) -> Result<Repaired<S>, R>,
+        mut repair: impl FnMut(InPlace) -> Result<Repaired<S>, R>,
     ) -> crate::exit_codes::CommandResult<Self> {
         let (files, parser) = super::transcripts_and_parser(paths)?;
         let mut run = Self {
@@ -72,12 +72,12 @@ impl<S, R: fmt::Display> WholeFileRun<S, R> {
             refused: Vec::new(),
         };
         for path in files {
-            let Some(mut open) = InPlace::open(&parser, path.clone()) else {
+            let Some(open) = InPlace::open(&parser, path.clone()) else {
                 run.refused.push((path, Refused::NotEditable));
                 continue;
             };
-            let stats = match repair(&mut open) {
-                Ok(Repaired::Edited(stats)) => stats,
+            let (edit, stats) = match repair(open) {
+                Ok(Repaired::Edited { edit, stats }) => (edit, stats),
                 Ok(Repaired::Unneeded) => {
                     run.unneeded += 1;
                     continue;
@@ -87,7 +87,7 @@ impl<S, R: fmt::Display> WholeFileRun<S, R> {
                     continue;
                 }
             };
-            match open.commit(commit)? {
+            match edit.commit(commit)? {
                 Ok(Committed::Wrote | Committed::WouldWrite) => run.changed.push((path, stats)),
                 Ok(Committed::Unchanged) => {
                     eprintln!(

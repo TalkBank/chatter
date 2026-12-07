@@ -40,24 +40,6 @@ impl Utterance {
         self.compute_alignments_with(PhonAdmission::record_carrying)
     }
 
-    /// This utterance's alignments as the alignment phase computed them, for
-    /// [`crate::validation::AlignedUtterance`].
-    ///
-    /// Every utterance of an aligned or valid file holds its computed set, so
-    /// this borrows it. The reader stays total without a sentinel or a panic:
-    /// an utterance that somehow held none would get the same set computed
-    /// now, from the same tiers, which is the value the phase stores.
-    pub(crate) fn aligned_alignments(&self) -> std::borrow::Cow<'_, AlignmentSet> {
-        use super::super::super::alignment_metadata::AlignmentMetadata;
-        match &self.alignments {
-            AlignmentMetadata::Computed(set) => std::borrow::Cow::Borrowed(set),
-            AlignmentMetadata::Uncomputed => std::borrow::Cow::Owned(
-                self.computed_alignments(|judged| (PhonAdmission::record(judged), ()))
-                    .set,
-            ),
-        }
-    }
-
     /// The one alignment computation. `phon` runs the Phon admission and
     /// returns its outcomes with whatever else that caller keeps of it.
     ///

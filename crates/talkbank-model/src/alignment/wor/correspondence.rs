@@ -8,8 +8,8 @@
 //! typed main tier.
 
 use super::{
-    CountMatchedWorTimings, WorRecordedInterval, WorSlotIndex, WorSlotMembershipPolicy,
-    WorSlotTiming, WorUntranscribedStretch,
+    CountMatchedWorTimings, PlacedWorStretches, WorRecordedInterval, WorSlotIndex,
+    WorSlotMembershipPolicy, WorSlotTiming, WorUntranscribedStretch,
 };
 use crate::model::{NonEmptyStr, NonEmptyVec, WorTier, Word};
 
@@ -38,7 +38,7 @@ pub struct CorroboratedWorTimings<'source> {
     pub(super) policy: WorSlotMembershipPolicy,
     pub(super) tier: &'source WorTier,
     pub(super) slots: Vec<CorroboratedWorTimingSlot<'source>>,
-    pub(super) stretches: Vec<WorUntranscribedStretch<'source>>,
+    pub(super) stretches: PlacedWorStretches<WorUntranscribedStretch<'source>>,
 }
 
 impl<'source> CorroboratedWorTimings<'source> {
@@ -66,7 +66,7 @@ impl<'source> CorroboratedWorTimings<'source> {
     /// that writes no `xxx` slot.
     #[must_use]
     pub fn untranscribed_stretches(&self) -> &[WorUntranscribedStretch<'source>] {
-        &self.stretches
+        self.stretches.written()
     }
 }
 
@@ -213,15 +213,13 @@ pub fn corroborate_wor_timing(
     }
 
     // A placed stretch is `xxx` on both tiers by type: nothing to compare.
-    let stretches = stretches
-        .into_iter()
-        .map(|stretch| {
-            WorUntranscribedStretch::new(
-                stretch.main,
-                stretch.bullet.map(WorRecordedInterval::from_bullet),
-            )
-        })
-        .collect();
+    let stretches = stretches.map_written(|stretch| {
+        WorUntranscribedStretch::new(
+            stretch.main,
+            stretch.index,
+            stretch.bullet.map(WorRecordedInterval::from_bullet),
+        )
+    });
     WorTimingCorrespondence::Corroborated(CorroboratedWorTimings {
         policy,
         tier,

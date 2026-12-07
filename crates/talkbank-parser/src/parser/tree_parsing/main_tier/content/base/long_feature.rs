@@ -12,7 +12,7 @@ use crate::generated_views::{
 };
 use crate::model::UtteranceContent;
 use crate::parser::tree_parsing::parser_helpers::surface_view_displaced;
-use crate::parser::typed_cst::{report_admission, required_view_member};
+use crate::parser::typed_cst::{report_admission, selected_view_member};
 use talkbank_model::ParseOutcome;
 
 pub(crate) fn parse_long_feature<'tree>(
@@ -28,11 +28,11 @@ pub(crate) fn parse_long_feature<'tree>(
     surface_view_displaced(view.walk(), RULE, errors);
     let marker = match view.body() {
         long_feature::Choice0::Alternative0(member) => {
-            required_view_member::<LongFeatureBeginNode>(member, RULE, "LongFeatureBegin")
+            selected_view_member::<LongFeatureBeginNode>(member, RULE)
                 .map(MarkerSource::LongFeatureBegin)
         }
         long_feature::Choice0::Alternative1(member) => {
-            required_view_member::<LongFeatureEndNode>(member, RULE, "LongFeatureEnd")
+            selected_view_member::<LongFeatureEndNode>(member, RULE)
                 .map(MarkerSource::LongFeatureEnd)
         }
         long_feature::Choice0::Absent => return ParseOutcome::Rejected,

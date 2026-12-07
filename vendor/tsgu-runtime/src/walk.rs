@@ -29,6 +29,7 @@ use tsgu_kernel::{Placement, Reconstruction, Table, Verdict};
 
 use crate::grammar::{GeneratedGrammar, Grammar};
 use crate::node::LanguageNode;
+use crate::scope::Scope;
 use crate::source::{SourceBindingError, SourceSlice};
 
 /// The origin of a walk whose node is of rule `R`'s kind. A type only: no
@@ -134,6 +135,12 @@ impl<T: Copy, O> PlacedWalk<T, O> {
     pub const fn children(&self) -> &[(T, Placement)] {
         self.reconstruction.children()
     }
+
+    /// The root scope of this walk's verified placements.
+    #[must_use]
+    pub const fn scope(&self) -> Scope<'_, T> {
+        Scope::of(&self.reconstruction)
+    }
 }
 
 /// How a walk reads its input.
@@ -163,7 +170,7 @@ pub trait Children<'t, G: GeneratedGrammar>: Copy {
 /// kind, or a native ERROR read in that rule's positions.
 pub fn place<'t, G: GeneratedGrammar, T: Children<'t, G>>(
     source: T,
-    table: &Table,
+    table: &Table<'_>,
 ) -> Result<(T, Reconstruction<T>), T::Refusal> {
     let grammar = source.grammar();
     let capacity = usize::try_from(source.node().child_count()).unwrap_or_default();

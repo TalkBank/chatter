@@ -2,16 +2,17 @@
 
 use super::super::AlignmentView;
 use crate::cli::AlignmentTier;
-use std::marker::PhantomData;
+use crate::exit_codes::{CommandResult, CommandStop};
+use std::ops::ControlFlow;
 use talkbank_model::ParseError;
-use talkbank_model::alignment::helpers::{PositionalDomain, TierPosition, collect_tier_items};
 use talkbank_model::alignment::{
-    AlignmentPair, GraPairing, GraPairingUnavailable, MainTierAlignment, MainWordIndex,
-    MorAlignment, MorItemIndex, PhoAlignment, PhoItemIndex, SinAlignment, SinItemIndex,
-    TierAlignmentResult,
+    GraPairing, GraPairingUnavailable, NativePairing, PhoPairing, PositionalRow, SinPairing,
 };
-use talkbank_model::model::{Mor, PhoItem, SinItem, WriteChat};
+use talkbank_model::model::WriteChat;
 use talkbank_model::{AlignmentSet, Utterance};
+
+mod mor;
+use mor::MorDisplay;
 
 /// One actual utterance and its attached completed relationship inventory.
 struct AlignmentInput<'u> {
@@ -27,9 +28,9 @@ impl<'u> AlignmentInput<'u> {
     }
     fn select(&self, tier: AlignmentTier) -> Option<SelectedTier<'u>> {
         let selected = match tier {
-            AlignmentTier::Mor => Tier::Mor(MainAlignment::<MorItemIndex>::of(self)?),
-            AlignmentTier::Pho => Tier::Pho(MainAlignment::<PhoItemIndex>::of(self)?),
-            AlignmentTier::Sin => Tier::Sin(MainAlignment::<SinItemIndex>::of(self)?),
+            AlignmentTier::Mor => Tier::Mor(MorDisplay::of(self)?),
+            AlignmentTier::Pho => Tier::Pho(self.utterance.pho_pairing()?),
+            AlignmentTier::Sin => Tier::Sin(self.utterance.sin_pairing()?),
             AlignmentTier::Gra => {
                 self.alignments.gra.as_ref()?;
                 Tier::Gra(self.utterance.gra_pairing())
@@ -43,10 +44,10 @@ impl<'u> AlignmentInput<'u> {
 /// repeat presence checks or independently pair source and metadata.
 struct SelectedTier<'u>(Tier<'u>);
 enum Tier<'u> {
-    Mor(MainAlignment<'u, MorItemIndex>),
+    Mor(MorDisplay<'u>),
     Gra(Result<GraPairing<'u>, GraPairingUnavailable>),
-    Pho(MainAlignment<'u, PhoItemIndex>),
-    Sin(MainAlignment<'u, SinItemIndex>),
+    Pho(NativePairing<'u, PhoPairing<'u>>),
+    Sin(NativePairing<'u, SinPairing<'u>>),
 }
 impl SelectedTier<'_> {
     fn render(
@@ -57,8 +58,22 @@ impl SelectedTier<'_> {
         match self.0 {
             Tier::Mor(table) => table.render(ordinal, view),
             Tier::Gra(pairing) => render_gra(pairing, ordinal, view),
-            Tier::Pho(table) => table.render(ordinal, view),
-            Tier::Sin(table) => table.render(ordinal, view),
+            Tier::Pho(pairing) => {
+                render_native(pairing, ordinal, view, "Pho", "%pho", |pairing, output| {
+                    pairing.try_visit_rows(&mut |row| {
+                        output.write_positional(row, |main| main.alignment_text())
+                    })?;
+                    ControlFlow::Continue(pairing.findings())
+                })
+            }
+            Tier::Sin(pairing) => {
+                render_native(pairing, ordinal, view, "Sin", "%sin", |pairing, output| {
+                    pairing.try_visit_rows(&mut |row| {
+                        output.write_positional(row, |main| main.alignment_text())
+                    })?;
+                    ControlFlow::Continue(pairing.findings())
+                })
+            }
         }
     }
 }
@@ -120,98 +135,74 @@ impl<'u> UtteranceDisplay<'u> {
     }
 }
 
-trait MainDomain: Sized + Copy + From<usize> + Into<usize> + PartialEq {
-    type Alignment: MainTierAlignment<Target = Self, Pair = AlignmentPair<MainWordIndex, Self>>;
-    type Item: WriteChat;
-    const DOMAIN: PositionalDomain;
-    const NAME: &'static str;
-    const PREFIX: &'static str;
-    fn alignment(set: &AlignmentSet) -> Option<&Self::Alignment>;
-    fn item(utterance: &Utterance, index: Self) -> Option<&Self::Item>;
+fn render_native<'a, P>(
+    pairing: NativePairing<'a, P>,
+    ordinal: usize,
+    view: AlignmentView,
+    name: &str,
+    prefix: &str,
+    visit: impl FnOnce(P, &mut MainRows) -> ControlFlow<CommandStop, &'a [ParseError]>,
+) -> CommandResult<(usize, usize)> {
+    let mut output = MainRows::start(ordinal, view, name, prefix)?;
+    let findings = match pairing {
+        NativePairing::Computed(pairing) => match visit(pairing, &mut output) {
+            ControlFlow::Continue(findings) => findings,
+            ControlFlow::Break(error) => return Err(error),
+        },
+        NativePairing::Blocked(findings) => findings,
+    };
+    output.finish(findings)
 }
-impl MainDomain for MorItemIndex {
-    type Alignment = MorAlignment;
-    type Item = Mor;
-    const DOMAIN: PositionalDomain = PositionalDomain::Mor;
-    const NAME: &'static str = "Mor";
-    const PREFIX: &'static str = "%mor";
-    fn alignment(set: &AlignmentSet) -> Option<&Self::Alignment> {
-        set.mor.as_ref()
-    }
-    fn item(utterance: &Utterance, index: Self) -> Option<&Self::Item> {
-        utterance.mor_tier()?.item(index)
-    }
+
+/// Main-tier table output owns the row separator and any fallible write.
+struct MainRows {
+    view: AlignmentView,
+    separator: &'static str,
 }
-impl MainDomain for PhoItemIndex {
-    type Alignment = PhoAlignment;
-    type Item = PhoItem;
-    const DOMAIN: PositionalDomain = PositionalDomain::Pho;
-    const NAME: &'static str = "Pho";
-    const PREFIX: &'static str = "%pho";
-    fn alignment(set: &AlignmentSet) -> Option<&Self::Alignment> {
-        set.pho.as_ref()
-    }
-    fn item(utterance: &Utterance, index: Self) -> Option<&Self::Item> {
-        utterance.pho_item(index)
-    }
-}
-impl MainDomain for SinItemIndex {
-    type Alignment = SinAlignment;
-    type Item = SinItem;
-    const DOMAIN: PositionalDomain = PositionalDomain::Sin;
-    const NAME: &'static str = "Sin";
-    const PREFIX: &'static str = "%sin";
-    fn alignment(set: &AlignmentSet) -> Option<&Self::Alignment> {
-        set.sin.as_ref()
-    }
-    fn item(utterance: &Utterance, index: Self) -> Option<&Self::Item> {
-        utterance.sin_tier()?.item(index)
-    }
-}
-struct MainAlignment<'u, D: MainDomain> {
-    utterance: &'u Utterance,
-    alignment: &'u D::Alignment,
-}
-impl<'u, D: MainDomain> MainAlignment<'u, D> {
-    fn of(input: &AlignmentInput<'u>) -> Option<Self> {
-        Some(Self {
-            utterance: input.utterance,
-            alignment: D::alignment(input.alignments)?,
+
+impl MainRows {
+    fn start(ordinal: usize, view: AlignmentView, name: &str, prefix: &str) -> CommandResult<Self> {
+        match view {
+            AlignmentView::Compact => out!("Utt#{} Main→{name}: ", ordinal + 1),
+            AlignmentView::Full => outln!("Main → {prefix} alignment:"),
+        }
+        Ok(Self {
+            view,
+            separator: "",
         })
     }
-    fn render(
-        self,
-        ordinal: usize,
-        view: AlignmentView,
-    ) -> crate::exit_codes::CommandResult<(usize, usize)> {
-        let main = MainDisplay::<D>::new(&self.utterance.main);
-        match view {
-            AlignmentView::Compact => {
-                out!("Utt#{} Main→{}: ", ordinal + 1, D::NAME);
-                for (index, pair) in self.alignment.pairs().enumerate() {
-                    if index > 0 {
-                        out!(", ");
-                    }
-                    let target = self.target_text(pair.target_index);
-                    out!("\"{}\" → \"{}\"", main.for_pair(&pair), target);
-                }
-                outln!();
-            }
-            AlignmentView::Full => {
-                outln!("Main → {} alignment:", D::PREFIX);
-                for pair in self.alignment.pairs() {
-                    let target = self.target_text(pair.target_index);
-                    outln!("  \"{}\" → \"{}\"", main.for_pair(&pair), target);
-                }
-            }
-        }
-        Ok((1, render_errors(self.alignment.errors(), view)?))
+
+    fn write_positional<S, T: WriteChat, D: WriteChat>(
+        &mut self,
+        row: PositionalRow<S, T>,
+        text: impl FnOnce(S) -> D,
+    ) -> ControlFlow<CommandStop> {
+        self.write(match row {
+            PositionalRow::Matched(main, item) => RowText(Some(text(main)), Some(item)),
+            PositionalRow::MainOnly(main) => RowText(Some(text(main)), None),
+            PositionalRow::TierOnly(item) => RowText(None, Some(item)),
+        })
     }
-    fn target_text(&self, index: Option<D>) -> String {
-        index
-            .and_then(|index| D::item(self.utterance, index))
-            .map(WriteChat::to_chat_string)
-            .unwrap_or_else(|| "???".to_owned())
+
+    fn write(&mut self, row: impl std::fmt::Display) -> ControlFlow<CommandStop> {
+        let result = match self.view {
+            AlignmentView::Compact => crate::stdout::write(format_args!("{}{row}", self.separator)),
+            AlignmentView::Full => crate::stdout::write(format_args!("  {row}\n")),
+        };
+        match result {
+            Ok(()) => {
+                self.separator = ", ";
+                ControlFlow::Continue(())
+            }
+            Err(error) => ControlFlow::Break(error),
+        }
+    }
+
+    fn finish(self, findings: &[ParseError]) -> CommandResult<(usize, usize)> {
+        if let AlignmentView::Compact = self.view {
+            outln!();
+        }
+        Ok((1, render_errors(findings, self.view)?))
     }
 }
 
@@ -230,54 +221,37 @@ fn render_gra(
             if index > 0 {
                 out!(", ");
             }
-            out!(
-                "\"{}\" → \"{}\"",
-                RowText(row.source()),
-                RowText(row.relation())
-            );
+            out!("{}", RowText(row.source(), row.relation()));
         }
         outln!();
     } else {
         outln!("%mor → %gra alignment:");
         for row in table.rows() {
-            outln!(
-                "  \"{}\" → \"{}\"",
-                RowText(row.source()),
-                RowText(row.relation())
-            );
+            outln!("  {}", RowText(row.source(), row.relation()));
         }
     }
     Ok((1, render_errors(table.errors(), view)?))
 }
 
-/// A display sequence can only consume alignment pairs from its own domain.
-struct MainDisplay<T> {
-    positions: Vec<TierPosition>,
-    domain: PhantomData<T>,
-}
-impl<T: MainDomain> MainDisplay<T> {
-    fn new(main: &talkbank_model::MainTier) -> Self {
-        Self {
-            positions: collect_tier_items(&main.content.content, T::DOMAIN),
-            domain: PhantomData,
-        }
-    }
-    fn for_pair(&self, pair: &AlignmentPair<MainWordIndex, T>) -> &str {
-        pair.source_index
-            .and_then(|index| self.positions.get(index.as_usize()))
-            .map(|position| position.text.as_str())
-            .unwrap_or("???")
+/// Borrowed aligned sides with explicit display spelling for absence.
+struct RowText<S, T>(Option<S>, Option<T>);
+impl<S: WriteChat, T: WriteChat> std::fmt::Display for RowText<S, T> {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("\"")?;
+        write_side(self.0.as_ref(), out)?;
+        out.write_str("\" → \"")?;
+        write_side(self.1.as_ref(), out)?;
+        out.write_str("\"")
     }
 }
 
-/// A missing display side has explicit presentation spelling.
-struct RowText<T>(Option<T>);
-impl<T: std::fmt::Display> std::fmt::Display for RowText<T> {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.0 {
-            Some(value) => value.fmt(out),
-            None => out.write_str("???"),
-        }
+fn write_side(
+    value: Option<&impl WriteChat>,
+    out: &mut std::fmt::Formatter<'_>,
+) -> std::fmt::Result {
+    match value {
+        Some(value) => value.write_chat(out),
+        None => out.write_str("???"),
     }
 }
 

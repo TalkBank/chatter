@@ -5,8 +5,9 @@
 use crate::error::ErrorSink;
 use crate::generated_views::{
     AsRawNode, CaDelimiterNode, CaElementNode, LengtheningNode, OverlapPointNode, PlusNode,
-    ShorteningNode, SourceBound, SourceMember, StressMarkerNode, SyllablePauseNode, TildeNode,
-    UnderlineBeginNode, UnderlineEndNode, UnderscoreNode, WordSegmentNode, shortening,
+    ShorteningNode, SourceBound, SourceMember, SourceSelectedMember, StressMarkerNode,
+    SyllablePauseNode, TildeNode, UnderlineBeginNode, UnderlineEndNode, UnderscoreNode,
+    WordSegmentNode, shortening,
 };
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::main_tier::content::{
@@ -126,20 +127,18 @@ pub(super) fn push_piece(
             macro_rules! item {
                 ($choice:ident, $value:expr) => {
                     match $value {
-                        shortening::$choice::Alternative0(SourceMember::Present(node)) => node
-                            .typed::<WordSegmentNode>()
-                            .map(ShorteningPiece::Segment)
-                            .and_then(|piece| shortening_item(piece, errors)),
-                        shortening::$choice::Alternative1(SourceMember::Present(node)) => node
-                            .typed::<UnderscoreNode>()
-                            .map(ShorteningPiece::Underscore)
-                            .and_then(|piece| shortening_item(piece, errors)),
-                        shortening::$choice::Alternative0(
-                            SourceMember::Missing(_) | SourceMember::Absent,
-                        )
-                        | shortening::$choice::Alternative1(
-                            SourceMember::Missing(_) | SourceMember::Absent,
-                        )
+                        shortening::$choice::Alternative0(SourceSelectedMember::Present(node)) => {
+                            node.typed::<WordSegmentNode>()
+                                .map(ShorteningPiece::Segment)
+                                .and_then(|piece| shortening_item(piece, errors))
+                        }
+                        shortening::$choice::Alternative1(SourceSelectedMember::Present(node)) => {
+                            node.typed::<UnderscoreNode>()
+                                .map(ShorteningPiece::Underscore)
+                                .and_then(|piece| shortening_item(piece, errors))
+                        }
+                        shortening::$choice::Alternative0(SourceSelectedMember::Missing(_))
+                        | shortening::$choice::Alternative1(SourceSelectedMember::Missing(_))
                         | shortening::$choice::Absent => None,
                     }
                 };

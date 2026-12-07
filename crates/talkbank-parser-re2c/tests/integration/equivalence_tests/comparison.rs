@@ -1,9 +1,9 @@
 //! Native comparison retains independently admitted observations.
 use talkbank_model::validation::ValidChatFile;
 use talkbank_model::{
-    DocumentParser, ErrorCollector, ErrorFreeUtterance, LenientChatFile, MainTier, ParseOutcome,
-    ParseWarnings, RuleSelection, SemanticDiff, SemanticEq, SourceParseAttempt, TranscriptName,
-    Utterance,
+    DocumentParser, ErrorCollector, ErrorFreeChatFile, ErrorFreeUtterance, LenientChatFile,
+    MainTier, ParseOutcome, ParseWarnings, RuleSelection, SemanticDiff, SemanticEq, SourceChatFile,
+    SourceParseAttempt, TranscriptName, Utterance,
 };
 
 /// Only the native observation edge can issue a clean model.
@@ -146,6 +146,23 @@ pub(super) fn compare_identical(
     rules: RuleSelection,
     name: TranscriptName<'_>,
 ) -> Result<(), String> {
+    observe_identical(tree_sitter, re2c, source, rules, name).map(|_| ())
+}
+
+/// Model and wire evidence retained from a successful comparison.
+pub(super) struct AgreedTranscript {
+    pub(super) model: ValidChatFile,
+    pub(super) json: Vec<u8>,
+}
+
+type SourceParse = ErrorFreeChatFile<SourceChatFile>;
+
+/// Admit both parses and establish exact parsed-model identity before validation.
+pub(super) fn admit_source_pair(
+    tree_sitter: &impl DocumentParser,
+    re2c: &impl DocumentParser,
+    source: &str,
+) -> Result<(SourceParse, SourceParse), String> {
     let left = SourceParseAttempt::parse(tree_sitter, source).admit();
     let right = SourceParseAttempt::parse(re2c, source).admit();
     let (left, right) = match (left, right) {
@@ -155,6 +172,17 @@ pub(super) fn compare_identical(
         (Ok(_), Err(right)) => return Err(format!("re2c {right:?}")),
     };
     model_identity(left.document(), right.document())?;
+    Ok((left, right))
+}
+
+pub(super) fn observe_identical(
+    tree_sitter: &impl DocumentParser,
+    re2c: &impl DocumentParser,
+    source: &str,
+    rules: RuleSelection,
+    name: TranscriptName<'_>,
+) -> Result<AgreedTranscript, String> {
+    let (left, right) = admit_source_pair(tree_sitter, re2c, source)?;
     let left: ValidChatFile = left
         .align()
         .validate(rules, &talkbank_model::NullErrorSink, name)
@@ -165,19 +193,19 @@ pub(super) fn compare_identical(
         .map_err(|failure| format!("re2c validation: {:?}", failure.diagnostics()))?;
     model_identity(left.document(), right.document())
         .map_err(|error| format!("validated models: {error}"))?;
-    let left = serde_json::to_vec(&left).map_err(|error| error.to_string())?;
+    let json = serde_json::to_vec(&left).map_err(|error| error.to_string())?;
     let right = serde_json::to_vec(&right).map_err(|error| error.to_string())?;
-    if left == right {
-        return Ok(());
+    if json == right {
+        return Ok(AgreedTranscript { model: left, json });
     }
-    let first_difference = left
+    let first_difference = json
         .iter()
         .zip(&right)
         .position(|(a, b)| a != b)
-        .unwrap_or_else(|| left.len().min(right.len()));
+        .unwrap_or_else(|| json.len().min(right.len()));
     Err(format!(
         "validated JSON differs at byte {first_difference}: tree-sitter {:?}, re2c {:?}",
-        left.get(first_difference),
+        json.get(first_difference),
         right.get(first_difference)
     ))
 }

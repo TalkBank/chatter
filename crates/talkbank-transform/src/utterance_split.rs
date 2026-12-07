@@ -11,14 +11,13 @@
 //! no longer be written where a question was predicted by anyone forgetting
 //! to say so.
 
-use talkbank_model::model::{DependentTier, MainTier, Terminator, Utterance, UtteranceContent};
+use talkbank_model::model::{
+    DependentTier, MainTier, Terminator, Utterance, UtteranceContent, WorTier,
+};
 
 /// A proposed boundary that cannot preserve the producing CHAT structure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SplitRefusal {
-    /// Rejected media source cannot be apportioned as numeric timing.
-    #[error("split source contains unparsed media timing")]
-    UnparsedTiming,
     /// The selected domain and assignment vector do not describe the same slots.
     #[error("split assignments have {actual} slots; this source has {expected}")]
     SlotCount {
@@ -135,7 +134,7 @@ impl AdmittedEndings {
 pub enum TierInvalidationReason {
     /// Analysis or positional references depended on the original boundaries.
     BoundaryDependent,
-    /// The original word tier could not establish count and lexical correspondence.
+    /// This exact word tier did not supply corroborated timing for the split.
     UncorroboratedWordTiming,
 }
 
@@ -256,7 +255,7 @@ pub struct MorphologySplitSource<'source>(SplitSourceSlots<'source>);
 impl<'source> MorphologySplitSource<'source> {
     /// Observe the slots of exactly this error-free source.
     pub fn new(source: talkbank_model::ErrorFreeUtterance<'source>) -> Self {
-        Self(SplitSourceSlots::for_morphology(source.utterance()))
+        Self(SplitSourceSlots::for_morphology(source))
     }
 
     /// Number of morphology assignments expected from the segmenter.
@@ -268,8 +267,8 @@ impl<'source> MorphologySplitSource<'source> {
     /// Admit assignments using the retained source population.
     ///
     /// # Errors
-    /// Refuses drift between the labels and the source, unsafe boundaries,
-    /// unparsed timing or an incorrect number of stated endings.
+    /// Refuses drift between the labels and the source, unsafe boundaries
+    /// or an incorrect number of stated endings.
     pub fn plan(
         &self,
         assignments: &[usize],
@@ -309,7 +308,7 @@ impl<'source> UtteranceSplitPlan<'source> {
         assignments: &[usize],
         endings: EarlierChildEndings<'_>,
     ) -> Result<Self, SplitRefusal> {
-        let (slots, projection) = SplitSourceSlots::for_word_timing(source.utterance());
+        let (slots, projection) = SplitSourceSlots::for_word_timing(source);
         Self::admit(
             &slots,
             assignments,
@@ -324,10 +323,6 @@ impl<'source> UtteranceSplitPlan<'source> {
         endings: EarlierChildEndings<'_>,
         timing: SplitWordTiming<'source>,
     ) -> Result<Self, SplitRefusal> {
-        if slots.source().main.content.has_unparsed_bullets() {
-            return Err(SplitRefusal::UnparsedTiming);
-        }
-
         let partition = match ContentItemGroups::admit(slots, assignments, endings)? {
             Some(groups) => PlannedPartition::Split { groups, timing },
             None => PlannedPartition::Unchanged,
@@ -357,31 +352,35 @@ fn execute_split<'source, Affiliation>(
     ) -> talkbank_model::SpeakerCode,
     partitioned_wor: Option<PartitionedWorTiers<'source>>,
 ) -> SplitChildren<'source> {
-    let source = content_groups.source();
+    let source = content_groups.source().utterance();
     let mut children = rebuild_split(content_groups, speaker);
-    let retained_wor = partitioned_wor.is_some();
+    let mut invalidated = Vec::new();
+    let first_tiers = &mut children.first_mut().edit_tiers().dependent_tiers;
+    for (index, entry) in source.dependent_tiers.iter().enumerate() {
+        let reason = match policy_for_tier(&entry.tier) {
+            TierSplitPolicy::AttachFirst => {
+                first_tiers.push(entry.clone());
+                continue;
+            }
+            TierSplitPolicy::Partition(tier)
+                if partitioned_wor
+                    .as_ref()
+                    .is_some_and(|partition| partition.retains(tier)) =>
+            {
+                continue;
+            }
+            TierSplitPolicy::Partition(_) => TierInvalidationReason::UncorroboratedWordTiming,
+            TierSplitPolicy::Drop => TierInvalidationReason::BoundaryDependent,
+        };
+        invalidated.push(InvalidatedTier {
+            index,
+            tier: &entry.tier,
+            reason,
+        });
+    }
     if let Some(partitioned) = partitioned_wor {
         partitioned.attach(&mut children);
     }
-    let invalidated = source
-        .dependent_tiers
-        .iter()
-        .enumerate()
-        .filter_map(|(index, tier)| {
-            let reason = match policy_for_tier(&tier.tier) {
-                TierSplitPolicy::Drop => TierInvalidationReason::BoundaryDependent,
-                TierSplitPolicy::Partition if !retained_wor => {
-                    TierInvalidationReason::UncorroboratedWordTiming
-                }
-                TierSplitPolicy::Partition | TierSplitPolicy::AttachFirst => return None,
-            };
-            Some(InvalidatedTier {
-                index,
-                tier: &tier.tier,
-                reason,
-            })
-        })
-        .collect();
     SplitChildren {
         children: children.into_vec(),
         invalidated,
@@ -403,15 +402,10 @@ pub fn build_word_to_content_map(content: &[UtteranceContent]) -> Vec<usize> {
 /// dependent-tier data and not others. This enum makes the per-tier
 /// decision explicit and grep-able. `policy_for_tier` is the single
 /// dispatch site; tests cover each variant.
-///
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TierSplitPolicy {
-    /// Walk the parent's items in lockstep with main-tier words and
-    /// distribute them across children by the existing word→child
-    /// mapping. Falls back to `Drop` if positional counts mismatch
-    /// (stale `%wor` from prior edits, or tokenization drift). The
-    /// Any invalidation is returned in the split outcome.
-    Partition,
+enum TierSplitPolicy<'source> {
+    /// Retain this timing tier only if it produced the word partition.
+    /// A tier without that evidence yields an invalidation receipt.
+    Partition(&'source WorTier),
     /// Drop the tier from all children. The tier's data is
     /// semantically invalidated by the split: morphological analysis
     /// assumed the original utterance boundary; dependency arcs
@@ -450,12 +444,12 @@ enum TierSplitPolicy {
 /// cannot disagree about which label they mean.
 const XCOREF_LABEL: &str = "xcoref";
 
-fn policy_for_tier(tier: &DependentTier) -> TierSplitPolicy {
+fn policy_for_tier(tier: &DependentTier) -> TierSplitPolicy<'_> {
     match tier {
         DependentTier::UnreadableText(_) => TierSplitPolicy::Drop,
 
         // Per-word timing: partitionable by word index.
-        DependentTier::Wor(_) => TierSplitPolicy::Partition,
+        DependentTier::Wor(wor) => TierSplitPolicy::Partition(wor),
 
         // Context-dependent or reference-structured: drop, regenerate downstream.
         DependentTier::Mor(_)
@@ -555,8 +549,7 @@ fn rebuild_split<'source, Affiliation>(
     ) -> talkbank_model::SpeakerCode,
 ) -> RebuiltChildren {
     let utt = content_groups.source();
-    // The parent's main-tier bullet is not carried: it measures no child of a
-    // split (see `SplitMainTimingEvidence::Unmeasured`).
+    // Any child interval comes from the split's own word timing evidence.
 
     let parent_main_span = utt.main.location;
     let parent_speaker_span = utt.main.speaker_location;
@@ -583,21 +576,15 @@ fn rebuild_split<'source, Affiliation>(
         if let Some(ref lang) = utt.main.content.language_code {
             main.content = main.content.with_language_code(lang.clone());
         }
-        let mut child = Utterance::new(main);
         match position {
             ChildPosition::First(_) => {
-                child.edit_tiers().main.content.linkers = utt.main.content.linkers.clone();
-                for tier in &utt.dependent_tiers {
-                    if matches!(policy_for_tier(&tier.tier), TierSplitPolicy::AttachFirst) {
-                        child.edit_tiers().dependent_tiers.push(tier.clone());
-                    }
-                }
+                main.content.linkers = utt.main.content.linkers.clone();
             }
             ChildPosition::Interior(_) => {}
             ChildPosition::Last => {
-                child.edit_tiers().main.content.postcodes = utt.main.content.postcodes.clone();
+                main.content.postcodes = utt.main.content.postcodes.clone();
             }
         }
-        child
+        Utterance::new(main)
     })
 }

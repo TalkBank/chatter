@@ -34,14 +34,16 @@ fn split(outcome: SplitOutcome<'_>) -> SplitChildren<'_> {
     }
 }
 
-/// Guards: Splitting retains authored metadata scope and records exact invalidated tier identities
+/// Guards: Splitting retains authored metadata scope and records exact invalidated tier identities,
+///   including an edited copy of the word tier that has equal values but no partition receipt.
 /// Kind: policy
 /// Not a type: Admission constructors retain real producer evidence. Edits consume authority and
 ///   require readmission. Computed projection timeline and split capabilities stay tied to their
 ///   actual source owner. No fixture can invent a successful admitted model. The committed split
 ///   metadata source determines concrete linker postcode language timing and dependent-tier
 ///   policies plus stable output snapshot bytes. Word and morphology slot domains intentionally
-///   differ at the comma.
+///   differ at the comma. Structural edit admission can carry two equal word tiers; the split
+///   must report the exact second tier as lost while retaining the first tier's timing.
 /// State: [committed-source-bytes]
 /// Concurrency: [fresh-source-reads]
 #[test]
@@ -134,6 +136,52 @@ fn authored_split_metadata_keeps_scope_and_source_bound_tier_policies() {
     assert_eq!(losses[3].tier().kind(), "xcoref");
     let text: Vec<_> = children.iter().map(WriteChat::to_chat_string).collect();
     insta::assert_snapshot!("authored_split_metadata", text.join("\n"));
+
+    check_duplicate_word_timing(&valid, &text);
+}
+
+fn check_duplicate_word_timing(
+    valid: &ErrorFreeChatFile<talkbank_model::validation::ValidChatFile>,
+    expected_children: &[String],
+) {
+    let mut edit = valid.edit_copy();
+    let turn = edit
+        .document_mut()
+        .utterances_mut()
+        .nth(1)
+        .expect("metadata turn");
+    let duplicate = turn.dependent_tiers[4].clone();
+    let duplicate_index = turn.dependent_tiers.len();
+    turn.edit_tiers().dependent_tiers.push(duplicate);
+    let edited = edit.admit().expect("structurally readable edit");
+    let source = edited
+        .error_free_utterances()
+        .nth(1)
+        .expect("metadata turn");
+    let outcome = split(
+        UtteranceSplitPlan::for_word_timing(source, &[0, 1], EarlierChildEndings::Period)
+            .expect("the main tier still has two word slots")
+            .execute(),
+    );
+    let children: Vec<_> = outcome
+        .children()
+        .iter()
+        .map(WriteChat::to_chat_string)
+        .collect();
+    assert_eq!(children, expected_children);
+    let loss = outcome
+        .invalidated_tiers()
+        .iter()
+        .find(|loss| loss.index() == duplicate_index)
+        .expect("partitioning the first tier must report losing the second");
+    assert_eq!(
+        loss.reason(),
+        TierInvalidationReason::UncorroboratedWordTiming
+    );
+    assert!(std::ptr::eq(
+        loss.tier(),
+        &source.dependent_tiers[duplicate_index].tier
+    ));
 }
 
 /// Guards: stale word timing in a completed edit produces its source-bound invalidation receipt.
@@ -152,22 +200,7 @@ fn authored_split_stale_word_timing_has_an_explicit_invalidation_receipt() {
     let mut edited_file = valid.edit_copy();
     let turn = edited_file
         .document_mut()
-        .lines_mut()
-        .as_mut_slice()
-        .iter_mut()
-        .filter_map(|line| match line {
-            talkbank_model::model::Line::Record(record) => {
-                panic!("a test fixture holds a file record: {record:?}")
-            }
-            talkbank_model::model::Line::Unreadable(line) => {
-                panic!(
-                    "a test fixture holds an unreadable line: {:?}",
-                    line.bytes()
-                )
-            }
-            talkbank_model::model::Line::Utterance(utterance) => Some(utterance.as_mut()),
-            talkbank_model::model::Line::Header(_) => None,
-        })
+        .utterances_mut()
         .nth(1)
         .expect("metadata turn");
     let DependentTier::Wor(wor) = &mut turn.edit_tiers().dependent_tiers[4].tier else {

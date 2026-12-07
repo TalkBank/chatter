@@ -20,6 +20,7 @@ pub use types::GraAlignmentPair;
 
 mod pairing;
 pub use pairing::{
-    GraDependencies, GraDependency, GraDependencyError, GraDependencyTarget, GraNodeId, GraPairing,
-    GraPairingUnavailable, GraTable, GraTableRow,
+    GraDependencies, GraDependency, GraDependencyError, GraDependencyTarget, GraDependent,
+    GraNeighborhood, GraNeighborhoodHead, GraNodeId, GraPairing, GraPairingUnavailable, GraTable,
+    GraTableRow,
 };

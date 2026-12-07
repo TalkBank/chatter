@@ -250,6 +250,17 @@ pub(crate) enum ShortcutObservation<'a> {
 }
 
 impl<'a> ShortcutObservation<'a> {
+    pub(crate) const fn alternate(self) -> Option<&'a LanguageCode> {
+        match self {
+            Self::Alternate(code) => Some(code),
+            Self::NoDeclaration
+            | Self::UnusableDeclaration
+            | Self::NoTierLanguage
+            | Self::Tertiary(_)
+            | Self::NoAlternate => None,
+        }
+    }
+
     pub(crate) fn observe(
         tier_language: Option<&'a LanguageCode>,
         declared_languages: Result<DeclaredLanguagesRef<'a>, LanguageDeclarationError>,

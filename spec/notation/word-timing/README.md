@@ -37,6 +37,7 @@ is written back as it was.
 | `event-without-a-timed-word.cha` | A present timing tier with zero word slots alongside an event-only utterance | nothing |
 | `supplied-unintelligible-interval.cha` | One supplied interval for the unique corresponding `xxx`, bound as the time of that stretch | nothing |
 | `omitted-unintelligible-slot.cha` | The control every earlier file has: surrounding words bind when the supplied tier omits `xxx` | nothing |
+| `repeated-stretches-in-separate-gaps.cha` | Omit the first `xxx` and write the second in a later lexical gap. The written interval belongs to main-tier stretch position 1. | nothing |
 | `untimed-unintelligible-slot.cha` | A supplied `xxx` without a bullet has a slot and no interval, and the two timed words are still complete word timing | nothing |
 | `unintelligible-only-utterance.cha` | A timed `xxx` slot on a tier with no word: one stretch, zero words | nothing |
 | `language-marked-unintelligible-slot.cha` | `xxx@s:spa` on both tiers is the same stretch slot, not a third word, and keeps its marker | nothing |
@@ -56,3 +57,4 @@ is written back as it was.
 | `ambiguous-unintelligible-slot.cha` | A partial run has no unique placement | nothing |
 | `two-supplied-unintelligible-intervals.cha` | A complete run binds in source order | nothing |
 | `unmatched-unintelligible-slot.cha` | The recorded marker has no main-tier counterpart | nothing |
+| `unmatched-trailing-unintelligible-slot.cha` | The marker after the last matched word has no main-tier counterpart. Its interval stays on the written tier, and the sidecar supplies no timing binding. | nothing |

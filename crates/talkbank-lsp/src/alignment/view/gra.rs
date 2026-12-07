@@ -1,24 +1,25 @@
 //! GRA admission retains the relation, native geometry and optional computed host.
 
-use super::{
-    Link, ModelOnly, Morphology, TierView, UtteranceCursor, UtteranceView, ViewState, nodes,
-};
+use super::{Link, Morphology, NativeUtteranceView, TierView, UtteranceCursor, nodes};
 use talkbank_model::Span;
-use talkbank_model::alignment::{GraIndex, GraPairing};
-use talkbank_model::model::{GraTier, GrammaticalRelation};
+use talkbank_model::alignment::helpers::MorPosition;
+use talkbank_model::alignment::{GraIndex, GraNeighborhood, GraPairing};
+use talkbank_model::model::{GraTier, GrammaticalRelation, Mor};
 use talkbank_parser::node_types::GRA_RELATION;
 
-pub(crate) struct GraView<'view, 'main: 'view, State: ViewState = ModelOnly> {
-    state: &'view State,
+pub(crate) struct GraView<'view, 'main: 'view> {
+    state: &'view UtteranceCursor<'main>,
     tier: &'main GraTier,
     pairing: Option<GraPairing<'main>>,
-    hosts: Option<TierView<'view, 'main, Morphology, State>>,
+    hosts: Option<TierView<'view, 'main, Morphology, UtteranceCursor<'main>>>,
 }
 
-pub(crate) struct SelectedGra<'view, 'main: 'view> {
-    relation: &'main GrammaticalRelation,
-    host: Option<Link<'view, 'main, Morphology, UtteranceCursor<'main>>>,
-    span: Span,
+pub(crate) enum GraHover<'main> {
+    Linked {
+        neighborhood: GraNeighborhood<'main>,
+        host: Option<(&'main Mor, MorPosition<'main>)>,
+    },
+    Local(&'main GrammaticalRelation),
 }
 
 pub(crate) struct GraLink<'view, 'main: 'view> {
@@ -26,8 +27,8 @@ pub(crate) struct GraLink<'view, 'main: 'view> {
     span: Span,
 }
 
-impl<'view, 'main: 'view, State: ViewState> GraView<'view, 'main, State> {
-    pub(crate) fn new(view: &'view UtteranceView<'main, State>) -> Option<Self> {
+impl<'view, 'main: 'view> GraView<'view, 'main> {
+    pub(crate) fn new(view: &'view NativeUtteranceView<'main>) -> Option<Self> {
         let utterance = view.utterance;
         Some(Self {
             state: &view.state,
@@ -37,43 +38,43 @@ impl<'view, 'main: 'view, State: ViewState> GraView<'view, 'main, State> {
         })
     }
 
-    pub(crate) fn host_for_relation(
-        &self,
-        index: GraIndex,
-    ) -> Option<Link<'view, 'main, Morphology, State>> {
-        let host = self.pairing.as_ref()?.source_of(index)?.host()?;
-        self.hosts.as_ref()?.at_index(host)
-    }
-}
-
-impl<'view, 'main: 'view> GraView<'view, 'main, UtteranceCursor<'main>> {
-    pub(crate) fn at_target(&self) -> Option<SelectedGra<'view, 'main>> {
+    fn cursor_relation(&self) -> Option<(GraIndex, Span)> {
         let (index, span) = nodes::selected_item(
             self.state.root_node(),
             self.tier.location.span()?,
             GRA_RELATION,
             self.state.offset(),
         )?;
-        Some(SelectedGra {
-            relation: self.tier.relations().get(index)?,
-            host: self.host_for_relation(GraIndex::new(index)),
+        Some((GraIndex::new(index), span))
+    }
+
+    pub(crate) fn at_target(&self) -> Option<GraLink<'view, 'main>> {
+        let (index, span) = self.cursor_relation()?;
+        let host = self.pairing.as_ref()?.source_of(index)?.host()?;
+        Some(GraLink {
+            host: self.hosts.as_ref()?.at_index(host)?,
             span,
         })
     }
-}
 
-impl<'view, 'main: 'view> SelectedGra<'view, 'main> {
-    pub(crate) fn relation(&self) -> &'main GrammaticalRelation {
-        self.relation
-    }
-    pub(crate) fn host(&self) -> Option<&Link<'view, 'main, Morphology, UtteranceCursor<'main>>> {
-        self.host.as_ref()
-    }
-    pub(crate) fn into_link(self) -> Option<GraLink<'view, 'main>> {
-        Some(GraLink {
-            host: self.host?,
-            span: self.span,
-        })
+    pub(crate) fn at_hover(&self) -> Option<GraHover<'main>> {
+        let (index, _) = self.cursor_relation()?;
+        if let Some(neighborhood) = self
+            .pairing
+            .as_ref()
+            .and_then(|pairing| pairing.neighborhood(index))
+        {
+            let host = neighborhood
+                .source()
+                .host()
+                .and_then(|host| self.hosts.as_ref()?.at_index(host))
+                .map(|link| (link.item(), link.source()));
+            return Some(GraHover::Linked { neighborhood, host });
+        }
+        self.tier
+            .relations()
+            .get(index.as_usize())
+            .map(GraHover::Local)
     }
 }
 

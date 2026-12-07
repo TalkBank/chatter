@@ -1,16 +1,14 @@
 //! One immutable tier analysis, consumed by the whole-tier admission boundary.
 
-use super::graph::{CycleEvidence, ObservedGraGraph};
-use super::{GraTier, GrammaticalRelation};
-use crate::alignment::GraHeadRef;
+use super::GraTier;
+use super::graph::{CycleEvidence, GraObservation, RootEvidence};
 use crate::{ErrorCode, ErrorSink, ParseError};
 
 /// Shared facts borrowed from an unchanged tier. Consumers cannot pair a
 /// second tier with these facts or mutate the tier while the analysis is live.
 pub(crate) struct GraStructure<'a> {
     tier: &'a GraTier,
-    root_count: usize,
-    cycle: CycleEvidence,
+    observation: GraObservation,
 }
 
 impl<'a> GraStructure<'a> {
@@ -18,33 +16,25 @@ impl<'a> GraStructure<'a> {
     pub(crate) fn analyze(tier: &'a GraTier) -> Self {
         Self {
             tier,
-            root_count: tier
-                .relations()
-                .iter()
-                .filter(|relation| is_valid_root_relation(relation))
-                .count(),
-            cycle: ObservedGraGraph::from_relations(tier.relations()).classify(),
+            observation: GraObservation::inspect(tier.relations()),
         }
     }
 
     /// E723 and E724 survive removal of unrelated relations. The graph retains
     /// every edge for repeated indices, so deletion cannot expose a new cycle
     /// by selecting a different parent.
-    pub(crate) fn report_monotone(&self, errors: &impl ErrorSink) {
-        if self.root_count > 1 {
+    pub(crate) fn report_monotone(self, errors: &impl ErrorSink) -> WholeGraCandidate<'a> {
+        if let RootEvidence::Multiple(roots) = &self.observation.roots {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::GraMultipleRoots,
                     self.tier.location,
-                    format!(
-                        "%gra tier has {} ROOT relations, expected 1",
-                        self.root_count
-                    ),
+                    format!("%gra tier has {} ROOT relations, expected 1", roots.count()),
                 )
                 .with_suggestion("Re-run morphotag to regenerate valid %gra"),
             );
         }
-        match self.cycle {
+        match self.observation.cycle {
             CycleEvidence::Present => errors.report(
                 ParseError::at_location(
                     ErrorCode::GraCircularDependency,
@@ -55,8 +45,14 @@ impl<'a> GraStructure<'a> {
             ),
             CycleEvidence::Absent => {}
         }
+        WholeGraCandidate(self)
     }
+}
 
+/// Monotone findings have been reported. Whole-tier checks still need admission.
+pub(crate) struct WholeGraCandidate<'a>(GraStructure<'a>);
+
+impl<'a> WholeGraCandidate<'a> {
     /// The utterance owns this pairing with its alignment diagnostics.
     /// Disputed alignments cannot support whole-tier findings.
     pub(crate) fn into_whole(
@@ -73,7 +69,7 @@ impl<'a> GraStructure<'a> {
         }) {
             None
         } else {
-            Some(WholeGra { structure: self })
+            Some(WholeGra { structure: self.0 })
         }
     }
 }
@@ -92,61 +88,33 @@ pub struct WholeGra<'a> {
 
 impl WholeGra<'_> {
     /// E721 and E722 consume the same root/cycle evidence already analyzed.
-    pub(crate) fn validate_whole_tier(&self, errors: &impl ErrorSink) {
-        let structure = &self.structure;
-        report_non_sequential_index(structure.tier.relations(), structure.tier.location, errors);
-        if structure.root_count == 0 {
-            match structure.cycle {
-                // The missing root is a consequence of this already reported cycle.
-                CycleEvidence::Present => {}
-                CycleEvidence::Absent => errors.report(
-                    ParseError::at_location(
-                        ErrorCode::GraNoRoot,
-                        structure.tier.location,
-                        "%gra tier has no ROOT relation",
-                    )
-                    .with_suggestion("Re-run morphotag to regenerate valid %gra"),
-                ),
-            }
-        }
-    }
-}
-
-/// E721: the indices run 1, 2, ..., N.
-fn report_non_sequential_index(
-    relations: &[GrammaticalRelation],
-    location: crate::Location,
-    errors: &impl crate::ErrorSink,
-) {
-    use crate::{ErrorCode, ParseError};
-
-    for (position, relation) in relations.iter().enumerate() {
-        let expected = position + 1;
-        if relation.index().as_usize() != expected {
+    pub(crate) fn validate_whole_tier(self, errors: &impl ErrorSink) {
+        let GraStructure { tier, observation } = self.structure;
+        if let Some(index_break) = observation.index_break {
             errors.report(
                 ParseError::at_location(
                     ErrorCode::GraNonSequentialIndex,
-                    location,
+                    tier.location,
                     format!(
-                        "%gra indices not sequential: expected {expected}, found {}",
-                        relation.index()
+                        "%gra indices not sequential: expected {}, found {}",
+                        index_break.expected.as_usize() + 1,
+                        index_break.observed
                     ),
                 )
                 .with_suggestion("Indices must be 1, 2, 3, ..., N"),
             );
-            // One is enough: after the first break every later index is
-            // reported against an expectation the tier has already left.
-            break;
+        }
+        if let (RootEvidence::Missing, CycleEvidence::Absent) =
+            (observation.roots, observation.cycle)
+        {
+            errors.report(
+                ParseError::at_location(
+                    ErrorCode::GraNoRoot,
+                    tier.location,
+                    "%gra tier has no ROOT relation",
+                )
+                .with_suggestion("Re-run morphotag to regenerate valid %gra"),
+            );
         }
     }
-}
-
-/// Count actual ROOT relations by position, including a root at the final
-/// position. A self-headed non-ROOT edge remains a cycle.
-fn is_valid_root_relation(relation: &GrammaticalRelation) -> bool {
-    relation.relation().as_str().eq_ignore_ascii_case("ROOT")
-        && match relation.head() {
-            GraHeadRef::Root => true,
-            GraHeadRef::Word(head) => head == relation.index(),
-        }
 }

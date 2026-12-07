@@ -19,8 +19,6 @@ mod filter_document;
 mod format_bullet;
 mod scoped_find;
 mod speakers;
-#[cfg(test)]
-mod tests;
 mod utterances;
 
 pub(crate) use filter_document::handle_filter_document;

@@ -505,7 +505,8 @@ fn validate_matrix_directory_json_stream_reports_summary_and_cache_hits() -> Res
 ///   only a consuming singleton transition exposes file(). The closed Rewrite matrix derives each
 ///   source and expected output together, consolidating three writer journeys. The native
 ///   mixed-corpus audit must publish the actual E321 and E502 records at the authored line and
-///   EOF byte column, retain report-path rendering and leave the SQLite database absent.
+///   EOF byte column once even when the same file is also supplied as an argument. The
+///   summary must count the runner's two distinct inputs and leave the SQLite database absent.
 /// State: [chatter-command-matrix-tests-state]
 /// Concurrency: [chatter-command-matrix-tests-isolation]
 #[test]
@@ -531,6 +532,7 @@ fn validate_matrix_audit_mode_writes_jsonl_without_cache_writes() -> Result<(), 
     let mut cmd = harness.chatter_cmd();
     cmd.arg("validate")
         .arg(&corpus)
+        .arg(corpus.join("bad.cha"))
         .arg("--audit")
         .arg(&audit_path);
     let output = cmd.output()?;
@@ -538,6 +540,8 @@ fn validate_matrix_audit_mode_writes_jsonl_without_cache_writes() -> Result<(), 
     assert_failure(&output, "validate --audit on invalid corpus");
     let stdout = stdout_string(&output);
     assert!(stdout.contains("VALIDATION AUDIT SUMMARY"));
+    assert!(stdout.contains("Total files processed: 2"), "{stdout}");
+    assert!(stdout.contains("Files that failed: 1 (50.0%)"), "{stdout}");
     assert!(stdout.contains("Detailed errors written to"));
     assert!(
         stdout.contains(

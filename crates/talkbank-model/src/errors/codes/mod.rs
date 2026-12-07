@@ -4,8 +4,7 @@
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 
-/// The per-code facts that are not generated: [`CheckStatus`] and the Phon
-/// `%x` group.
+/// Additional diagnostic code behavior.
 mod error_code;
 /// GENERATED from `spec/codes/error-codes.toml`: the `ErrorCode` enum. Do not
 /// hand-edit; change the registry and run `just spec-gen`.
@@ -15,7 +14,6 @@ mod rules_fingerprint;
 /// Temporal/media bullet validation constants.
 pub mod temporal;
 
-pub use error_code::CheckStatus;
-pub use generated_error_code::ErrorCode;
+pub use generated_error_code::{ErrorCode, ErrorCodeCheckStatus as CheckStatus};
 pub use rules_fingerprint::validation_rules_fingerprint;
 pub use temporal::*;

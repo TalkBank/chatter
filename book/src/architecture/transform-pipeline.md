@@ -281,12 +281,14 @@ parse warnings alongside failure use the observation path.
 ```mermaid
 flowchart TD
     owner[Immutable admitted owner] --> edit[Consume into ChatFileEdit]
-    edit --> completion[Consume admit and withdraw derived evidence]
+    edit -->|admit or validate| completion[Check recovery and withdraw derived evidence]
     completion --> completed[Immutable EditedChatFile payload]
     completion --> refused[RefusedChatEdit with repair candidate]
     refused --> edit
+    completion -->|direct validation refuses recovery| observed[ValidationFailure with the edited model]
     completed --> construction[Construction validation]
     construction --> valid[ValidChatFile with fresh computed results]
+    construction --> observed
     owner --> release[Consume raw release]
     edit --> release
     release --> raw[Mutable ChatFile with unknown source health and uncomputed metadata]
@@ -304,6 +306,13 @@ health, alignment results and alignment diagnostics in one line pass. Success re
 `EditedChatFile` payload. Refusal retains the candidate and recovery site for
 correction. Drafts cannot supply `ErrorFreeDocument` or `ErrorFreeUtterance`.
 Low-level draft model access remains available for editing and observation.
+
+`ChatFileEdit::validate()` composes completion and construction validation
+for callers such as transcript sanitization. Redaction borrows the draft,
+then consumes it through this transition under the input's rules and name.
+The edited model is checked afresh. If completion finds an unreadable line,
+the same candidate and observed recovery enter the reported validation
+refusal without scanning the draft again.
 
 The default parse owner's `into_document()` and both accepted and rejected
 models' `into_unchecked()` withdraw source parse health, alignments and alignment
@@ -376,7 +385,12 @@ identity into a `SourceBoundEdit` with an error-free parse. One canonical
 write walks the model and matches
 the source incrementally. Every completed line advances the source cursor
 and supplies that line's byte range. A mismatch or unmatched suffix refuses
-the edit before any model mutation. The pending edit stores each original
+the edit before any model mutation. The fresh draft can bind evidence for its
+original bytes, or it can enter editing for a repair that needs no external
+decision. Both transitions consume the fresh draft. Only an editable draft
+exposes general mutable access and can finish. An evidence-bound draft must
+first go through its repair engine, which returns the same source owner and
+the outcome. The draft stores each original
 line with its range. When the original lines have distinct, increasing
 source starts, that order authorizes binary search for a matching line
 after a replacement or deletion. Equality still decides whether the
@@ -394,8 +408,12 @@ repair.
 flowchart LR
     Input["Original bytes, file identity and error-free parse"] --> Match["Match canonical output and retain each line range"]
     Match -->|Divergent source| Refused["Refuse source binding"]
-    Match -->|Complete match| Bound["SourceBoundEdit owns ranges and admitted lookup order"]
-    Bound -->|Consume edited model| Edited["Admit edited lines"]
+    Match -->|Complete match| Bound["Fresh draft owns the source ranges and original model"]
+    Bound -->|begin_edit| Edit["Editing draft"]
+    Bound -->|"bind or bind_order"| Evidence["Draft with evidence for its exact source"]
+    Evidence -->|"Apply the admitted repair"| Edit
+    Evidence -->|Refusal| Stop["No draft for publication"]
+    Edit -->|finish| Edited["Admit edited lines"]
     Edited --> Retained["Copy retained source ranges"]
     Edited --> Changed["Write changed lines to the same sink"]
     Retained --> Output["EditedSource carries original bytes, file identity, output and model"]
@@ -496,13 +514,12 @@ down by the caller rather than taken for it). The rebuilt child carries that
 terminator on its main tier and on the `%wor` tier partitioned for it; the
 last child keeps the source's own terminator.
 
-The shared partition policy retains free-text dependent tiers on the first
-child, preserves only count- and lexically corroborated `%wor`, and derives a
-child's main timing only from complete measured word timing. Original-turn
-analysis and uncorroborated word timing are returned as explicit, source-bound
-invalidation receipts, not merely logged. No full parent interval is assigned
-to a partial child. Rebuilt children still need checked construction before
-output; structural partition admission is not whole-file validity.
+One pass routes free-text dependent tiers to the first child and records
+losses against the exact original entries. A corroborated `%wor` partition
+carries its producing tier. If a structurally admitted edit supplies a second
+identical tier, losing that entry still produces an invalidation receipt.
+Complete measured word timing supplies the children's main-tier intervals.
+Rebuilt children go through checked construction before output.
 
 The authored `content/split-metadata.cha` reference combines utterance-language
 metadata, linkers, postcodes, measured word timing and tier retention policies.
@@ -512,7 +529,9 @@ the last. Positional phonology and document-scoped coreference are invalidated
 with receipts pointing to their original tiers. Count-drifted timing is neither
 retained nor replaced by the parent's whole-turn bullet.
 
-Partition admission borrows the producing utterance. A
+Partition admission carries the producing `ErrorFreeUtterance` through
+each slot inventory and into child construction. An unreadable
+main-tier bullet is refused before this capability can be created. A
 `MorphologySplitSource` counts the extraction slots of each root once and
 retains the exclusive slot end of each occupied root. The caller can get the
 label count and try another proposal against that same source inventory after
@@ -541,13 +560,16 @@ only when it has a sidecar to partition.
 Partitioning streams the admitted roots through the starts of later children.
 Each copied word and its recorded interval enter the same group. Separators
 follow the preceding word's child, with leading separators assigned to the
-first child. A child may have no timing words or have incomplete timing. Main
-bullets are attached only if every child has an enclosing positive interval.
-Rebuilding does no lexical rematch of the child tiers.
+first child. Before writing any child main-tier bullet, the partition checks
+whether every child's words have complete positive timing. It retains the
+computed hulls in the child partitions and installs each sidecar and its
+admitted terminal bullet in one edit. A partial split keeps the recorded
+word bullets on the sidecars. Rebuilding does no lexical rematch of the
+child tiers.
 
 ```mermaid
 flowchart TD
-    source[Error-free utterance] --> slots[Occupied roots with exclusive slot ends]
+    source[ErrorFreeUtterance] --> slots[Source proof and occupied root ends]
     timing[Complete speaker timing slots] --> slots
     labels[Proposed labels] --> runs[Starts of later runs]
     slots --> admission[Admit cuts against source roots]
@@ -557,8 +579,11 @@ flowchart TD
     admission --> groups[Nonempty source groups and earlier endings]
     timing --> partition[Partition sidecar and derive hulls]
     groups --> partition
-    groups --> children[Rebuilt children in order]
-    partition --> children
+    groups --> route[Route dependent tiers once]
+    partition --> publication[Admit main-tier hulls for the whole split]
+    publication --> route
+    route --> receipts[Source-bound tier loss receipts]
+    route --> children[Rebuilt children in order]
     children --> checked[Checked construction]
 ```
 
@@ -612,6 +637,47 @@ repair a count mismatch. The admitted plan executes infallibly, with no obsolete
 producer-count refusal state. A single
 run retains its source borrow and measured speaker without copying its content.
 `into_parts` consumes the partition and all measured word distributions together.
+
+### Diarization ownership
+
+`rediarize/wire.rs` admits turns JSON through the shared track and span
+constructors. The timeline sorts the turns once and keeps their longest
+duration and the producer label from the same input. A query requires
+positive `MediaTiming`.
+The timeline uses the longest duration to find the first possible overlap
+and yields positive intersections in start order.
+
+```mermaid
+flowchart TD
+    wire[Turns JSON] --> timeline[Admitted ordered timeline]
+    turns[Library turn values] --> timeline
+    timeline --> overlaps[Ordered positive intersections]
+    timing[Admitted media interval] --> overlaps
+    overlaps --> union[Union held time per track]
+    union --> ranked[Mandatory winner and ranked remaining shares]
+    ranked --> whole[Whole utterance attribution and optional contest report]
+    ranked --> word[Word attribution requiring a unique winner]
+    whole --> declarations[Reconcile declarations when speech contributed tracks]
+    declarations --> validation[Validate the rewritten CHAT]
+    timeline --> provenance[Producer label]
+    provenance --> report[Completed outcome and JSON report]
+    validation --> report
+```
+
+`rediarize/ownership.rs` unions each track's intersections in one pass. A
+distribution has a mandatory first share and a positive total. The remaining
+shares preserve rank order, with track-code order breaking equal-duration
+ties. Whole-utterance attribution can use the first share and report
+contestation. Word-level splitting asks the same distribution for all tied
+leaders and refuses a tie. Report serialization writes the shares as one
+ordered array. `rediarize/headers.rs` owns the nonempty track evidence needed
+to prune or add participant declarations. A transcript with no utterances
+keeps its declarations.
+
+The outcome borrows the producer label from the measured timeline. The CLI
+serializes that outcome directly after successor validation. Rediarization
+reads terminal intervals through the error-free utterance capability shared
+with merge, so rejected source is refused during input admission.
 
 ### CHAT → JSON
 
@@ -701,8 +767,11 @@ preservation and checked transformation APIs above serve different contracts.
 ### Selective name pseudonymization: planning API under development
 
 `pseudonymize::NameMap` admits a private caller-supplied mapping.
-`TranscriptNames::admit_document` binds that mapping to parsed, validated source,
-including alignment checks. `PseudonymizationInput::plan_words` creates sensitive
+`TranscriptNames::admit_document` binds that mapping to a source-aware parse,
+retaining the native CST used to build the model. The same model moves through
+parse admission, alignment and validation, keeping its original source extent.
+The planner requires both the parse and validation records to be warning-free.
+`PseudonymizationInput::plan_words` creates sensitive
 review previews without mutating the input. `PseudonymizationInput::prepare_output`
 can produce an admitted in-memory `PseudonymizedDocument`, but this is
 **not yet a user-facing de-identification command**. Private receipt persistence,
@@ -719,9 +788,15 @@ and exposes only the failed output's value-free reason.
 flowchart TD
     Input[Source and selected map key] --> Select[Private receipt admission]
     Select --> Missing[Unmapped key and source]
-    Select --> Admit[Actual source admission]
-    Admit --> Rejected[InputRejection owns failed input]
-    Admit --> Accepted[Source CST and validated model]
+    Select --> Parse[Observe one parse with its CST and source extent]
+    Parse --> Admit[Admit the parser findings and model]
+    Admit --> Validate[Align and validate the retained model]
+    Validate --> Warnings{Parse or validation warnings?}
+    Parse --> Rejected[InputRejection owns failed input]
+    Admit --> Rejected
+    Validate --> Rejected
+    Warnings -->|Yes| Rejected
+    Warnings -->|No| Accepted[Source CST and validated model]
     Missing --> Record[Consume private rejection record]
     Rejected --> Record
 ```
@@ -927,11 +1002,13 @@ consuming `select(&FixCodeSelection)` aggregates only its own findings:
 mechanical proposals select by default, semantic proposals require an explicit
 code, and alternatives never batch-select. No append accepts another session.
 
-`SelectedRepairs::admit()` obtains the model from its diagnosis.
-`AdmittedRepairs::apply_verified()` obtains that same owner's source and
-returns `VerifiedRepairs`, retaining the diagnosis beside verified bytes.
-Neither transition accepts substitute arguments. Existing recovery exceptions
-and unknown/constructed-health refusal remain.
+`SelectedRepairs::admit()` checks edits against its diagnosis's model.
+`RepairAdmission::into_parts()` returns the refusals and, if at least one
+edit passed, an `AdmittedRepairs` plan. The plan owns the nonempty set and
+its diagnosis. The CLI reads its edit labels once, then consumes it with
+`apply_verified()` to map the edits against the retained source. The result
+pairs verified bytes with the same diagnosis for the post-check. Recovery
+exceptions and unknown or constructed parse-health checks belong to admission.
 
 `AdmittedEdits::map(source)` produces `MappedPlan`, which retains the exact
 immutable source, checked extents and computed edit sites. Assembly and the
@@ -945,6 +1022,10 @@ It does not recompute the mapping.
 
 ```mermaid
 flowchart TD
+    selected["SelectedRepairs owns diagnosis and candidates"] --> admission["RepairAdmission records health refusals"]
+    admission -->|No accepted edits| skipped["Report skips"]
+    admission -->|At least one accepted edit| applicable["AdmittedRepairs owns nonempty edits and diagnosis"]
+    applicable -->|Map and verify with the retained source| verified
     verified[VerifiedRepairs owns diagnosis and mapped bytes] --> parse[Reparse and validate candidate]
     parse --> compare[Compare the complete diagnostic multiset]
     compare -->|Counts do not increase| sites[Check same-code findings against mapped repair sites]
@@ -1249,7 +1330,9 @@ receives the mode. `FlagMode` is chatter's own trait, so it can be
 implemented for library types (`AlignmentValidation`, `RoundtripCheck`,
 `JsonLayout`) as well as chatter's (`FixMode`,
 `ClearMode`, `CacheRefreshMode`, `JsonRefresh`, `OrphanJson`,
-`AlignmentView`). The translation from flag to mode therefore lives in the
+`AlignmentView`, `WordSelection`). For `inspect words`, `--diff-only`
+selects `WordSelection::Changed` before dispatch. The translation from flag
+to mode therefore lives in the
 CLI, and the library crates expose no constructor from a `bool`.
 
 `format` and `convert to-json` have no check flags: both always validate in

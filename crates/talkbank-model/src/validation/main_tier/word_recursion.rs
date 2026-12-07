@@ -73,6 +73,8 @@ fn validate_structure(
                 LeafContent::OverlapPoint(_)
                 | LeafContent::Pause
                 | LeafContent::Spoken
+                | LeafContent::Freecode(_)
+                | LeafContent::InternalBullet(_)
                 | LeafContent::Notation
                 | LeafContent::Unreadable(_)
                 | LeafContent::UnderlineBegin(_)

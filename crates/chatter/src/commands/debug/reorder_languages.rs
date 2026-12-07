@@ -56,14 +56,17 @@ pub fn run_reorder_languages(
         .map_err(|error| die(&format!("{}: {error}", decisions.display())))?;
     let run = WholeFileRun::of(paths, commit, "reordering @Languages", |open| {
         let edit = open
+            .file
             .bind_order(&decisions)
             .map_err(|_undecided| OrderRefused::Undecided)?;
-        Ok(
-            match reorder_languages(edit).map_err(OrderRefused::Reorder)? {
-                ReorderOutcome::Reordered(stats) => Repaired::Edited(stats),
-                ReorderOutcome::AlreadyInOrder => Repaired::Unneeded,
+        let (file, outcome) = reorder_languages(edit).map_err(OrderRefused::Reorder)?;
+        Ok(match outcome {
+            ReorderOutcome::Reordered(stats) => Repaired::Edited {
+                edit: InPlace { file },
+                stats,
             },
-        )
+            ReorderOutcome::AlreadyInOrder => Repaired::Unneeded,
+        })
     })?;
     report(commit, &run)?;
     run.finish()

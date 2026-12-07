@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use tracing::{Level, info, span, warn};
 
 use talkbank_transform::rediarize::{
-    ContestedThreshold, RediarizeSummary, TurnsJsonError, parse_turns_json, rediarize_content,
+    ContestedThreshold, TurnsJsonError, parse_turns_json, rediarize_content,
 };
 use talkbank_transform::report_destination::{
     PendingPublication, ReportDestinationError, StagedReportDestination,
@@ -156,7 +156,7 @@ pub fn run_rediarize(
         }
     };
 
-    let turns_file = match parse_turns_json(&turns_text) {
+    let timeline = match parse_turns_json(&turns_text) {
         Ok(t) => t,
         Err(e) => {
             warn!("turns JSON rejected: {}", e);
@@ -173,7 +173,7 @@ pub fn run_rediarize(
             return Err(code.into());
         }
     };
-    if let Some(source) = turns_file.source() {
+    if let Some(source) = timeline.source() {
         info!("diarization source: {source}");
     }
 
@@ -184,7 +184,7 @@ pub fn run_rediarize(
         talkbank_model::model::TranscriptName::for_path(
             output.map_or(input, |path| path.as_path()),
         ),
-        turns_file.timeline(),
+        &timeline,
         contested_at,
     ) {
         Ok(result) => result,
@@ -204,10 +204,7 @@ pub fn run_rediarize(
 
     // Serialize and admit the whole output set before any destination truncates.
     let summary = summary_json
-        .map(|path| {
-            let summary = RediarizeSummary::new(turns_file.source(), &outcome);
-            serde_json::to_string_pretty(&summary).map(|json| (path, json + "\n"))
-        })
+        .map(|path| serde_json::to_string_pretty(&outcome).map(|json| (path, json + "\n")))
         .transpose();
     let summary = match summary {
         Ok(summary) => summary,
@@ -234,13 +231,14 @@ pub fn run_rediarize(
     // Outcome summary AFTER the write so it describes a completed
     // operation. `unchanged` includes flagged utterances (they kept
     // their speaker); the flagged count calls them out separately.
+    let flagged_utterances = outcome.flagged();
     eprintln!(
         "rediarize: {} reassigned, {} unchanged, {} flagged",
-        outcome.reassigned,
-        outcome.unchanged,
-        outcome.flagged.len()
+        outcome.reassigned(),
+        outcome.unchanged(),
+        flagged_utterances.len()
     );
-    for flagged in outcome.flagged.iter().take(MAX_FLAGGED_DETAILS) {
+    for flagged in flagged_utterances.iter().take(MAX_FLAGGED_DETAILS) {
         eprintln!(
             "  flagged: utterance {} kept *{}: ({})",
             flagged.utterance_index,
@@ -248,10 +246,10 @@ pub fn run_rediarize(
             flagged.reason
         );
     }
-    if outcome.flagged.len() > MAX_FLAGGED_DETAILS {
+    if flagged_utterances.len() > MAX_FLAGGED_DETAILS {
         eprintln!(
             "  ... and {} more flagged utterances",
-            outcome.flagged.len() - MAX_FLAGGED_DETAILS
+            flagged_utterances.len() - MAX_FLAGGED_DETAILS
         );
     }
     Ok(())

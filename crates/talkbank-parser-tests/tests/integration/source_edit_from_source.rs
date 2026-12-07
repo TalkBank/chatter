@@ -25,7 +25,8 @@ fn untouched_lines_are_copied_and_changes_rendered() -> Result<(), Box<dyn std::
         .parsed_tree_sitter(&parser)
         .map_err(|error| error.to_string())?;
     let mut edit =
-        SourceBoundEdit::open(fixture.source(), fixture, ErrorFreeChatFile::clone(parsed))?;
+        SourceBoundEdit::open(fixture.source(), fixture, ErrorFreeChatFile::clone(parsed))?
+            .begin_edit();
     let lines = edit.model_mut().document_mut().lines_mut();
     let comment = lines
         .as_mut_slice()

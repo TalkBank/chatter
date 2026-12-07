@@ -5,7 +5,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use crate::generated_views::{
-    MainTierNode, ParsedSource, Placement, SourceBound, SourceFileNode, SourceMember,
+    MainTierNode, ParsedSource, Placement, SourceBound, SourceFileNode, SourceSelectedMember,
     StandaloneWordNode, source_file,
 };
 use crate::parser::typed_cst::CstFailure;
@@ -30,19 +30,19 @@ impl<'tree, 'source> FragmentRoot<'tree, 'source> {
 
     pub(super) fn choice(&self) -> Option<FragmentChoice<'tree, 'source>> {
         match self.0.body() {
-            source_file::Choice0::Alternative2(SourceMember::Present(tier)) => {
+            source_file::Choice0::Alternative2(SourceSelectedMember::Present(tier)) => {
                 tier.typed::<MainTierNode>().map(FragmentChoice::MainTier)
             }
-            source_file::Choice0::Alternative6(SourceMember::Present(word)) => word
+            source_file::Choice0::Alternative6(SourceSelectedMember::Present(word)) => word
                 .typed::<StandaloneWordNode>()
                 .map(FragmentChoice::StandaloneWord),
             source_file::Choice0::Alternative0(_)
             | source_file::Choice0::Alternative1(_)
-            | source_file::Choice0::Alternative2(SourceMember::Absent | SourceMember::Missing(_))
+            | source_file::Choice0::Alternative2(SourceSelectedMember::Missing(_))
             | source_file::Choice0::Alternative3(_)
             | source_file::Choice0::Alternative4(_)
             | source_file::Choice0::Alternative5(_)
-            | source_file::Choice0::Alternative6(SourceMember::Absent | SourceMember::Missing(_))
+            | source_file::Choice0::Alternative6(SourceSelectedMember::Missing(_))
             | source_file::Choice0::Absent => None,
         }
     }
@@ -50,7 +50,7 @@ impl<'tree, 'source> FragmentRoot<'tree, 'source> {
     pub(super) fn is_document(&self) -> bool {
         matches!(
             self.0.body(),
-            source_file::Choice0::Alternative0(SourceMember::Present(_))
+            source_file::Choice0::Alternative0(SourceSelectedMember::Present(_))
         )
     }
 

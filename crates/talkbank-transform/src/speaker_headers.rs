@@ -2,7 +2,7 @@
 
 use talkbank_model::model::ParticipantDeclarationError;
 use talkbank_model::validation::DeferredTimingChatRef;
-use talkbank_model::{ChatFile, ParticipantEntries};
+use talkbank_model::{ChatFile, ErrorFreeLines, ParticipantEntries};
 
 /// Why participant identity headers cannot be safely rewritten.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -27,14 +27,13 @@ pub enum SpeakerRewriteError {
 /// admission refuses an entry with extra words, so no rewrite can meet one.
 /// This is not CHAT validity or proof that every speaker reference is supported.
 pub(crate) struct SpeakerRewriteInput<'a> {
-    file: &'a ChatFile,
+    source: DeferredTimingChatRef<'a>,
     participants: &'a ParticipantEntries,
 }
 
 impl<'a> SpeakerRewriteInput<'a> {
-    pub(crate) fn admit(file: DeferredTimingChatRef<'a>) -> Result<Self, SpeakerRewriteError> {
-        let file = file.document();
-        let participants = file.participant_declaration()?;
+    pub(crate) fn admit(source: DeferredTimingChatRef<'a>) -> Result<Self, SpeakerRewriteError> {
+        let participants = source.document().participant_declaration()?;
         if let Some(entry) = participants.iter().find(|entry| {
             matches!(
                 entry.details,
@@ -45,7 +44,10 @@ impl<'a> SpeakerRewriteInput<'a> {
                 speaker: entry.speaker_code.clone(),
             });
         }
-        Ok(Self { file, participants })
+        Ok(Self {
+            source,
+            participants,
+        })
     }
 
     pub(crate) fn participants(&self) -> &'a ParticipantEntries {
@@ -53,6 +55,10 @@ impl<'a> SpeakerRewriteInput<'a> {
     }
 
     pub(crate) fn file(&self) -> &'a ChatFile {
-        self.file
+        self.source.document()
+    }
+
+    pub(crate) fn error_free_lines(&self) -> ErrorFreeLines<'a> {
+        self.source.error_free_lines()
     }
 }

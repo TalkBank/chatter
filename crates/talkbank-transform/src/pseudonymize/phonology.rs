@@ -48,10 +48,14 @@ pub(super) fn plan<'input>(
     selected: &SelectedWords<'_, 'input>,
 ) -> Vec<PronunciationRefusal<'input>> {
     let mut refusals = Vec::new();
-    for aligned in input.document().aligned_utterances() {
-        let utterance = aligned.utterance();
-        // The input is valid, so its alignments were computed and checked.
-        let alignments = aligned.alignments();
+    for utterance in input.document().utterances() {
+        let alignments = utterance.alignments();
+        let pho_alignment = alignments
+            .and_then(|set| set.pho.as_ref())
+            .filter(|alignment| alignment.is_error_free());
+        let mod_alignment = alignments
+            .and_then(|set| set.mod_.as_ref())
+            .filter(|alignment| alignment.is_error_free());
         visit_pho_words(&utterance.main.content.content, &mut |position| {
             let word = position.word();
             let Some(preview) = selected.get(&(word as *const Word)) else {
@@ -64,12 +68,12 @@ pub(super) fn plan<'input>(
                     // accessor of that space: a `%mod` position cannot be
                     // looked up in `%pho`.
                     DependentTier::Pho(_) => {
-                        aligned_evidence(alignments.pho.as_ref(), position.index(), |index| {
+                        aligned_evidence(pho_alignment, position.index(), |index| {
                             utterance.pho_item(index)
                         })
                     }
                     DependentTier::Mod(_) => {
-                        aligned_evidence(alignments.mod_.as_ref(), position.index(), |index| {
+                        aligned_evidence(mod_alignment, position.index(), |index| {
                             utterance.mod_item(index)
                         })
                     }
@@ -138,7 +142,6 @@ fn aligned_evidence<'a, I: talkbank_model::alignment::PhonItemIndex>(
     item_at: impl FnOnce(I) -> Option<&'a talkbank_model::model::PhoItem>,
 ) -> PronunciationEvidence<'a> {
     let item = alignment
-        .filter(|a| a.is_error_free())
         .and_then(|a| a.target_of(position))
         .and_then(item_at);
     match item {

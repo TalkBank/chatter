@@ -9,7 +9,7 @@ use talkbank_model::model::Line;
 use tower_lsp::lsp_types::Range;
 
 use crate::backend::LspBackendError;
-use crate::backend::execute_commands::ScopedFindRequest;
+use crate::backend::execute_commands::{ScopedFindQuery, ScopedFindRequest, ScopedFindScope};
 use crate::backend::state::Backend;
 
 use crate::backend::chat_file_cache::with_required_analysis;
@@ -17,15 +17,15 @@ use crate::backend::utils::LineIndex;
 
 /// One scoped-find match returned to the extension.
 #[derive(Serialize)]
-struct ScopedFindMatch {
+struct ScopedFindMatch<'source> {
     /// Exact UTF-16 source range, including both lines for a multiline match.
     range: Range,
     /// Tier label such as `main` or `mor`.
-    tier: String,
+    tier: &'source str,
     /// Speaker code for the containing utterance.
-    speaker: String,
+    speaker: &'source str,
     /// Source line text used in pickers.
-    line_text: String,
+    line_text: &'source str,
 }
 
 /// Handle `talkbank/scopedFind`.
@@ -34,7 +34,9 @@ pub(crate) fn handle_scoped_find(
     request: &ScopedFindRequest,
 ) -> Result<serde_json::Value, crate::backend::LspBackendError> {
     with_required_analysis(backend, &request.uri, |source| {
-        let matcher = build_matcher(&request.query, request.regex)?;
+        let Some(matcher) = build_matcher(&request.query)? else {
+            return Ok(serde_json::Value::Array(Vec::new()));
+        };
         let speaker_filter: HashSet<&str> = request
             .speakers
             .iter()
@@ -47,27 +49,25 @@ pub(crate) fn handle_scoped_find(
 }
 
 /// Plain queries overlap; explicit regex queries use regex iteration semantics.
-pub(super) enum Matcher {
-    Empty,
+enum Matcher {
     Plain(Regex),
     Regex(Regex),
 }
 
-fn build_matcher(query: &str, is_regex: bool) -> Result<Matcher, crate::backend::LspBackendError> {
-    if query.is_empty() && !is_regex {
-        return Ok(Matcher::Empty);
-    }
-    let compiled = if is_regex {
-        Regex::new(query).map(Matcher::Regex)
-    } else {
-        RegexBuilder::new(&regex::escape(query))
+fn build_matcher(query: &ScopedFindQuery) -> Result<Option<Matcher>, LspBackendError> {
+    let compiled = match query {
+        ScopedFindQuery::Regex(query) => Regex::new(query).map(Matcher::Regex),
+        ScopedFindQuery::Literal(query) if query.is_empty() => return Ok(None),
+        ScopedFindQuery::Literal(query) => RegexBuilder::new(&regex::escape(query))
             .case_insensitive(true)
             .build()
-            .map(Matcher::Plain)
+            .map(Matcher::Plain),
     };
-    compiled.map_err(|e| crate::backend::LspBackendError::InvalidRegex {
-        reason: e.to_string(),
-    })
+    compiled
+        .map(Some)
+        .map_err(|e| LspBackendError::InvalidRegex {
+            reason: e.to_string(),
+        })
 }
 
 /// The source and coordinate index are created together, never supplied as
@@ -93,12 +93,13 @@ impl<'a> SearchDocument<'a> {
         Self { index }
     }
 
-    fn find(
+    fn visit_matches(
         &self,
         start: usize,
         end: usize,
         matcher: &Matcher,
-    ) -> Result<Vec<SourceHit<'a>>, LspBackendError> {
+        mut visit: impl FnMut(SourceHit<'a>) -> Result<(), LspBackendError>,
+    ) -> Result<(), LspBackendError> {
         let slice =
             self.index
                 .source()
@@ -109,11 +110,9 @@ impl<'a> SearchDocument<'a> {
                     source_len: self.index.source().len(),
                 })?;
         if slice.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
-        let mut hits = Vec::new();
         match matcher {
-            Matcher::Empty => {}
             Matcher::Plain(re) => {
                 let mut cursor = 0;
                 while let Some(matched) = re.find_at(slice, cursor) {
@@ -123,28 +122,30 @@ impl<'a> SearchDocument<'a> {
                         break;
                     };
                     cursor = matched.start() + first.len_utf8();
-                    hits.push(SourceHit {
+                    visit(SourceHit {
                         origin: start,
                         matched,
-                    });
+                    })?;
                 }
             }
             Matcher::Regex(re) => {
-                hits.extend(re.find_iter(slice).map(|matched| SourceHit {
-                    origin: start,
-                    matched,
-                }));
+                for matched in re.find_iter(slice) {
+                    visit(SourceHit {
+                        origin: start,
+                        matched,
+                    })?;
+                }
             }
         }
-        Ok(hits)
+        Ok(())
     }
 
     fn project(
         &self,
         hit: SourceHit<'a>,
-        tier: &str,
-        speaker: &str,
-    ) -> Result<ScopedFindMatch, LspBackendError> {
+        tier: &'a str,
+        speaker: &'a str,
+    ) -> Result<ScopedFindMatch<'a>, LspBackendError> {
         let start_offset = hit.offset();
         let end_offset = hit.origin + hit.matched.end();
         let ((start, line_text), (end, _)) = self
@@ -157,25 +158,23 @@ impl<'a> SearchDocument<'a> {
             })?;
         Ok(ScopedFindMatch {
             range: Range { start, end },
-            tier: tier.to_owned(),
-            speaker: speaker.to_owned(),
-            line_text: line_text.to_owned(),
+            tier,
+            speaker,
+            line_text,
         })
     }
 }
 
 /// Collect all tier matches for the requested scope and speaker filter.
-fn find_in_scoped_tiers(
-    source: &AnalyzedRevision,
-    scope: &str,
+fn find_in_scoped_tiers<'source>(
+    source: &'source AnalyzedRevision,
+    scope: &ScopedFindScope,
     speaker_filter: &HashSet<&str>,
     matcher: &Matcher,
-) -> Result<Vec<ScopedFindMatch>, LspBackendError> {
+) -> Result<Vec<ScopedFindMatch<'source>>, LspBackendError> {
     let chat_file = source.file();
     let document = SearchDocument::new(source.line_index());
     let mut results = Vec::new();
-    let search_main = scope == "main" || scope == "all";
-    let search_dependent = scope != "main";
 
     for model_line in chat_file.lines() {
         let Line::Utterance(utterance) = model_line else {
@@ -187,20 +186,24 @@ fn find_in_scoped_tiers(
             continue;
         }
 
-        if search_main {
-            // Only a located main tier has text to search.
-            if let Some(span) = utterance.main.location.span() {
-                for hit in document.find(span.start(), span.end(), matcher)? {
-                    results.push(document.project(hit, "main", speaker)?);
-                }
-            }
+        let mut search = |tier, span: talkbank_model::Span| {
+            document.visit_matches(span.start(), span.end(), matcher, |hit| {
+                results.push(document.project(hit, tier, speaker)?);
+                Ok(())
+            })
+        };
+
+        if matches!(scope, ScopedFindScope::Main | ScopedFindScope::All)
+            && let Some(span) = utterance.main.location.span()
+        {
+            search("main", span)?;
         }
 
-        if search_dependent {
+        if !matches!(scope, ScopedFindScope::Main) {
             for entry in &utterance.dependent_tiers {
                 let dt = &entry.tier;
                 let tier_label = dt.kind();
-                if scope != "all" && tier_label != scope {
+                if matches!(scope, ScopedFindScope::Dependent(label) if label != tier_label) {
                     continue;
                 }
 
@@ -208,9 +211,7 @@ fn find_in_scoped_tiers(
                     continue;
                 };
 
-                for hit in document.find(span.start(), span.end(), matcher)? {
-                    results.push(document.project(hit, tier_label, speaker)?);
-                }
+                search(tier_label, span)?;
             }
         }
     }
@@ -219,73 +220,60 @@ fn find_in_scoped_tiers(
 }
 
 #[cfg(test)]
-/// Test helper that exposes matcher construction without the full handler path.
-pub(super) fn test_build_matcher(
-    query: &str,
-    is_regex: bool,
-) -> Result<Matcher, crate::backend::LspBackendError> {
-    build_matcher(query, is_regex)
-}
-
-#[cfg(test)]
-/// Test helper that exposes span matching without the full handler path.
-pub(super) fn test_find_matches_in_span(
-    text: &str,
-    start: usize,
-    end: usize,
-    matcher: &Matcher,
-) -> Vec<(usize, usize)> {
-    SearchDocument::new(LineIndex::new(text))
-        .find(start, end, matcher)
-        .expect("valid source span")
-        .into_iter()
-        .map(|hit| (hit.offset(), hit.matched.len()))
-        .collect()
-}
-
-#[cfg(test)]
-/// Exercise source projection using an actual literal regex match.
-pub(super) fn test_make_match(
-    byte_offset: usize,
-    match_len: usize,
-    tier: &str,
-    speaker: &str,
-    text: &str,
-) -> Option<(Range, String, String)> {
-    let selected = text.get(byte_offset..byte_offset.checked_add(match_len)?)?;
-    let matcher = Matcher::Regex(Regex::new(&regex::escape(selected)).ok()?);
-    let document = SearchDocument::new(LineIndex::new(text));
-    let hit = document
-        .find(byte_offset, byte_offset + match_len, &matcher)
-        .ok()?
-        .into_iter()
-        .next()?;
-    let m = document.project(hit, tier, speaker).ok()?;
-    Some((m.range, m.tier, m.speaker))
-}
-
-#[cfg(test)]
 mod admission_tests {
     use super::*;
 
-    /// Guards: Malformed search coordinates retain an explicit source-span refusal.
+    /// Guards: Only the admitted slice can emit hits, and malformed ranges yield a source error.
     /// Kind: boundary
-    /// Not a type: SearchDocument owns its source and index; find admits a readable ordered UTF-8
-    ///   range before matching, so malformed input cannot masquerade as an admitted empty slice.
-    ///   Interior-emoji reversed and beyond-EOF ranges over a-emoji-z must yield InvalidSourceSpan
-    ///   while the exact five-to-five boundary remains a legal empty search.
+    /// Not a type: The index and source stay together, but only a source read can decide
+    ///   whether input offsets split an emoji or fall outside that source. The callback
+    ///   must see no hits for either malformed ranges or legal ranges excluding the query.
     /// State: none
     /// Concurrency: none
     #[test]
-    fn malformed_source_spans_are_errors_not_empty_searches() {
+    fn only_an_admitted_slice_can_emit_hits() {
         let document = SearchDocument::new(LineIndex::new("a😀z"));
-        let matcher = build_matcher("z", false).unwrap();
+        let matcher = build_matcher(&ScopedFindQuery::Literal("z".into()))
+            .unwrap()
+            .unwrap();
+        let mut hits = Vec::new();
+        let mut collect_hit = |hit: SourceHit<'_>| {
+            hits.push(hit.offset());
+            Ok(())
+        };
         for (start, end) in [(2, 6), (0, 2), (5, 4), (0, 7)] {
             assert!(matches!(
-                document.find(start, end, &matcher),
+                document.visit_matches(start, end, &matcher, &mut collect_hit),
                 Err(LspBackendError::InvalidSourceSpan { .. })
             ));
         }
-        assert!(document.find(5, 5, &matcher).unwrap().is_empty());
+        for (start, end) in [(0, 5), (5, 5)] {
+            document
+                .visit_matches(start, end, &matcher, &mut collect_hit)
+                .unwrap();
+        }
+        assert!(hits.is_empty());
+    }
+
+    /// Guards: Explicit empty regex reports zero-width hits at Unicode scalar boundaries.
+    /// Kind: boundary
+    /// Not a type: A regex match owns its source extent. The regex engine must still
+    ///   identify exactly the three boundaries of the ASCII and supplementary-plane scalars.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn scoped_find_explicit_regex_preserves_zero_width_matches() {
+        let document = SearchDocument::new(LineIndex::new("x😀"));
+        let matcher = build_matcher(&ScopedFindQuery::Regex(String::new()))
+            .unwrap()
+            .unwrap();
+        let mut hits = Vec::new();
+        document
+            .visit_matches(0, 5, &matcher, |hit| {
+                hits.push((hit.offset(), hit.matched.len()));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(hits, [(0, 0), (1, 0), (5, 0)]);
     }
 }

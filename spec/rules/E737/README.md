@@ -27,6 +27,7 @@ Specification:
 | `every-pause-form-control.cha` | `(..)`, `(...)`, `(1.5)` and `(1:02.5)` on both tiers | nothing |
 | `timed-pause-duration-differs.cha` | One timed pause with another duration on `%modsyl` | E737 line 8 |
 | `grouped-source-phones-control.cha` | `%mod` phones in a group `‹k æ t›`, syllabified as one word | nothing |
+| `a-one-part-source-group-reconstructs-as-one-word.cha` | The single part of `‹kæt›` supplies the complete word for `%modsyl` reconstruction | nothing |
 | `unclosed-source-group.cha` | An unclosed group on `%mod`: that error, and no E737 | E342 line 7 |
 | `pause-in-place-of-a-closed-group.cha` | `(.)` where `%mod` has a closed group | E737 line 8 |
 | `large-pause-spelled-differently.cha` | A pause too long for a machine-sized number, spelled differently on the two tiers | E737 line 8 |

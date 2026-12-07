@@ -49,9 +49,9 @@ impl Utterance {
     }
 
     /// Enable checks on an owned construction candidate. Only the model's
-    /// consuming validation boundary may use this; failures withdraw it before
-    /// returning the payload. Tiers that record a parser recovery are never
-    /// observed as constructed.
+    /// consuming validation boundary may use this. Rejections remain read-only
+    /// until an edit or unchecked release withdraws the observations. Tiers
+    /// that record a parser recovery are never observed as constructed.
     pub(crate) fn prepare_construction_validation(&mut self) {
         if matches!(self.provenance, Provenance::Withdrawn) && self.tiers.recorded().is_none() {
             self.forget_parse_provenance();
@@ -63,16 +63,6 @@ impl Utterance {
     /// Edit admission has already withdrawn its source and alignment evidence.
     pub(crate) fn prepare_completed_edit_validation(&mut self) {
         self.provenance = Provenance::observe(Producer::Construction, &self.tiers);
-    }
-
-    /// Clear construction metadata even when a refusal preceded preparation.
-    pub(crate) fn withdraw_construction_runtime(&mut self) {
-        if matches!(
-            self.provenance,
-            Provenance::Constructed(_) | Provenance::Withdrawn
-        ) {
-            self.forget_parse_provenance();
-        }
     }
 
     /// Withdraw provenance and its derived alignment results after reconstruction.

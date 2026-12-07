@@ -308,9 +308,9 @@ pub enum InspectCommands {
         /// Input CHAT file path
         path: PathBuf,
 
-        /// Only show words where raw text differs from cleaned text
-        #[arg(long)]
-        diff_only: bool,
+        /// `--diff-only`, parsed into the words it selects.
+        #[command(flatten)]
+        selection: Flag<crate::commands::clean::WordSelection>,
 
         /// Output format
         #[arg(long, value_enum, default_value_t = OutputFormat::Text)]

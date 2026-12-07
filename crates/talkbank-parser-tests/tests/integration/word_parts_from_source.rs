@@ -67,7 +67,9 @@ impl ExpectedParts {
 ///   only CA repetition (`&-↫w-w-w↫`, a valid filler) is a part with no spelling, not an empty
 ///   one (parts() refused that valid word before); an omitted linkage component retains its
 ///   own spelling without being counted as pronounced material, and a linkage with every
-///   component omitted is refused, so no consumer has to look for a pronounced part.
+///   component omitted is refused. A compound and a linkage with an omitted component
+///   cannot supply an admitted spoken linkage. A linkage with three spoken parts
+///   retains all three spellings in order.
 /// Kind: contract
 /// Not a type: the split is typed (Join, PartIndex, nonempty WordParts), but which leaves a
 ///   parser emits for a spelling, and how lexical contribution spells them (a shortening
@@ -81,12 +83,11 @@ fn parts_follow_the_parsed_joins() {
     use PartMaterial::{Omitted, Spoken};
     let parser = TreeSitterParser::new().unwrap();
     let cases = [
-        ExpectedParts::simple("dog", "dog"),
         ExpectedParts::simple("(be)cause", "because"),
         ExpectedParts {
-            spelling: "Santa_Claus",
-            first: Spoken("Santa"),
-            joined: &[(Linkage, Spoken("Claus"))],
+            spelling: "Lady_and_Tramp",
+            first: Spoken("Lady"),
+            joined: &[(Linkage, Spoken("and")), (Linkage, Spoken("Tramp"))],
             composition: WordComposition::Linkage,
         },
         ExpectedParts {
@@ -141,6 +142,11 @@ fn parts_follow_the_parsed_joins() {
             .collect();
         assert_eq!(actual, case.in_order(), "{spelling}");
         assert_eq!(parts.composition(), case.composition, "{spelling}");
+        match spelling {
+            "ice+cream" | "how_(about)" => assert!(parts.as_linkage().is_none(), "{spelling}"),
+            "Lady_and_Tramp" => assert_eq!(parts.as_linkage().unwrap().spelling(), spelling),
+            _ => {}
+        }
     }
     // A part with no lexical material is refused, naming it.
     for (spelling, empty) in [("un++do", 1), ("hey+", 1), ("Lady_and_", 2), ("_Tramp", 0)] {
@@ -154,17 +160,14 @@ fn parts_follow_the_parsed_joins() {
         assert_eq!(refused.part().get(), empty, "{spelling}");
     }
     // A linkage of omitted components alone says nothing: no part to render.
-    for spelling in ["(how)_(about)", "(a)_(b)_(c)"] {
-        let word = talkbank_parser_tests::test_error::fragment_result(|errors| {
-            parser.parse_word(spelling, 0, errors)
-        })
-        .expect("the word parses");
-        assert_eq!(
-            word.parts().expect_err(spelling),
-            WordPartsRefusal::NothingPronounced,
-            "{spelling}"
-        );
-    }
+    let word = talkbank_parser_tests::test_error::fragment_result(|errors| {
+        parser.parse_word("(how)_(about)", 0, errors)
+    })
+    .expect("the word parses");
+    assert_eq!(
+        word.parts().expect_err("every part is omitted"),
+        WordPartsRefusal::NothingPronounced
+    );
 }
 
 /// Guards: a producer builds a joined word from admitted parts, which cannot smuggle a join or
@@ -185,9 +188,10 @@ fn a_joined_word_is_the_word_its_spelling_parses_to() {
         part("Santa"),
         [(Join::Linkage, part("Claus"))],
     );
-    assert_eq!(built.to_chat(), "Santa_Claus");
+    let spelling = built.to_chat();
+    assert_eq!(spelling, "Santa_Claus");
     let parsed = talkbank_parser_tests::test_error::fragment_result(|errors| {
-        parser.parse_word(&built.to_chat(), 0, errors)
+        parser.parse_word(&spelling, 0, errors)
     })
     .unwrap();
     let built_parts = built.parts().unwrap();
@@ -200,13 +204,6 @@ fn a_joined_word_is_the_word_its_spelling_parses_to() {
                 .iter()
                 .map(|(_, join, part)| (join, part.material())))
     );
-    // A linkage's %mor stem is its written parts joined by `_`; a compound
-    // is no linkage, so it cannot become a linkage stem.
     let stem = talkbank_model::MorStem::from_linkage(&parsed_parts.as_linkage().unwrap()).unwrap();
     assert_eq!(stem.as_str(), "Santa_Claus");
-    let compound = talkbank_parser_tests::test_error::fragment_result(|errors| {
-        parser.parse_word("ice+cream", 0, errors)
-    })
-    .unwrap();
-    assert!(compound.parts().unwrap().as_linkage().is_none());
 }

@@ -3,8 +3,8 @@
 use crate::backend::diagnostics::SyntaxAnalysis;
 use crate::backend::utils::LineIndex;
 use crate::editor_target::span_contains;
+use talkbank_model::model::Utterance;
 use talkbank_model::model::dependent_tier::DependentTier;
-use talkbank_model::model::{ChatFileRef, Utterance};
 use tower_lsp::lsp_types::Position;
 use tree_sitter::Node;
 
@@ -27,7 +27,8 @@ impl<'source> SourceCursor<'source> {
         }
     }
     pub(crate) fn into_utterance(self) -> Option<UtteranceCursor<'source>> {
-        let selected = LocatedUtterance::at(self.syntax.file(), self.offset)?;
+        let candidates = self.syntax.cursor_candidates(self.offset);
+        let selected = LocatedUtterance::at(candidates, self.offset)?;
         Some(UtteranceCursor {
             selections: super::MainSelections::new(),
             source: self,
@@ -87,11 +88,11 @@ enum HitTier<'source> {
 }
 
 impl<'source> LocatedUtterance<'source> {
-    fn at(file: ChatFileRef<'source>, offset: usize) -> Option<Self> {
+    fn at(candidates: impl Iterator<Item = &'source Utterance>, offset: usize) -> Option<Self> {
         // Prefer a half-open hit anywhere to the first tier ending here. Within
         // its utterance, earlier inclusive spans retain editor affinity.
         let mut left = None;
-        for utterance in file.utterances() {
+        for utterance in candidates {
             let mut first = None;
             let spans = std::iter::once((HitTier::Main, utterance.main.location)).chain(
                 utterance

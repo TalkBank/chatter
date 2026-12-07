@@ -282,9 +282,13 @@ flowchart LR
   `WordParts` always holds a pronounced part and no consumer looks for one.
   Validation reports that word as E209. Use `0how_about` for a completely
   omitted linkage.
-- The same slot reading supplies E232/E233. A part's material has one type
-  at every step, `PartMaterial<S>`: the reader builds it, admission passes
-  it on and `WordPart::material()` lends it as `PartMaterial<&str>`.
+- The same slot reading supplies E232/E233. Each nonempty lexical
+  contribution enters the slot fold as spoken, omitted or repeated material.
+  The fold retains that classification in `PartMaterial<S>`, and
+  `WordPart::material()` lends the result as `PartMaterial<&str>`.
+- `as_linkage()` checks each join and part together. An admitted `Linkage`
+  carries the first two spoken parts directly and allocates storage only
+  for any further parts. Each join is `_`.
 - Lexical consumers can read the written spelling of omitted components.
   Acoustic consumers can skip those components while keeping their source
   positions, and use `LexicalContribution` for the spoken sounds of a
@@ -293,7 +297,8 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    leaves["Lexical leaves"] --> slots["Slots with adjacent joins"]
+    leaves["Classified lexical leaves"] --> material["Admit spoken, omitted or repeated material"]
+    material --> slots["Fold material into slots with adjacent joins"]
     slots --> admission{"Material admitted at this position?"}
     admission -->|Pronounced| present["Spoken spelling or repeated material"]
     admission -->|Omitted linkage component| omission["Omitted spelling"]
@@ -302,6 +307,7 @@ flowchart LR
     evidence -->|Unspoken ordinary word| e209["E209"]
     present --> parts["WordParts when decomposed"]
     omission --> parts
+    parts --> linkage["Linkage requires two or more spoken parts joined by underscores"]
 ```
 
 Producers build the same shape with `Word::joined(location, first, rest)` from

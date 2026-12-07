@@ -16,6 +16,8 @@
 //! top-level and nested content, alongside the existing structural consumers.
 //! Underline leaves retain marker direction and optional source location, so
 //! underline validation also uses this owner rather than re-deriving containers.
+//! Source indexing reads the same walk with nesting, borrowed freecodes and
+//! borrowed internal bullets.
 //!
 //! Migrating them is not mechanical, and the reason was worth recording: `Word`
 //! and `Container` were payload-free, while the walkers that would adopt them
@@ -50,6 +52,8 @@
 // a content enum means a future variant compiles clean and answers wrong.
 // Added per file as each is cleaned; `audit_content_catch_alls` lists the rest.
 #![deny(clippy::wildcard_enum_match_arm)]
+use std::ops::ControlFlow;
+
 use crate::model::annotation::ContentAnnotation;
 use crate::model::{
     Annotated, BracketedContent, BracketedItem, Group, PhoGroup, Quotation, ReplacedWord, Retrace,
@@ -324,9 +328,11 @@ pub enum LeafContent<'a> {
     Interposed(&'a Word),
     /// An overlap boundary whose index requires lexical validation.
     OverlapPoint(&'a super::OverlapPoint),
-    /// Separators, bullets, freecodes, actions, and the
-    /// long-feature and nonvocal delimiters: notation ABOUT the
-    /// utterance rather than speech in it.
+    /// Inline code attached at its written position.
+    Freecode(&'a super::Freecode),
+    /// Internal timing bullet, including any rejected input it retains.
+    InternalBullet(&'a super::BulletState),
+    /// Separators, actions, and the long-feature and nonvocal delimiters.
     Notation,
     /// A stretch neither parser could read, kept as written: what it holds
     /// (words or not) is unknown, so a rule about what an item holds cannot
@@ -537,6 +543,15 @@ pub enum Descend {
     Stop,
 }
 
+/// Where a node occurs relative to the root of a structural walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContentNesting {
+    /// The original item supplied to the walk.
+    TopLevel,
+    /// An item inside the original item's content.
+    Nested,
+}
+
 impl ContentStructure<'_> {
     /// Visit this item, then whatever it encloses, outermost first.
     ///
@@ -553,33 +568,37 @@ impl ContentStructure<'_> {
     /// Recursive and closure-driven rather than an `Iterator`, deliberately: an
     /// iterator over a tree needs an explicit stack, and this runs per utterance
     /// of every file in a six-figure corpus. This allocates nothing.
-    /// Returns `()`, not a `ControlFlow`. [`Descend::Stop`] ends the traversal,
-    /// and a caller that wants to know whether it fired learns that from the
-    /// same captured state that decided to stop: every real caller here already
-    /// holds one. Returning the flow as well made three of four call sites
-    /// discard a `#[must_use]`, which is noise standing where a decision looks
-    /// like it should be.
+    /// [`Descend::Stop`] ends the traversal. To carry a value out when the
+    /// walk stops, use [`Self::try_walk`].
     pub fn walk(self, visit: &mut impl FnMut(Self) -> Descend) {
-        // The flow is consumed HERE, at the one place that knows it carries no
-        // information a caller could act on: a `Break` means the visitor asked
-        // to stop and already recorded why.
-        let (core::ops::ControlFlow::Continue(()) | core::ops::ControlFlow::Break(())) =
-            self.walk_inner(visit);
+        let (ControlFlow::Continue(()) | ControlFlow::Break(())) =
+            self.try_walk(&mut |item, _| match visit(item) {
+                Descend::Into => ControlFlow::Continue(()),
+                Descend::Stop => ControlFlow::Break(()),
+            });
     }
 
-    /// The recursion, which DOES need the flow to unwind a `Stop` through every
-    /// enclosing level.
-    fn walk_inner(self, visit: &mut impl FnMut(Self) -> Descend) -> core::ops::ControlFlow<()> {
-        match visit(self) {
-            Descend::Stop => return core::ops::ControlFlow::Break(()),
-            Descend::Into => {}
-        }
+    /// Visit each node with its nesting. A break returns its payload across
+    /// every enclosing level without visiting later nodes.
+    pub fn try_walk<B>(
+        self,
+        visit: &mut impl FnMut(Self, ContentNesting) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        self.walk_inner(ContentNesting::TopLevel, visit)
+    }
+
+    fn walk_inner<B>(
+        self,
+        nesting: ContentNesting,
+        visit: &mut impl FnMut(Self, ContentNesting) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        visit(self, nesting)?;
         if let Some(content) = self.enclosed() {
             for item in content {
-                item.structure().walk_inner(visit)?;
+                item.structure().walk_inner(ContentNesting::Nested, visit)?;
             }
         }
-        core::ops::ControlFlow::Continue(())
+        ControlFlow::Continue(())
     }
 
     /// Where this item is, including its annotations when it has them.
@@ -615,29 +634,27 @@ impl ContentStructure<'_> {
     /// question about containers rather than words walks with
     /// [`Self::walk`] directly.
     pub fn any_word(self, predicate: &impl Fn(&Word) -> bool) -> bool {
-        let mut found = false;
-        self.walk(&mut |structure| match structure {
-            Self::Word(word) if word.words().any(predicate) => {
-                found = true;
-                Descend::Stop
+        self.try_walk(&mut |structure, _| match structure {
+            Self::Word(word) if word.words().any(predicate) => ControlFlow::Break(()),
+            Self::Word(_) | Self::Retrace(_) | Self::Group(_) | Self::Leaf(_) => {
+                ControlFlow::Continue(())
             }
-            Self::Word(_) | Self::Retrace(_) | Self::Group(_) | Self::Leaf(_) => Descend::Into,
-        });
-        found
+        })
+        .is_break()
     }
 
     /// Whether this item is, or encloses, an unreadable stretch, over which
     /// a rule about what the item holds cannot decide.
     pub fn holds_unreadable(self) -> bool {
-        let mut found = false;
-        self.walk(&mut |structure| match structure {
+        self.try_walk(&mut |structure, _| match structure {
             Self::Leaf(leaf) if matches!(leaf.content, LeafContent::Unreadable(_)) => {
-                found = true;
-                Descend::Stop
+                ControlFlow::Break(())
             }
-            Self::Word(_) | Self::Retrace(_) | Self::Group(_) | Self::Leaf(_) => Descend::Into,
-        });
-        found
+            Self::Word(_) | Self::Retrace(_) | Self::Group(_) | Self::Leaf(_) => {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break()
     }
 }
 
@@ -757,9 +774,15 @@ impl UtteranceContent {
                 stretch.location,
             )),
             Self::OrphanAnnotation(orphan) => notation(orphan.location()),
-            Self::Freecode(freecode) => notation(freecode.location),
+            Self::Freecode(freecode) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::Freecode(freecode),
+                freecode.location,
+            )),
             Self::Separator(separator) => notation(separator.location()),
-            Self::InternalBullet(bullet) => notation(bullet.location()),
+            Self::InternalBullet(bullet) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::InternalBullet(bullet),
+                bullet.location(),
+            )),
             Self::LongFeatureBegin(begin) => notation(begin.location),
             Self::LongFeatureEnd(end) => notation(end.location),
             Self::NonvocalBegin(begin) => notation(begin.location),
@@ -829,9 +852,15 @@ impl BracketedItem {
             )),
             Self::Action(action) => notation(action.location),
             Self::OrphanAnnotation(orphan) => notation(orphan.location()),
-            Self::Freecode(freecode) => notation(freecode.location),
+            Self::Freecode(freecode) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::Freecode(freecode),
+                freecode.location,
+            )),
             Self::Separator(separator) => notation(separator.location()),
-            Self::InternalBullet(bullet) => notation(bullet.location()),
+            Self::InternalBullet(bullet) => ContentStructure::Leaf(LeafRef::bare(
+                LeafContent::InternalBullet(bullet),
+                bullet.location(),
+            )),
             Self::LongFeatureBegin(begin) => notation(begin.location),
             Self::LongFeatureEnd(end) => notation(end.location),
             Self::NonvocalBegin(begin) => notation(begin.location),

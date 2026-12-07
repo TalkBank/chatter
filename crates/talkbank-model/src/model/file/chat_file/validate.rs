@@ -9,7 +9,7 @@
 use super::ChatFile;
 use super::transcript_name::TranscriptName;
 use crate::validation::{
-    RuleSelection, Validate, ValidationContext, header::preamble::ObservedHeaders,
+    DeferredMedia, RuleSelection, Validate, ValidationContext, header::preamble::ObservedHeaders,
 };
 use crate::{ErrorSink, UtteranceIdx};
 use crate::{Header, Line};
@@ -19,7 +19,7 @@ mod declarations;
 mod media_name;
 mod media_timing;
 use declarations::{LanguageMembership, TierLanguageScan, check_id_consistency};
-use media_timing::{MediaHeaders, MediaLinkage, report_missing_media_timing};
+use media_timing::{MediaHeaders, MediaLinkage, MediaTimingPolicy};
 
 use crate::validation::temporal::SpeakerTimingFindings;
 
@@ -29,13 +29,13 @@ use crate::validation::temporal::SpeakerTimingFindings;
 /// E701, E704).
 ///
 /// The phase is a type, so each caller receives exactly what its phase
-/// produces, and a finding is either reported or handed back, never both and
-/// never neither:
+/// produces. A reported timing finding retains its underlying observation
+/// for later deferral.
 ///
 /// | phase | E544 condition | untimed `unlinked` | speaker timing findings | returns |
 /// | --- | --- | --- | --- | --- |
-/// | [`CompleteTiming`] | reported | consistent | reported | nothing |
-/// | [`RegeneratingTiming`] | handed back | consistent | reported | the declaration |
+/// | [`CompleteTiming`] | reported | consistent | reported | the potential merge obligation |
+/// | [`RegeneratingTiming`] | handed back | consistent | reported | the potential merge obligation |
 /// | [`DeferringTiming`] | handed back | handed back (linkage pending) | handed back | all, as [`DeferredTiming`] |
 ///
 /// [`DeferredTiming`]: crate::validation::DeferredTiming
@@ -43,8 +43,7 @@ trait TimingPhase {
     /// What the check sequence returns under this phase.
     type Outcome;
     /// Settle the file's timing observations. `media` is the media linkage
-    /// disposition (its contradictions, E552 and E752, are reported by every
-    /// phase); `speaker_timing` is the one walk's findings; `precodes`
+    /// disposition; `speaker_timing` is the one walk's findings; `precodes`
     /// reports the precode findings at their fixed place in the sequence.
     /// `errors` is the sequence's own sink, so a finding cannot go anywhere
     /// else.
@@ -61,20 +60,19 @@ trait TimingPhase {
 struct CompleteTiming;
 
 impl TimingPhase for CompleteTiming {
-    type Outcome = ();
+    type Outcome = Option<DeferredMedia>;
     fn settle(
         self,
         media: MediaLinkage<'_>,
         speaker_timing: SpeakerTimingFindings,
         errors: &impl ErrorSink,
         precodes: impl FnOnce(),
-    ) {
+    ) -> Self::Outcome {
         speaker_timing.report(errors, || {
-            if let Some(location) = media.untimed_declaration(errors) {
-                report_missing_media_timing(location, errors);
-            }
+            let merge = media.settle(MediaTimingPolicy::Complete, errors);
             precodes();
-        });
+            merge
+        })
     }
 }
 
@@ -83,18 +81,18 @@ impl TimingPhase for CompleteTiming {
 struct RegeneratingTiming;
 
 impl TimingPhase for RegeneratingTiming {
-    type Outcome = Option<crate::Location>;
+    type Outcome = Option<DeferredMedia>;
     fn settle(
         self,
         media: MediaLinkage<'_>,
         speaker_timing: SpeakerTimingFindings,
         errors: &impl ErrorSink,
         precodes: impl FnOnce(),
-    ) -> Option<crate::Location> {
+    ) -> Self::Outcome {
         speaker_timing.report(errors, || {
-            let untimed = media.untimed_declaration(errors);
+            let merge = media.settle(MediaTimingPolicy::Regenerating, errors);
             precodes();
-            untimed
+            merge
         })
     }
 }
@@ -114,7 +112,7 @@ impl TimingPhase for DeferringTiming {
         errors: &impl ErrorSink,
         precodes: impl FnOnce(),
     ) -> crate::validation::DeferredTiming {
-        let media = media.deferred_media(errors);
+        let media = media.settle(MediaTimingPolicy::Deferring, errors);
         precodes();
         crate::validation::DeferredTiming::new(media, speaker_timing.into_findings())
     }
@@ -515,8 +513,8 @@ impl ChatFile {
         errors: &impl crate::ErrorSink,
         name: TranscriptName<'_>,
         end: DocumentEnd,
-    ) {
-        self.validate_aligned(phon.phon, rules, errors, name, CompleteTiming, end);
+    ) -> Option<DeferredMedia> {
+        self.validate_aligned(phon.phon, rules, errors, name, CompleteTiming, end)
     }
 
     /// Report every diagnostic under a [`ReportCoverage`](crate::validation::ReportCoverage):
@@ -573,7 +571,7 @@ impl ChatFile {
         errors: &impl crate::ErrorSink,
         name: TranscriptName<'_>,
         end: DocumentEnd,
-    ) -> Option<crate::Location> {
+    ) -> Option<DeferredMedia> {
         self.validate_aligned(
             phon.phon,
             RuleSelection::new(),

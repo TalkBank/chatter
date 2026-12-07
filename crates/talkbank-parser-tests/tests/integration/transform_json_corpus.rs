@@ -161,7 +161,7 @@ fn reference_unknown_annotation_imports_fail_admission_without_repair() {
             assert_eq!(finding.message, message);
         }
         assert_eq!(
-            serde_json::to_value(refusal.document()).expect("retained rejected document"),
+            serde_json::to_value(refusal.into_unchecked()).expect("rejected model payload"),
             before
         );
     }

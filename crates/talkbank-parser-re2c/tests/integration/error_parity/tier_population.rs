@@ -74,6 +74,8 @@ impl<'a> SpecDocument<'a> {
                                     LeafContent::Interposed(word) => Some(word),
                                     LeafContent::Pause
                                     | LeafContent::Spoken
+                                    | LeafContent::Freecode(_)
+                                    | LeafContent::InternalBullet(_)
                                     | LeafContent::Notation
                                     | LeafContent::Unreadable(_)
                                     | LeafContent::OverlapPoint(_)

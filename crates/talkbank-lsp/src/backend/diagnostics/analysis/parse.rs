@@ -138,6 +138,7 @@ impl ParsedAnalysis<'_, AnalysisModel> {
             model: self.phase,
             diagnostics,
             graphs: OnceLock::new(),
+            cursor_ranges: OnceLock::new(),
         }
     }
 }

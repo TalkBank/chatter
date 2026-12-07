@@ -89,6 +89,10 @@ flowchart TD
     views --> consumer
     vendored --> consumer
     runtime --> consumer
+    tsgu --> replay["Replay views and vendor stamps in scratch"]
+    replay --> exact["Check exact module bytes, stamps and vendored files"]
+    views --> exact
+    vendored --> exact
 ```
 
 The source selectors are owned by `tree-sitter-version`, `tsgu-revision`, the
@@ -153,11 +157,14 @@ TSGU_DIR=/path/to/tree-sitter-grammar-utils just traversal-gen
    commit and that no vendored file differs from its stamp
    (`vendor-runtime <dir> --verify --module <module>`).
 
-The module is not formatted by this workspace: its bytes are the
-generator's, and `lib.rs` exempts it from `rustfmt`. `just traversal-verify`
-runs step 4 alone. It is one of the three local-only checks in
-`just check-local-only` (hosted CI has no TSGU checkout), which a branch push
-requires.
+The module retains the generator's bytes, and `lib.rs` exempts it from
+`rustfmt`. `just traversal-verify` replays the views and vendor stamps in a
+temporary directory. It compares their bytes with the committed artifacts,
+then checks the actual vendored files against the verified stamps. This
+catches changes to a generated body that leave its producer stamp intact or
+changes to vendor files accompanied by a rewritten stamp. It is one of the
+three local-only checks in `just check-local-only`, which a branch push
+requires. Hosted CI builds from the committed artifacts.
 
 The recipe uses `views --stock-files` on the committed files
 `just grammar-gen` wrote, so the consumer and the generator use the same
@@ -174,9 +181,9 @@ generated code in TSGU and regenerate from its reviewed commit.
 
 The usual producer is TSGU's current `main`. Before preparing a release
 candidate, run `just check-tsgu-current` to compare the pin with the selected
-checkout's `origin/main`. `just traversal-verify` checks that the artifacts
-match their pin. A maintainer can select a qualified local candidate by exact
-commit. Contributors currently need a maintainer-provided checkout to regenerate.
+checkout's `origin/main`. A maintainer can select a qualified local candidate
+by exact commit. Contributors currently need a maintainer-provided checkout
+to regenerate.
 
 The integration suite checks, without the producer tool, that the module and
 both vendored stamps name the commit in `tsgu-revision`, then compares
@@ -201,26 +208,33 @@ reference corpus census flags any occurrence of that CST kind.
 
 ```mermaid
 flowchart LR
-    grammar["CHAT grammar with distinct child roles"] --> contract["Generated grammar contract"]
+    grammar["CHAT grammar with distinct child roles"] --> stock["Stock grammar and node-type documents"]
     grammar --> parser["Native Tree-sitter parser"]
     parser --> source["Immutable tree and producing source"]
     source --> views["Source-owned deterministic views"]
-    contract --> views
+    stock --> views
     views --> positions["One native walk yields placed children and checked text"]
     positions --> dispatch["Document, utterance, and word lowering"]
     positions --> body["Typed header and dependent-tier lowering"]
+    positions --> selected["Selected singleton carries a child or native MISSING"]
+    selected --> dispatch
+    selected --> body
     dispatch --> model["Shared CHAT model"]
     body --> model
     source --> error["Admitted native ERROR"]
     error --> recovered["Recovered document view"]
-    contract --> recovered
+    stock --> recovered
     recovered --> dispatch
     lexer["re2c lexer and parser"] --> model
 ```
 
 Each placed child carries its checked source slice. The named body selectors
 use placements from that walk, and the concrete wrappers and grammar supertypes
-classify a selected slice without looking it up again. Document, utterance,
+classify a selected slice without looking it up again. A selected singleton
+alternative carries a `SourceSelectedMember` with a present child or a native
+`MISSING` child. The enclosing choice represents an unselected alternative.
+Ordinary named fields still use `SourceMember` when an accessor may find no
+child at its position. Document, utterance,
 main-tier, word, annotation, header and dependent-tier lowering all use these
 views. Chatter retains domain-level admission for clean values such as
 nonempty phonology groups and a timing bullet attached to an observed word.

@@ -11,12 +11,14 @@
 use crate::error::ErrorSink;
 use crate::generated_views::{
     AsRawNode, BaseAnnotationsNode, EventNode, NonwordNode, NonwordWithOptionalAnnotationsNode,
-    SourceBound, SourceMember, nonword,
+    SourceBound, SourceMember, SourceSelectedMember, nonword,
 };
 use crate::model::{Action, Event, EventType, UtteranceContent};
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::parser_helpers::{check_not_missing, surface_view_displaced};
-use crate::parser::typed_cst::{optional_view_member, report_admission, required_view_member};
+use crate::parser::typed_cst::{
+    optional_view_member, report_admission, required_view_member, selected_view_member,
+};
 use talkbank_model::ParseOutcome;
 
 use super::super::annotations::parse_scoped_annotations;
@@ -75,25 +77,23 @@ fn nonword_core<'tree>(
     surface_view_displaced(view.walk(), RULE, errors);
     use nonword::Choice0 as C;
     match view.body() {
-        C::Alternative0(member @ SourceMember::Present(_)) => report_admission(
-            required_view_member::<EventNode>(member, RULE, "event"),
+        C::Alternative0(member @ SourceSelectedMember::Present(_)) => report_admission(
+            selected_view_member::<EventNode>(member, RULE),
             typed.raw_node(),
             typed.source(),
             errors,
         )
         .ok()
         .and_then(|event| event_of(event, errors)),
-        C::Alternative1(SourceMember::Present(zero)) => {
+        C::Alternative1(SourceSelectedMember::Present(zero)) => {
             Some(MarkerSeed::Action(Action::new(span_of(zero.raw_node()))))
         }
-        C::Alternative0(SourceMember::Missing(node))
-        | C::Alternative1(SourceMember::Missing(node)) => {
+        C::Alternative0(SourceSelectedMember::Missing(node))
+        | C::Alternative1(SourceSelectedMember::Missing(node)) => {
             check_not_missing(node.raw_node(), node.source(), errors, RULE);
             None
         }
-        C::Alternative0(SourceMember::Absent)
-        | C::Alternative1(SourceMember::Absent)
-        | C::Absent => None,
+        C::Absent => None,
     }
 }
 

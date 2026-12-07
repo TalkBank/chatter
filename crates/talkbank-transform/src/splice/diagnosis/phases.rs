@@ -1,7 +1,9 @@
 //! Consuming application phases keep the diagnosis, rather than substitute inputs.
 
+use talkbank_model::model::NonEmptyVec;
+
 use super::{FixDiagnosis, SelectionSkipped, SpliceEdit};
-use crate::splice::{Admission, ByteVerifiedSplice, GateError, Skipped, admit_edits};
+use crate::splice::{ByteVerifiedSplice, GateError, Skipped, admit_edits, mapped_edit_sites};
 
 /// Selected candidates owned by their complete actual diagnosis.
 ///
@@ -29,10 +31,6 @@ impl<'source> SelectedRepairs<'source> {
     pub fn skipped(&self) -> &[SelectionSkipped] {
         &self.skipped
     }
-    /// Whether this selection contains no candidates.
-    pub fn is_empty(&self) -> bool {
-        self.candidates.is_empty()
-    }
     /// Consume into health admission against this owner's model only.
     /// Guards: selected repair admission uses its own diagnosed model.
     /// Kind: contract
@@ -46,29 +44,41 @@ impl<'source> SelectedRepairs<'source> {
     ///     selected.admit(other);
     /// }
     /// ```
-    pub fn admit(self) -> AdmittedRepairs<'source> {
+    pub fn admit(self) -> RepairAdmission<'source> {
         let admission = admit_edits(self.diagnosis.document(), self.candidates);
-        AdmittedRepairs {
+        let (skipped, edits) = admission.into_repair_parts();
+        let repairs = edits.map(|edits| AdmittedRepairs {
             diagnosis: self.diagnosis,
-            admission,
-        }
+            edits,
+        });
+        RepairAdmission { skipped, repairs }
     }
 }
 
-/// Health admission cannot be re-associated with another source/model.
+/// Health refusals alongside any plan that can change the diagnosed source.
+#[derive(Debug)]
+pub struct RepairAdmission<'source> {
+    skipped: Vec<Skipped>,
+    repairs: Option<AdmittedRepairs<'source>>,
+}
+
+impl<'source> RepairAdmission<'source> {
+    /// Return the recorded refusals and a plan only when some edits passed health admission.
+    pub fn into_parts(self) -> (Vec<Skipped>, Option<AdmittedRepairs<'source>>) {
+        (self.skipped, self.repairs)
+    }
+}
+
+/// At least one health-admitted edit bound to its original diagnosis.
 #[derive(Debug)]
 pub struct AdmittedRepairs<'source> {
     diagnosis: FixDiagnosis<'source>,
-    admission: Admission,
+    edits: NonEmptyVec<SpliceEdit>,
 }
 impl<'source> AdmittedRepairs<'source> {
     /// Immutable admitted candidates.
-    pub fn admitted(&self) -> &[SpliceEdit] {
-        self.admission.admitted()
-    }
-    /// Health/utterance-boundary refusal reasons.
-    pub fn skipped(&self) -> &[Skipped] {
-        self.admission.skipped()
+    pub fn edits(&self) -> &NonEmptyVec<SpliceEdit> {
+        &self.edits
     }
     /// Map once against the diagnosis's input and retain verified bytes/context.
     /// No external source can substitute at this transition.
@@ -85,11 +95,8 @@ impl<'source> AdmittedRepairs<'source> {
     /// }
     /// ```
     pub fn apply_verified(self) -> Result<VerifiedRepairs<'source>, GateError> {
-        let verified = self
-            .admission
-            .into_admitted()
-            .map(self.diagnosis.source())?
-            .apply_verified()?;
+        let verified =
+            mapped_edit_sites(self.diagnosis.source(), self.edits.as_slice())?.apply_verified()?;
         Ok(VerifiedRepairs {
             diagnosis: self.diagnosis,
             verified,

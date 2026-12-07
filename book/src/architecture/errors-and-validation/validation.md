@@ -104,8 +104,24 @@ regeneration admission, which prepares unknown provenance the same way. A
 refusal awaiting only its timing is better consumed by
 `InvalidModel::into_timing_regeneration` (an `InvalidModel` is the
 invalidity arm of `ValidationFailure::classify`), which keeps the observed
-provenance and never releases the model. Both generic routes share one
-preparation (`PreparedConstruction::of_raw`).
+provenance. Its default-rule path reuses the retained report if the original
+check observed speaker timing and media contradictions. Only an observed
+untimed linked declaration (E544) becomes a pending requirement. A different
+rule selection or a merge-deferral refusal requires fresh regeneration
+admission, since the required findings may differ. The raw-input and
+fresh-check routes share construction preparation
+(`PreparedConstruction::of_raw`).
+
+```mermaid
+flowchart LR
+    I["InvalidModel owns the complete refusal"] --> R{"Default rules with timing findings reported?"}
+    R -->|Yes| O["Reuse the report and carry the media obligation"]
+    R -->|No| C["Check the model with regeneration rules"]
+    O --> A{"Applicable errors remain?"}
+    C --> A
+    A -->|Yes| F["Retain the refusal"]
+    A -->|No| P["Admit with pending timing or complete validity"]
+```
 
 `validated` on the completed edit uses construction preparation. Its typed
 entry knows metadata was withdrawn, while the general raw-model construction
@@ -403,10 +419,11 @@ flowchart LR
   D -->|complete, no errors| V[ValidChatFile]
   D -->|tool failure| I[InternalFailure]
   D -->|provenance incomplete| P2[Completed findings and optional error count]
-  D -->|complete, at least one error| R[Completed findings and nonzero error count]
+  D -->|complete, at least one error| R[Completed findings, error count and timing evidence]
   I --> F[ValidationFailure]
   P2 --> F
   R --> F
+  V --> A[AlignedUtterance borrows its turn and computed alignments]
 ```
 
 `AlignedChatFile` is made only by aligning an admitted model, and it is the
@@ -415,8 +432,14 @@ only thing that validates into a `ValidChatFile`, so a proof records only its
 positions and diagnostics of utterances that have Phon findings. Validation
 consumes those results in source order from the same immutable aligned
 document.
-`ValidChatFile::aligned_utterances()` reads each utterance with the
-alignments validation checked, with no `Option`.
+On rejection, the model and its retained observations share the existing
+boxed payload. The outer error value stays small when wrapped by a parse
+attempt. Mutable release still withdraws the model's runtime evidence.
+`ValidChatFile::aligned_utterances()` yields each turn in file order. A
+successful `AlignedUtterance` borrows the turn and its already computed
+`AlignmentSet`, so subsequent reads need no lookup or recomputation. If the
+internal invariant breaks at the view boundary, the iterator returns that
+turn as an error in its original position.
 
 `AlignmentValidation` is a report's coverage, never a proof's.
 `ReportCoverage` combines `RuleSelection` with it for reports

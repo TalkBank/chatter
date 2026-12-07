@@ -12,7 +12,7 @@
 use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, BaseAnnotationChoice, CodeSwitchAnnotationNode, Placement, SourceBound,
-    SourceMember, code_switch_annotation::Choice0,
+    SourceMember, SourceSelectedMember, code_switch_annotation::Choice0,
 };
 use crate::model::ContentAnnotation;
 use crate::parser::node_span::span_of;
@@ -154,8 +154,8 @@ fn parse_code_switch<'tree>(
         errors,
     )?;
     let span = match view.body().part1() {
-        Choice0::Alternative0(SourceMember::Present(close))
-        | Choice0::Alternative1(SourceMember::Present(close)) => {
+        Choice0::Alternative0(SourceSelectedMember::Present(close))
+        | Choice0::Alternative1(SourceSelectedMember::Present(close)) => {
             let recovered = view.walk().children().iter().any(|(child, placement)| {
                 child.raw_node().start_byte() < close.raw_node().start_byte()
                     && matches!(placement, Placement::Listed(_) | Placement::Extra)
@@ -168,8 +168,8 @@ fn parse_code_switch<'tree>(
                 .map(CodeSwitchSpan::Explicit),
             SourceMember::Missing(_) | SourceMember::Absent => None,
         },
-        Choice0::Alternative0(SourceMember::Absent | SourceMember::Missing(_))
-        | Choice0::Alternative1(SourceMember::Absent | SourceMember::Missing(_))
+        Choice0::Alternative0(SourceSelectedMember::Missing(_))
+        | Choice0::Alternative1(SourceSelectedMember::Missing(_))
         | Choice0::Absent => None,
     };
     Ok(delegate_content_or_error(

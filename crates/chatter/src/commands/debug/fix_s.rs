@@ -22,10 +22,11 @@ pub fn run_fix_s(paths: &[PathBuf], commit: Commit) -> crate::exit_codes::Comman
     let mut appended_language_codes = 0usize;
 
     for path in files {
-        let Some(mut open) = InPlace::open(&parser, path) else {
+        let Some(open) = InPlace::open(&parser, path) else {
             refused_files += 1;
             continue;
         };
+        let mut open = open.begin_edit();
         let stats = match talkbank_transform::fix_s::rewrite_whole_utterance_language_switches(
             open.model_mut(),
         ) {

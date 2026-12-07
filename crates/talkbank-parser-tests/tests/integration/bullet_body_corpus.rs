@@ -500,7 +500,7 @@ fn reference_comment_edits_preserve_nontext_segments_and_wire_contracts() {
 /// Concurrency: [talkbank-parser-tests-bullet-body-corpus-isolation]
 #[test]
 fn rejected_main_bullets_survive_wire_and_refuse_timing_consumers() {
-    use talkbank_model::alignment::helpers::{ContentItem, walk_content};
+    use talkbank_model::model::MainTierBullet;
     use talkbank_model::{
         BulletState, ChatParser, ErrorCode, ErrorCollector, ErrorFreeChatFile, ParseProduct,
         ParseRefusal, TranscriptName,
@@ -560,20 +560,18 @@ fn rejected_main_bullets_survive_wire_and_refuse_timing_consumers() {
             let document = file;
 
             let utterance = document.utterances().next().expect("utterance");
-            assert!(utterance.main.content.has_unparsed_bullets());
             let mut rejected = Vec::new();
-            walk_content(&utterance.main.content.content, None, &mut |item| {
-                if let ContentItem::InternalBullet(BulletState::Unparsed { unparsed }) = item {
+            utterance.main.content.for_each_media_bullet(|bullet| {
+                if let BulletState::Unparsed { unparsed } = bullet.state() {
                     rejected.push(unparsed);
+                    if matches!(bullet, MainTierBullet::Terminal(_)) {
+                        assert!(
+                            utterance.media_bullet().is_none(),
+                            "a rejected terminal occupies the selected timing slot"
+                        );
+                    }
                 }
             });
-            if let Some(BulletState::Unparsed { unparsed }) = &utterance.main.content.bullet {
-                rejected.push(unparsed);
-                assert!(
-                    utterance.media_bullet().is_none(),
-                    "rejected terminal cannot promote internal timing"
-                );
-            }
             assert_eq!(rejected.len(), 1);
             for raw in rejected {
                 assert!(source.contains(raw.source()));

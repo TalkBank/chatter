@@ -58,7 +58,7 @@ impl ToTokens for Configuration {
 }
 
 /// Exclusive enforcement state; malformed syntax cannot become Active.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(crate) enum Enforcement {
     Active,
     Planned,
@@ -132,6 +132,9 @@ impl RegistryVariant {
     }
     pub(crate) const fn code(&self) -> &LitStr {
         &self.code.literal
+    }
+    pub(crate) const fn enforcement(&self) -> Enforcement {
+        self.enforcement
     }
     pub(crate) fn attributes(&self) -> &[Attribute] {
         &self.attributes
@@ -304,15 +307,6 @@ impl CompleteRegistry {
     }
     pub(crate) fn variants(&self) -> &[RegistryVariant] {
         &self.0.variants
-    }
-    pub(crate) fn variants_in(
-        &self,
-        enforcement: Enforcement,
-    ) -> impl Iterator<Item = &RegistryVariant> {
-        self.0
-            .variants
-            .iter()
-            .filter(move |variant| variant.enforcement == enforcement)
     }
 }
 

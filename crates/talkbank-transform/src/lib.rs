@@ -150,13 +150,13 @@ pub use self::pipeline::{
     AdmittedSourceChat, DeferredTimingSourceChat, DroppedContent, ErrorFreeSourceChat,
     IndexedConstruct, IndexedFreecode, IndexedHeader, IndexedLine, IndexedRetrace,
     IndexedSourceChat, IndexedUtterance, InternalCause, JsonRefusal, ModelLineIdx,
-    NormalizationSource, ParsedSourceChat, PipelineError, RetraceNesting, Rewrite, SourceChat,
-    SourceIndexRefusal, SourceText, Standing, StreamedChatFile, TimedBullet, ValidatedParseError,
-    chat_to_json, normalize_chat, parse_and_validate, parse_and_validate_named,
-    parse_and_validate_streaming, parse_and_validate_streaming_for_path,
-    parse_and_validate_streaming_named, parse_and_validate_streaming_with_parser,
-    parse_and_validate_with_parser, parse_error_free_validated, parse_file_and_validate,
-    parse_source_with_parser, parse_valid, parse_validated_with_parser,
+    NormalizationSource, ParsedSourceChat, PipelineError, Rewrite, SourceChat, SourceIndexRefusal,
+    SourceText, Standing, StreamedChatFile, TimedBullet, ValidatedParseError, chat_to_json,
+    normalize_chat, parse_and_validate, parse_and_validate_named, parse_and_validate_streaming,
+    parse_and_validate_streaming_for_path, parse_and_validate_streaming_named,
+    parse_and_validate_streaming_with_parser, parse_and_validate_with_parser,
+    parse_error_free_validated, parse_file_and_validate, parse_source_with_parser, parse_valid,
+    parse_validated_with_parser,
 };
 pub use self::presentation::SuppressedCodes;
 pub use self::rendering::{

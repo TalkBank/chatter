@@ -95,7 +95,10 @@ pub use projection::{
     MainWorSlotIndex, WorMainSourceSlot, WorMainTierProjection, WorSlotMembershipPolicy,
     WorSourceContent,
 };
-pub use stretch::WorUntranscribedStretch;
+use stretch::PlacedWorStretches;
+pub use stretch::{
+    MainWorStretchCount, MainWorStretchIndex, WorMainStretchDisposition, WorUntranscribedStretch,
+};
 
 mod correspondence;
 pub use correspondence::{
@@ -248,7 +251,7 @@ pub struct CountMatchedWorTimings<'main> {
     policy: WorSlotMembershipPolicy,
     tier: &'main WorTier,
     slots: Vec<CountMatchedWorSlot<'main>>,
-    stretches: Vec<CountMatchedWorStretch<'main>>,
+    stretches: PlacedWorStretches<CountMatchedWorStretch<'main>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -262,6 +265,7 @@ struct CountMatchedWorSlot<'main> {
 #[derive(Debug, PartialEq)]
 struct CountMatchedWorStretch<'main> {
     main: projection::ProjectedWorStretch<'main>,
+    index: MainWorStretchIndex,
     bullet: Option<&'main Bullet>,
 }
 
@@ -485,7 +489,7 @@ impl ObservedWorCounts {
             }
             projection::WorMainTierProjectionItem::Separator(..) => {}
         });
-        placement.finish(policy, lexical)
+        placement.finish(policy, lexical).map(|counts| counts.words)
     }
 
     pub(crate) const fn main(&self) -> MainWorSlotCount {

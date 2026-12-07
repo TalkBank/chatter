@@ -1,6 +1,8 @@
 //! Opt-in ordering of speech strictly outside a fully timed reference gem.
 use super::*;
-use talkbank_model::model::MediaTiming;
+use talkbank_model::ErrorFreeLine;
+use talkbank_model::model::{HeaderLine, MediaTiming};
+use talkbank_model::validation::DeferredTimingChatRef;
 
 /// Which exterior of the reference gem contains a complete donor interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,85 +72,84 @@ impl GemExteriorPlacement {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct TimedGem {
-    label: String,
+pub(super) struct TimedGem<'source> {
+    label: &'source str,
+    opening: &'source HeaderLine,
+    closing: &'source HeaderLine,
     /// The hull of every timed row inside the gem: an admitted interval.
     extent: MediaTiming,
 }
 
-impl TimedGem {
-    pub(super) fn bind(reference: &ChatFile, label: &str) -> Result<Self, MergeError> {
+impl<'source> TimedGem<'source> {
+    pub(super) fn bind(
+        reference: DeferredTimingChatRef<'source>,
+        label: &str,
+    ) -> Result<Self, MergeError> {
         // A unique, explicitly paired gem is required. Nested markers are not
         // flattened, and an untimed row cannot disappear from the extent proof.
+        let lines = reference.error_free_lines();
         let mut opening = None;
         let mut closing = None;
-        for (index, line) in reference.lines().iter().enumerate() {
-            let Line::Header(header) = line else {
-                continue;
+        let mut ordinal = 0;
+        for (index, line) in lines.iter().enumerate() {
+            let header = match line {
+                ErrorFreeLine::Header(header) => header,
+                ErrorFreeLine::Utterance(_) => {
+                    ordinal += 1;
+                    continue;
+                }
             };
             // Select the one marker slot this header fills; a second marker
             // with the same label is refused whichever side it is on.
-            let slot = if let Header::BeginGem { label: Some(value) } = header.as_ref()
+            let duplicate = if let Header::BeginGem { label: Some(value) } = header.as_ref()
                 && value.as_str() == label
             {
-                &mut opening
+                opening
+                    .replace((index, ordinal, header, value.as_str()))
+                    .is_some()
             } else if let Header::EndGem { label: Some(value) } = header.as_ref()
                 && value.as_str() == label
             {
-                &mut closing
+                closing.replace((index, header)).is_some()
             } else {
                 continue;
             };
-            if slot.replace(index).is_some() {
+            if duplicate {
                 return Err(MergeError::InvalidGemExterior);
             }
         }
-        let (Some(opening), Some(closing)) = (opening, closing) else {
+        let (Some((start, first_utterance, opening, label)), Some((end, closing))) =
+            (opening, closing)
+        else {
             return Err(MergeError::InvalidGemExterior);
         };
-        if opening >= closing {
-            return Err(MergeError::InvalidGemExterior);
-        }
         // The reference ordinal of the first row inside the gem, so a row whose
         // bullet does not admit is named in the reference's own utterance
         // space, as the merge's source walk names one.
-        let mut ordinal = reference.lines()[..=opening]
-            .iter()
-            .filter(|line| matches!(line, Line::Utterance(_)))
-            .count();
+        let interior = lines
+            .get(start + 1..end)
+            .ok_or(MergeError::InvalidGemExterior)?;
+        let mut ordinal = first_utterance;
         let mut extent: Option<MediaTiming> = None;
-        for line in &reference.lines()[opening + 1..closing] {
+        for line in interior.iter() {
             match line {
-                Line::Unreadable(_) | Line::Record(_) => return Err(MergeError::UnreadableLine),
-                Line::Utterance(row) => {
-                    let origin = ReferenceIdx(UtteranceIdx::new(ordinal));
+                ErrorFreeLine::Utterance(row) => {
+                    let origin = ReferenceIdx::new(UtteranceIdx::new(ordinal));
                     ordinal += 1;
-                    // Every row must be timed: an untimed row (no bullet, or
-                    // one kept as rejected source) cannot be left out of the
-                    // extent, so the gem is refused.
-                    let Some(bullet) = row
-                        .main
-                        .content
-                        .bullet
-                        .as_ref()
-                        .and_then(talkbank_model::BulletState::as_parsed)
-                    else {
-                        return Err(MergeError::InvalidGemExterior);
-                    };
                     // A timed row's bullet admits for any valid reference
                     // (E362), so this refusal is unreachable for one; it is
                     // reported as the non-positive timing it is, never folded
                     // into "untimed".
-                    let timing = bullet.timing.try_admit().map_err(|reason| {
-                        MergeError::NonPositiveTiming {
+                    let timing = row
+                        .terminal_timing()
+                        .map_err(|reason| MergeError::NonPositiveTiming {
                             origin: origin.into(),
                             reason,
-                        }
-                    })?;
+                        })?
+                        .ok_or(MergeError::InvalidGemExterior)?;
                     extent = Some(extent.map_or(timing, |hull| hull.hull(timing)));
                 }
-                Line::Header(header)
+                ErrorFreeLine::Header(header)
                     if matches!(
                         header.as_ref(),
                         Header::BeginGem { .. } | Header::EndGem { .. } | Header::LazyGem { .. }
@@ -156,65 +157,61 @@ impl TimedGem {
                 {
                     return Err(MergeError::InvalidGemExterior);
                 }
-                Line::Header(_) => {}
+                ErrorFreeLine::Header(_) => {}
             }
         }
         let Some(extent) = extent else {
             return Err(MergeError::InvalidGemExterior);
         };
         Ok(Self {
-            label: label.into(),
+            label,
+            opening,
+            closing,
             extent,
         })
     }
 
-    /// The closed "strictly before or strictly after" rule: a donor interval
-    /// is [`GemExterior::Before`] the gem when it ENDS before the gem's
-    /// earliest start (`end < start`), [`GemExterior::After`] when it STARTS
-    /// after the gem's latest end (`start > end`), and neither otherwise.
-    ///
-    /// Both comparisons are strict on closed endpoints, so a donor that
-    /// touches the gem (`donor.end == gem.start`, or `donor.start ==
-    /// gem.end`) is neither. This is deliberately not
-    /// [`MediaTiming::overlaps`], which is half-open and would call touching
-    /// intervals disjoint: placing a touching donor outside the gem would be
-    /// a policy change, not a refactor.
-    fn classify(&self, timing: MediaTiming) -> Option<GemExterior> {
-        if timing.end_ms() < self.extent.start_ms() {
-            Some(GemExterior::Before)
-        } else if timing.start_ms() > self.extent.end_ms() {
-            Some(GemExterior::After)
+    /// Transfer the admitted role while visiting its line in the same reference.
+    pub(super) fn marker_at(&self, reference_line: &HeaderLine) -> Option<GemMarker<'_>> {
+        let exterior = if std::ptr::eq(reference_line, self.opening) {
+            GemExterior::Before
+        } else if std::ptr::eq(reference_line, self.closing) {
+            GemExterior::After
         } else {
-            None
-        }
+            return None;
+        };
+        Some(GemMarker {
+            gem: self,
+            exterior,
+        })
     }
+}
 
-    /// The placement this policy decides for a donor utterance, timed by the
-    /// `timing` admitted with it, meeting one of this gem's markers, when it
-    /// decides one: a donor interval strictly
-    /// before the gem precedes its `@Bg`, one strictly after follows its
-    /// `@Eg`. Any other marker, label or interval decides nothing here.
-    ///
-    /// One answer carries both the direction ([`GemExteriorPlacement::exterior`])
-    /// and its evidence, so the two cannot be computed apart and disagree.
+/// One specific bound reference boundary and the exterior it can establish.
+#[derive(Clone, Copy)]
+pub(super) struct GemMarker<'gem> {
+    gem: &'gem TimedGem<'gem>,
+    exterior: GemExterior,
+}
+
+impl GemMarker<'_> {
+    /// Use the one comparison this boundary admits. Touching intervals
+    /// provide no exterior evidence at either marker.
     pub(super) fn place(
-        &self,
-        header: &Header,
+        self,
         donor: DonorIdx,
         timing: MediaTiming,
     ) -> Option<GemExteriorPlacement> {
-        let exterior = self.classify(timing)?;
-        let marker = match (header, exterior) {
-            (Header::BeginGem { label: Some(label) }, GemExterior::Before)
-            | (Header::EndGem { label: Some(label) }, GemExterior::After) => label,
-            _ => return None,
+        let outside = match self.exterior {
+            GemExterior::Before => timing.end_ms() < self.gem.extent.start_ms(),
+            GemExterior::After => timing.start_ms() > self.gem.extent.end_ms(),
         };
-        (marker.as_str() == self.label).then(|| GemExteriorPlacement {
+        outside.then(|| GemExteriorPlacement {
             donor,
-            label: self.label.clone(),
-            reference_interval: self.extent,
+            label: self.gem.label.to_owned(),
+            reference_interval: self.gem.extent,
             donor_interval: timing,
-            exterior,
+            exterior: self.exterior,
         })
     }
 }

@@ -1,9 +1,11 @@
 //! Source coordinates for a caller-selected donor projection.
 
 use super::*;
-use talkbank_model::SemanticEq;
-use talkbank_model::validation::starts_before;
+use ordered::SectionBracket;
+use std::num::NonZeroUsize;
+use talkbank_model::model::MediaTiming;
 use talkbank_model::validation::{DeferredTimingChatRef, DeferredTimingDocument};
+use talkbank_model::{ErrorFreeLine, ErrorFreeUtterance, SemanticEq};
 
 /// A selected transcript bound to its original header positions and parents,
 /// and to the one reference it will be merged into.
@@ -23,35 +25,64 @@ pub struct SourceBoundDonorSelection<'a> {
     original: &'a ChatFile,
     selected: DeferredTimingChatRef<'a>,
     parents: Vec<DonorIdx>,
-    headers: Vec<HeaderContext<'a>>,
+    headers: ResolvedHeaders,
     relative_order: Option<super::relative_order::OrderConstraints>,
-    timed_gem: Option<super::gem_exterior::TimedGem>,
+    timed_gem: Option<super::gem_exterior::TimedGem<'a>>,
     draft_order: super::draft_order::DraftOrderPolicy,
 }
 
 /// Header scope cannot carry a body bracket while claiming to be metadata.
-pub(super) enum HeaderContext<'a> {
+#[derive(Clone, Copy)]
+pub(super) enum HeaderContext {
     Opening,
-    Body(SourceHeaderBracket<'a>),
-    End,
+    Body(SectionBracket),
 }
 
-/// Neighbor facts borrow the actual immutable source bullets. A preceding
-/// start and end cannot come from different utterances or differ in presence.
-pub(super) struct SourceHeaderBracket<'a> {
-    previous: Option<&'a talkbank_model::model::Bullet>,
-    next: Option<&'a talkbank_model::model::Bullet>,
+#[derive(Default)]
+struct ResolvedHeaders {
+    opening: usize,
+    body: Vec<HeaderRun>,
 }
 
-impl SourceHeaderBracket<'_> {
-    pub(super) fn previous_start(&self) -> Option<u64> {
-        self.previous.map(|b| b.timing.start_ms)
+struct HeaderRun {
+    count: NonZeroUsize,
+    bracket: SectionBracket,
+}
+
+/// All pending headers since the last timed row share that predecessor and
+/// await the same successor. Only resolved runs enter the stored vector.
+#[derive(Default)]
+struct HeaderContexts {
+    resolved: ResolvedHeaders,
+    pending: usize,
+    previous: Option<MediaTiming>,
+}
+
+impl HeaderContexts {
+    fn observe_timed(&mut self, timing: MediaTiming) -> Result<(), MergeError> {
+        if self
+            .previous
+            .is_some_and(|before| timing.start_ms() < before.start_ms())
+        {
+            return Err(MergeError::InvalidDonorSelection);
+        }
+        self.resolve_pending(Some(timing));
+        self.previous = Some(timing);
+        Ok(())
     }
-    pub(super) fn previous_end(&self) -> Option<u64> {
-        self.previous.map(|b| b.timing.end_ms)
+
+    fn resolve_pending(&mut self, next: Option<MediaTiming>) {
+        if let Some(count) = NonZeroUsize::new(std::mem::take(&mut self.pending)) {
+            self.resolved.body.push(HeaderRun {
+                count,
+                bracket: SectionBracket::admit(self.previous, next),
+            });
+        }
     }
-    pub(super) fn next_start(&self) -> Option<u64> {
-        self.next.map(|b| b.timing.start_ms)
+
+    fn finish(mut self) -> ResolvedHeaders {
+        self.resolve_pending(None);
+        self.resolved
     }
 }
 
@@ -61,16 +92,9 @@ enum HeaderRegion {
     Body,
 }
 
-fn terminal_bullet(
-    row: &talkbank_model::Utterance,
-) -> Result<Option<&talkbank_model::Bullet>, MergeError> {
-    match row.main.content.bullet.as_ref() {
-        None => Ok(None),
-        Some(talkbank_model::BulletState::Parsed(bullet)) => Ok(Some(bullet)),
-        Some(talkbank_model::BulletState::Unparsed { .. }) => {
-            Err(MergeError::InvalidDonorSelection)
-        }
-    }
+fn terminal_timing(row: ErrorFreeUtterance<'_>) -> Result<Option<MediaTiming>, MergeError> {
+    row.terminal_timing()
+        .map_err(|_| MergeError::InvalidDonorSelection)
 }
 
 impl<'a> SourceBoundDonorSelection<'a> {
@@ -97,122 +121,76 @@ impl<'a> SourceBoundDonorSelection<'a> {
     ) -> Result<Self, MergeError> {
         let reference_proof = reference.deferred_timing_ref();
         let selected_proof = selected.deferred_timing_ref();
-        let original = original.deferred_timing_ref().document();
-        let selected = selected_proof.document();
-        let originals: Vec<_> = original.utterances().collect();
-        let selected_rows: Vec<_> = selected.utterances().collect();
-        if parents.len() != selected_rows.len() {
-            return Err(MergeError::InvalidDonorSelection);
-        }
-        let mut previous_parent = None;
-        for (parent, child) in parents.iter().zip(&selected_rows) {
-            let index = parent.utterance().raw();
-            let Some(source) = originals.get(index) else {
-                return Err(MergeError::InvalidDonorSelection);
-            };
-            if previous_parent.is_some_and(|previous| index < previous)
-                || source.main.speaker != child.main.speaker
-            {
-                return Err(MergeError::InvalidDonorSelection);
-            }
-            // A child replaces part of its parent, so a timed child lies inside a
-            // timed parent. Header brackets come from the original timeline; a
-            // child timed outside its parent would be placed against brackets
-            // that do not describe it.
-            if let (Some(parent_bullet), Some(child_bullet)) =
-                (terminal_bullet(source)?, terminal_bullet(child)?)
-                && (child_bullet.timing.start_ms < parent_bullet.timing.start_ms
-                    || child_bullet.timing.end_ms > parent_bullet.timing.end_ms)
-            {
-                return Err(MergeError::InvalidDonorSelection);
-            }
-            previous_parent = Some(index);
-        }
-        let mut next_bullets = vec![None; original.lines().len()];
-        let mut next = None;
-        for (index, line) in original.lines().iter().enumerate().rev() {
-            next_bullets[index] = next;
-            if let Line::Utterance(row) = line {
-                next = terminal_bullet(row)?.or(next);
-            }
-        }
-        let mut projected_headers = selected
-            .lines()
-            .iter()
-            .scan(0, |count, line| {
-                Some(match line {
-                    Line::Utterance(_) => {
-                        *count += 1;
-                        None
-                    }
-                    Line::Header(header) => Some((*count, header.as_ref())),
-                    // Admitted (`DeferredTimingDocument`): admission refused
-                    // any unreadable line, so none is counted here.
-                    Line::Unreadable(_) | Line::Record(_) => None,
-                })
-            })
-            .flatten();
-        let mut headers = Vec::new();
-        let (mut original_count, mut selected_count) = (0, 0);
-        let mut previous: Option<&talkbank_model::model::Bullet> = None;
+        let original = original.deferred_timing_ref();
+        let mut selected_lines = selected_proof.error_free_lines().iter();
+        let mut remaining_parents = parents.iter().peekable();
+        let mut headers = HeaderContexts::default();
+        let mut original_count = 0;
         let mut region = HeaderRegion::Opening;
-        for (index, line) in original.lines().iter().enumerate() {
+        for line in original.error_free_lines().iter() {
             match line {
-                // Admitted (`DeferredTimingDocument`): admission refused any unreadable line.
-                Line::Unreadable(_) | Line::Record(_) => return Err(MergeError::UnreadableLine),
-                Line::Utterance(row) => {
+                ErrorFreeLine::Utterance(row) => {
                     region = HeaderRegion::Body;
+                    let parent = DonorIdx::new(UtteranceIdx::new(original_count));
                     original_count += 1;
-                    while parents
-                        .get(selected_count)
-                        .is_some_and(|p| p.utterance().raw() < original_count)
+                    let parent_timing = terminal_timing(row)?;
+                    while remaining_parents
+                        .next_if(|&index| *index == parent)
+                        .is_some()
                     {
-                        selected_count += 1;
-                    }
-                    if let Some(bullet) = terminal_bullet(row)? {
-                        // The document's timeline: each terminal bullet
-                        // against the previous one, whoever spoke it.
-                        if previous
-                            .is_some_and(|before| starts_before(&before.timing, &bullet.timing))
+                        let Some(ErrorFreeLine::Utterance(child)) = selected_lines.next() else {
+                            return Err(MergeError::InvalidDonorSelection);
+                        };
+                        if row.main.speaker != child.main.speaker {
+                            return Err(MergeError::InvalidDonorSelection);
+                        }
+                        // Containment binds a timed child to the same original
+                        // timeline that supplies the section brackets.
+                        if let (Some(parent), Some(child)) =
+                            (parent_timing, terminal_timing(child)?)
+                            && (child.start_ms() < parent.start_ms()
+                                || child.end_ms() > parent.end_ms())
                         {
                             return Err(MergeError::InvalidDonorSelection);
                         }
-                        previous = Some(bullet);
+                    }
+                    if let Some(timing) = parent_timing {
+                        headers.observe_timed(timing)?;
                     }
                 }
-                Line::Header(header) => {
+                ErrorFreeLine::Header(header) => {
                     if matches!(
                         header.as_ref(),
                         Header::BeginGem { .. } | Header::EndGem { .. } | Header::LazyGem { .. }
                     ) {
                         region = HeaderRegion::Body;
                     }
-                    if !projected_headers.next().is_some_and(|(count, candidate)| {
-                        count == selected_count && header.as_ref().semantic_eq(candidate)
-                    }) {
+                    let Some(ErrorFreeLine::Header(candidate)) = selected_lines.next() else {
+                        return Err(MergeError::InvalidDonorSelection);
+                    };
+                    if !header.as_ref().semantic_eq(candidate.as_ref()) {
                         return Err(MergeError::InvalidDonorSelection);
                     }
-                    let context = match (header.as_ref(), region) {
-                        (Header::End, _) => HeaderContext::End,
-                        (_, HeaderRegion::Opening) => HeaderContext::Opening,
-                        (_, HeaderRegion::Body) => HeaderContext::Body(SourceHeaderBracket {
-                            previous,
-                            next: next_bullets[index],
-                        }),
-                    };
-                    headers.push(context);
+                    // @End is checked here but the donor's final marker is
+                    // never emitted, so it needs no ordering context.
+                    if !matches!(header.as_ref(), Header::End) {
+                        match region {
+                            HeaderRegion::Opening => headers.resolved.opening += 1,
+                            HeaderRegion::Body => headers.pending += 1,
+                        }
+                    }
                 }
             }
         }
-        if projected_headers.next().is_some() {
+        if remaining_parents.next().is_some() || selected_lines.next().is_some() {
             return Err(MergeError::InvalidDonorSelection);
         }
         Ok(Self {
             reference: reference_proof,
-            original,
+            original: original.document(),
             selected: selected_proof,
             parents,
-            headers,
+            headers: headers.finish(),
             relative_order: None,
             timed_gem: None,
             draft_order: super::draft_order::DraftOrderPolicy::Strict,
@@ -244,11 +222,11 @@ impl<'a> SourceBoundDonorSelection<'a> {
     /// reliability and scope.
     /// Does not authorize lexical deletion, speaker changes or new timestamps.
     pub fn with_timed_gem_exterior(mut self, label: &str) -> Result<Self, MergeError> {
-        self.timed_gem = Some(super::gem_exterior::TimedGem::bind(&self.reference, label)?);
+        self.timed_gem = Some(super::gem_exterior::TimedGem::bind(self.reference, label)?);
         Ok(self)
     }
 
-    pub(super) fn timed_gem(&self) -> Option<&super::gem_exterior::TimedGem> {
+    pub(super) fn timed_gem(&self) -> Option<&super::gem_exterior::TimedGem<'a>> {
         self.timed_gem.as_ref()
     }
 
@@ -272,8 +250,12 @@ impl<'a> SourceBoundDonorSelection<'a> {
     pub(super) fn original(&self) -> &'a ChatFile {
         self.original
     }
-    pub(super) fn headers(&self) -> &[HeaderContext<'a>] {
-        &self.headers
+    pub(super) fn headers(&self) -> impl Iterator<Item = HeaderContext> + '_ {
+        std::iter::repeat_n(HeaderContext::Opening, self.headers.opening).chain(
+            self.headers.body.iter().flat_map(|run| {
+                std::iter::repeat_n(HeaderContext::Body(run.bracket), run.count.get())
+            }),
+        )
     }
 }
 

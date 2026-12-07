@@ -2,7 +2,7 @@
 
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser::generated_views::{
-    AsRawNode, DateContentsNode, SourceMember, TimeDurationContentsNode, date_contents,
+    AsRawNode, DateContentsNode, SourceSelectedMember, TimeDurationContentsNode, date_contents,
     time_duration_contents,
 };
 use talkbank_parser_tests::repo_paths::workspace_root;
@@ -78,7 +78,7 @@ fn reference_and_spec_header_tokens_preserve_whole_value_selection() {
             } else {
                 continue;
             };
-            let SourceMember::Present(value) = value else {
+            let SourceSelectedMember::Present(value) = value else {
                 panic!("expected written header value: {value:?}");
             };
             assert_eq!(

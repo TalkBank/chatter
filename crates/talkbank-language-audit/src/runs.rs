@@ -1,11 +1,11 @@
 //! Runs of words that share one resolved language: what the detector judges.
 //!
 //! No CHAT walking and no language resolution happen here. Words come from
-//! [`talkbank_transform::extract::collect_utterance_content`] (the `%mor` extraction every
+//! [`talkbank_transform::extract::visit_utterance_words`] (the `%mor` extraction every
 //! NLP consumer reads), each word's language from
 //! [`talkbank_transform::extract::ExtractedWord::resolve_language`], and the utterance's
 //! baseline from [`talkbank_model::Utterance::baseline_language`], and each
-//! utterance's line from [`UtteranceLines::of`], the one key the repairs read
+//! utterance's line from [`ErrorFreeSourceChat::utterances_at_lines`], the one key the repairs read
 //! too. This module only groups: consecutive words of one utterance whose
 //! language AND whose reason for that language agree form one run.
 //!
@@ -27,8 +27,8 @@ use talkbank_model::{GoverningMarkKind, ShortcutScope, UtteranceLanguage};
 
 use super::text::RunText;
 use talkbank_transform::ErrorFreeSourceChat;
-use talkbank_transform::extract::{ExtractedWord, collect_utterance_content};
-use talkbank_transform::language_vetting::{MainTierLine, UnlocatedUtterance, UtteranceLines};
+use talkbank_transform::extract::{ExtractedWord, visit_utterance_words};
+use talkbank_transform::language_vetting::{MainTierLine, UnlocatedUtterance};
 
 /// Why a run has the language it is labelled with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -192,21 +192,26 @@ impl From<LanguageDeclarationError> for RunsRefusal {
 
 /// One utterance as the walk hands it to a collector: its line, the
 /// utterance, its words with their labels, and the declaration.
-pub(super) struct LabelledUtterance<'f, 'w> {
+struct LabelledUtterance<'f, 'w> {
     line: MainTierLine,
     utterance: &'f Utterance,
-    labelled: &'w [(Option<RunLabel>, &'w ExtractedWord)],
+    labelled: &'w mut Vec<LabelledWord>,
     declaration: DeclaredLanguagesRef<'f>,
 }
 
-impl LabelledUtterance<'_, '_> {
+struct LabelledWord {
+    label: Option<RunLabel>,
+    word: ExtractedWord,
+}
+
+impl<'w> LabelledUtterance<'_, 'w> {
     /// The words the utterance's own language governs: those whose label
     /// has `governing` provenance (Precode under a precode, Default without
     /// one).
     fn governed(&self, governing: Provenance) -> RunText {
-        RunText::of_words(self.labelled.iter().filter_map(|(label, word)| {
-            match label.as_ref().map(|label| label.provenance) {
-                Some(provenance) if provenance == governing => Some(word.text.as_str()),
+        RunText::of_words(self.labelled.iter().filter_map(|entry| {
+            match entry.label.as_ref().map(|label| label.provenance) {
+                Some(provenance) if provenance == governing => Some(entry.word.text.as_str()),
                 Some(_) | None => None,
             }
         }))
@@ -217,19 +222,26 @@ impl LabelledUtterance<'_, '_> {
     /// no label is counted, never judged).
     fn group(&self, mut run: impl FnMut(DetectionRun)) -> usize {
         let mut unlabelled_words = 0;
-        for stretch in self.labelled.chunk_by(|a, b| a.0 == b.0) {
+        for stretch in self.labelled.chunk_by(|a, b| a.label == b.label) {
             match stretch.first() {
-                Some((Some(label), _)) => run(DetectionRun {
+                Some(LabelledWord {
+                    label: Some(label), ..
+                }) => run(DetectionRun {
                     label: label.clone(),
-                    text: RunText::of_words(stretch.iter().map(|(_, word)| word.text.as_str())),
+                    text: RunText::of_words(stretch.iter().map(|entry| entry.word.text.as_str())),
                     line: self.line,
                 }),
-                Some((None, _)) => unlabelled_words += stretch.len(),
+                Some(LabelledWord { label: None, .. }) => unlabelled_words += stretch.len(),
                 // `chunk_by` never yields an empty stretch.
                 None => {}
             }
         }
         unlabelled_words
+    }
+    /// Retain selected words after grouping, leaving the scratch allocation
+    /// available for the next utterance.
+    fn into_words(self) -> impl Iterator<Item = ExtractedWord> + 'w {
+        self.labelled.drain(..).map(|entry| entry.word)
     }
 }
 
@@ -244,24 +256,26 @@ fn walk<'f>(
 ) -> Result<Declared, RunsRefusal> {
     let document = file.document();
     let declaration = document.language_declaration()?;
-    let lines = UtteranceLines::of(document, file.source())?;
-    let mut words = Vec::new();
-    for (line, utterance) in lines.iter().zip(document.utterances()) {
+    let mut labelled = Vec::new();
+    for located in file.utterances_at_lines() {
+        let located = located?;
+        let utterance = located.utterance();
         let baseline = utterance.baseline_language(Ok(declaration));
-        words.clear();
-        collect_utterance_content(
+        labelled.clear();
+        visit_utterance_words(
             &utterance.main.content.content,
             PositionalDomain::Mor,
-            &mut words,
+            |word| {
+                labelled.push(LabelledWord {
+                    label: label_of(&word, &baseline, declaration),
+                    word,
+                });
+            },
         );
-        let labelled: Vec<(Option<RunLabel>, &ExtractedWord)> = words
-            .iter()
-            .map(|word| (label_of(word, &baseline, declaration), word))
-            .collect();
         visit(LabelledUtterance {
-            line,
+            line: located.line(),
             utterance,
-            labelled: &labelled,
+            labelled: &mut labelled,
             declaration,
         });
     }
@@ -455,14 +469,16 @@ impl<'f> OrderInputs<'f> {
                 Provenance::Default => unmarked_runs.push(run),
                 Provenance::Precode | Provenance::WordMark | Provenance::Span => {}
             });
-            for (_, word) in utterance.labelled {
+            let line = utterance.line;
+            let source_utterance = utterance.utterance;
+            for word in utterance.into_words() {
                 if let Some(scope) = word.shortcut() {
                     shortcut_words.push(ShortcutWord {
-                        line: utterance.line,
+                        line,
                         scope,
                         text: RunText::of_words(std::iter::once(word.text.as_str())),
-                        utterance: utterance.utterance,
-                        word: (*word).clone(),
+                        utterance: source_utterance,
+                        word,
                     });
                 }
             }

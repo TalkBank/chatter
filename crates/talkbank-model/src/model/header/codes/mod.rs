@@ -42,6 +42,7 @@ pub use participant::{
     ParticipantOverflow, ParticipantWord, ParticipantWords, TooFewForOverflow,
 };
 pub use participant_role::{ParticipantRole, StandardRole};
+pub(crate) use relabel::{MergeAction, RelabelOutcome};
 pub use relabel::{Relabel, SameCode};
 pub use ses::{Ethnicity, SesCode, SesValue};
 pub use speaker::SpeakerCode;

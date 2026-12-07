@@ -200,21 +200,12 @@ impl VettedRepair for DropRedundantPrecodes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{code, run_repair};
+    use crate::test_support::{REDUNDANT_PRECODE_SOURCE as SOURCE, code, run_repair};
     use crate::vetted_repair::Spot;
 
     // Test state redundant-precode-embedded-bytes: authored CHAT bytes embedded in the test are
     // parsed by the native Tree-sitter parser and bound, through a source-bound edit, to an
     // evidence text the test writes; nothing touches disk.
-
-    const SOURCE: &str = "@UTF8\n@Begin\n@Languages:\tspa, eng\n\
-        @Participants:\tCHI Target_Child\n@ID:\tspa|test|CHI|||||Target_Child|||\n\
-        *CHI:\t[- spa] quiero el perro grande .\n\
-        *CHI:\t[- spa] I want the big dog .\n\
-        *CHI:\t[- spa] no .\n\
-        *CHI:\t[- spa] dame la pelota roja .\n\
-        *CHI:\t[- eng] I want the ball .\n\
-        *CHI:\tsin marca .\n@End\n";
 
     /// Guards: only redundant precodes whose vetting says Confirmed for the same code are
     ///   removed; one read as another language, one too short to judge, one with an item for
@@ -239,7 +230,7 @@ mod tests {
             item(10, "eng", "confirmed"),
             item(11, "spa", "confirmed"),
         ];
-        let (outcome, out) = run_repair(&DropRedundantPrecodes, SOURCE, "precodes", &items);
+        let (outcome, out) = run_repair(&DropRedundantPrecodes, SOURCE, &items);
         let line = |n| crate::test_support::line(n);
         assert_eq!(
             outcome.changed,

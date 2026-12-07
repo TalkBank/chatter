@@ -394,30 +394,33 @@ impl MainTier {
     ///
     /// Error-free admission refuses a document holding any of these, so no
     /// admitted owner holds one, whatever built it (a parse, an edit, JSON).
-    /// The scope is the one the indexed source parse reads: the tier's media
-    /// bullets ([`crate::model::TierContent::try_for_each_media_bullet`]) and
-    /// the content walk with no tier domain, which enters every container.
+    /// The ending and terminal bullet are separate slots. The tier's
+    /// structural walk checks all content nodes in one pass.
     pub(crate) fn holds_parser_recovery(&self) -> bool {
-        use crate::alignment::helpers::{ContentItem, try_walk_content};
+        use crate::model::{BulletState, ContentStructure, LeafContent, LeafRef};
         use std::ops::ControlFlow;
 
-        // A freecode whose code text is absent: recovered from `[^ ]` or
-        // kept as rejected source. Only freecodes are asked about; every
-        // other item is passed over, which is what `if let` says without a
-        // catch-all.
-        let codeless_freecode = || {
-            try_walk_content(&self.content.content, None, &mut |item| {
-                if let ContentItem::Freecode(freecode) = item
-                    && freecode.text().is_none()
-                {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            })
-            .is_break()
-        };
-        self.holds_unreadable() || self.content.has_unparsed_bullets() || codeless_freecode()
+        self.unreadable_ending.is_some()
+            || matches!(self.content.bullet, Some(BulletState::Unparsed { .. }))
+            || self
+                .content
+                .try_walk_structure(|node, _| match node {
+                    ContentStructure::Leaf(LeafRef {
+                        content:
+                            LeafContent::Unreadable(_)
+                            | LeafContent::InternalBullet(BulletState::Unparsed { .. }),
+                        ..
+                    }) => ControlFlow::Break(()),
+                    ContentStructure::Leaf(LeafRef {
+                        content: LeafContent::Freecode(freecode),
+                        ..
+                    }) if freecode.text().is_none() => ControlFlow::Break(()),
+                    ContentStructure::Word(_)
+                    | ContentStructure::Retrace(_)
+                    | ContentStructure::Group(_)
+                    | ContentStructure::Leaf(_) => ControlFlow::Continue(()),
+                })
+                .is_break()
     }
 }
 

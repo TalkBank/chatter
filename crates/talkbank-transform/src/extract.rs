@@ -3,17 +3,18 @@
 //! Walks the parsed CHAT content tree and collects words that are
 //! "alignable" for a given domain (Mor, Pho, Sin).
 //!
-//! # One walk, three sinks
+//! # One walk, several sinks
 //!
 //! `visit_extractable` (private) is the one owner of WHICH items are
 //! extracted and where a `%mor` run ends. It rides the model's bounded word walk
 //! ([`walk_words_bounded`]), which hands over every word-like leaf and a
 //! boundary wherever something else stood, and turns that into a stream of
 //! `Step`s: a word that may join its neighbours, an item that stands alone,
-//! or a break. Three sinks consume that one stream:
+//! or a break. Consumers of that stream include:
 //!
 //! - [`collect_utterance_content`] pushes every extracted item into a flat
 //!   vector and ignores run ends;
+//! - [`visit_utterance_words`] hands each item directly to a caller;
 //! - [`collect_mor_runs`] pushes the same items, built by the same function,
 //!   into runs that close at every run end;
 //! - [`count_utterance_content`] counts the items without building them.
@@ -172,6 +173,17 @@ pub fn collect_utterance_content(
     out: &mut Vec<ExtractedWord>,
 ) {
     extract_into(content, domain, out);
+}
+
+/// Visit the same items as [`collect_utterance_content`], in extraction
+/// order with utterance-local indices starting at zero. The visitor owns
+/// each extracted word as soon as it is available.
+pub fn visit_utterance_words(
+    content: &[UtteranceContent],
+    domain: PositionalDomain,
+    visit: impl FnMut(ExtractedWord),
+) {
+    extract_into(content, domain, &mut WordVisitor { visit, received: 0 });
 }
 
 /// How many items [`collect_utterance_content`] pushes for `content` in
@@ -454,6 +466,24 @@ impl ExtractionSink for Vec<ExtractedWord> {
     fn end_run(&mut self) {}
 }
 
+struct WordVisitor<F> {
+    visit: F,
+    received: usize,
+}
+
+impl<F: FnMut(ExtractedWord)> ExtractionSink for WordVisitor<F> {
+    fn received(&self) -> usize {
+        self.received
+    }
+
+    fn push(&mut self, word: ExtractedWord) {
+        (self.visit)(word);
+        self.received += 1;
+    }
+
+    fn end_run(&mut self) {}
+}
+
 /// Builds a [`MorRuns`] from the extraction stream.
 #[derive(Default)]
 struct MorRunsBuilder {
@@ -699,12 +729,13 @@ mod tests {
     /// Counting is extraction's own walk with a counter for a sink: on reference
     /// CHAT carrying replacements, retraces, groups and tag-marker separators,
     /// every item in every domain counts exactly what collecting it pushes.
-    /// Guards: Extraction counting agrees with emitted values in every positional domain.
+    /// Guards: The flat visitor emits consecutive indices from zero, and
+    /// counting agrees with its emissions in every positional domain.
     /// Kind: contract
     /// Not a type: Closed positional domains select one bounded word stream. Private MorRun
     ///   construction requires a first word, and each partition carries its selected words and
     ///   indices. Four reference annotation families exercise actual replacement retrace group and
-    ///   separator selection through distinct counter and collecting sinks.
+    ///   separator selection and the independent index bookkeeping of the visitor.
     /// State: [talkbank-transform-extract-state]
     /// Concurrency: [talkbank-transform-extract-isolation]
     #[test]
@@ -726,13 +757,13 @@ mod tests {
                         PositionalDomain::Pho,
                         PositionalDomain::Sin,
                     ] {
-                        let mut words = Vec::new();
-                        collect_utterance_content(item, domain, &mut words);
-                        assert_eq!(count_utterance_content(item, domain), words.len());
-                        tag_separators += words
-                            .iter()
-                            .filter(|word| word.raw_text.as_str() == "\u{201E}")
-                            .count();
+                        let mut emitted = 0;
+                        visit_utterance_words(item, domain, |word| {
+                            assert_eq!(word.utterance_word_index, WordIdx::new(emitted));
+                            tag_separators += usize::from(word.raw_text.as_str() == "\u{201E}");
+                            emitted += 1;
+                        });
+                        assert_eq!(count_utterance_content(item, domain), emitted);
                     }
                 }
             }

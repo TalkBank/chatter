@@ -90,8 +90,8 @@ chatter experimental speakers rediarize INPUT.cha --turns TURNS.json \
 }
 ```
 
-- `source`: the turns file's provenance, passed through (`null` if the
-  turns file carried none).
+- `source`: the producer label from the same turns input used for
+  attribution (`null` when that input carries no label).
 - `reassigned` / `unchanged`: utterance counts. `unchanged` includes
   flagged utterances (they kept their speaker), so the file's total
   total utterance count, including utterances without bullets, is

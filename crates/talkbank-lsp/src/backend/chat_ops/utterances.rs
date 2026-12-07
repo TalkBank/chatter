@@ -11,11 +11,11 @@ use crate::backend::chat_file_cache::with_required_analysis;
 
 /// Minimal utterance information returned to coder mode.
 #[derive(Serialize)]
-struct UtteranceInfo {
+struct UtteranceInfo<'source> {
     /// Zero-based line number for the main tier.
     line: usize,
     /// Speaker code for the utterance.
-    speaker: String,
+    speaker: &'source str,
     /// Whether the utterance already has a `%cod` tier.
     has_cod: bool,
 }
@@ -34,7 +34,7 @@ pub(crate) fn handle_get_utterances(
 /// Extract zero-based line, speaker, and `%cod` presence for each utterance.
 fn extract_utterances(
     document: &AnalyzedRevision,
-) -> Result<Vec<UtteranceInfo>, crate::backend::LspBackendError> {
+) -> Result<Vec<UtteranceInfo<'_>>, crate::backend::LspBackendError> {
     let chat_file = document.file();
     let line_index = document.line_index();
     chat_file
@@ -56,7 +56,7 @@ fn extract_utterances(
 
                 Some(location.map(|span| UtteranceInfo {
                     line: line_index.byte_to_line(span.start()),
-                    speaker: utterance.main.speaker.as_str().to_string(),
+                    speaker: utterance.main.speaker.as_str(),
                     has_cod,
                 }))
             } else {

@@ -74,7 +74,8 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
     use talkbank_model::ErrorCode;
     use talkbank_model::model::{ContentAnnotation, Descend};
     use talkbank_parser::generated_views::{
-        AsRawNode, CodeSwitchAnnotationNode, SourceMember, code_switch_annotation::Choice0,
+        AsRawNode, CodeSwitchAnnotationNode, SourceMember, SourceSelectedMember,
+        code_switch_annotation::Choice0,
     };
 
     #[derive(Debug)]
@@ -159,8 +160,8 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
             )
             .expect("annotation placement");
             let observed = match view.body().part1() {
-                Choice0::Alternative0(SourceMember::Present(_))
-                | Choice0::Alternative1(SourceMember::Present(_)) => {
+                Choice0::Alternative0(SourceSelectedMember::Present(_))
+                | Choice0::Alternative1(SourceSelectedMember::Present(_)) => {
                     let texts: Vec<_> = view
                         .walk()
                         .children()
@@ -180,8 +181,8 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
                         format!("code-recovery:{other:?}")
                     }
                 },
-                other @ (Choice0::Alternative0(SourceMember::Missing(_) | SourceMember::Absent)
-                | Choice0::Alternative1(SourceMember::Missing(_) | SourceMember::Absent)
+                other @ (Choice0::Alternative0(SourceSelectedMember::Missing(_))
+                | Choice0::Alternative1(SourceSelectedMember::Missing(_))
                 | Choice0::Absent) => format!("close-recovery:{other:?}"),
             };
             carriers.push(observed);

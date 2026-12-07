@@ -1,62 +1,12 @@
-//! A total assignment of top-level content items to the children of a split,
-//! and the one owner of "is this content node a retrace".
+//! A total assignment of top-level content items to the children of a split.
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use talkbank_model::model::{NonEmptyVec, Retrace, UtteranceContent};
+use talkbank_model::ErrorFreeUtterance;
+use talkbank_model::model::{ContentStructure, NonEmptyVec, UtteranceContent};
 
 use super::source_slots::{OccupiedRoot, SplitSourceSlots};
 use super::{AdmittedEndings, BoundaryTerminator, EarlierChildEndings, SplitRefusal};
-
-/// The retrace this content node is, in EITHER spelling, or `None`.
-///
-/// One owner for the question, because the answer is what decides whether a
-/// node binds forward to its material. It was written inline as
-/// `matches!(item, UtteranceContent::Retrace(_))`, and when chatter v0.10.0
-/// added `AnnotatedRetrace` that expression silently started answering "no"
-/// for every retrace carrying an error code: the crate compiled, and the
-/// stranding regression this module documents came back for exactly the
-/// utterances a transcriber had annotated. A `matches!` is a catch-all wearing
-/// a macro. The exhaustive match below makes a third spelling a compile error.
-///
-/// Returns the NODE rather than a bool: the two spellings differ only in
-/// carrying the annotations that follow the marker, so a caller that later
-/// needs the retraced material has it, and a predicate that answers `true`
-/// and throws the answer away cannot be extended without being rewritten.
-pub(super) fn as_retrace(item: &UtteranceContent) -> Option<&Retrace> {
-    match item {
-        UtteranceContent::Retrace(retrace) => Some(retrace),
-        UtteranceContent::AnnotatedRetrace(annotated) => Some(&annotated.inner),
-        UtteranceContent::Word(_)
-        | UtteranceContent::AnnotatedWord(_)
-        | UtteranceContent::ReplacedWord(_)
-        | UtteranceContent::Event(_)
-        | UtteranceContent::AnnotatedEvent(_)
-        | UtteranceContent::Pause(_)
-        | UtteranceContent::Group(_)
-        | UtteranceContent::AnnotatedGroup(_)
-        | UtteranceContent::Quotation(_)
-        | UtteranceContent::AnnotatedQuotation(_)
-        | UtteranceContent::PhoGroup(_)
-        | UtteranceContent::SinGroup(_)
-        | UtteranceContent::Action(_)
-        | UtteranceContent::AnnotatedAction(_)
-        | UtteranceContent::OrphanAnnotation(_)
-        | UtteranceContent::Unreadable(_)
-        | UtteranceContent::Freecode(_)
-        | UtteranceContent::Separator(_)
-        | UtteranceContent::OverlapPoint(_)
-        | UtteranceContent::InternalBullet(_)
-        | UtteranceContent::LongFeatureBegin(_)
-        | UtteranceContent::LongFeatureEnd(_)
-        | UtteranceContent::UnderlineBegin(_)
-        | UtteranceContent::UnderlineEnd(_)
-        | UtteranceContent::NonvocalBegin(_)
-        | UtteranceContent::NonvocalEnd(_)
-        | UtteranceContent::NonvocalSimple(_)
-        | UtteranceContent::OtherSpokenEvent(_) => None,
-    }
-}
 
 /// One nonempty, contiguous slice of the producing main-tier content.
 /// Only partition admission constructs this; readers cannot pair it with a
@@ -94,7 +44,7 @@ pub(super) enum ChildPosition {
 /// Both endpoint fields are mandatory; optional interior groups cannot erase
 /// either endpoint. Count, content and affiliations have this single owner.
 pub(super) struct ContentItemGroups<'source, Affiliation = ()> {
-    source: &'source talkbank_model::model::Utterance,
+    source: ErrorFreeUtterance<'source>,
     first: ContentGroup<'source, Affiliation>,
     interior: Vec<ContentGroup<'source, Affiliation>>,
     last: ContentGroup<'source, Affiliation>,
@@ -103,15 +53,19 @@ pub(super) struct ContentItemGroups<'source, Affiliation = ()> {
 
 /// Rebuilt children with the admitted partition's cardinality.
 /// Construction and length-changing access stay private to this producer.
-pub(super) struct RebuiltChildren(Vec<talkbank_model::model::Utterance>);
+pub(super) struct RebuiltChildren(NonEmptyVec<talkbank_model::model::Utterance>);
 
 impl RebuiltChildren {
+    pub(super) fn first_mut(&mut self) -> &mut talkbank_model::model::Utterance {
+        &mut self.0.as_mut_slice()[0]
+    }
+
     pub(super) fn as_mut_slice(&mut self) -> &mut [talkbank_model::model::Utterance] {
-        &mut self.0
+        self.0.as_mut_slice()
     }
 
     pub(super) fn into_vec(self) -> Vec<talkbank_model::model::Utterance> {
-        self.0
+        self.0.into_vec()
     }
 }
 
@@ -187,7 +141,7 @@ impl ContentStart {
                     let gap_start = left.content_index + 1;
                     let content_index = items[gap_start..right.content_index]
                         .iter()
-                        .position(|item| as_retrace(item).is_some())
+                        .position(|item| matches!(item.structure(), ContentStructure::Retrace(_)))
                         .map_or(right.content_index, |offset| gap_start + offset);
                     return Ok(Self {
                         content_index,
@@ -231,7 +185,7 @@ impl<'source, Affiliation> ContentItemGroups<'source, Affiliation> {
         };
 
         let source = slots.source();
-        let items = &source.main.content.content;
+        let items = &source.utterance().main.content.content;
         let mut pairs = preceding_roots.iter().zip(slots.roots().iter().skip(1));
         let mut current =
             ContentStart::after_roots(*boundaries.first(), items, &mut pairs, last_root)?;
@@ -284,7 +238,7 @@ impl<'source, Affiliation> ContentItemGroups<'source, Affiliation> {
             .chain(std::iter::once(&self.last))
     }
 
-    pub(super) fn source(&self) -> &'source talkbank_model::model::Utterance {
+    pub(super) fn source(&self) -> ErrorFreeUtterance<'source> {
         self.source
     }
 
@@ -308,17 +262,18 @@ impl<'source, Affiliation> ContentItemGroups<'source, Affiliation> {
             &ContentGroup<'source, Affiliation>,
         ) -> talkbank_model::model::Utterance,
     ) -> RebuiltChildren {
-        let mut children = Vec::with_capacity(self.group_count());
-        children.push(make_child(
+        let first = make_child(
             ChildPosition::First(self.endings.at(self.first.index)),
             &self.first,
-        ));
-        children.extend(
-            self.interior.iter().map(|group| {
-                make_child(ChildPosition::Interior(self.endings.at(group.index)), group)
-            }),
         );
-        children.push(make_child(ChildPosition::Last, &self.last));
-        RebuiltChildren(children)
+        let following = self
+            .interior
+            .iter()
+            .map(|group| (ChildPosition::Interior(self.endings.at(group.index)), group))
+            .chain(std::iter::once((ChildPosition::Last, &self.last)));
+        RebuiltChildren(NonEmptyVec::new(
+            first,
+            following.map(|(position, group)| make_child(position, group)),
+        ))
     }
 }

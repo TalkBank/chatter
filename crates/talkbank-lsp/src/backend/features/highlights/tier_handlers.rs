@@ -75,7 +75,7 @@ pub(super) fn highlights_from_gra_tier(
     source_view: &NativeUtteranceView<'_>,
 ) -> Option<Vec<DocumentHighlight>> {
     let view = GraView::new(source_view)?;
-    let link = view.at_target()?.into_link()?;
+    let link = view.at_target()?;
     let lines = source_view.cursor().line_index();
     let mut highlights = Vec::with_capacity(3);
     if let Some(span) = link.host().source().location().span() {

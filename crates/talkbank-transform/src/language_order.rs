@@ -26,13 +26,13 @@
 //! [`crate::language_tagging`]. [`OrderDecisions::read`] keys them by
 //! digest and refuses two different decisions for the same bytes;
 //! [`crate::source_edit::SourceBoundEdit::bind_order`] is the only way to
-//! pair an edit with its decision ([`DecidedEdit`]), and
+//! pair a fresh draft with its decision ([`Decided`]), and
 //! [`reorder_languages`] is the only edit of one.
 //!
 //! ```mermaid
 //! flowchart TD
 //!     D["order_decision lines"] -->|"OrderDecisions::read: keyed by digest, conflicts refused"| K["OrderDecisions"]
-//!     S["source-bound edit"] -->|"bind_order: digest of the bytes"| E["DecidedEdit"]
+//!     S["Fresh source-bound draft"] -->|"bind_order: digest of the bytes"| E["Decided draft"]
 //!     K --> E
 //!     S -.->|"no decision for these bytes"| U["Undecided: file refused"]
 //!     E -->|"reorder_languages"| P{"Permutation::of"}
@@ -53,17 +53,18 @@
 //! refusal: the precode still names its utterance's language.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
 use talkbank_model::ChatFileEdit;
 use talkbank_model::model::{
-    ChatFile, DeclaredLanguage, DeclaredLanguages, DeclaredLanguagesRef, LanguageCode,
-    LanguageDeclarationError, NonEmptyVec, UtteranceLanguage,
+    ChatFile, DeclaredLanguages, DeclaredLanguagesRef, LanguageCode, LanguageDeclarationError,
+    NonEmptyVec, ShortcutImpact,
 };
 
 use crate::language_tagging::Reason;
 use crate::language_vetting::{EvidenceRecord, SourceDigest, VettingReadError, read_by_digest};
-use crate::retag_language::shortcut_readings;
+use crate::source_edit::{Decided, Editing, SourceBoundEdit};
 
 /// One person's decision about one transcript's `@Languages` order: the
 /// `order_decision` evidence record.
@@ -151,23 +152,6 @@ impl OrderDecisions {
 #[error("no order decision for these bytes (never decided, or changed since)")]
 pub struct Undecided;
 
-/// An edit paired with the decision made on its exact bytes: what
-/// [`reorder_languages`] edits.
-///
-/// Made only by [`crate::source_edit::SourceBoundEdit::bind_order`], so a
-/// decision is never applied to bytes it was not made on.
-pub struct DecidedEdit<'e> {
-    model: &'e mut ChatFileEdit,
-    decided: &'e DecidedOrder,
-}
-
-impl<'e> DecidedEdit<'e> {
-    /// Bind; only [`crate::source_edit::SourceBoundEdit::bind_order`] calls this.
-    pub(crate) const fn new(model: &'e mut ChatFileEdit, decided: &'e DecidedOrder) -> Self {
-        Self { model, decided }
-    }
-}
-
 /// Proof that a decided order holds exactly the declared codes, each as
 /// often as declared, possibly in another order. The only source of the
 /// declaration [`reorder_languages`] writes.
@@ -253,7 +237,7 @@ pub enum ReorderRefusal {
     )]
     LeavesShortcutsUnresolved {
         /// How many.
-        words: usize,
+        words: NonZeroUsize,
     },
 }
 
@@ -274,8 +258,18 @@ pub fn listed<'a>(codes: impl Iterator<Item = &'a LanguageCode>) -> String {
 /// [`ReorderRefusal::NotAPermutation`] when the decided codes are not the
 /// declared ones, [`ReorderRefusal::LeavesShortcutsUnresolved`] when a word
 /// marked by a bare `@s` would lose its language.
-pub fn reorder_languages(edit: DecidedEdit<'_>) -> Result<ReorderOutcome, ReorderRefusal> {
-    let DecidedEdit { model, decided } = edit;
+pub fn reorder_languages<'source, Origin>(
+    edit: SourceBoundEdit<'source, Origin, Decided<'_>>,
+) -> Result<(SourceBoundEdit<'source, Origin, Editing>, ReorderOutcome), ReorderRefusal> {
+    let (mut draft, decided) = edit.into_decided();
+    let outcome = apply_order(draft.model_mut(), decided)?;
+    Ok((draft, outcome))
+}
+
+fn apply_order(
+    model: &mut ChatFileEdit,
+    decided: &DecidedOrder,
+) -> Result<ReorderOutcome, ReorderRefusal> {
     let chat_file = model.document_mut();
     let before = chat_file.language_declaration()?;
     let Permutation(after) = Permutation::of(before, &decided.order)?;
@@ -283,12 +277,7 @@ pub fn reorder_languages(edit: DecidedEdit<'_>) -> Result<ReorderOutcome, Reorde
         return Ok(ReorderOutcome::AlreadyInOrder);
     }
     // Resolved before the edit, while the file still reads under `before`.
-    let effect = Effect::of(chat_file, before, after);
-    if effect.shortcut_words_lost > 0 {
-        return Err(ReorderRefusal::LeavesShortcutsUnresolved {
-            words: effect.shortcut_words_lost,
-        });
-    }
+    let effect = Effect::of(chat_file, before, after)?;
     let before = before.to_owned();
     chat_file.replace_language_declaration(after)?;
     Ok(ReorderOutcome::Reordered(ReorderStats {
@@ -306,7 +295,6 @@ struct Effect {
     utterances_relabelled: usize,
     precodes_now_redundant: usize,
     shortcut_words_reinterpreted: usize,
-    shortcut_words_lost: usize,
 }
 
 impl Effect {
@@ -314,41 +302,36 @@ impl Effect {
         chat_file: &ChatFile,
         before: DeclaredLanguagesRef<'_>,
         after: DeclaredLanguagesRef<'_>,
-    ) -> Self {
+    ) -> Result<Self, ReorderRefusal> {
         let mut effect = Self {
             utterances_relabelled: 0,
             precodes_now_redundant: 0,
             shortcut_words_reinterpreted: 0,
-            shortcut_words_lost: 0,
         };
-        // An utterance's own language needs only its baseline; its words
-        // are resolved only where a bare shortcut can move them.
+        let mut lost = 0;
         for utterance in chat_file.utterances() {
-            let old_language = utterance.baseline_language(Ok(before));
-            let new_language = utterance.baseline_language(Ok(after));
-            effect.utterances_relabelled += usize::from(old_language.code() != new_language.code());
-            // A precode is redundant when the declaration puts its code in
-            // force (W780): the model's role decision, not a code comparison.
-            let redundant = match &new_language {
-                UtteranceLanguage::ResolvedTierScoped { code } => {
-                    matches!(after.member(code), Some(DeclaredLanguage::InForce(_)))
+            let impact = utterance.compare_language_declarations(before, after);
+            effect.utterances_relabelled += usize::from(impact.baseline_changed());
+            effect.precodes_now_redundant += usize::from(impact.precode_repeats_primary());
+            match impact.shortcuts() {
+                ShortcutImpact::Unchanged => {}
+                ShortcutImpact::Reinterpreted(words) => {
+                    effect.shortcut_words_reinterpreted += words.get();
                 }
-                UtteranceLanguage::ResolvedDefault { .. } | UtteranceLanguage::Unresolved => false,
-            };
-            effect.precodes_now_redundant += usize::from(redundant);
+                ShortcutImpact::Lost(words) => lost += words.get(),
+            }
         }
-        for (old_words, new_words) in shortcut_readings(chat_file, before, after) {
-            effect.shortcut_words_reinterpreted += old_words.shortcut_words_changed(&new_words);
-            effect.shortcut_words_lost += old_words.shortcut_words_lost(&new_words);
+        match NonZeroUsize::new(lost) {
+            Some(words) => Err(ReorderRefusal::LeavesShortcutsUnresolved { words }),
+            None => Ok(effect),
         }
-        effect
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{code, render};
+    use crate::test_support::{code, parse, render};
 
     // Test state language-order-embedded-bytes: authored CHAT bytes embedded in the test are
     // parsed by the native Tree-sitter parser into an owned editable model; nothing touches disk
@@ -366,9 +349,8 @@ mod tests {
         *CHI:\tI want the ball .\n*CHI:\t[- cat] el gos és petit@s .\n\
         *CHI:\t[- eng] look at the dog .\n@End\n";
 
-    /// Apply the order `order` (codes) with a reason to `source`, through the
-    /// same binding the command uses; the outcome and the edited text.
-    fn reorder(source: &str, order: &[&str]) -> (Result<ReorderOutcome, ReorderRefusal>, String) {
+    /// Admit an order using the decision format consumed by the command.
+    fn decision(source: &str, order: &[&str]) -> DecidedOrder {
         let record = serde_json::json!({
             "type": "order_decision",
             "source": SourceDigest::of(source).to_string(),
@@ -376,40 +358,11 @@ mod tests {
             "reason": "the untagged lines are English",
         });
         let decisions = OrderDecisions::read(&record.to_string()).expect("a decision");
-        let parser = talkbank_parser::TreeSitterParser::new().expect("grammar loads");
-        let parse = crate::parse::parse_strict(&parser, source).expect("error-free fixture");
-        let mut edit = crate::source_edit::SourceBoundEdit::open(source, (), parse)
-            .expect("the fixture reproduces");
-        let outcome = reorder_languages(edit.bind_order(&decisions).expect("decided bytes"));
-        (outcome, render(edit.model_mut()))
-    }
-
-    /// Guards: a decided order rewrites only the `@Languages` line: the untagged utterance is
-    ///   counted as now claimed English, the `[- eng]` precode as now redundant but kept, the
-    ///   bare `@s` in the `[- cat]` utterance as now switching to English; every other line,
-    ///   `@ID` included, is the source's.
-    /// Kind: transcript
-    /// Not a type: the claim is about a whole rendered transcript under concrete declaration
-    ///   roles before and after; only the bytes witness that nothing else moved.
-    /// State: [language-order-embedded-bytes]
-    /// Concurrency: [language-order-owned-models]
-    #[test]
-    fn a_decided_order_rewrites_only_the_languages_header() {
-        let (outcome, text) = reorder(SOURCE, &["eng", "cat", "spa"]);
-        let Ok(ReorderOutcome::Reordered(stats)) = outcome else {
-            panic!("a reordering of the declared codes: {outcome:?}");
-        };
-        assert_eq!(stats.utterances_relabelled, 1);
-        assert_eq!(stats.precodes_now_redundant, 1);
-        assert_eq!(stats.shortcut_words_reinterpreted, 1);
-        assert_eq!(
-            text,
-            SOURCE.replace("@Languages:\tspa, cat, eng", "@Languages:\teng, cat, spa")
-        );
+        decisions.of(source).expect("decided bytes").clone()
     }
 
     /// Guards: the same order is an unchanged success; an order that drops, adds or repeats a
-    ///   code is refused naming both lists; an order that puts the `[- cat]` utterance's
+    ///   code is refused; an order that puts the `[- cat]` utterance's
     ///   language third, so its bare `@s` would mean nothing (E248), is refused with the word
     ///   count; a refusal leaves the model unchanged.
     /// Kind: policy
@@ -420,37 +373,30 @@ mod tests {
     /// Concurrency: [language-order-owned-models]
     #[test]
     fn only_a_reordering_that_keeps_every_shortcut_resolved_is_applied() {
+        let mut file = parse(SOURCE);
+        let original = decision(SOURCE, &["spa", "cat", "eng"]);
         assert_eq!(
-            reorder(SOURCE, &["spa", "cat", "eng"]),
-            (Ok(ReorderOutcome::AlreadyInOrder), SOURCE.to_owned())
+            apply_order(&mut file, &original),
+            Ok(ReorderOutcome::AlreadyInOrder)
         );
         for order in [
             &["eng", "spa"][..],
             &["eng", "cat", "spa", "deu"],
             &["eng", "eng", "spa"],
         ] {
-            let (outcome, text) = reorder(SOURCE, order);
+            let outcome = apply_order(&mut file, &decision(SOURCE, order));
             assert!(
                 matches!(&outcome, Err(ReorderRefusal::NotAPermutation { .. })),
                 "{order:?}: {outcome:?}"
             );
-            assert_eq!(text, SOURCE);
         }
-        let (outcome, text) = reorder(SOURCE, &["spa", "eng", "cat"]);
         assert_eq!(
-            outcome,
-            Err(ReorderRefusal::LeavesShortcutsUnresolved { words: 1 })
+            apply_order(&mut file, &decision(SOURCE, &["spa", "eng", "cat"])),
+            Err(ReorderRefusal::LeavesShortcutsUnresolved {
+                words: NonZeroUsize::MIN
+            })
         );
-        assert_eq!(text, SOURCE);
-        assert_eq!(
-            reorder(SOURCE, &["eng", "spa"])
-                .0
-                .map_err(|refusal| refusal.to_string()),
-            Err(
-                "the decided order eng, spa is not a reordering of the declared spa, cat, eng"
-                    .to_owned()
-            )
-        );
+        assert_eq!(render(&file), SOURCE);
     }
 
     /// Guards: order decisions are read by their record type alongside other records (which

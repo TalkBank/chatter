@@ -1647,6 +1647,14 @@ example = "rules/E722/no-root.cha"
 reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra with no root"
 
 [[stricter]]
+example = "rules/E722/nonsequential-rootless.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra with no root and out-of-order indices"
+
+[[stricter]]
+example = "rules/E723/two-head-zero-roots.cha"
+reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra with two head-zero roots"
+
+[[stricter]]
 example = "rules/E723/two-roots.cha"
 reason = "maintainer ruling 2026-12-02: CHECK is not the reference for %mor/%gra, which follow UD (maintainer's standing ruling): %gra with two roots"
 
@@ -1989,6 +1997,26 @@ reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by
 [[stricter]]
 example = "rules/E773/prefix-diacritic-cannot-separate-a-ligature-from-its-base.cha"
 reason = "maintainer ruling 2026-12-02: Chatter validates Phon tiers natively by the Phon specification (maintainer's standing ruling): a Phon source word outside the Phon inventory"
+
+[[stricter]]
+example = "rules/E773/a-length-mark-cannot-follow-a-compound-marker.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates native Phon source phone boundaries under definition D8"
+
+[[stricter]]
+example = "rules/E773/a-reversal-stroke-cannot-follow-a-length-mark.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates native Phon source phone boundaries under definition D8"
+
+[[stricter]]
+example = "rules/E773/a-reversal-stroke-needs-an-open-phone.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates native Phon source phone boundaries under definition D8"
+
+[[stricter]]
+example = "rules/E773/a-tone-number-cannot-interrupt-a-phonetic-prefix.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates native Phon source phone boundaries under definition D8"
+
+[[stricter]]
+example = "rules/E773/an-intraword-pause-cannot-interrupt-a-phonetic-prefix.cha"
+reason = "maintainer ruling 2026-12-02: Chatter validates native Phon source phone boundaries under definition D8"
 
 [[stricter]]
 example = "rules/E773/without-a-companion-a-bad-word-inside-a-phonetic-group.cha"

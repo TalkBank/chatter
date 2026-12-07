@@ -162,7 +162,10 @@ fn collect_for<D: PositionDomain>(content: &[UtteranceContent], domain: D) -> Ve
 
 mod mor_positions;
 mod phon_positions;
-pub use mor_positions::{MorPosition, try_visit_mor_positions, visit_mor_positions};
+pub use mor_positions::{
+    MorLexicalPosition, MorPosition, MorPositionPayload, try_visit_mor_positions,
+    visit_mor_positions,
+};
 pub use phon_positions::{
     PhoPosition, SinPosition, try_visit_pho_positions, try_visit_sin_positions,
     visit_pho_positions, visit_sin_positions,

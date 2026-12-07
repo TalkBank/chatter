@@ -17,8 +17,8 @@ const SOURCE: &str = include_str!("../../../../corpus/reference/annotation/group
 /// Not a type: Revision snapshots and prepared edits carry model/source/session admission inside
 ///   the server. The raw framed client deliberately supplies external messages; publication
 ///   matching names the exact URI and producer version before any result comparison. The actual
-///   foo-to-zoo revision must update both sidecar text and escaped hover Markdown for the same
-///   current word.
+///   annotation edit must update the sidecar and escaped hover Markdown. Changing its length
+///   also shifts the later authored utterance past the old cursor ranges.
 /// State: [lsp-server-child]
 /// Concurrency: [lsp-trace-isolation]
 #[test]
@@ -27,9 +27,14 @@ fn alignment_snippets_preserve_chat_in_hover_and_sidecar_after_edit() {
     editor.initialize();
     editor.open(SOURCE);
     editor.diagnostics(1);
+    let longer_annotation = "an extended annotation before the following utterance";
     for (version, source, annotation) in [
         (1, SOURCE.to_owned(), "foo"),
-        (2, SOURCE.replace("hey [= foo]", "hey [= zoo]"), "zoo"),
+        (
+            2,
+            SOURCE.replace("hey [= foo]", &format!("hey [= {longer_annotation}]")),
+            longer_annotation,
+        ),
     ] {
         if version > 1 {
             editor.send(
@@ -64,6 +69,19 @@ fn alignment_snippets_preserve_chat_in_hover_and_sidecar_after_edit() {
             markdown.contains(&format!(r"hey \[\= {annotation}\]")),
             "{markdown}"
         );
+
+        let (line, text) = source
+            .lines()
+            .enumerate()
+            .find(|(_, text)| text.contains("small dog"))
+            .unwrap();
+        let offset = text.find("small").unwrap();
+        editor.send(json!({"jsonrpc":"2.0","id":id+2,"method":"textDocument/hover","params":{
+            "textDocument":{"uri":URI},"position":{"line":line,"character":text[..offset].encode_utf16().count()+1}}}));
+        let hover = editor.response(id + 2);
+        assert!(hover["error"].is_null(), "{hover}");
+        let markdown = hover["result"]["contents"]["value"].as_str().unwrap();
+        assert!(markdown.contains("small"), "{markdown}");
     }
     editor.shutdown(99).exit();
 }

@@ -20,8 +20,8 @@ use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
 use crate::generated_views::PlacedWalk;
 use crate::generated_views::{
     AsRawNode, BeginHeaderNode, BlankLineNode, EndHeaderNode, LineNode, MainTierNode, Placement,
-    PreBeginHeaderChoice, Recovery, SourceBound, SourceMember, SourceSlice, UnsupportedLineNode,
-    Utf8HeaderNode, UtteranceNode, Verdict, line as line_view,
+    PreBeginHeaderChoice, Recovery, SourceBound, SourceSelectedMember, SourceSlice,
+    UnsupportedLineNode, Utf8HeaderNode, UtteranceNode, Verdict, line as line_view,
 };
 use crate::model::Header;
 use crate::node_types::{BLANK_LINE, UNSUPPORTED_LINE};
@@ -36,7 +36,7 @@ use crate::parser::terminal_main_tier::{
 };
 use crate::parser::tree_parsing::parser_helpers::{analyze_error_node, surface_displaced_node};
 use crate::parser::typed_cst::Classified;
-use crate::parser::typed_cst::{report_cst_failure, required_view_member};
+use crate::parser::typed_cst::{report_cst_failure, selected_view_member};
 use talkbank_model::model::UnreadableLine;
 use talkbank_model::{DocumentLines, ParseOutcome, Span};
 
@@ -389,7 +389,7 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
     ) -> Result<(), CstFailure> {
         const RULE: &str = "line";
         match choice {
-            line_view::Choice0::Alternative0(SourceMember::Present(header)) => {
+            line_view::Choice0::Alternative0(SourceSelectedMember::Present(header)) => {
                 let node = header.raw_node();
                 match parse_header_node(header, self.errors) {
                     ParseOutcome::Parsed(model) => self.lines.header(span_of(node), model),
@@ -398,24 +398,23 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
                     }
                 }
             }
-            line_view::Choice0::Alternative1(member @ SourceMember::Present(_)) => {
-                let utterance = required_view_member::<UtteranceNode>(member, RULE, "utterance")?;
+            line_view::Choice0::Alternative1(member @ SourceSelectedMember::Present(_)) => {
+                let utterance = selected_view_member::<UtteranceNode>(member, RULE)?;
                 self.lines.utterance(utterance);
             }
-            line_view::Choice0::Alternative2(member @ SourceMember::Present(_)) => {
-                let blank = required_view_member::<BlankLineNode>(member, RULE, "blank_line")?;
+            line_view::Choice0::Alternative2(member @ SourceSelectedMember::Present(_)) => {
+                let blank = selected_view_member::<BlankLineNode>(member, RULE)?;
                 self.lower_blank_line(blank);
             }
-            line_view::Choice0::Alternative3(member @ SourceMember::Present(_)) => {
-                let unsupported =
-                    required_view_member::<UnsupportedLineNode>(member, RULE, "unsupported_line")?;
+            line_view::Choice0::Alternative3(member @ SourceSelectedMember::Present(_)) => {
+                let unsupported = selected_view_member::<UnsupportedLineNode>(member, RULE)?;
                 self.report_unsupported_line(unsupported);
                 self.keep_unreadable(unsupported.source(), unsupported.raw_node().byte_range());
             }
-            line_view::Choice0::Alternative0(SourceMember::Missing(_) | SourceMember::Absent)
-            | line_view::Choice0::Alternative1(SourceMember::Missing(_) | SourceMember::Absent)
-            | line_view::Choice0::Alternative2(SourceMember::Missing(_) | SourceMember::Absent)
-            | line_view::Choice0::Alternative3(SourceMember::Missing(_) | SourceMember::Absent)
+            line_view::Choice0::Alternative0(SourceSelectedMember::Missing(_))
+            | line_view::Choice0::Alternative1(SourceSelectedMember::Missing(_))
+            | line_view::Choice0::Alternative2(SourceSelectedMember::Missing(_))
+            | line_view::Choice0::Alternative3(SourceSelectedMember::Missing(_))
             | line_view::Choice0::Absent => {}
         }
         Ok(())

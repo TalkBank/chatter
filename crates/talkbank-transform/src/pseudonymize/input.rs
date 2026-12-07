@@ -4,7 +4,7 @@ use std::fmt;
 
 use talkbank_model::model::TranscriptName;
 use talkbank_model::validation::ValidChatFile;
-use talkbank_model::{ErrorCollector, RuleSelection};
+use talkbank_model::{BuiltSourceParse, NullErrorSink, RuleSelection};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser::generated_views::ParsedSource;
 
@@ -93,21 +93,18 @@ impl TranscriptNames {
         parser: &TreeSitterParser,
     ) -> Result<PseudonymizationInput<'source, 'map>, InputRejection<'source>> {
         let admitted = (|| {
-            let diagnostics = ErrorCollector::new();
-            let policy = rules;
-            let (file, parsed) = parser.parse_chat_file_with_source(source, &diagnostics);
+            let (attempt, parsed) = BuiltSourceParse::observe(source, |source, sink| {
+                parser.parse_chat_file_with_source(source, sink)
+            });
             let parsed = parsed.ok_or(InputRefusal::Parsing)?;
-            if diagnostics.has_errors() {
-                return Err(InputRefusal::Parsing);
-            }
-            // No error was reported, so the parse recorded no recovery and
-            // its model may be taken for validation; a record would refuse.
-            let document = file
-                .into_editable()
+            let validated = attempt
+                .admit()
                 .map_err(|_| InputRefusal::Parsing)?
-                .validate_construction(policy, &diagnostics, name)
+                .align()
+                .validated(rules, &NullErrorSink, name)
                 .map_err(|_| InputRefusal::Validation)?;
-            if !diagnostics.is_empty() {
+            let (document, warnings) = validated.into_validation_with_warnings();
+            if !(warnings.is_empty() && document.diagnostics().is_empty()) {
                 return Err(InputRefusal::DiagnosticReview);
             }
             Ok(PseudonymizationInput {

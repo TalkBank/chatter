@@ -154,16 +154,23 @@ pub struct WireDiagnostic<'a> {
 }
 
 impl<'a> WireDiagnostic<'a> {
+    /// Stream positioned records in diagnostic order.
+    pub fn iter(diagnostics: &'a PositionedDiagnostics) -> impl ExactSizeIterator<Item = Self> {
+        diagnostics.iter().map(|error| Self {
+            finding: WireFinding::of(error),
+            position: error.location.position(),
+            speaker_timing: error.speaker_timing(),
+        })
+    }
+
     /// The record form of every diagnostic in `diagnostics`, in order.
     pub fn all(diagnostics: &'a PositionedDiagnostics) -> Vec<Self> {
-        diagnostics
-            .iter()
-            .map(|error| Self {
-                finding: WireFinding::of(error),
-                position: error.location.position(),
-                speaker_timing: error.speaker_timing(),
-            })
-            .collect()
+        Self::iter(diagnostics).collect()
+    }
+
+    /// The typed code reported by this record.
+    pub const fn code(&self) -> talkbank_model::ErrorCode {
+        self.finding.code
     }
 }
 

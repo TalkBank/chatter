@@ -73,13 +73,13 @@ pub struct PendingTimingChatFile {
 impl PendingTimingChatFile {
     pub(super) const fn new(
         document: ChatFile,
-        header_location: crate::Location,
+        obligation: MediaTimingObligation,
         diagnostics: Vec<ParseError>,
         name: OwnedTranscriptName,
     ) -> Self {
         Self {
             document,
-            obligation: MediaTimingObligation { header_location },
+            obligation,
             diagnostics,
             name,
         }

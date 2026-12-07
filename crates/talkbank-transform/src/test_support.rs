@@ -26,33 +26,52 @@ pub(crate) fn line(n: usize) -> crate::language_vetting::MainTierLine {
     serde_json::from_value(serde_json::json!(n)).expect("a positive line")
 }
 
-/// Run `repair` over `source`, bound to one evidence record of `kind` (its
-/// `type`) holding `items` (JSON objects) for exactly these bytes, through
-/// the same source-bound edit the command uses. Returns the outcome and the
-/// edited model's text.
+/// Build the command's draft and one evidence record for the same source.
+pub(crate) fn repair_input<'source, T: crate::language_vetting::VettedItem>(
+    source: &'source str,
+    items: &[String],
+) -> (
+    crate::source_edit::SourceBoundEdit<'source, ()>,
+    crate::language_vetting::Vettings<T>,
+) {
+    let digest = crate::language_vetting::SourceDigest::of(source);
+    let record = format!(
+        "{{\"type\":\"{}\",\"source\":\"{digest}\",\"items\":[{}]}}",
+        T::FORMAT,
+        items.join(",")
+    );
+    let vettings = crate::language_vetting::Vettings::read(&record).expect("evidence record");
+    let parser = talkbank_parser::TreeSitterParser::new().expect("grammar loads");
+    let parse = crate::parse::parse_strict(&parser, source).expect("error-free fixture");
+    let edit = crate::source_edit::SourceBoundEdit::open(source, (), parse)
+        .expect("the fixture reproduces");
+    (edit, vettings)
+}
+
+/// Run the actual source-bound repair, returning its outcome and edited text.
 pub(crate) fn run_repair<R: crate::vetted_repair::VettedRepair>(
     repair: &R,
     source: &str,
-    kind: &str,
     items: &[String],
 ) -> (
     crate::vetted_repair::RepairOutcome<R::Changed, R::Left>,
     String,
 ) {
-    let digest = crate::language_vetting::SourceDigest::of(source);
-    let record = format!(
-        "{{\"type\":\"{kind}\",\"source\":\"{digest}\",\"items\":[{}]}}",
-        items.join(",")
-    );
-    let vettings =
-        crate::language_vetting::Vettings::<R::Item>::read(&record).expect("evidence record");
-    let parser = talkbank_parser::TreeSitterParser::new().expect("grammar loads");
-    let parse = crate::parse::parse_strict(&parser, source).expect("error-free fixture");
-    let mut edit = crate::source_edit::SourceBoundEdit::open(source, (), parse)
-        .expect("the fixture reproduces");
+    let (edit, vettings) = repair_input::<R::Item>(source, items);
     let bound = edit.bind(&vettings).expect("evidence for these bytes");
-    let outcome =
-        crate::vetted_repair::run_vetted_repair(repair, bound).expect("declared languages");
-    let text = render(edit.model_mut());
-    (outcome, text)
+    let (edit, outcome) = crate::vetted_repair::run_vetted_repair(repair, bound)
+        .expect("declared languages")
+        .into_parts();
+    let finished = edit.finish().expect("admitted repair");
+    (outcome, finished.text().to_owned())
 }
+
+/// A language precode fixture shared by the writer and the source preflight.
+pub(crate) const REDUNDANT_PRECODE_SOURCE: &str = "@UTF8\n@Begin\n@Languages:\tspa, eng\n\
+    @Participants:\tCHI Target_Child\n@ID:\tspa|test|CHI|||||Target_Child|||\n\
+    *CHI:\t[- spa] quiero el perro grande .\n\
+    *CHI:\t[- spa] I want the big dog .\n\
+    *CHI:\t[- spa] no .\n\
+    *CHI:\t[- spa] dame la pelota roja .\n\
+    *CHI:\t[- eng] I want the ball .\n\
+    *CHI:\tsin marca .\n@End\n";

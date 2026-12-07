@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use super::renderer::{RenderedOutput, SummaryContext, ValidationRenderer};
 use super::shared::{incomplete_sentence, nothing_found_sentence, stop_sentence};
 use crate::commands::validate::audit_reporter::{
-    AuditCompletion, AuditDestination, AuditReporter, AuditReporterHandle, AuditStats,
+    AuditCompletion, AuditDestination, AuditReporter, AuditReporterHandle,
 };
 use talkbank_transform::paths::ExpandedArguments;
 use talkbank_transform::validation_runner::{
@@ -71,7 +71,10 @@ impl AuditRenderer {
     /// per-code totals, or why the audit file is incomplete, said here
     /// whatever the run's ending. A second call has no writer left to
     /// join, and says so as a failure rather than as an empty audit.
-    fn finish_writer(&mut self, end: &RunEnding) -> std::io::Result<AuditCompletion> {
+    fn finish_writer<'run>(
+        &mut self,
+        end: &'run RunEnding,
+    ) -> std::io::Result<AuditCompletion<'run>> {
         let written = match self.reporter.take() {
             Some(reporter) => reporter
                 .finish()
@@ -93,7 +96,7 @@ impl AuditRenderer {
     fn print_summary(
         &self,
         stats: &ValidationStatsSnapshot,
-        written: &std::io::Result<AuditCompletion>,
+        written: &std::io::Result<AuditCompletion<'_>>,
     ) -> crate::exit_codes::CommandResult {
         if let Some(sentence) = super::renderer::cache_errors_sentence(stats) {
             eprintln!("{sentence}");
@@ -101,9 +104,12 @@ impl AuditRenderer {
         // A write failure was said when the writer finished; only a success
         // has a summary to print.
         match written {
-            Ok(AuditCompletion::Published(stats)) => self.print_written_report(stats)?,
-            Ok(AuditCompletion::Withheld(stats)) => stats.print_summary()?,
-            Err(_) => {}
+            Ok(AuditCompletion::Published(summary)) => {
+                summary.print()?;
+                outln!("Detailed errors written to: {}", self.output_path.display());
+            }
+            Ok(AuditCompletion::Withheld(Some(summary))) => summary.print()?,
+            Ok(AuditCompletion::Withheld(None)) | Err(_) => {}
         }
 
         // Cache accounting comes from the RUN, not from the audit sink: the
@@ -113,13 +119,6 @@ impl AuditRenderer {
             outln!("{line}");
         }
         outln!();
-        Ok(())
-    }
-
-    /// Only the joined writer's successful statistics authorize a completion claim.
-    fn print_written_report(&self, written: &AuditStats) -> crate::exit_codes::CommandResult {
-        written.print_summary()?;
-        outln!("Detailed errors written to: {}", self.output_path.display());
         Ok(())
     }
 }
@@ -135,12 +134,8 @@ impl ValidationRenderer for AuditRenderer {
         Ok(())
     }
 
-    /// One file, accounted for once: its diagnostics, sent to the writer
-    /// (the worker's own `ValidationConfig` already excluded suppressed
-    /// codes), and whether it failed, read off its status, so the audit's
-    /// count of files with errors is the run's (a valid file with warnings
-    /// has records but did not fail; an unread file, a failed roundtrip and
-    /// a tool failure may have none but did).
+    /// Send the completed file's visible findings to the writer. The run
+    /// already owns the file's outcome and accounts for it in the summary.
     // Reason: the progress display shows the host path to a person.
     #[allow(clippy::disallowed_methods)]
     fn handle_file_complete(
@@ -170,13 +165,7 @@ impl ValidationRenderer for AuditRenderer {
             | FileStatus::Unverified { .. }
             | FileStatus::Invalid { .. } => {}
         }
-        let failed = file.status.failed();
-        match file.status.into_shown() {
-            Some(shown) => self
-                .handle
-                .report_file(&file.path.to_string_lossy(), shown, failed),
-            None => self.handle.mark_file_done(failed),
-        }
+        self.handle.report_file(file);
         Ok(())
     }
 

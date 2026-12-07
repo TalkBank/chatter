@@ -52,7 +52,7 @@
 ///
 /// The `#[error_code_enum]` attribute macro derives, from the `#[code("...")]`
 /// attributes below: the serde renames, `as_str`, `parse_exact`,
-/// `Display`, `documentation_url`, `iter` and `planned`. The attributes
+/// `Display`, `documentation_url`, `iter` and `check_status`. The attributes
 /// themselves come from `spec/codes/error-codes.toml`, so the code strings, the
 /// variant names and the enforcement split all have one owner and no gate
 /// standing between two copies of them.

@@ -70,9 +70,8 @@
 //! resolves to the primary. That is usually the restoration of what the
 //! transcriber meant (the shortcut was written against the utterance's real
 //! language), but it is a change, so each tag reports how many words marked
-//! by a bare shortcut resolve differently, with the model's own resolver run
-//! before and after
-//! ([`talkbank_model::model::LanguageMetadata::shortcut_words_changed`]).
+//! by a bare shortcut resolve differently. The model compares both alternates
+//! when it writes the tag ([`Utterance::write_switch_language`]).
 //!
 //! From a third or later declared language a bare `@s` switches to nothing
 //! (E248: it cannot say which of the first two it means). So a tag naming a
@@ -81,7 +80,7 @@
 //! (the secondary, since the utterance was in the primary), and every word
 //! keeps its language. The model's own answer to "what does a bare `@s`
 //! switch to from this language" ([`DeclaredLanguage::shortcut_alternate`])
-//! chooses the plan, once, in the licence ([`ShortcutPlan`]). A bare
+//! chooses the plan, once, in the licence (`ShortcutPlan`). A bare
 //! `<...> [@s]` span has no mutable walk to rewrite it, so an utterance
 //! holding one is left, with that reason, rather than tagged into E248.
 //!
@@ -97,7 +96,7 @@ use talkbank_model::model::{
 use talkbank_model::validation::{GoverningMark, LanguageResolution};
 
 use crate::language_vetting::{BlankText, MainTierLine, NonBlankText, TextKind};
-use crate::retag_language::{holds_bare_shortcut, holds_bare_shortcut_span};
+use crate::retag_language::holds_bare_shortcut_span;
 use crate::vetted_repair::{Judgement, Scope, Unevidenced, VettedRepair};
 
 /// What the detector's reading of an unmarked utterance means for it: the
@@ -339,22 +338,9 @@ impl VettedRepair for TagLanguages {
             ShortcutPlan::Reinterpret => 0,
             ShortcutPlan::MakeExplicit => make_shortcuts_explicit(utterance, licence.declaration),
         };
-        // Only a word under a bare shortcut can resolve differently, so the
-        // words are resolved before and after only when there is one.
-        let shortcut_words_reinterpreted =
-            match holds_bare_shortcut(&utterance.main.content.content) {
-                false => {
-                    write_tag(utterance, licence.language);
-                    0
-                }
-                true => {
-                    let declaration = Ok(licence.declaration);
-                    let (_, before) = utterance.resolve_languages(declaration).into_parts();
-                    write_tag(utterance, licence.language);
-                    let (_, after) = utterance.resolve_languages(declaration).into_parts();
-                    before.shortcut_words_changed(&after)
-                }
-            };
+        let shortcut_words_reinterpreted = utterance
+            .write_switch_language(licence.language)
+            .changed_words();
         TaggedUtterance {
             code,
             reason: licence.reason,
@@ -411,15 +397,6 @@ fn make_shortcuts_explicit(
     written
 }
 
-/// Write the tag the licence proves a switch.
-fn write_tag(utterance: &mut Utterance, language: SwitchLanguage<'_>) {
-    utterance
-        .edit_tiers()
-        .main
-        .content
-        .write_switch_language(language);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,7 +451,7 @@ mod tests {
             decision(12, r#"{"tag":"spa"}"#, "null"),
             decision(13, r#"{"tag":"deu"}"#, "null"),
         ];
-        let (outcome, out) = run_repair(&TagLanguages, SOURCE, "read_decisions", &decisions);
+        let (outcome, out) = run_repair(&TagLanguages, SOURCE, &decisions);
         let tagged: Vec<_> = outcome
             .changed
             .iter()
@@ -543,7 +520,7 @@ mod tests {
         let source = include_str!("../../../test-fixtures/tag-languages/third-code.cha");
         let eng = r#"{"tag":"eng"}"#;
         let decisions = [decision(8, eng, "null"), decision(9, eng, "null")];
-        let (outcome, out) = run_repair(&TagLanguages, source, "read_decisions", &decisions);
+        let (outcome, out) = run_repair(&TagLanguages, source, &decisions);
         let tagged: Vec<_> = outcome
             .changed
             .iter()

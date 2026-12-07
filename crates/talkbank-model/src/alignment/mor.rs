@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 use talkbank_derive::SpanShift;
 
 mod compute;
+mod pairing;
 pub(crate) use compute::MainMorphologyPositions;
 pub use compute::align_main_to_mor;
+pub use pairing::{MorItemPosition, MorPairing, MorPairingRow, MorPairingUnavailable};
 
 /// Typed pair for the main↔`%mor` alignment.
 ///

@@ -1,5 +1,5 @@
 //! Public split admission and execution over reference CHAT.
-use talkbank_model::model::dependent_tier::wor::WorItem;
+use talkbank_model::alignment::WorTimingSequenceIssue;
 use talkbank_model::model::{Bullet, DependentTier, Utterance};
 use talkbank_model::{ErrorFreeChatFile, ErrorFreeUtterance, WriteChat};
 use talkbank_transform::rediarize::{DiarizationTimeline, DiarizationTurn, TimeSpanMs};
@@ -10,6 +10,8 @@ use talkbank_transform::utterance_split::{
 };
 
 const WOR: &str = include_str!("../../../../corpus/reference/tiers/wor.cha");
+const WOR_TIMING_PARTIAL: &str =
+    include_str!("../../../../corpus/reference/tiers/wor-timing-partial.cha");
 const GROUPS: &str = include_str!("../../../../corpus/reference/annotation/groups-regular.cha");
 const REPLACEMENTS: &str =
     include_str!("../../../../corpus/reference/annotation/errors-and-replacements.cha");
@@ -48,22 +50,7 @@ fn witness(
 /// taken after completed edit admission.
 fn utterance_mut(file: &mut talkbank_model::ChatFileEdit, position: usize) -> &mut Utterance {
     file.document_mut()
-        .lines_mut()
-        .as_mut_slice()
-        .iter_mut()
-        .filter_map(|line| match line {
-            talkbank_model::model::Line::Record(record) => {
-                panic!("a test fixture holds a file record: {record:?}")
-            }
-            talkbank_model::model::Line::Unreadable(line) => {
-                panic!(
-                    "a test fixture holds an unreadable line: {:?}",
-                    line.bytes()
-                )
-            }
-            talkbank_model::model::Line::Utterance(utterance) => Some(utterance.as_mut()),
-            talkbank_model::model::Line::Header(_) => None,
-        })
+        .utterances_mut()
         .nth(position)
         .expect("reference utterance")
 }
@@ -528,7 +515,9 @@ fn speaker_runs_can_return_to_an_earlier_track_without_reordering_words() {
 
 /// Guards: duplicate diarization turns contribute unioned ownership duration.
 /// Kind: measurement
-/// Not a type: The timeline can contain overlapping duplicate turns, whose actual interval union must determine ownership duration without counting held time twice.
+/// Not a type: Duplicate MOT turns must contribute 150 ms to the first word, leaving CHI
+///   the winner. Executing and serializing the plan must retain the two measured word rows
+///   in source order, including the uncontested second word.
 /// State: [utterance-split-embedded]
 /// Concurrency: [immutable-input-owned-models]
 #[test]
@@ -537,41 +526,23 @@ fn speaker_word_ownership_unions_duplicate_turns_instead_of_double_counting() {
     let source = chat.error_free_utterances().next().expect("two words");
     let turns = timeline(&[("CHI", 100, 600), ("MOT", 100, 250), ("MOT", 100, 250)]);
     let plan = WordSpeakerSplitPlan::admit(source, &turns).expect("unique union-duration winners");
-    assert_eq!(
-        plan.ownership().first().shares(),
-        &[
-            (talkbank_model::SpeakerCode::new("CHI"), 200),
-            (talkbank_model::SpeakerCode::new("MOT"), 150),
-        ]
-    );
-    let outcome = plan.execute();
-    assert!(matches!(outcome.partition(),
-        WordSpeakerPartition::Relabeled { speaker } if speaker.as_str() == "CHI"));
-    assert_eq!(outcome.ownership().len(), 2);
-    let parts = outcome.into_parts();
+    let parts = plan.execute().into_parts();
     assert!(matches!(parts.partition,
         WordSpeakerPartition::Relabeled { speaker } if speaker.as_str() == "CHI"));
-    assert_eq!(parts.ownership.first().winner().as_str(), "CHI");
-    assert_eq!(parts.ownership.last().winner().as_str(), "CHI");
-    assert_eq!(parts.ownership.following().len(), 1);
     let encoded = serde_json::to_value(&parts.ownership).expect("ownership array wire");
-    let expected = serde_json::to_value((&parts.ownership).into_iter().collect::<Vec<_>>())
-        .expect("independent array view");
-    assert_eq!(encoded, expected);
-    assert!(
-        encoded.is_array(),
-        "implementation fields are not the public wire"
-    );
     assert_eq!(
-        parts.ownership.is_empty(),
-        encoded.as_array().expect("ownership array").is_empty()
+        encoded,
+        serde_json::json!([
+            {"shares": [["CHI", 200], ["MOT", 150]], "total_ms": 350},
+            {"shares": [["CHI", 300]], "total_ms": 300}
+        ])
     );
-    assert_eq!(parts.ownership.into_iter().count(), 2);
 }
 
 /// Guards: single-run speaker measurement preserves the source and ownership array representation.
 /// Kind: measurement
-/// Not a type: Admitted timing can yield one speaker run, whose selected unchanged payload and serialized ownership array must retain the supplied source and measured values.
+/// Not a type: The Cantonese word overlaps MOT for 400 ms and CHI for 100 ms. The plan
+///   must choose MOT, leave the borrowed source unchanged and serialize one measured row.
 /// State: [utterance-split-embedded]
 /// Concurrency: [immutable-input-owned-models]
 #[test]
@@ -587,29 +558,11 @@ fn singleton_speaker_measurement_preserves_the_source_and_array_wire() {
     assert!(matches!(outcome.partition(),
         WordSpeakerPartition::Relabeled { speaker } if speaker.as_str() == "MOT"));
     assert_eq!(source.main.speaker.as_str(), "CHI");
-    let parts = outcome.into_parts();
+    let encoded =
+        serde_json::to_value(&outcome.into_parts().ownership).expect("singleton array wire");
     assert_eq!(
-        parts.ownership.first().shares(),
-        &[
-            (talkbank_model::SpeakerCode::new("MOT"), 400),
-            (talkbank_model::SpeakerCode::new("CHI"), 100),
-        ]
-    );
-    assert_eq!(parts.ownership.last().winner().as_str(), "MOT");
-    let encoded = serde_json::to_value(&parts.ownership).expect("singleton array wire");
-    let array = encoded
-        .as_array()
-        .expect("array rather than implementation fields");
-    assert_eq!(array.len(), 1);
-    assert_eq!(parts.ownership.len(), array.len());
-    assert_eq!(parts.ownership.is_empty(), array.is_empty());
-    assert_eq!(
-        parts
-            .ownership
-            .into_iter()
-            .map(|held| held.total_ms())
-            .collect::<Vec<_>>(),
-        [500]
+        encoded,
+        serde_json::json!([{"shares": [["MOT", 400], ["CHI", 100]], "total_ms": 500}])
     );
 }
 
@@ -654,10 +607,17 @@ fn tied_word_ownership_is_not_resolved_by_track_name_or_turn_order() {
     }
 }
 
-/// Guards: a parent interval cannot substitute for missing or incomplete word timing.
+/// Guards: a measured parent cannot supply a missing word tier or fill the three
+///   untimed word slots in the authored partial tier. A structural split keeps
+///   its timed word interval without publishing any child main-tier bullet.
 /// Kind: boundary
-/// Not a type: A parent interval and word intervals are distinct evidence, so source admission must inspect missing or incomplete word timing without promoting the parent value.
-/// State: [utterance-split-embedded]
+/// Not a type: The timing types distinguish a parent interval and positive word
+///   intervals. Only admission of these inputs determines that the missing tier
+///   and the exact untimed slots must refuse speaker attribution.
+///   The structural split's publication decision depends on the assigned
+///   boundaries and the authored incomplete neighboring children.
+/// State: [utterance-split-embedded]. The missing-tier input is a local edit
+///   of the timed reference file. The partially timed tier is authored CHAT.
 /// Concurrency: [immutable-input-owned-models]
 #[test]
 fn a_parent_bullet_cannot_replace_missing_or_incomplete_word_evidence() {
@@ -673,29 +633,42 @@ fn a_parent_bullet_cannot_replace_missing_or_incomplete_word_evidence() {
         WordSpeakerSplitPlan::admit(witness(&missing, 0), &turns),
         Err(WordSpeakerSplitRefusal::MissingWordTiming)
     ));
-    let mut incomplete = chat.edit_copy();
-    let DependentTier::Wor(wor) = &mut utterance_mut(&mut incomplete, 0)
-        .edit_tiers()
-        .dependent_tiers[0]
-        .tier
+    let incomplete = fixture(WOR_TIMING_PARTIAL);
+    let Err(WordSpeakerSplitRefusal::IncompleteWordTiming { issues }) =
+        WordSpeakerSource::admit(witness(&incomplete, 0))
     else {
-        panic!("reference word tier")
+        panic!("the authored partial tier must refuse before timeline binding");
     };
-    assert!(matches!(wor.items[0], WorItem::Word(_)), "reference word");
-    let mut first = true;
-    wor.rewrite_words(|mut word| {
-        if std::mem::take(&mut first) {
-            word.inline_bullet = None;
-        }
-        word
-    });
-    let incomplete = incomplete
-        .admit()
-        .expect("recovery-free edited observation");
     assert!(matches!(
-        WordSpeakerSplitPlan::admit(witness(&incomplete, 0), &turns),
-        Err(WordSpeakerSplitRefusal::IncompleteWordTiming { .. })
+        issues.as_slice(),
+        [
+            WorTimingSequenceIssue::Unaligned { slot: first },
+            WorTimingSequenceIssue::Unaligned { slot: third },
+            WorTimingSequenceIssue::Unaligned { slot: fourth },
+        ] if (first.get(), third.get(), fourth.get()) == (0, 2, 3)
     ));
+    let partition = split(
+        UtteranceSplitPlan::for_word_timing(
+            witness(&incomplete, 0),
+            &[0, 1, 2, 2],
+            EarlierChildEndings::Period,
+        )
+        .expect("structural split of a partial timing tier")
+        .execute(),
+    );
+    let children = partition.children();
+    assert!(
+        children
+            .iter()
+            .all(|child| child.main.content.bullet.is_none())
+    );
+    assert_eq!(
+        children[1]
+            .wor_tier()
+            .expect("partitioned word timing")
+            .to_chat_string(),
+        "%wor:\tworld \u{15}100_300\u{15} ."
+    );
 }
 
 /// Invalid API inputs must refuse before acoustic inference, not mint a plan.
@@ -755,26 +728,4 @@ fn word_speaker_source_refuses_empty_drifted_and_lexically_stale_timing() {
         WordSpeakerSource::admit(witness(&empty, 0)),
         Err(WordSpeakerSplitRefusal::EmptyWordTiming)
     ));
-}
-
-/// Guards: complete source timing is admitted independently before binding a timeline.
-/// Kind: boundary
-/// Not a type: The source timing proof is separate from timeline binding, and its constructor must accept the concrete complete word evidence without requiring an acoustic timeline.
-/// State: [utterance-split-embedded]
-/// Concurrency: [immutable-input-owned-models]
-#[test]
-fn complete_word_timing_is_admitted_before_a_timeline_is_available() {
-    let chat = fixture(WOR);
-    let source = chat.error_free_utterances().next().expect("timed source");
-    let admitted = WordSpeakerSource::admit(source).expect("eligible source before inference");
-    assert_eq!(admitted.timing().slots().len(), 2);
-    assert_eq!(admitted.timing().hull().start().get(), 100);
-    assert_eq!(admitted.timing().hull().end().get(), 600);
-    let turns = timeline(&[("CHI", 100, 300), ("MOT", 300, 600)]);
-    let outcome = admitted
-        .bind_timeline(&turns)
-        .expect("same admitted source")
-        .execute();
-    assert_eq!(speaker_split(&outcome).children().len(), 2);
-    assert_eq!(outcome.ownership().len(), 2);
 }

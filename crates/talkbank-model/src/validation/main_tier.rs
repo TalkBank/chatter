@@ -56,6 +56,8 @@ fn check_pho_subtree(structure: ContentStructure<'_>, errors: &impl ErrorSink) -
             LeafContent::Spoken
             | LeafContent::Interposed(_)
             | LeafContent::OverlapPoint(_)
+            | LeafContent::Freecode(_)
+            | LeafContent::InternalBullet(_)
             | LeafContent::Notation
             | LeafContent::Unreadable(_)
             | LeafContent::UnderlineBegin(_)

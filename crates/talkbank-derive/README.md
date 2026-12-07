@@ -19,7 +19,7 @@ Provided macros:
 | `#[derive(SemanticEq)]` | `SemanticEq` + `SemanticDiff` | Compare AST nodes while ignoring spans or other metadata |
 | `#[derive(SpanShift)]` | `SpanShift` | Shift byte-offset spans after source edits |
 | `#[derive(ValidationTagged)]` | `ValidationTagged` | Classify enum variants as clean, warning, or error |
-| `#[error_code_enum]` | attribute expansion | Generate exact parsing, ordered enumeration, status lists and serde glue |
+| `#[error_code_enum]` | attribute expansion | Generate exact parsing, ordered enumeration, enforcement and serde glue |
 
 ## Consumer contract
 
@@ -111,7 +111,7 @@ or `#[status(opt_in)]` selects one enforcement state. Absence means Active;
 malformed, duplicate and misplaced metadata is not absence.
 
 Variant `cfg` and nested `cfg_attr` gates apply to the generated enum, lookup
-arms and fixed-size `all`/`planned`/`opt_in` arrays. The consuming compiler
+arms and the fixed-size `all` array. The consuming compiler
 evaluates predicates; the macro does not evaluate target configuration on its
 host. Metadata and ordering apply to all declarations seen by the macro, even
 conditionally disabled ones; code/status annotations must be unconditional.
@@ -137,8 +137,8 @@ enum Code {
 
 assert_eq!(Code::parse_exact("E001"), Some(Code::Active));
 assert_eq!(Code::parse_exact("E1"), None);
-assert_eq!(Code::planned(), &[Code::Planned]);
-assert_eq!(Code::opt_in(), &[Code::OptIn]);
+assert_eq!(Code::Planned.check_status(), CodeCheckStatus::Planned);
+assert_eq!(Code::OptIn.check_status(), CodeCheckStatus::OptIn);
 // <repository>/blob/v<version>/docs/errors/E001.md, the page at this release's tag
 assert!(Code::Active.documentation_url().ends_with("/docs/errors/E001.md"));
 assert_eq!(Code::all().len(), Code::iter().count());
@@ -146,9 +146,10 @@ assert_eq!(Code::all().len(), Code::iter().count());
 
 The admitted registry owns code literals and exclusive status values before
 ordering and completeness admission. The emitter accepts only the complete
-owner. `as_str`, `parse_exact`, Display, `documentation_url`, `all`, `iter`,
-`planned`, `opt_in` and serde retain their canonical code strings and declaration
-order. There is no coercing `new` constructor.
+owner. `check_status()` maps each code directly to its one enforcement state
+in the generated `<Enum>CheckStatus` type. `as_str`, `parse_exact`, Display,
+`documentation_url`, `all`, `iter` and Serde retain the canonical code
+strings and declaration order.
 
 ## License
 

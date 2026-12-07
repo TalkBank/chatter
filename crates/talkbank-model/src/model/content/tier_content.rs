@@ -16,7 +16,10 @@
 //! - [Dependent tiers](https://talkbank.org/0info/manuals/CHAT.html#DependentTiers)
 //! - [Word tier](https://talkbank.org/0info/manuals/CHAT.html#Word_Tier)
 
-use super::{BulletState, LanguageCode, Linker, Postcode, Terminator, UtteranceContent, WriteChat};
+use super::{
+    BulletState, ContentNesting, ContentStructure, LanguageCode, LeafContent, LeafRef, Linker,
+    Postcode, Terminator, UtteranceContent, WriteChat,
+};
 use crate::validation::{Validate, ValidationContext};
 use crate::{ErrorCode, ErrorSink, ParseError};
 use schemars::JsonSchema;
@@ -283,6 +286,19 @@ impl TierContent {
         self
     }
 
+    /// Visit content nodes in written order with their nesting. A break
+    /// carries the visitor's result out across all remaining content.
+    /// The separate terminal bullet belongs to the tier, outside this walk.
+    pub fn try_walk_structure<'a, B>(
+        &'a self,
+        mut visit: impl FnMut(ContentStructure<'a>, ContentNesting) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        for item in &self.content {
+            item.structure().try_walk(&mut visit)?;
+        }
+        ControlFlow::Continue(())
+    }
+
     /// Whether any occupied main-tier bullet position contains rejected source.
     #[must_use]
     pub fn has_unparsed_bullets(&self) -> bool {
@@ -296,18 +312,16 @@ impl TierContent {
     /// Visit every media bullet of the tier, in document order, with its
     /// role: each internal bullet, then the terminal one.
     ///
-    /// The one definition of "the tier's media bullets". Internal bullets are
-    /// found by the content walk with no tier domain
-    /// ([`crate::alignment::helpers::try_walk_content`] with `None`), which
-    /// enters every container: angle groups, quotations, phonological and
-    /// sign groups, and retraces, at any depth. The terminal bullet (after
+    /// The one definition of "the tier's media bullets". The structural walk
+    /// ([`Self::try_walk_structure`]) enters every container at any depth,
+    /// including groups, quotations and retraces. The terminal bullet (after
     /// the terminator and postcodes) comes last. Rejected bullets are
     /// visited too ([`BulletState::Unparsed`]); whether one matters is the
     /// caller's question.
     ///
-    /// The interval rule (E362), the media-timing search, the indexed source
-    /// parse and [`Self::has_unparsed_bullets`] all read this, so none of
-    /// them can visit a different set of bullets from the others.
+    /// The interval rule (E362), the media-timing search,
+    /// [`Self::first_written_media_bullet`] and [`Self::has_unparsed_bullets`]
+    /// all use this sequence.
     ///
     /// Not the same scope as the bullet an utterance is TIMED by
     /// ([`crate::model::Utterance::selected_media_bullet`]): that selection
@@ -320,10 +334,12 @@ impl TierContent {
         &'a self,
         mut visit: impl FnMut(MainTierBullet<'a>) -> ControlFlow<B>,
     ) -> ControlFlow<B> {
-        crate::alignment::helpers::try_walk_content(&self.content, None, &mut |item| {
-            // Only the bullet variant is of interest; every other leaf is
-            // passed over, which is what `if let` says without a catch-all.
-            if let crate::alignment::helpers::ContentItem::InternalBullet(state) = item {
+        self.try_walk_structure(|structure, _| {
+            if let ContentStructure::Leaf(LeafRef {
+                content: LeafContent::InternalBullet(state),
+                ..
+            }) = structure
+            {
                 visit(MainTierBullet::Internal(state))
             } else {
                 ControlFlow::Continue(())
@@ -341,6 +357,20 @@ impl TierContent {
             visit(bullet);
             ControlFlow::<std::convert::Infallible>::Continue(())
         });
+    }
+
+    /// The first written main-tier bullet in source order, at any depth.
+    ///
+    /// An unreadable first bullet still occupies that position. Consumers
+    /// adapting the written tier can read its state without scanning the
+    /// source text again. Utterance timing has its own priority rule in
+    /// [`Utterance::selected_media_position`](crate::model::Utterance::selected_media_position).
+    #[must_use]
+    pub fn first_written_media_bullet(&self) -> Option<MainTierBullet<'_>> {
+        match self.try_for_each_media_bullet(ControlFlow::Break) {
+            ControlFlow::Break(first) => Some(first),
+            ControlFlow::Continue(()) => None,
+        }
     }
 
     /// Move at most one trailing internal bullet to an unoccupied terminal slot.

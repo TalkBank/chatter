@@ -46,11 +46,12 @@ pub fn run_retag_language(
     let mut declaration_refusals = 0usize;
 
     for path in files {
-        let Some(mut open) = InPlace::open(&parser, path.clone()) else {
+        let Some(open) = InPlace::open(&parser, path.clone()) else {
             refused.push(path);
             continue;
         };
 
+        let mut open = open.begin_edit();
         let stats = match retag_language(open.model_mut(), relabel.clone()) {
             Ok(stats) => stats,
             Err(RetagRefusal::Declaration(reason)) => {

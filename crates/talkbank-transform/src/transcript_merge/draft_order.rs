@@ -1,12 +1,11 @@
 //! Explicit review-draft convention, never inferred chronological authority.
 //!
-//! An ordering frontier the evidence cannot settle is an [`Ambiguity`]. The
+//! An ordering frontier can lack evidence that settles its order. The
 //! strict policy turns it into a [`MergeError`]; the flagged policy serializes
 //! the reference first and records what it did. Between two utterances that
 //! record is an [`super::OrderGuess`] on the later (donor) output utterance; where a
 //! section marker is involved it is a [`DraftOrderReview`] in the merge's
 //! header log, because a marker is not an output utterance.
-use super::receipt::PendingGuess;
 use super::*;
 
 /// An unresolved section frontier, preserved for later listening review.
@@ -64,22 +63,6 @@ impl From<DraftOrderReason> for MergeError {
     }
 }
 
-/// A frontier no evidence ordered.
-pub(super) enum Ambiguity {
-    /// Two utterances whose timing bounds overlap: the guess the flagged
-    /// policy would record on the donor frontier utterance, which names both
-    /// frontier utterances. Boxed because it carries both sources' positions.
-    Utterances(Box<PendingGuess>),
-    /// A frontier involving a section marker.
-    Section(DraftOrderReason),
-}
-
-impl From<DraftOrderReason> for Ambiguity {
-    fn from(reason: DraftOrderReason) -> Self {
-        Self::Section(reason)
-    }
-}
-
 /// A boundary counted in output utterances, never CHAT lines or headers.
 ///
 /// The boundary just before an output position, minted only from an
@@ -118,13 +101,15 @@ pub(super) enum DraftOrderPolicy {
 }
 
 impl DraftOrderPolicy {
-    /// Refuse under the strict policy; under the flagged one, hand the
-    /// ambiguity back for assembly to record and serialize reference first.
-    pub(super) fn resolve(self, ambiguity: Ambiguity) -> Result<Ambiguity, MergeError> {
-        match (self, ambiguity) {
-            (Self::Strict, Ambiguity::Utterances(guess)) => Err(guess.refused()),
-            (Self::Strict, Ambiguity::Section(reason)) => Err(reason.into()),
-            (Self::FlaggedReferenceFirst, ambiguity) => Ok(ambiguity),
+    /// Only the flagged draft policy may place an unresolved frontier.
+    pub(super) fn review<T>(
+        self,
+        evidence: T,
+        refusal: impl FnOnce(T) -> MergeError,
+    ) -> Result<T, MergeError> {
+        match self {
+            Self::Strict => Err(refusal(evidence)),
+            Self::FlaggedReferenceFirst => Ok(evidence),
         }
     }
 }

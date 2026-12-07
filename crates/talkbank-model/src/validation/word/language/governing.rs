@@ -77,6 +77,11 @@ impl<'a> GoverningMarker<'a> {
         self.mark.resolve_in_scope(scope)
     }
 
+    /// The governing shortcut, even when its language cannot be resolved.
+    pub(crate) fn shortcut(&self) -> Option<ShortcutScope> {
+        self.mark.shortcut()
+    }
+
     /// Resolve for validation and report an explicit repetition when the
     /// same scope would supply that language without the word marker.
     pub(crate) fn resolve_for_validation(
@@ -218,6 +223,22 @@ enum Mark<OwnMarker, SpanMarker> {
 impl<OwnMarker: Borrow<WordLanguageMarker>, SpanMarker: Borrow<CodeSwitchSpan>>
     Mark<OwnMarker, SpanMarker>
 {
+    fn shortcut(&self) -> Option<ShortcutScope> {
+        match self {
+            Self::Own(own, _) => match own.borrow() {
+                WordLanguageMarker::Shortcut => Some(ShortcutScope::Word),
+                WordLanguageMarker::Explicit(_)
+                | WordLanguageMarker::Multiple(_)
+                | WordLanguageMarker::Ambiguous(_) => None,
+            },
+            Self::Span(span, _) => match span.borrow() {
+                CodeSwitchSpan::Shortcut => Some(ShortcutScope::Span),
+                CodeSwitchSpan::Explicit(_) => None,
+            },
+            Self::Utterance => None,
+        }
+    }
+
     /// Resolve the admitted marked position directly, without reclassifying it.
     /// The producing marker stays borrowed in either scope.
     fn resolve_in_scope(&self, scope: &LanguageResolutionScope<'_>) -> LanguageResolutionOutcome {
@@ -263,19 +284,8 @@ impl GoverningMark {
     /// Whether a bare `@s` governs this word, and where it sits; `None` for
     /// an explicit code, several codes, or no mark (the utterance governs).
     #[must_use]
-    pub const fn shortcut(&self) -> Option<ShortcutScope> {
-        match &self.mark {
-            Mark::Own(WordLanguageMarker::Shortcut, _) => Some(ShortcutScope::Word),
-            Mark::Span(CodeSwitchSpan::Shortcut, _) => Some(ShortcutScope::Span),
-            Mark::Own(
-                WordLanguageMarker::Explicit(_)
-                | WordLanguageMarker::Multiple(_)
-                | WordLanguageMarker::Ambiguous(_),
-                _,
-            )
-            | Mark::Span(CodeSwitchSpan::Explicit(_), _)
-            | Mark::Utterance => None,
-        }
+    pub fn shortcut(&self) -> Option<ShortcutScope> {
+        self.mark.shortcut()
     }
 
     /// The one precedence decision, capturing the word's span.

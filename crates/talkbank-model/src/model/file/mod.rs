@@ -32,8 +32,8 @@ pub use unreadable_line::{LineStart, UnreadableBytes, UnreadableLine};
 pub use utterance::{
     BulletSlot, DependentLowering, DocumentLanguages, LanguageSwitchRewrite, LoweredTiers,
     ParseHealth, ParseHealthState, ParseHealthTier, RecoveryRecord, ResolvedUtteranceLanguages,
-    SelectedMedia, SelectedMediaBullet, SelectedMediaTiming, UnheldRecovery, Utterance,
-    UtteranceLanguage, UtteranceTiers, select_media_bullet,
+    SelectedMedia, SelectedMediaBullet, SelectedMediaTiming, ShortcutImpact, UnheldRecovery,
+    Utterance, UtteranceDeclarationImpact, UtteranceLanguage, UtteranceTiers, select_media_bullet,
 };
 pub(crate) use utterance::{TierRecord, UnheldRegions};
 

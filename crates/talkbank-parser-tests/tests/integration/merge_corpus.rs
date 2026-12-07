@@ -421,98 +421,81 @@ fn canonical_mixed_timing_refuses_to_invent_retained_turn_positions() {
     assert!(ordered.bullet_edits().next().is_none());
 }
 
-/// Guards: Source-bound selection admits actual identity and rejects raw coordinate faults
+/// Guards: donor binding refuses surplus, missing, outside and reversed parent
+///   coordinates, a valid gem header moved across an original parent, and
+///   a donor timeline whose backwards start was deferred by validation.
 /// Kind: boundary
-/// Not a type: ErrorFreeDocument carries a validity proof, validated source owners retain completed
-///   alignment, and SourceBoundDonorSelection binds selected rows, parent coordinates and the
-///   reference before policies can be attached. Source order and timed exterior are separate
-///   capabilities. Immutable input borrows remove five serialization replays across the two timing
-///   contracts. Native reference models must bind their exact parent population or refuse actual
-///   timeline reversal. External extra, out-of-range and reversed parent arrays must be rejected
-///   before an admitted selection exists. Those raw coordinate vectors intentionally enter the
-///   admission boundary.
-/// State: [talkbank-parser-tests-merge-corpus-state-2]
-/// Concurrency: [talkbank-parser-tests-merge-corpus-isolation]
+/// Not a type: A selection owns ordered source coordinates after binding. Its
+///   producer must still check the external coordinate list and the header's
+///   actual position in these otherwise valid input models.
+/// State: One committed timed gem fixture per backend. Local edits supply a
+///   revalidated header relocation and a donor with a deferred timing obligation.
+/// Concurrency: [immutable-input-owned-models]
 #[test]
-fn reference_donor_selection_binds_identity_and_refuses_invalid_coordinates() {
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::reference().expect("reference corpus");
-    let mut admitted = 0;
-    let mut invalid_coordinates = 0;
-    for fixture in corpus.fixtures() {
-        let file =
-            strict_valid(parser.parse_chat_file(fixture.source())).expect("reference parses");
-        let count = file.utterances().count();
-        let parents: Vec<_> = (0..count)
-            .map(|i| DonorIdx::new(UtteranceIdx::new(i)))
-            .collect();
-        let mut previous_start = None;
-        let mut reversed = false;
-        for bullet in file.utterances().filter_map(|u| {
-            u.main
-                .content
-                .bullet
-                .as_ref()
-                .and_then(talkbank_model::BulletState::as_parsed)
-        }) {
-            reversed |= previous_start.is_some_and(|start| start > bullet.timing.start_ms);
-            previous_start = Some(bullet.timing.start_ms);
-        }
-        // Binding does not inspect the reference; the document stands in.
-        match SourceBoundDonorSelection::bind(&file, &file, &file, parents.clone()) {
-            Ok(selection) => {
-                assert!(
-                    !reversed,
-                    "reversed original must refuse: {}",
-                    fixture.path().display()
-                );
-                assert_eq!(selection.parents(), parents);
-                admitted += 1;
-            }
-            Err(MergeError::InvalidDonorSelection) => assert!(
-                reversed,
-                "identity selection must retain valid source coordinates: {}",
-                fixture.path().display()
-            ),
-            Err(error) => panic!("unexpected identity selection failure: {error}"),
-        }
+fn donor_selection_refuses_invalid_parent_and_header_coordinates() {
+    use talkbank_parser_re2c::Re2cParser;
+    use talkbank_transform::parse_error_free_validated;
+
+    let source =
+        include_str!("../../../../corpus/reference/edge-cases/timed-gem-shared-bracket.cha");
+    let rules = RuleSelection::new();
+    let name = TranscriptName::Anonymous;
+    let errors = NullErrorSink;
+    for original in [
+        parse_error_free_validated(
+            &TreeSitterParser::new().expect("parser"),
+            source,
+            rules,
+            name,
+            &errors,
+        ),
+        parse_error_free_validated(&Re2cParser::new(), source, rules, name, &errors),
+    ] {
+        let original = original.expect("valid authored gem");
+        let coordinate = |index| DonorIdx::new(UtteranceIdx::new(index));
+        let count = original.utterances().count();
+        let parents: Vec<_> = (0..count).map(coordinate).collect();
         let mut extra = parents.clone();
-        extra.push(DonorIdx::new(UtteranceIdx::new(count)));
-        assert!(
-            matches!(
-                SourceBoundDonorSelection::bind(&file, &file, &file, extra),
+        extra.push(coordinate(count));
+        let mut outside = parents.clone();
+        outside[0] = coordinate(count);
+        let mut backwards = parents.clone();
+        backwards.swap(0, 1);
+        for coordinates in [extra, outside, backwards, parents[..count - 1].to_vec()] {
+            assert!(matches!(
+                SourceBoundDonorSelection::bind(&original, &original, &original, coordinates),
                 Err(MergeError::InvalidDonorSelection)
-            ),
-            "parent count must match selection"
-        );
-        if count > 0 {
-            let mut outside = parents.clone();
-            outside[0] = DonorIdx::new(UtteranceIdx::new(count));
-            assert!(
-                matches!(
-                    SourceBoundDonorSelection::bind(&file, &file, &file, outside),
-                    Err(MergeError::InvalidDonorSelection)
-                ),
-                "parent must exist in bound original"
-            );
-            invalid_coordinates += 1;
+            ));
         }
-        if count > 1 {
-            let mut backwards = parents;
-            backwards.reverse();
-            assert!(
-                matches!(
-                    SourceBoundDonorSelection::bind(&file, &file, &file, backwards),
-                    Err(MergeError::InvalidDonorSelection)
-                ),
-                "selection cannot reverse source parents"
-            );
-        }
+
+        let mut relocated = original.edit_copy();
+        let opening = relocated.lines().iter().position(|line| {
+            matches!(line, Line::Header(header) if matches!(header.as_ref(), Header::BeginGem { .. }))
+        }).expect("authored gem opening");
+        relocated
+            .lines_mut()
+            .as_mut_slice()
+            .swap(opening - 1, opening);
+        let relocated = valid_edit(relocated);
+        assert!(matches!(
+            SourceBoundDonorSelection::bind(&original, &original, &relocated, parents.clone()),
+            Err(MergeError::InvalidDonorSelection)
+        ));
+
+        let mut reversed = original.edit_copy();
+        reversed
+            .lines_mut()
+            .as_mut_slice()
+            .swap(opening - 2, opening - 1);
+        let reversed = reversed
+            .into_document()
+            .validate_construction_deferring_timing(rules, &errors, name)
+            .expect("document-order reversal can be deferred");
+        assert!(matches!(
+            SourceBoundDonorSelection::bind(&original, &reversed, &reversed, parents),
+            Err(MergeError::InvalidDonorSelection)
+        ));
     }
-    assert!(
-        admitted > 0 && invalid_coordinates > 0,
-        "nonvacuous source-bound witnesses"
-    );
 }
 
 /// Guards: reference-population merges retain speech, metadata and complete fate and loss receipts.

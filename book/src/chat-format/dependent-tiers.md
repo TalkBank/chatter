@@ -105,23 +105,24 @@ from the bullet fields. Word text is not lexical authority, but consumers may
 compare it with chatter's canonical generated display sequence to refuse stale
 same-count timing reuse.
 
-> **⚠ IMPORTANT: `%wor` word text is the *cleaned* form, by design.** When
-> chatter serializes a `%wor` word it writes the word's **cleaned text**, the
-> spoken form with surface markers removed, NOT the raw main-tier surface form.
-> This is a deliberate convention (see `WorTier::write_chat` in
-> `crates/talkbank-model/src/model/dependent_tier/wor.rs`), chosen for human
-> readability and because `%wor` exists to anchor *timing*, not to re-state the
-> main tier's orthography. The generated `%wor` text and the TextGrid export both
-> use this cleaned form.
->
-> **Consequence you must know:** surface markers carried on a word, prosodic
-> lengthening (`wabe:`), and similar in-word notation, are **not preserved** in
-> `%wor` output. A main-tier word `wabe:` becomes `wabe` on `%wor`. This means a
-> `%wor` line containing such words does **not** byte-roundtrip (parse, serialize,
-> reparse changes the surface text), and that is expected, not a bug. `%wor` is a
-> cleaned, timing-only view; the main tier remains the faithful record of surface
-> forms. Do not "fix" the `%wor` serializer to emit raw text without an explicit
-> decision to change this convention.
+Put an utterance's language precode on the main tier. The corresponding
+`%wor` tier needs no copy of it. Chatter generates `%wor` without a
+precode. Chatter and CLAN CHECK currently accept a written `%wor`
+precode. The main tier still determines the utterance's language.
+
+For example, a Spanish utterance in an English-first transcript can be written
+as follows.
+
+```chat
+*CHI:	[- spa] yo quiero .
+%wor:	yo quiero .
+```
+
+Generation uses cleaned display words. A main-tier word `wabe:` produces
+`wabe` in a newly generated `%wor` tier. When Chatter reads a `%wor` tier
+already present in CHAT, serialization preserves the word structures the
+parser admitted. The main tier remains the source for spoken word forms and
+their annotations.
 
 `%wor` is **not** a flat "all tokens except punctuation" tier. It follows a
 word-level alignment rule:

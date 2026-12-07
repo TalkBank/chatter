@@ -2,8 +2,8 @@
 
 use crate::CstFailure;
 use crate::generated_views::{
-    AsRawNode, PlusNode, SourceBound, SourceMember, StandaloneWordNode, WordBodyNode,
-    standalone_word, word_body,
+    AsRawNode, PlusNode, SourceBound, SourceMember, SourceSelectedMember, SourceSlice,
+    StandaloneWordNode, WordBodyNode, standalone_word, word_body,
 };
 use crate::parser::tree_parsing::parser_helpers::surface_view_displaced;
 use crate::parser::typed_cst::BoundKind;
@@ -35,11 +35,10 @@ pub(super) fn lower_word<'tree>(
         surface_view_displaced(view.walk(), WORD, errors);
         let fields = view.body();
         let category = match fields.part0() {
-            Some(standalone_word::Choice0::Alternative0(prefix)) => {
-                written(prefix, WORD)?.and_then(|prefix| tokens::word_category(prefix, errors))
-            }
+            Some(standalone_word::Choice0::Alternative0(prefix)) => written_selected(prefix, WORD)?
+                .and_then(|prefix| tokens::word_category(prefix, errors)),
             Some(standalone_word::Choice0::Alternative1(zero)) => {
-                written::<crate::generated_views::ZeroNode>(zero, WORD)?
+                written_selected::<crate::generated_views::ZeroNode>(zero, WORD)?
                     .map(|_| PrefixCategory::Omission)
             }
             Some(standalone_word::Choice0::Absent) | None => None,
@@ -47,11 +46,10 @@ pub(super) fn lower_word<'tree>(
         let word_body = written(fields.word_body(), WORD)?;
         let form = match fields.part2() {
             Some(standalone_word::Choice1::Alternative0(form)) => {
-                written(form, WORD)?.and_then(|marker| tokens::form_marker(marker, errors))
+                written_selected(form, WORD)?.and_then(|marker| tokens::form_marker(marker, errors))
             }
-            Some(standalone_word::Choice1::Alternative1(form)) => {
-                written(form, WORD)?.and_then(|marker| tokens::repeated_form_marker(marker, errors))
-            }
+            Some(standalone_word::Choice1::Alternative1(form)) => written_selected(form, WORD)?
+                .and_then(|marker| tokens::repeated_form_marker(marker, errors)),
             Some(standalone_word::Choice1::Absent) | None => None,
         };
         let language = written(fields.part3(), WORD)?
@@ -94,12 +92,33 @@ where
     T: BoundKind<'tree>,
 {
     match member {
-        SourceMember::Present(node) => node
-            .typed::<T>()
-            .map(Some)
-            .ok_or(CstFailure::DeterministicRuleMismatch { rule }),
+        SourceMember::Present(node) => written_node(node, rule).map(Some),
         SourceMember::Missing(_) | SourceMember::Absent => Ok(None),
     }
+}
+
+fn written_selected<'tree, 'source, T>(
+    member: SourceSelectedMember<'tree, 'source>,
+    rule: &'static str,
+) -> Result<Option<SourceBound<'tree, 'source, T>>, CstFailure>
+where
+    T: BoundKind<'tree>,
+{
+    match member {
+        SourceSelectedMember::Present(node) => written_node(node, rule).map(Some),
+        SourceSelectedMember::Missing(_) => Ok(None),
+    }
+}
+
+fn written_node<'tree, 'source, T>(
+    node: SourceSlice<'tree, 'source>,
+    rule: &'static str,
+) -> Result<SourceBound<'tree, 'source, T>, CstFailure>
+where
+    T: BoundKind<'tree>,
+{
+    node.typed::<T>()
+        .ok_or(CstFailure::DeterministicRuleMismatch { rule })
 }
 
 fn lower_body<'tree>(
@@ -124,10 +143,13 @@ fn lower_body<'tree>(
         errors,
     )?;
     macro_rules! piece {
-        ($kind:ident, $node:expr, $name:literal) => {{
+        ($kind:ident, $node:expr) => {
+            piece!($kind, $node, written_selected)
+        };
+        ($kind:ident, $node:expr, $read:ident) => {{
             let selected = $node;
             let node = report_admission(
-                written(selected, BODY),
+                $read(selected, BODY),
                 body.raw_node(),
                 body.source(),
                 errors,
@@ -140,9 +162,9 @@ fn lower_body<'tree>(
     macro_rules! lexical_head {
         ($choice:ident, $head:expr) => {
             match $head {
-                word_body::$choice::Alternative0(node) => piece!(Segment, node, "word_segment"),
-                word_body::$choice::Alternative1(node) => piece!(Shortening, node, "shortening"),
-                word_body::$choice::Alternative2(node) => piece!(Stress, node, "stress_marker"),
+                word_body::$choice::Alternative0(node) => piece!(Segment, node),
+                word_body::$choice::Alternative1(node) => piece!(Shortening, node),
+                word_body::$choice::Alternative2(node) => piece!(Stress, node),
                 word_body::$choice::Absent => {}
             }
         };
@@ -150,16 +172,16 @@ fn lower_body<'tree>(
     macro_rules! marker_head {
         ($choice:ident, $head:expr) => {
             match $head {
-                word_body::$choice::Alternative0(node) => piece!(Overlap, node, "overlap_point"),
-                word_body::$choice::Alternative1(node) => piece!(CaElement, node, "ca_element"),
-                word_body::$choice::Alternative2(node) => piece!(CaDelimiter, node, "ca_delimiter"),
+                word_body::$choice::Alternative0(node) => piece!(Overlap, node),
+                word_body::$choice::Alternative1(node) => piece!(CaElement, node),
+                word_body::$choice::Alternative2(node) => piece!(CaDelimiter, node),
                 word_body::$choice::Alternative3(node) => {
-                    piece!(UnderlineBegin, node, "underline_begin")
+                    piece!(UnderlineBegin, node)
                 }
                 word_body::$choice::Alternative4(node) => {
-                    piece!(SyllablePause, node, "syllable_pause")
+                    piece!(SyllablePause, node)
                 }
-                word_body::$choice::Alternative5(node) => piece!(Underscore, node, "underscore"),
+                word_body::$choice::Alternative5(node) => piece!(Underscore, node),
                 word_body::$choice::Absent => {}
             }
         };
@@ -167,22 +189,22 @@ fn lower_body<'tree>(
     macro_rules! body_piece {
         ($choice:ident, $value:expr $(, $group_choice:ident)?) => {
             match $value {
-                word_body::$choice::Alternative0(node) => piece!(Segment, node, "word_segment"),
-                word_body::$choice::Alternative1(node) => piece!(Shortening, node, "shortening"),
-                word_body::$choice::Alternative2(node) => piece!(Stress, node, "stress_marker"),
-                word_body::$choice::Alternative3(node) => piece!(Lengthening, node, "lengthening"),
-                word_body::$choice::Alternative4(node) => piece!(Overlap, node, "overlap_point"),
-                word_body::$choice::Alternative5(node) => piece!(CaElement, node, "ca_element"),
-                word_body::$choice::Alternative6(node) => piece!(CaDelimiter, node, "ca_delimiter"),
-                word_body::$choice::Alternative7(node) => piece!(UnderlineBegin, node, "underline_begin"),
-                word_body::$choice::Alternative8(node) => piece!(UnderlineEnd, node, "underline_end"),
-                word_body::$choice::Alternative9(node) => piece!(SyllablePause, node, "syllable_pause"),
-                word_body::$choice::Alternative10(node) => piece!(Tilde, node, "tilde"),
-                word_body::$choice::Alternative11(node) => piece!(Underscore, node, "underscore"),
+                word_body::$choice::Alternative0(node) => piece!(Segment, node),
+                word_body::$choice::Alternative1(node) => piece!(Shortening, node),
+                word_body::$choice::Alternative2(node) => piece!(Stress, node),
+                word_body::$choice::Alternative3(node) => piece!(Lengthening, node),
+                word_body::$choice::Alternative4(node) => piece!(Overlap, node),
+                word_body::$choice::Alternative5(node) => piece!(CaElement, node),
+                word_body::$choice::Alternative6(node) => piece!(CaDelimiter, node),
+                word_body::$choice::Alternative7(node) => piece!(UnderlineBegin, node),
+                word_body::$choice::Alternative8(node) => piece!(UnderlineEnd, node),
+                word_body::$choice::Alternative9(node) => piece!(SyllablePause, node),
+                word_body::$choice::Alternative10(node) => piece!(Tilde, node),
+                word_body::$choice::Alternative11(node) => piece!(Underscore, node),
                 $(word_body::$choice::Alternative12(join) => {
-                    piece!(Plus, join.part0(), "+");
+                    piece!(Plus, join.part0(), written);
                     for marker in join.part1().iter() {
-                        piece!(Plus, marker, "+");
+                        piece!(Plus, marker, written);
                     }
                     body_piece!($group_choice, join.part2());
                 })?

@@ -18,7 +18,7 @@
 
 use super::DocumentAnalysis;
 use std::sync::{Arc, Mutex, PoisonError};
-use talkbank_model::model::ChatFileRef;
+use talkbank_model::model::{ChatFileRef, Utterance};
 use talkbank_parser::{ParsedRevision, RevisionLowering};
 use tree_sitter::Node;
 
@@ -185,6 +185,12 @@ impl<'analysis> SyntaxAnalysis<'analysis> {
 
     pub(crate) fn file(&self) -> ChatFileRef<'_> {
         self.analysis.document()
+    }
+
+    /// Candidate utterances for an alignment cursor in this exact revision.
+    /// The caller still applies its tier-level hit and boundary policy.
+    pub(crate) fn cursor_candidates(&self, offset: usize) -> impl Iterator<Item = &Utterance> {
+        self.analysis.cursor_candidates(offset)
     }
 
     /// The root of the tree this analysis's model was lowered from.

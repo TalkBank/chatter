@@ -1,0 +1,17 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child, MOT Mother
+@ID:	eng|sample|CHI|||||Target_Child|||
+@ID:	eng|sample|MOT|||||Mother|||
+@Media:	indexed-main-media-order, audio
+*MOT:	ready 100_400 <I want> [/] I need [^ note] cookie . 450_900
+*CHI:	here
+	now . 1000_1200
+@Comment:	a note between turns
+*MOT:	yes 1300_1500 .
+*CHI:	<I [^ note] <want> [/] want> [//] I [^ note] need it . 1600_1900
+*MOT:	<ready 2000_2100 go> [/] go .
+*CHI:	<here 2200_2300 come> [/] come 2400_2500 here .
+*MOT:	the end .
+@End

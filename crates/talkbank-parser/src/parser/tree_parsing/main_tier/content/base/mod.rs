@@ -18,7 +18,7 @@ use crate::error::ErrorSink;
 use crate::generated_views::{
     AsRawNode, BaseContentItemNode, BulletNode, FreecodeNode, LongFeatureNode, NonvocalNode,
     NonwordWithOptionalAnnotationsNode, OtherSpokenEventNode, PauseTokenNode, SourceBound,
-    SourceMember, UnderlineBeginNode, UnderlineEndNode, WordWithOptionalAnnotationsNode,
+    SourceSelectedMember, UnderlineBeginNode, UnderlineEndNode, WordWithOptionalAnnotationsNode,
     base_content_item::Choice0,
 };
 use crate::model::UtteranceContent;
@@ -47,7 +47,7 @@ pub(crate) fn parse_base_content<'tree>(
     macro_rules! lower {
         ($kind:ident, $member:expr, $lower:expr) => {{
             match $member {
-                SourceMember::Present(node) => match report_admission(
+                SourceSelectedMember::Present(node) => match report_admission(
                     node.typed::<$kind>()
                         .ok_or(crate::CstFailure::DeterministicRuleMismatch { rule: RULE }),
                     node.raw_node(),
@@ -57,11 +57,10 @@ pub(crate) fn parse_base_content<'tree>(
                     Ok(node) => $lower(node),
                     Err(_) => ParseOutcome::Rejected,
                 },
-                SourceMember::Missing(node) => {
+                SourceSelectedMember::Missing(node) => {
                     check_not_missing(node.raw_node(), node.source(), errors, RULE);
                     ParseOutcome::Rejected
                 }
-                SourceMember::Absent => ParseOutcome::Rejected,
             }
         }};
     }

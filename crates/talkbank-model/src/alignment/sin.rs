@@ -9,7 +9,8 @@ use super::indices::{MainWordIndex, SinItemIndex};
 use super::positional::{Correspondence, SourceCount};
 use super::traits::{AlignableTier, PositionAdmission, TierAlignmentResult, positional_rows};
 use super::types::AlignmentPair;
-use crate::model::{MainTier, SinTier};
+use super::{NativePairing, SinPairing};
+use crate::model::{MainTier, SinTier, Utterance};
 use crate::{ErrorCode, ParseError};
 use schemars::JsonSchema;
 use talkbank_derive::SpanShift;
@@ -27,6 +28,22 @@ pub struct SinAlignment {
 
     /// Errors produced while checking `%sin` count/position alignment.
     errors: Vec<ParseError>,
+}
+
+impl Utterance {
+    /// Borrow the attached native main-to-`%sin` rows or blocked findings.
+    /// Returns `None` when there is no native computation to present.
+    #[must_use]
+    pub fn sin_pairing(&self) -> Option<NativePairing<'_, SinPairing<'_>>> {
+        let alignment = self.alignments()?.sin.as_ref()?;
+        NativePairing::from_native(&alignment.rows, alignment.errors(), || {
+            Some(SinPairing::bind(
+                &self.main.content.content,
+                self.sin_tier()?.items.as_slice(),
+                alignment.errors(),
+            ))
+        })
+    }
 }
 
 impl SinAlignment {

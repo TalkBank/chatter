@@ -3,13 +3,56 @@
 use std::io::Write;
 
 use talkbank_model::model::{FileStem, Line, TranscriptName};
-use talkbank_model::{ErrorCollector, NullErrorSink, RuleSelection};
+use talkbank_model::{ErrorCode, ErrorCollector, NullErrorSink, ReadChatFile, RuleSelection};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::test_error::ParseProductTestExt;
 use talkbank_transform::parse_source_with_parser;
 
 const SOURCE: &str = include_str!("../../../../corpus/reference/tiers/wor.cha");
 const INVALID: &str = include_str!("../../../../spec/rules/E552/bullet-on-wor-tier.cha");
+
+/// Guards: Direct edit validation reports the retained recovery and returns
+/// its still-invalid candidate under the requested check context.
+/// Kind: boundary
+/// Not a type: Edit access can insert a real unreadable line from an authored
+/// parse. Only the consuming admission can determine whether that line remains
+/// and forward the diagnostic to the selected sink.
+/// State: Local parser, existing E319 control, and local diagnostic collector.
+/// Concurrency: All models, draft and sink are local to the test.
+#[test]
+fn direct_edit_validation_retains_the_unreadable_candidate() {
+    let parser = TreeSitterParser::new().expect("grammar loads");
+    let rejected = parser
+        .parse_chat_file(include_str!(
+            "../../../../spec/rules/E319/unparsable-line.cha"
+        ))
+        .expect_built();
+    let unreadable = rejected
+        .lines()
+        .iter()
+        .find(|line| matches!(line, Line::Unreadable(_)))
+        .expect("the authored unreadable line");
+    let mut edit = parser
+        .parse_chat_file(SOURCE)
+        .expect_error_free()
+        .into_editable();
+    edit.lines_mut().insert(1, unreadable.clone());
+    let sink = ErrorCollector::new();
+    let name = TranscriptName::Named(FileStem::from_stem("wor").expect("fixture stem"));
+    let rules = RuleSelection::new().with_strict_linkers();
+    let refusal = edit
+        .validate(rules, &sink, name)
+        .expect_err("edited recovery refuses");
+    assert!(refusal.has_incomplete_parse());
+    assert_eq!(refusal.document().lines().get(1), Some(unreadable));
+    assert_eq!(refusal.rules(), rules);
+    assert_eq!(refusal.name(), name);
+    let [finding] = refusal.diagnostics() else {
+        panic!("one retained recovery produces one finding");
+    };
+    assert_eq!(finding.code, ErrorCode::ParseFailed);
+    assert_eq!(sink.into_vec(), refusal.diagnostics());
+}
 
 /// Guards: Native W110 survives admission, while real input rejection owns its diagnostics and
 ///   consuming repair callbacks preserve planning/application failures and the completed draft.

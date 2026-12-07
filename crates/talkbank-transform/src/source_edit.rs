@@ -36,8 +36,8 @@ use std::ops::Range;
 use talkbank_model::model::{ChatFile, ChatString, ChatWriter, Line};
 use talkbank_model::{ChatFileEdit, ErrorFreeChatFile, RefusedChatEdit};
 
-use crate::language_order::{DecidedEdit, OrderDecisions, Undecided};
-use crate::language_vetting::{Unbound, UtteranceLines, VettedEdit, VettedItem, Vettings};
+use crate::language_order::{DecidedOrder, OrderDecisions, Undecided};
+use crate::language_vetting::{ItemsByLine, NotVetted, VettedItem, Vettings};
 
 /// The parse did not reproduce its source, so no line owns a source slice
 /// and an edit could not be bound to bytes.
@@ -45,17 +45,34 @@ use crate::language_vetting::{Unbound, UtteranceLines, VettedEdit, VettedItem, V
 #[error("the parse does not reproduce its source byte for byte")]
 pub struct NotReproducible;
 
-/// An edit in progress, bound to the source bytes and the unedited parse.
+/// A repair bound to its source bytes and original parse, carrying its current phase.
 ///
-/// Made only by [`SourceBoundEdit::open`]; its only output is
-/// [`EditedSource`].
+/// [`SourceBoundEdit::open`] starts a fresh draft. The editing phase can
+/// produce [`EditedSource`].
 #[derive(Debug)]
-pub struct SourceBoundEdit<'source, Origin> {
+pub struct SourceBoundEdit<'source, Origin, Phase = Fresh> {
     source: Cow<'source, str>,
     origin: Origin,
     original: OriginalLines,
     edit: ChatFileEdit,
+    phase: Phase,
 }
+
+/// The model still describes the original source and can accept external evidence.
+#[derive(Debug)]
+pub struct Fresh;
+
+/// The caller can edit the model and finish the repair.
+#[derive(Debug)]
+pub struct Editing;
+
+/// Utterance evidence admitted for the fresh draft's exact bytes.
+#[derive(Debug)]
+pub struct Vetted<'evidence, T>(&'evidence ItemsByLine<T>);
+
+/// An order decision admitted for the fresh draft's exact bytes.
+#[derive(Debug)]
+pub struct Decided<'evidence>(&'evidence DecidedOrder);
 
 #[derive(Debug)]
 struct OriginalLine {
@@ -170,31 +187,26 @@ impl<'source, Origin> SourceBoundEdit<'source, Origin> {
             origin,
             original,
             edit: parse.into_editable(),
+            phase: Fresh,
         })
     }
 
-    /// The model, for the caller's edit.
-    pub fn model_mut(&mut self) -> &mut ChatFileEdit {
-        &mut self.edit
+    /// Open the model for an edit that needs no external evidence.
+    pub fn begin_edit(self) -> SourceBoundEdit<'source, Origin, Editing> {
+        self.with_phase(Editing)
     }
 
-    /// Bind the model to the evidence judged on its exact bytes, with the
-    /// main-tier line of each of its utterances, for a vetted repair.
-    ///
-    /// Call it before any other edit: the lines are read from the model's
-    /// positions, which are those of the source only until a line changes.
+    /// Consume the fresh draft and bind utterance evidence for its exact bytes.
+    /// The repair admits main-tier locations before applying changes.
     ///
     /// # Errors
-    /// [`Unbound::NotVetted`] when the evidence has no record for these
-    /// bytes; [`Unbound::Unlocated`] when the parse left an utterance
-    /// without a position (a parser defect).
+    /// [`NotVetted`] when the evidence has no record for these bytes.
     pub fn bind<'e, T: VettedItem>(
-        &'e mut self,
+        self,
         vettings: &'e Vettings<T>,
-    ) -> Result<VettedEdit<'e, T>, Unbound> {
-        let items = vettings.of(&self.source).ok_or(Unbound::NotVetted)?;
-        let lines = UtteranceLines::of(self.edit.document(), &self.source)?;
-        Ok(VettedEdit::new(&mut self.edit, lines, items))
+    ) -> Result<SourceBoundEdit<'source, Origin, Vetted<'e, T>>, NotVetted> {
+        let items = vettings.of(&self.source).ok_or(NotVetted)?;
+        Ok(self.with_phase(Vetted(items)))
     }
 
     /// Pair the model with the `@Languages` order decided on its exact
@@ -203,16 +215,67 @@ impl<'source, Origin> SourceBoundEdit<'source, Origin> {
     /// # Errors
     /// [`Undecided`] when the decisions hold none for these bytes.
     pub fn bind_order<'e>(
-        &'e mut self,
+        self,
         decisions: &'e OrderDecisions,
-    ) -> Result<DecidedEdit<'e>, Undecided> {
+    ) -> Result<SourceBoundEdit<'source, Origin, Decided<'e>>, Undecided> {
         let decided = decisions.of(&self.source).ok_or(Undecided)?;
-        Ok(DecidedEdit::new(&mut self.edit, decided))
+        Ok(self.with_phase(Decided(decided)))
+    }
+}
+
+impl<'source, 'e, Origin, T> SourceBoundEdit<'source, Origin, Vetted<'e, T>> {
+    pub(crate) fn into_vetted(
+        self,
+    ) -> (
+        SourceBoundEdit<'source, Origin, Editing>,
+        &'e ItemsByLine<T>,
+    ) {
+        let Vetted(items) = self.phase;
+        (self.with_phase(Editing), items)
+    }
+}
+
+impl<'source, 'e, Origin> SourceBoundEdit<'source, Origin, Decided<'e>> {
+    pub(crate) fn into_decided(
+        self,
+    ) -> (SourceBoundEdit<'source, Origin, Editing>, &'e DecidedOrder) {
+        let Decided(decided) = self.phase;
+        (self.with_phase(Editing), decided)
+    }
+}
+
+impl<'source, Origin, Phase> SourceBoundEdit<'source, Origin, Phase> {
+    fn with_phase<Next>(self, phase: Next) -> SourceBoundEdit<'source, Origin, Next> {
+        let Self {
+            source,
+            origin,
+            original,
+            edit,
+            ..
+        } = self;
+        SourceBoundEdit {
+            source,
+            origin,
+            original,
+            edit,
+            phase,
+        }
     }
 
     /// The origin carried with the exact source bytes.
     pub fn origin(&self) -> &Origin {
         &self.origin
+    }
+}
+
+impl<'source, Origin> SourceBoundEdit<'source, Origin, Editing> {
+    /// The model for the caller's edit.
+    pub fn model_mut(&mut self) -> &mut ChatFileEdit {
+        &mut self.edit
+    }
+
+    pub(crate) fn source_and_model_mut(&mut self) -> (&str, &mut ChatFileEdit) {
+        (&self.source, &mut self.edit)
     }
 
     /// Complete the edit: refuse recovery written by it, then copy every

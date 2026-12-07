@@ -76,6 +76,7 @@ import subprocess
 import sys
 import tomllib
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -212,7 +213,7 @@ def module_of(relative: str) -> str:
     return "/".join(parts[:2])
 
 
-def region_sets(exports: list[Export], checkout: Path) -> dict[str, dict[Range, bool]]:
+def region_sets(exports: Iterable[Export], checkout: Path) -> dict[str, dict[Range, bool]]:
     """Per repository-relative file, each code region's range and whether
     any function record of any export ran it."""
     ran: dict[str, dict[Range, bool]] = defaultdict(dict)

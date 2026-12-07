@@ -11,7 +11,7 @@ use crate::generated_views::{
     AsRawNode, BaseContentItemNode, ContentItemNode, ContentsNode, GroupWithAnnotationsNode,
     IllegalCurlyQuoteNode, LinkerChoice, MainPhoGroupNode, MainSinGroupNode, OverlapPointNode,
     Placement, QuotationWithOptionalAnnotationsNode, Recovery, SeparatorNode, SourceBound,
-    SourceMember, WhitespacesNode, content_item,
+    SourceSelectedMember, WhitespacesNode, content_item,
 };
 use crate::model::UtteranceContent;
 use crate::node_types::{CONTENT_ITEM, CONTENTS};
@@ -123,7 +123,7 @@ fn parse_content_item<'tree>(
     macro_rules! lower {
         ($kind:ident, $member:expr, $lower:expr) => {{
             match $member {
-                SourceMember::Present(node) => {
+                SourceSelectedMember::Present(node) => {
                     selected = Some(node.raw_node().byte_range());
                     match node.typed::<$kind>() {
                         Some(node) => outcome = $lower(node).into_outcome(&mut past),
@@ -135,11 +135,10 @@ fn parse_content_item<'tree>(
                         ),
                     }
                 }
-                SourceMember::Missing(node) => {
+                SourceSelectedMember::Missing(node) => {
                     selected = Some(node.raw_node().byte_range());
                     check_not_missing(node.raw_node(), node.source(), errors, CONTENT_ITEM);
                 }
-                SourceMember::Absent => {}
             }
         }};
     }
@@ -171,7 +170,7 @@ fn parse_content_item<'tree>(
             n, errors
         )),
         C::Alternative6(member) => match member {
-            SourceMember::Present(node) => {
+            SourceSelectedMember::Present(node) => {
                 selected = Some(node.raw_node().byte_range());
                 match Classified::<LinkerChoice>::of(node) {
                     Some(linker) => errors.report(misplaced_linker_error(linker)),
@@ -183,11 +182,10 @@ fn parse_content_item<'tree>(
                     ),
                 }
             }
-            SourceMember::Missing(node) => {
+            SourceSelectedMember::Missing(node) => {
                 selected = Some(node.raw_node().byte_range());
                 check_not_missing(node.raw_node(), node.source(), errors, CONTENT_ITEM);
             }
-            SourceMember::Absent => {}
         },
         C::Absent => {}
     }

@@ -17,6 +17,8 @@ The views are written with `views --stock-files` against the two committed
 grammar documents from `just grammar-gen`. This ties the views to the same
 grammar inputs Chatter builds from. The producer's `views --stock <grammar>`
 form runs upstream Tree-sitter separately with its output in scratch.
+Verification replays the producer in scratch and checks the committed
+outputs against the replay.
 """
 
 import subprocess
@@ -39,12 +41,15 @@ VIEWS = Path("crates/talkbank-parser/src/generated_views.rs")
 #: The directory holding the two vendored runtime crates.
 VENDOR = Path("vendor")
 
+#: Each vendored crate's producer revision and committed file hashes.
+VENDOR_STAMP = "TSGU-VENDORED.toml"
+
 #: The upstream Tree-sitter files the views are generated from.
 GRAMMAR_FILES = (Path("grammar/src/grammar.json"), Path("grammar/src/node-types.json"))
 
 
 class RegenerationError(Exception):
-    """A generation input changed while the producer was reading it."""
+    """Generated artifacts cannot be tied to the selected production inputs."""
 
 
 class Mode(Enum):
@@ -52,7 +57,7 @@ class Mode(Enum):
 
     #: Vendor the runtime, write the module, then verify both.
     REGENERATE = "regenerate"
-    #: Only verify that the committed module and vendored crates agree.
+    #: Replay and check the committed artifacts without changing them.
     VERIFY = "verify"
 
 
@@ -83,8 +88,7 @@ class BuiltGenerator:
             check=True,
         )
 
-    def verify(self, root: Path) -> None:
-        """Hold the vendored crates and the module to one producer commit."""
+    def _verify_vendored_identity(self, root: Path) -> None:
         self._run(
             root,
             "vendor-runtime",
@@ -94,18 +98,58 @@ class BuiltGenerator:
             str(root / VIEWS),
         )
 
-    def regenerate(self, root: Path) -> None:
-        """Vendor, generate into staging, publish, then verify."""
-        self.checkout.revalidate()
+    def _vendor_into(self, root: Path, destination: Path) -> None:
         self._run(
             root,
             "vendor-runtime",
-            str(root / VENDOR),
+            str(destination),
             "--producer",
             str(self.checkout.directory),
         )
+
+    def _stage_views(self, root: Path, scratch: Path) -> StagedOutput:
+        """Emit views and retain the intended destination after input checks."""
+        self.checkout.revalidate()
         sources = [root / relative for relative in GRAMMAR_FILES]
         before = [source.read_bytes() for source in sources]
+        self._run(
+            root,
+            "views",
+            "--stock-files",
+            *(str(source) for source in sources),
+            "-o",
+            str(scratch),
+        )
+        self.checkout.revalidate()
+        if [source.read_bytes() for source in sources] != before:
+            raise RegenerationError("a grammar file changed during view generation")
+        return StagedOutput(scratch, root / VIEWS)
+
+    def verify(self, root: Path) -> None:
+        """Verify replayed views and the producer's actual vendored file list."""
+        with tempfile.TemporaryDirectory(prefix="chatter-traversal-verify-") as scratch:
+            stage = Path(scratch)
+            expected_vendor = stage / VENDOR
+            self._vendor_into(root, expected_vendor)
+            views = self._stage_views(root, stage / VIEWS.name)
+            if views.source.read_bytes() != views.target.read_bytes():
+                raise RegenerationError(
+                    f"{VIEWS} differs from replayed output: run just traversal-gen"
+                )
+            for crate in sorted(expected_vendor.iterdir()):
+                stamp = crate / VENDOR_STAMP
+                current_stamp = stamp.relative_to(stage)
+                if stamp.read_bytes() != (root / current_stamp).read_bytes():
+                    raise RegenerationError(
+                        f"{current_stamp} differs from the pinned producer: "
+                        "run just traversal-gen"
+                    )
+        self._verify_vendored_identity(root)
+
+    def regenerate(self, root: Path) -> None:
+        """Vendor, generate into staging, publish, then verify the stamps."""
+        self.checkout.revalidate()
+        self._vendor_into(root, root / VENDOR)
         view_path = root / VIEWS
         with ExitStack() as cleanup:
             stage = cleanup.enter_context(
@@ -116,19 +160,9 @@ class BuiltGenerator:
             temporary = Path(stage.name)
             stage.close()
             cleanup.callback(temporary.unlink, missing_ok=True)
-            self._run(
-                root,
-                "views",
-                "--stock-files",
-                *(str(source) for source in sources),
-                "-o",
-                str(temporary),
-            )
-            self.checkout.revalidate()
-            if [source.read_bytes() for source in sources] != before:
-                raise RegenerationError("a grammar file changed during view generation")
-            PublicationPlan(root, [StagedOutput(temporary, view_path)]).publish()
-        self.verify(root)
+            views = self._stage_views(root, temporary)
+            PublicationPlan(root, [views]).publish()
+        self._verify_vendored_identity(root)
 
 
 def main() -> int:

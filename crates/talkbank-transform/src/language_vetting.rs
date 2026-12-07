@@ -26,15 +26,14 @@
 //! a file is looked up by its digest, never by its path: a file edited after
 //! it was vetted has no vetting and is refused. Within a file every item is
 //! keyed by its utterance's [`MainTierLine`], the one key
-//! [`UtteranceLines::of`] gives every utterance, used alike by the audit
+//! the source-bound utterance iterator gives every utterance, used alike by the audit
 //! that writes the items and the repairs that read them. The items of one
 //! file are indexed by that key once, when the file is read
 //! ([`Vettings::read`]), and two different items at one key are refused
 //! there, so no repair can silently take the first of two.
 //!
-//! A repair reaches a file's items only through a [`VettedEdit`]: the
-//! editable model, the main-tier line of each of its utterances and the
-//! items of its exact bytes, bound together by
+//! A repair reaches a file's items through a
+//! [`Vetted`](crate::source_edit::Vetted) draft bound to its exact bytes by
 //! [`crate::source_edit::SourceBoundEdit::bind`].
 //!
 //! ```mermaid
@@ -44,18 +43,20 @@
 //!     V --> B{"SourceBoundEdit::bind"}
 //!     D --> B
 //!     B -->|"no vetting for these bytes"| R["file refused: not vetted"]
-//!     B -->|"UtteranceLines::of"| E["VettedEdit: model + lines + items"]
-//!     E --> X["crate::vetted_repair::run_vetted_repair"]
+//!     B --> E["Vetted draft: exact source, model and items"]
+//!     E --> P["Locate all utterances and keep licensed targets"]
+//!     P --> X["Consume the plan to apply changes"]
 //! ```
 
+use std::borrow::Borrow;
 use std::collections::btree_map::{self, BTreeMap};
 use std::collections::hash_map::{self, HashMap};
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
-use talkbank_model::model::{ChatFile, LanguageCode};
-use talkbank_model::{ChatFileEdit, SourceIndex};
+use talkbank_model::SourceIndex;
+use talkbank_model::model::{LanguageCode, Utterance};
 
 use crate::language_order::OrderDecision;
 use crate::language_tagging::{ReadDecision, VettedUnmarked};
@@ -188,8 +189,8 @@ impl<'de, K: TextKind> Deserialize<'de> for NonBlankText<K> {
 /// The 1-based line of an utterance's main tier (`*SPK:`) in the bytes it
 /// was parsed from: the one key of an utterance in every evidence file.
 ///
-/// Made from a parse by [`UtteranceLines::of`], or read back from an
-/// evidence file, where it is a positive integer.
+/// Made from a source-bound utterance or read back from an evidence file,
+/// where it is a positive integer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct MainTierLine(NonZeroUsize);
@@ -214,33 +215,57 @@ impl std::fmt::Display for MainTierLine {
 #[error("internal: an utterance of the parse has no source location")]
 pub struct UnlocatedUtterance;
 
-/// The main-tier line of every utterance of one parse, in document order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UtteranceLines(Vec<MainTierLine>);
+/// An utterance and the line of its main tier in the producing source.
+#[derive(Clone, Copy, Debug)]
+pub struct UtteranceAtLine<U> {
+    line: MainTierLine,
+    utterance: U,
+}
 
-impl UtteranceLines {
-    /// THE ONE place an utterance gets its line key: the line of its main
-    /// tier's start in `source`, the bytes `document` was parsed from.
-    ///
-    /// # Errors
-    /// [`UnlocatedUtterance`] when an utterance has no source location.
-    pub fn of(document: &ChatFile, source: &str) -> Result<Self, UnlocatedUtterance> {
-        let index = SourceIndex::new(source);
-        document
-            .utterances()
-            .map(|utterance| match utterance.main.location.span() {
-                Some(span) => Ok(MainTierLine(index.position_of(span.start()).line)),
-                // The parser-defect arm: no line can be invented for it.
-                None => Err(UnlocatedUtterance),
-            })
-            .collect::<Result<_, _>>()
-            .map(Self)
+impl<U> UtteranceAtLine<U> {
+    /// The main tier's one-based line in the original source.
+    #[must_use]
+    pub const fn line(&self) -> MainTierLine {
+        self.line
     }
 
-    /// The lines, one per utterance, in document order.
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = MainTierLine> + '_ {
-        self.0.iter().copied()
+    pub(crate) fn into_utterance(self) -> U {
+        self.utterance
     }
+}
+
+impl<'file> UtteranceAtLine<&'file Utterance> {
+    /// The utterance from which the indexed position was taken.
+    #[must_use]
+    pub const fn utterance(self) -> &'file Utterance {
+        self.utterance
+    }
+}
+
+impl<U: Borrow<Utterance>> UtteranceAtLine<U> {
+    pub(crate) fn borrow_utterance(&self) -> &Utterance {
+        self.utterance.borrow()
+    }
+}
+
+/// Project line keys once from a document and its producing source.
+pub(crate) fn utterances_at_lines<'file, U: Borrow<Utterance> + 'file>(
+    utterances: impl Iterator<Item = U> + 'file,
+    source: &'file str,
+) -> impl Iterator<Item = Result<UtteranceAtLine<U>, UnlocatedUtterance>> + 'file {
+    let index = SourceIndex::new(source);
+    utterances.map(move |utterance| {
+        let span = utterance
+            .borrow()
+            .main
+            .location
+            .span()
+            .ok_or(UnlocatedUtterance)?;
+        Ok(UtteranceAtLine {
+            line: MainTierLine(index.position_of(span.start()).line),
+            utterance,
+        })
+    })
 }
 
 /// One file's items, bound to the bytes that were judged.
@@ -526,50 +551,10 @@ pub(crate) fn read_by_digest<V: PartialEq>(
     }
 }
 
-/// A source-bound edit, the main-tier line of each of its utterances and the
-/// items judged on its exact bytes, held together: what a vetted repair
-/// edits.
-///
-/// Made only by [`crate::source_edit::SourceBoundEdit::bind`], from an edit
-/// whose bytes the evidence covers, so a repair never matches a digest or
-/// maps a position to a line itself.
-pub struct VettedEdit<'e, T> {
-    model: &'e mut ChatFileEdit,
-    lines: UtteranceLines,
-    items: &'e ItemsByLine<T>,
-}
-
-/// Why a source-bound edit could not be bound to its evidence.
+/// The evidence has no record for these exact bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum Unbound {
-    /// The evidence has no record for these exact bytes: never vetted, or
-    /// changed since.
-    #[error("not in the evidence as it is now (never vetted, or changed since)")]
-    NotVetted,
-    /// An utterance of the parse has no line: a parser defect.
-    #[error(transparent)]
-    Unlocated(#[from] UnlocatedUtterance),
-}
-
-impl<'e, T> VettedEdit<'e, T> {
-    /// Bind; only [`crate::source_edit::SourceBoundEdit::bind`] calls this.
-    pub(crate) const fn new(
-        model: &'e mut ChatFileEdit,
-        lines: UtteranceLines,
-        items: &'e ItemsByLine<T>,
-    ) -> Self {
-        Self {
-            model,
-            lines,
-            items,
-        }
-    }
-
-    /// Release the parts to the repair engine.
-    pub(crate) fn into_parts(self) -> (&'e mut ChatFileEdit, UtteranceLines, &'e ItemsByLine<T>) {
-        (self.model, self.lines, self.items)
-    }
-}
+#[error("not in the evidence as it is now (never vetted, or changed since)")]
+pub struct NotVetted;
 
 #[cfg(test)]
 mod tests {

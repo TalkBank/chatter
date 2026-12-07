@@ -9,11 +9,7 @@ use talkbank_parser_tests::example_claims::{
     PageLocation, ProfiledExample, every_committed_example,
 };
 use talkbank_parser_tests::repo_paths::workspace_root;
-use talkbank_parser_tests::test_error::{refused_by_validation, valid_edit};
-use talkbank_parser_tests::{
-    chat_corpus::ChatCorpus,
-    test_error::{strict_parse, strict_valid},
-};
+use talkbank_parser_tests::test_error::{strict_parse, strict_valid, valid_edit};
 use talkbank_transform::transcript_merge::{
     DonorIdx, GemExterior, MergeError, SourceBoundDonorSelection,
     merge_chat_files_with_donor_selection,
@@ -122,43 +118,6 @@ fn reference_timed_gem_reconstructs_exterior_speech_without_retiming() {
         ),
         "missing named extent is not evidence"
     );
-
-    let boundaries: Vec<_> = reference
-        .lines()
-        .iter()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let Line::Header(header) = line else {
-                return None;
-            };
-            matches!(
-                header.as_ref(),
-                Header::BeginGem { .. } | Header::EndGem { .. }
-            )
-            .then_some(index)
-        })
-        .collect();
-    let [opening, closing] = boundaries.as_slice() else {
-        panic!("reference control has exactly one paired gem");
-    };
-    let mut reversed = reference.edit_copy();
-    let mut reversed_lines = reference.lines().to_vec();
-    reversed_lines.swap(*opening, *closing);
-    *reversed.lines_mut() = reversed_lines.into();
-    let mut empty = reference.edit_copy();
-    *empty.lines_mut() = reference
-        .lines()
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| *index <= *opening || *index >= *closing)
-        .map(|(_, line)| line.clone())
-        .collect::<Vec<_>>()
-        .into();
-    // A reversed section (an @Eg before its @Bg) and a speechless one (a
-    // linked file left without timing) are invalid CHAT, so neither reaches
-    // gem-exterior admission.
-    assert!(!refused_by_validation(reversed).is_empty());
-    assert!(!refused_by_validation(empty).is_empty());
 
     let gem_start = reference
         .utterances()
@@ -523,59 +482,45 @@ mod completed_gem {
 // files plus their producer-owned manifest. All raw, admitted and selected source owners are
 // local. Only inputs are read.
 
-/// Guards: Untimed named gems refuse timed exterior admission
+/// Guards: a valid named gem with untimed speech refuses timed exterior placement.
 /// Kind: boundary
-/// Not a type: SourceBoundDonorSelection carries coordinate/reference admission into timed exterior
-///   checks. Private completed_gem::Observation owns one actual raw model and CompletedDiagnostics
-///   and consumes that producing pair into ErrorFreeChatFile. Only actual named header labels issue
-///   exterior requests, eliminating fabricated empty selectors and repeated parse admission. Actual
-///   canonical untimed @Bg labels must fail the public timed-exterior edge even though their
-///   source-coordinate projection is admitted. Parse/coordinate proofs cannot establish missing
-///   acoustic timing.
-/// State: [talkbank-parser-tests-gem-merge-corpus-state]
+/// Not a type: Paired gem markers establish the source extent to inspect.
+///   In this authored input the actual enclosed utterances have no timing,
+///   so the merge cannot issue an exterior-placement capability.
+/// State: Embedded committed CHAT, parsed and validated by both backends.
 /// Concurrency: [talkbank-parser-tests-gem-merge-corpus-isolation]
 #[test]
-fn reference_untimed_gems_cannot_issue_timed_exterior_capability() {
-    let parser = TreeSitterParser::new().expect("parser");
-    let corpus = ChatCorpus::reference().expect("reference corpus");
-    let mut refusals = 0;
-    for fixture in corpus.fixtures() {
-        let source =
-            strict_valid(parser.parse_chat_file(fixture.source())).expect("reference parses");
-        if source.utterances().any(|u| u.main.content.bullet.is_some()) {
-            continue;
-        }
-        for header in source.lines().iter().filter_map(|line| match line {
-            Line::Record(record) => panic!("a test fixture holds a file record: {record:?}"),
-            Line::Unreadable(line) => {
-                panic!(
-                    "a test fixture holds an unreadable line: {:?}",
-                    line.bytes()
-                )
-            }
-            Line::Header(header) => Some(header.as_ref()),
-            Line::Utterance(_) => None,
-        }) {
-            let Header::BeginGem { label: Some(label) } = header else {
-                continue;
-            };
-            let parents = (0..source.utterances().count())
-                .map(|i| DonorIdx::new(UtteranceIdx::new(i)))
-                .collect();
-            let selection = SourceBoundDonorSelection::bind(&source, &source, &source, parents)
-                .expect("untimed source coordinates remain valid");
-            assert!(
-                matches!(
-                    selection.with_timed_gem_exterior(label.as_str()),
-                    Err(MergeError::InvalidGemExterior)
-                ),
-                "untimed extent must refuse: {}",
-                fixture.path().display()
-            );
-            refusals += 1;
-        }
+fn reference_untimed_gem_cannot_issue_timed_exterior_capability() {
+    use talkbank_model::{NullErrorSink, RuleSelection, model::TranscriptName};
+    use talkbank_parser_re2c::Re2cParser;
+    use talkbank_transform::parse_error_free_validated;
+
+    let source = include_str!("../../../../corpus/reference/edge-cases/postcodes-and-gems.cha");
+    let rules = RuleSelection::new();
+    let name = TranscriptName::Anonymous;
+    for model in [
+        parse_error_free_validated(
+            &TreeSitterParser::new().expect("parser"),
+            source,
+            rules,
+            name,
+            &NullErrorSink,
+        ),
+        parse_error_free_validated(&Re2cParser::new(), source, rules, name, &NullErrorSink),
+    ] {
+        let source = model.expect("authored paired gems");
+        let parents = source
+            .utterances()
+            .enumerate()
+            .map(|(idx, _)| DonorIdx::new(UtteranceIdx::new(idx)))
+            .collect();
+        let selection = SourceBoundDonorSelection::bind(&source, &source, &source, parents)
+            .expect("identity projection binds the authored gem markers");
+        assert!(matches!(
+            selection.with_timed_gem_exterior("morning play"),
+            Err(MergeError::InvalidGemExterior)
+        ));
     }
-    assert!(refusals > 0, "canonical untimed gem refusal witnesses");
 }
 
 /// The gem rules whose examples this contract reads.

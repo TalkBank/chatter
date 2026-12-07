@@ -215,14 +215,14 @@ pub(super) fn plan<'input>(
     selected: &SelectedWords<'_, 'input>,
 ) -> Vec<MorphologyReview<'input>> {
     let mut reviews = Vec::new();
-    for aligned in input.document().aligned_utterances() {
-        let utterance = aligned.utterance();
+    for utterance in input.document().utterances() {
         let Some(tier) = utterance.mor_tier() else {
             continue;
         };
-        // The input is valid, so its alignments were computed and checked.
-        let alignments = aligned.alignments();
-        let alignment = alignments.mor.as_ref();
+        let alignment = utterance
+            .alignments()
+            .and_then(|set| set.mor.as_ref())
+            .filter(|alignment| alignment.is_error_free());
         // Resolve source fields only if this tier contains a selected word,
         // and at most once even when several aligned items change.
         let sources = std::cell::OnceCell::new();
@@ -232,7 +232,6 @@ pub(super) fn plan<'input>(
                 return;
             };
             let original = alignment
-                .filter(|alignment| alignment.is_error_free())
                 .and_then(|alignment| alignment.pair_at(position.index().as_usize()))
                 .filter(|pair| pair.source_index == Some(position.index()))
                 .and_then(|pair| pair.target_index)

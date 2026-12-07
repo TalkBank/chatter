@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::GrammaticalRelation;
-use crate::alignment::indices::{GraHeadRef, SemanticWordIndex1};
+use crate::alignment::indices::{GraHeadRef, GraIndex, SemanticWordIndex1};
 
 /// A dense node identity minted only when its adjacency slot is allocated.
 #[derive(Clone, Copy)]
@@ -51,22 +51,78 @@ pub(super) enum CycleEvidence {
     Present,
 }
 
-impl ObservedGraGraph {
-    pub(super) fn from_relations(relations: &[GrammaticalRelation]) -> Self {
+/// The observed root population. Only a count of at least two issues `Multiple`.
+pub(super) enum RootEvidence {
+    Missing,
+    Single,
+    Multiple(MultipleRoots),
+}
+
+pub(super) struct MultipleRoots(usize);
+
+impl MultipleRoots {
+    pub(super) const fn count(&self) -> usize {
+        self.0
+    }
+}
+
+/// The first authored index that differs from its relation's ordinal.
+pub(super) struct IndexBreak {
+    pub(super) expected: GraIndex,
+    pub(super) observed: SemanticWordIndex1,
+}
+
+/// Structural facts collected together from one authored relation stream.
+pub(super) struct GraObservation {
+    pub(super) roots: RootEvidence,
+    pub(super) cycle: CycleEvidence,
+    pub(super) index_break: Option<IndexBreak>,
+}
+
+impl GraObservation {
+    pub(super) fn inspect(relations: &[GrammaticalRelation]) -> Self {
         let mut builder = GraphBuilder::default();
-        for relation in relations {
+        let mut roots = 0;
+        let mut index_break = None;
+        for (ordinal, relation) in relations.iter().enumerate() {
             let word = relation.index();
+            if index_break.is_none() && word.to_chunk_index().as_usize() != ordinal {
+                index_break = Some(IndexBreak {
+                    expected: GraIndex::new(ordinal),
+                    observed: word,
+                });
+            }
+            // Only a ROOT label at head zero or with a self-head is a root.
+            // A different label at zero has no edge. A non-ROOT self-head
+            // supplies a real cycle edge, even beside another root.
             match relation.head() {
+                GraHeadRef::Root if relation.relation().as_str().eq_ignore_ascii_case("ROOT") => {
+                    roots += 1;
+                }
                 GraHeadRef::Root => {}
                 GraHeadRef::Word(head)
                     if head == word
-                        && relation.relation().as_str().eq_ignore_ascii_case("ROOT") => {}
+                        && relation.relation().as_str().eq_ignore_ascii_case("ROOT") =>
+                {
+                    roots += 1;
+                }
                 GraHeadRef::Word(head) => builder.connect(word, head),
             }
         }
-        builder.finish()
+        let roots = match roots {
+            0 => RootEvidence::Missing,
+            1 => RootEvidence::Single,
+            many => RootEvidence::Multiple(MultipleRoots(many)),
+        };
+        Self {
+            roots,
+            cycle: builder.finish().classify(),
+            index_break,
+        }
     }
+}
 
+impl ObservedGraGraph {
     /// Iterative directed-graph DFS. Each node is entered once and each edge
     /// scheduled once: O(V + E) work after expected-linear hash-map admission.
     /// The private node identities already prove every lookup is in bounds.
@@ -133,37 +189,11 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()?;
         chain.push(test_relation(25_001, u32::MAX, "DEP")?);
         chain.push(test_relation(u32::MAX, 0, "ROOT")?);
-        assert_eq!(
-            ObservedGraGraph::from_relations(&chain).classify(),
-            CycleEvidence::Absent
-        );
+        assert_eq!(GraObservation::inspect(&chain).cycle, CycleEvidence::Absent);
         chain.push(test_relation(u32::MAX, 1, "DEP")?);
         assert_eq!(
-            ObservedGraGraph::from_relations(&chain).classify(),
+            GraObservation::inspect(&chain).cycle,
             CycleEvidence::Present
-        );
-        Ok(())
-    }
-
-    /// Guards: Repeated converging edges remain acyclic graph evidence.
-    /// Kind: policy
-    /// Not a type: `ObservedGraGraph` consumes raw adjacency into a closed cycle-evidence result
-    ///   using iterative traversal. The observed duplicate 1-to-2 edge must be distinguished from
-    ///   an active-path back edge.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn repeated_acyclic_edges_do_not_become_back_edges() -> Result<(), Box<dyn std::error::Error>> {
-        let relations = [
-            test_relation(1, 2, "DEP")?,
-            test_relation(1, 3, "DEP")?,
-            test_relation(1, 2, "DEP")?,
-            test_relation(2, 3, "DEP")?,
-            test_relation(3, 0, "ROOT")?,
-        ];
-        assert_eq!(
-            ObservedGraGraph::from_relations(&relations).classify(),
-            CycleEvidence::Absent
         );
         Ok(())
     }

@@ -188,7 +188,10 @@ fn relation_in_source(source: &str, codes: &[&str]) -> Result<FileOverlaps, Test
 /// Not a type: side-typed ids make a bottom answering a bottom unrepresentable;
 ///   an active indexed turn rules out candidates retired by reuse. Actual CHAT
 ///   still determines which speaker reused the index and which earlier or
-///   later opening each bottom can answer, including beyond 30 utterances.
+///   later opening each bottom can answer. Authored distance distinguishes a pair
+///   at the limit, an out-of-reach partner and a marker beyond the diagnostic window.
+///   Authored turn and marker order also determine which candidates survive the
+///   earlier-turn cutoff, and whether a distant bottom is from a different speaker.
 /// State: committed CHAT files supply the exact source for proposals and reach.
 /// Concurrency: only shared immutable input files. Each fixture has its own parser and findings.
 #[test]
@@ -375,7 +378,7 @@ fn each_opening_settles_or_states_its_reason() -> Result<(), TestError> {
         &'static [&'static str],
         &'static [&'static str],
     );
-    let authored: [AuthoredRow; 5] = [
+    let authored: &[AuthoredRow] = &[
         (
             "rules/W347/skip-answered-top.cha",
             &[],
@@ -408,6 +411,44 @@ fn each_opening_settles_or_states_its_reason() -> Result<(), TestError> {
             ],
         ),
         (
+            "rules/W347/unindexed-openings-30-utterances-apart.cha",
+            &[],
+            &["T CHI u0 settled", "B MOT u30 -> T#0 sole_turn_next_open"],
+        ),
+        (
+            "rules/W347/unindexed-openings-31-utterances-apart.cha",
+            &["W347", "W347"],
+            &["T CHI u0 out_of_reach", "B MOT u31 out_of_reach"],
+        ),
+        (
+            "rules/W347/unindexed-openings-61-utterances-apart.cha",
+            &["W347", "W347"],
+            &["T CHI u0 no_partner", "B MOT u61 no_partner"],
+        ),
+        (
+            "rules/W347/a-near-top-after-the-answering-speakers-earlier-turn.cha",
+            &["W347"],
+            &[
+                "T CHI u0 ambiguous",
+                "T CHI u2 settled",
+                "B MOT u3 -> T#1 sole_turn_next_open",
+            ],
+        ),
+        (
+            "rules/W347/unindexed-top-beside-an-answered-numbered-top.cha",
+            &["W347"],
+            &[
+                "T CHI u0 no_partner",
+                "T CHI u0 settled",
+                "B MOT u1 -> T#1 indexed",
+            ],
+        ),
+        (
+            "rules/W347/same-speaker-unindexed-openings-beyond-reach.cha",
+            &["W347", "W347"],
+            &["T CHI u0 no_partner", "B CHI u31 no_partner"],
+        ),
+        (
             "rules/E347/indexed-openings-31-utterances-apart.cha",
             &[],
             &["T CHI u0 settled", "B MOT u31 -> T#0 indexed"],
@@ -425,7 +466,7 @@ fn each_opening_settles_or_states_its_reason() -> Result<(), TestError> {
             ],
         ),
     ];
-    for (path, codes, expected) in authored {
+    for &(path, codes, expected) in authored {
         let overlaps = relation_in_source(&spec_example(path), codes)?;
         assert_eq!(openings(&overlaps), expected, "{path}");
     }

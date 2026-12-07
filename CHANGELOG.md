@@ -9,6 +9,70 @@ version and are listed under "Changed" / "Removed".
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-06
+
+This release gives BA3 the disposition of every main-tier stretch during
+`%wor` timing admission and gives CHAT readers source-bound tier text and
+borrowed alignment rows. Generated `%wor` leaves language precodes on the
+main tier.
+
+### Added
+
+- `CompleteWorTimings::main_stretch_dispositions()` visits every canonical
+  main-tier stretch in order, distinguishing omitted, written untimed, and
+  written timed markers. Consumers can refresh inline stretch timing from this
+  result without repeating main-tier traversal during admission.
+- `TierContent::first_written_media_bullet()` and
+  `IndexedUtterance::first_written_media_bullet()` expose the earliest
+  main-tier bullet, including nested bullets. Utterance timing continues to
+  use the terminal slot first, followed by the first direct internal bullet.
+- `MorPosition::payload()` exposes an admitted lexical word or tag separator
+  with its source evidence. `token_text()` borrows the canonical text for
+  either case.
+- `SourceBoundParse` lends the original main and dependent tier bodies in
+  model order, with the producer's diagnostics. The display API is available
+  in `talkbank-model` for both parsers, and through `ParsedSourceChat`.
+- `SourceBoundParse::review_with_policy()` consumes that same parse and
+  retains its source, parser findings, semantic findings and computed
+  alignment, including for transcripts with validation errors.
+- `Utterance::mor_pairing()` visits native main/MOR rows with borrowed
+  tokens and items, distinguishing both kinds of unmatched position.
+  `GraPairing::into_table()` streams chunks and relations without a chunk
+  buffer. A row exposes the chunk position, its MOR host and the GRA index.
+- `Utterance::pho_pairing()` and `sin_pairing()` visit borrowed native rows,
+  including unmatched sides, and expose a blocked computation's findings.
+
+Rustling and other CHAT readers can use the source-bound views and
+canonical token APIs to display the original tiers without matching
+lines back to speakers. See the [Rustling integration notes](https://talkbank.github.io/chatter/chatter/integrating/library-usage.html#rustling-integration-notes).
+
+### Fixed
+
+- Utterance splitting reports an invalidation receipt for a second `%wor`
+  tier in a structurally admitted edit, even when it partitions the first.
+- `%gra` hover names the word paired with the selected row when authored
+  relation numbers are out of order. The card also retains the original
+  relation text and unresolved head numbers.
+
+### Changed
+
+- Generated `%wor` tiers leave the utterance language precode on the main
+  tier. Serialization preserves a precode already written on a parsed
+  `%wor` tier.
+- **Rust diagnostic registry API:** `ErrorCode::check_status()` returns the
+  code's generated enforcement state. To list codes in a state, filter
+  `ErrorCode::iter()` by that value.
+- **Rust repair API:** `SelectedRepairs::admit()` returns `RepairAdmission`.
+  Its `into_parts()` returns health refusals and an applicable plan only
+  when at least one edit passed admission. The plan exposes `edits()` and
+  consumes itself to verify the splice against its diagnosed source.
+
+### Development
+
+- Updated the Tree-sitter views and vendored runtime together to TSGU
+  contract 7. A selected singleton alternative now carries a present or
+  missing child. The enclosing choice represents no selection.
+
 ## [0.38.0] - 2026-12-05
 
 This release adds source-preserving Rust APIs for word timing, main-tier
@@ -6633,7 +6697,8 @@ release because the book did not record one; dates are those the book gave.
   once file and fragment participant recovery agreed and both lexers preserved
   single logical line breaks.
 
-[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/TalkBank/chatter/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/TalkBank/chatter/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/TalkBank/chatter/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/TalkBank/chatter/compare/v0.36.0...v0.36.1

@@ -52,11 +52,8 @@
 //!
 //! The output position is not known when the guess is made: the frontier
 //! sees two source utterances, and the reference one is emitted only as the
-//! guess's own consequence. So the frontier makes a [`PendingGuess`], and the
-//! emission of the reference utterance turns it into the recorded
-//! [`OrderGuess`], carrying the ordinal and output position that emission
-//! produced. A consumer therefore never looks the reference's output up, and
-//! never reads it off the holder's position, which is a different output.
+//! guess's own consequence. The typed reference emission supplies its source
+//! ordinal and output position together to the recorded [`OrderGuess`].
 
 use super::{DonorIdx, GemExteriorPlacement, MergeOrigin, OutputIdx, ReferenceIdx};
 use std::num::NonZeroUsize;
@@ -343,49 +340,6 @@ impl GuessBasis {
     }
 }
 
-/// A guess made at an ordering frontier, before the reference utterance it
-/// serializes first has been emitted.
-///
-/// The frontier knows both source utterances but not yet where the reference
-/// one lands in the output; that is known only when assembly emits it, which
-/// the guess itself causes (a guess always advances the reference). So this is
-/// the state before that emission, and [`PendingGuess::placed`] is the one
-/// route to the recorded [`OrderGuess`].
-pub(super) struct PendingGuess {
-    /// The reference frontier utterance, which the guess places first.
-    pub(super) reference: ReferenceIdx,
-    /// The donor frontier utterance, which the guess places after it.
-    pub(super) donor: DonorIdx,
-    /// What the guess rests on.
-    pub(super) basis: GuessBasis,
-}
-
-impl PendingGuess {
-    /// The guess as recorded, once assembly has emitted the reference
-    /// utterance as the retained output `reference_output`.
-    ///
-    /// Both positions are the emission's own, the source ordinal and the
-    /// output ordinal of the one retained output it made, so the recorded
-    /// guess names the output that really is that reference utterance.
-    pub(super) fn placed(self, reference: ReferenceIdx, reference_output: OutputIdx) -> OrderGuess {
-        OrderGuess {
-            reference,
-            reference_output,
-            basis: self.basis,
-        }
-    }
-
-    /// The refusal for this pair when no guess is recorded for it: under the
-    /// strict draft order policy, which serializes nothing by convention, or
-    /// should assembly ever fail to emit the reference utterance it names.
-    pub(super) fn refused(&self) -> super::MergeError {
-        super::MergeError::AmbiguousUtteranceOrder {
-            reference: self.reference,
-            donor: self.donor,
-        }
-    }
-}
-
 /// A placement no evidence decided: the reference utterance was serialized
 /// before the donor utterance by convention.
 ///
@@ -404,6 +358,15 @@ pub struct OrderGuess {
 }
 
 impl OrderGuess {
+    pub(super) fn placed(emitted: super::ordered::EmittedReference, basis: GuessBasis) -> Self {
+        let (reference, reference_output) = emitted.coordinates();
+        Self {
+            reference,
+            reference_output,
+            basis,
+        }
+    }
+
     /// The reference utterance placed first, by its ordinal in File 1.
     #[must_use]
     pub fn reference(&self) -> ReferenceIdx {

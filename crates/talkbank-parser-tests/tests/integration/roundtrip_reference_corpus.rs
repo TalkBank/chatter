@@ -5,9 +5,14 @@
 use std::path::PathBuf;
 
 use rstest::rstest;
-use talkbank_model::alignment::helpers::{WordItem, walk_words};
+use std::ops::ControlFlow;
+use talkbank_model::alignment::helpers::{
+    MorPositionPayload, PositionalDomain, WordItem, collect_tier_items, visit_mor_positions,
+    walk_words,
+};
 use talkbank_model::alignment::{
-    GraIndex, ModItemIndex, MorItemIndex, PhoItemIndex, PhonAlignmentOutcome, SylWordIndex,
+    GraIndex, GraNeighborhoodHead, ModItemIndex, MorChunkIndex, MorItemIndex, MorPairingRow,
+    NativePairing, PhoItemIndex, PhonAlignmentOutcome, PositionalRow, SylWordIndex,
 };
 use talkbank_model::model::{
     ChatFile, Header, SemanticEq, TranscriptName, UtteranceContent, WordCategory, WordContent,
@@ -51,7 +56,9 @@ mod reference_wor_projection;
 ///   and exact relation equality across backends. Timing controls require exact
 ///   drift counts, carry all four adjacency classes into one interval hull,
 ///   retain untimed word positions through sequence refusal, and bind a
-///   supplied `xxx` to its producing position through both serializers. The spelling
+///   supplied `xxx` to its producing position through both serializers.
+///   The bilingual timing control preserves the written `%wor` precode and
+///   generates a precode-free timing tier from the same main tier. The spelling
 ///   control checks authored UTF-8 ranges, extracted lexical text, and JSON
 ///   without source coordinates. The participant control checks declaration
 ///   order when the written IDs use a different order, exact code lookup
@@ -62,15 +69,21 @@ mod reference_wor_projection;
 ///   The clock projection control checks the numeric units of the same
 ///   two-field spelling in the time headers and the timing tier, and keeps
 ///   bare seconds, full endpoints and short endpoints in their written order.
-///   The clitic control checks exact dependency endpoints, the first
-///   relation for each morphology item, and the post-clitic's original
-///   word and host on both native models and JSON import.
+///   The clitic control checks main tokens and their original MOR items,
+///   each relation's borrowed chunk and host, and exact dependency endpoints
+///   on both native models and JSON import. Each post-clitic's neighborhood
+///   retains its head and the authored order of its dependents.
+///   The PHO and SIN group controls check the exact main and dependent text
+///   borrowed from each computed row, including the authored grouped payload.
 ///   The shortcut control checks exact ordered assignments and their separate
 ///   word, span and baseline provenance through analysis and JSON.
 ///   The Types controls preserve long and leading-zero labels in each field
 ///   through the public display readers and complete CHAT and JSON journeys.
 ///   The ordered annotation control checks the display order and exact
 ///   source owners of annotations and retrace markers on both backends.
+///   The morphology separator control reads borrowed token text, the exact
+///   source span and ordinal of each tag, and lexical-only PHO, SIN and WOR
+///   positions from the same admitted transcripts.
 ///   The single-turn documents keep their caller coordinates, CA omission
 ///   or ordinary shortening, and attached tier through both utterance APIs.
 ///   The nested CA example retains omissions inside and outside a repetition.
@@ -81,7 +94,9 @@ mod reference_wor_projection;
 ///   points and regions rule out cross-side matches. The partner choice and the
 ///   exact speaker, source position and timing still come from the fixture.
 ///   WOR counts, stale spellings, optional marker positions and interval
-///   geometry come from authored pairs.
+///   geometry come from authored pairs. The timing tier has one wire type
+///   for both origins, so the bilingual pair checks its exact serialized
+///   precode in each construction route.
 ///   The spelling control verifies actual display and lexical bytes plus heap
 ///   sharing for a long token carried out of the producing model. The roster
 ///   join carries membership and the selected slot. The authored order of
@@ -97,12 +112,17 @@ mod reference_wor_projection;
 ///   the JSON reader must still assign units and preserve the written sequence.
 ///   A pairing binds admitted rows to their tiers. The authored clitics still
 ///   decide how many chunks precede a host and where its relation points.
+///   The source-side position types separate the two walks, while the authored
+///   group and item order still determine the row text from each backend.
 ///   Shortcut evidence is scoped to one utterance. The authored precode and
 ///   marked words still decide its actual baseline, alternate and wire rows.
 ///   The Types atom admits one lexical shape, while both parsers and the
 ///   validating JSON import must preserve the authored labels in their roles.
 ///   Scope types carry annotations but cannot establish where the parser
 ///   located their actual spellings or the retrace marker.
+///   The morphology payload type separates words from admitted tag
+///   separators. Authored glyphs still decide which positions get which
+///   payload and whether each parser kept their source ranges.
 ///   The extraction carries the turn and the options of its own document.
 ///   The authored parenthetical spellings still decide whether the result
 ///   contains a CA omission or an ordinary shortening.
@@ -142,6 +162,12 @@ fn roundtrip_reference(#[files("../../corpus/reference/**/*.cha")] path: PathBuf
 
     reference_wor_projection::check_recorded(&path, [tree.validation(), native.validation()]);
 
+    if path.ends_with("content/separators.cha") {
+        for file in [tree.validation(), native.validation()] {
+            check_mor_tag_positions(file, fixture.source());
+        }
+    }
+
     // The valid model has one JSON wire shape, shared by the parser backends
     // and formatting choices. The CLI separately tests pretty versus compact.
     let json = talkbank_transform::to_json(tree.validation(), JsonLayout::Compact)
@@ -170,6 +196,13 @@ fn roundtrip_reference(#[files("../../corpus/reference/**/*.cha")] path: PathBuf
     if path.ends_with("tiers/gra-clitic-heads.cha") {
         for file in [tree.validation(), native.validation(), &restored] {
             check_clitic_dependencies(file);
+        }
+    }
+    for file in [tree.validation(), native.validation(), &restored] {
+        if path.ends_with("annotation/groups-phonological.cha") {
+            check_pho_rows(file);
+        } else if path.ends_with("annotation/groups-sign.cha") {
+            check_sin_rows(file);
         }
     }
 
@@ -226,7 +259,8 @@ fn roundtrip_reference(#[files("../../corpus/reference/**/*.cha")] path: PathBuf
             check_phon_bindings(
                 file.aligned_utterances()
                     .last()
-                    .expect("two-word Phon control"),
+                    .expect("two-word Phon control")
+                    .expect("computed Phon alignment"),
                 2,
             );
         }
@@ -235,7 +269,7 @@ fn roundtrip_reference(#[files("../../corpus/reference/**/*.cha")] path: PathBuf
     if path.ends_with("tiers/phon-interleaved-turns.cha") {
         for file in [tree.validation(), native.validation(), &restored] {
             let mut turns = file.aligned_utterances();
-            let [Some(before), Some(middle), Some(after), None] =
+            let [Some(Ok(before)), Some(Ok(middle)), Some(Ok(after)), None] =
                 std::array::from_fn(|_| turns.next())
             else {
                 panic!("the Phon alignment must belong to the middle of three turns");
@@ -248,7 +282,11 @@ fn roundtrip_reference(#[files("../../corpus/reference/**/*.cha")] path: PathBuf
 
     if path.ends_with("tiers/phon-four-companions.cha") {
         for file in [tree.validation(), native.validation(), &restored] {
-            let turn = file.aligned_utterances().next().expect("timed Phon turn");
+            let turn = file
+                .aligned_utterances()
+                .next()
+                .expect("timed Phon turn")
+                .expect("computed Phon alignment");
             let intervals = turn.utterance().phoint_tier().expect("interval companion");
             let [group] = intervals.groups.items() else {
                 panic!("the authored interval tier covers one word");
@@ -267,39 +305,143 @@ fn roundtrip_reference(#[files("../../corpus/reference/**/*.cha")] path: PathBuf
     }
 }
 
+fn check_pho_rows(file: &ValidChatFile) {
+    let turn = file.utterances().nth(1).expect("the authored PHO turn");
+    let Some(NativePairing::Computed(pairing)) = turn.pho_pairing() else {
+        panic!("the authored %pho must produce rows");
+    };
+    let mut expected = [("‹A›", "a"), ("B", "b"), ("C", "c")].into_iter();
+    let ControlFlow::Continue(()) = pairing.try_visit_rows(&mut |row| {
+        let PositionalRow::Matched(main, item) = row else {
+            panic!("each authored PHO position has an item");
+        };
+        let (source, target) = expected.next().expect("one authored PHO pair");
+        assert_eq!(main.alignment_text().to_chat_string(), source);
+        assert_eq!(item.to_chat_string(), target);
+        ControlFlow::<std::convert::Infallible>::Continue(())
+    });
+    assert!(
+        expected.next().is_none(),
+        "every authored PHO pair is visited"
+    );
+}
+
+fn check_sin_rows(file: &ValidChatFile) {
+    let turn = file.utterances().next().expect("the authored SIN turn");
+    let Some(NativePairing::Computed(pairing)) = turn.sin_pairing() else {
+        panic!("the authored %sin must produce rows");
+    };
+    let mut expected = [
+        ("0", "g:toy:dpoint"),
+        ("foo", "b"),
+        ("0", "〔c d〕"),
+        ("〔bar baz〕", "e"),
+    ]
+    .into_iter();
+    let ControlFlow::Continue(()) = pairing.try_visit_rows(&mut |row| {
+        let PositionalRow::Matched(main, item) = row else {
+            panic!("each authored SIN position has an item");
+        };
+        let (source, target) = expected.next().expect("one authored SIN pair");
+        assert_eq!(main.alignment_text().to_chat_string(), source);
+        assert_eq!(item.to_chat_string(), target);
+        ControlFlow::<std::convert::Infallible>::Continue(())
+    });
+    assert!(
+        expected.next().is_none(),
+        "every authored SIN pair is visited"
+    );
+}
+
 fn check_clitic_dependencies(file: &ValidChatFile) {
     const FIRST: &[&str] = &["1|2|NSUBJ", "2|0|ROOT", "3|2|XCOMP", "4|2|PUNCT"];
     const SECOND: &[&str] = &["1|4|NSUBJ", "2|3|AUX", "3|4|AUX", "4|0|ROOT", "5|4|PUNCT"];
-    let expected_turns: [(&[&str], &[&str], &str); 2] = [
-        (FIRST, &[FIRST[0], FIRST[2]], "will"),
-        (SECOND, &[SECOND[0], SECOND[2], SECOND[3]], "have"),
+    let expected_turns = [
+        (
+            FIRST,
+            &[("she'll", "she"), ("sing", "sing")][..],
+            &[Some(0), Some(0), Some(1), None][..],
+            "will",
+            None,
+            &[(0, "NSUBJ"), (2, "XCOMP"), (3, "PUNCT")][..],
+        ),
+        (
+            SECOND,
+            &[("we've", "we"), ("been", "be"), ("waiting", "wait")][..],
+            &[Some(0), Some(0), Some(1), Some(2), None][..],
+            "have",
+            Some("be"),
+            &[][..],
+        ),
     ];
-    let mut turns = file.aligned_utterances();
-    for (expected_edges, expected_hosts, expected_clitic) in expected_turns {
-        let pairing = turns
-            .next()
-            .expect("the authored clitic turn")
-            .utterance()
+    let mut turns = file.utterances();
+    for (
+        expected_edges,
+        expected_tokens,
+        expected_hosts,
+        expected_clitic,
+        expected_head,
+        expected_dependents,
+    ) in expected_turns
+    {
+        let turn = turns.next().expect("the authored clitic turn");
+        let mor = turn.mor_pairing().expect("native main/MOR pairing");
+        let mut tokens = Vec::new();
+        mor.visit_rows(&mut |row| {
+            let MorPairingRow::Matched { main, morphology } = row else {
+                panic!("each authored main token has an item");
+            };
+            assert_eq!(morphology.index().as_usize(), tokens.len());
+            tokens.push((main.token_text(), morphology.item().main.lemma.as_str()));
+        });
+        assert_eq!(tokens, expected_tokens);
+
+        let gra = turn
             .gra_pairing()
             .expect("native pairing for the authored clitic tiers");
-        let clitic = pairing
-            .source_of(GraIndex::new(1))
-            .expect("the second relation belongs to the first post-clitic");
-        assert_eq!(clitic.chunk().lemma(), Some(expected_clitic));
-        assert_eq!(clitic.host(), Some(MorItemIndex::new(0)));
-        for (item, expected) in expected_hosts.iter().enumerate() {
-            let relation = pairing
-                .relation_for_host(MorItemIndex::new(item))
-                .expect("each morphology host has a relation for its first chunk");
-            assert_eq!(relation.to_chat_string(), *expected);
+        let neighborhood = gra
+            .neighborhood(GraIndex::new(1))
+            .expect("post-clitic relation");
+        assert_eq!(neighborhood.source().chunk().lemma(), Some(expected_clitic));
+        let head = match neighborhood.head() {
+            GraNeighborhoodHead::Root => None,
+            GraNeighborhoodHead::Chunk(chunk) => Some(chunk.chunk().lemma().expect("word head")),
+            GraNeighborhoodHead::Unresolved(_) => {
+                panic!("authored post-clitic has a resolved head")
+            }
+        };
+        assert_eq!(head, expected_head);
+        let dependents = neighborhood.dependents().iter().map(|dependent| {
+            (
+                dependent.chunk().index().as_usize(),
+                dependent.relation().as_str(),
+            )
+        });
+        assert!(dependents.eq(expected_dependents.iter().copied()));
+
+        let table = gra.into_table();
+        let rows = table.rows();
+        assert_eq!(rows.len(), expected_edges.len());
+        for (index, (row, (host, expected))) in rows
+            .zip(expected_hosts.iter().zip(expected_edges))
+            .enumerate()
+        {
+            let source = row.source_position().expect("actual MOR chunk");
+            assert_eq!(source.index(), MorChunkIndex::new(index));
+            assert_eq!(source.host(), host.map(MorItemIndex::new));
+            assert_eq!(row.relation_index(), Some(GraIndex::new(index)));
+            assert_eq!(
+                row.relation()
+                    .expect("actual GRA relation")
+                    .to_chat_string(),
+                *expected
+            );
         }
-        assert!(
-            pairing
-                .relation_for_host(MorItemIndex::new(expected_hosts.len()))
-                .is_none(),
-            "the terminator has a dependency edge but no morphology host"
-        );
-        let graph = pairing.into_dependencies().expect("complete clitic graph");
+        let graph = turn
+            .gra_pairing()
+            .expect("native pairing for the authored clitic tiers")
+            .into_dependencies()
+            .expect("complete clitic graph");
         let edges = graph
             .edges()
             .iter()
@@ -447,6 +589,64 @@ fn check_types_fields(files: [&ChatFile; 3], written: [&str; 2], expected: [&str
                 .lines()
                 .find_map(|line| line.strip_prefix("@Types:\t")),
             Some(payload.as_str())
+        );
+    }
+}
+
+fn check_mor_tag_positions(file: &ValidChatFile, source: &str) {
+    let expected: [(&[&str], usize, &str); 3] = [
+        (&["well", ",", "I", "think", "so"], 1, ","),
+        (
+            &[
+                "it", "was", "lowering", "concrete", "girders", "off", "a", "lorry", "„", "wasn't",
+                "it",
+            ],
+            8,
+            "„",
+        ),
+        (
+            &[
+                "it", "was", "lowering", "concrete", "girders", "off", "a", "lorry", "‡", "wasn't",
+                "it",
+            ],
+            8,
+            "‡",
+        ),
+    ];
+    for (utterance, (morphology, tag_index, glyph)) in file.utterances().zip(expected) {
+        let content = &utterance.main.content.content;
+        let mut tokens = Vec::new();
+        let mut tags = Vec::new();
+        visit_mor_positions(content, &mut |position| {
+            tokens.push(position.token_text());
+            if let MorPositionPayload::Tag(tag) = position.payload() {
+                let span = tag
+                    .separator()
+                    .location()
+                    .span()
+                    .expect("authored tag span");
+                let written = source.get(span.to_range()).expect("tag in this source");
+                tags.push((position.index().as_usize(), written));
+            }
+        });
+        assert_eq!(tokens, morphology);
+        assert_eq!(tags, [(tag_index, glyph)]);
+        let lexical: Vec<_> = morphology
+            .iter()
+            .copied()
+            .filter(|text| *text != glyph)
+            .collect();
+        for domain in [PositionalDomain::Pho, PositionalDomain::Sin] {
+            let positions = collect_tier_items(content, domain);
+            let words: Vec<_> = positions
+                .iter()
+                .map(|position| position.text.as_str())
+                .collect();
+            assert_eq!(words, lexical);
+        }
+        assert_eq!(
+            utterance.main.wor_projection().slot_count().get(),
+            lexical.len()
         );
     }
 }

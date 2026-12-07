@@ -21,4 +21,5 @@ CHAT manual:
 | --- | --- | --- |
 | `no-root.cha` | No `ROOT` relation | E722 line 8 |
 | `head-zero-without-root-label.cha` | Head 0 on a relation labelled `NSUBJ` | E722 line 8 |
+| `nonsequential-rootless.cha` | Acyclic heads with no `ROOT` and out-of-order dependent indices | E722 line 8; E721 line 8 |
 | `one-root.cha` | One `ROOT` | nothing |

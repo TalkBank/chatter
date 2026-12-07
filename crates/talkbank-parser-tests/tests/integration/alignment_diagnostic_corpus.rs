@@ -1,7 +1,7 @@
 //! Canonical grouped alignment policy and user-facing mismatch presentation.
 
 use talkbank_model::ErrorCode;
-use talkbank_model::alignment::helpers::{PositionalDomain, collect_tier_items, visit_pho_words};
+use talkbank_model::alignment::helpers::{PositionalDomain, visit_pho_words};
 use talkbank_model::model::{TranscriptName, WriteChat};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::repo_paths::{spec_example, workspace_root};
@@ -17,9 +17,69 @@ use talkbank_parser_tests::test_error::strict_parse;
 // admission uses its existing OnceLock when applicable. Each test owns its observations
 // construction attempts and temporary editable copies.
 
+/// Guards: Authored trees, cyclic edges and root encodings retain their structural findings
+///   through both reporting stages. An unrelated missing MOR tier does not hide a final root.
+/// Kind: transcript
+/// Not a type: The consumed stages govern when findings can run. Root and cycle evidence,
+///   authored edge order, and their diagnostic interactions still depend on the source graph.
+/// State: [recovery-json-inputs]
+/// Concurrency: [recovery-json-isolation]
+#[test]
+fn authored_gra_structure_retains_independent_findings() {
+    use talkbank_model::{NullErrorSink, ParseProduct, RuleSelection};
+
+    let structural_codes = [
+        ErrorCode::GraNonSequentialIndex,
+        ErrorCode::GraNoRoot,
+        ErrorCode::GraMultipleRoots,
+        ErrorCode::GraCircularDependency,
+    ];
+    let parser = TreeSitterParser::new().expect("Tree-sitter parser");
+    for (rule, filename, expected) in [
+        ("E604", "gra-without-mor.cha", &[][..]),
+        ("E721", "indices-out-of-order.cha", &["E721"][..]),
+        ("E722", "nonsequential-rootless.cha", &["E721", "E722"][..]),
+        ("E723", "two-roots.cha", &["E723"][..]),
+        ("E723", "two-head-zero-roots.cha", &["E723"][..]),
+        ("E724", "chain-to-the-root-control.cha", &[][..]),
+        ("E724", "self-headed-root-control.cha", &[][..]),
+        ("E724", "self-headed-non-root.cha", &["E724"][..]),
+        ("E724", "cycle-beside-a-root.cha", &["E724"][..]),
+        ("E724", "two-word-cycle.cha", &["E724"][..]),
+        ("E724", "repeated-acyclic-edges.cha", &["E721"][..]),
+        (
+            "E724",
+            "repeated-index-root-first.cha",
+            &["E721", "E724"][..],
+        ),
+        (
+            "E724",
+            "repeated-index-cycle-first.cha",
+            &["E721", "E724"][..],
+        ),
+    ] {
+        let source = spec_example(&format!("rules/{rule}/{filename}"));
+        let file = strict_parse(ParseProduct::parse(&parser, &source)).expect("parsed graph");
+        let reviewed = file.align().observe_validation(
+            RuleSelection::new(),
+            &NullErrorSink,
+            TranscriptName::Anonymous,
+        );
+        let mut structure: Vec<_> = reviewed
+            .validation_diagnostics()
+            .iter()
+            .filter(|finding| structural_codes.contains(&finding.code))
+            .map(|finding| finding.code.as_str())
+            .collect();
+        structure.sort_unstable();
+        assert_eq!(structure, expected, "{rule}/{filename}");
+    }
+}
+
 /// Guards: Both parsers preserve authored clitic dependency endpoints on rejection. A head beyond the
 ///   matched prefix can name a real chunk, while the first head beyond the inventory refuses
-///   projection. An unpaired extra relation contributes no edge. All count mismatches fail E720.
+///   graph projection but remains an authored number in a neighborhood. An unpaired extra
+///   relation contributes no edge or neighborhood. All count mismatches fail E720.
 /// Kind: transcript
 /// Not a type: Computed row admission binds a matched prefix to its source inventory. The
 ///   actual available chunks and first bad head come from the authored tiers, and graph
@@ -29,7 +89,9 @@ use talkbank_parser_tests::test_error::strict_parse;
 /// Concurrency: [recovery-json-isolation]
 #[test]
 fn rejected_gra_heads_distinguish_projection_from_validation() {
-    use talkbank_model::alignment::{GraDependencies, GraDependencyError};
+    use talkbank_model::alignment::{
+        GraDependencies, GraDependencyError, GraIndex, GraNeighborhoodHead, MorChunkIndex,
+    };
     use talkbank_model::{ChatParser, NullErrorSink, ParseProduct, RuleSelection};
 
     const SHORT: &str =
@@ -58,10 +120,16 @@ fn rejected_gra_heads_distinguish_projection_from_validation() {
                 )
         };
 
-        for (source, expected_edges) in [
-            (SHORT, Some(&["1|4|NSUBJ", "2|1|AUX", "3|4|DET"][..])),
-            (EXTRA, Some(FIRST_TURN)),
-            (OUTSIDE, None),
+        for (source, chunks, relations, expected_head, expected_edges) in [
+            (
+                SHORT,
+                5,
+                3,
+                Ok(3),
+                Some(&["1|4|NSUBJ", "2|1|AUX", "3|4|DET"][..]),
+            ),
+            (EXTRA, 4, 5, Ok(1), Some(FIRST_TURN)),
+            (OUTSIDE, 4, 3, Err(8), None),
         ] {
             let rejected = observe(source);
             rejected
@@ -72,7 +140,39 @@ fn rejected_gra_heads_distinguish_projection_from_validation() {
                 .next()
                 .expect("authored mismatch turn");
             let pairing = turn.gra_pairing().expect("computed tier pairing");
-            let projected = pairing.into_dependencies();
+            let neighborhood = pairing
+                .neighborhood(GraIndex::new(0))
+                .expect("first paired row");
+            let head = match neighborhood.head() {
+                GraNeighborhoodHead::Chunk(chunk) => Ok(chunk.index().as_usize()),
+                GraNeighborhoodHead::Unresolved(index) => Err(index.as_usize()),
+                GraNeighborhoodHead::Root => panic!("this authored relation has a word head"),
+            };
+            assert_eq!(head, expected_head);
+            if relations > chunks {
+                assert!(pairing.neighborhood(GraIndex::new(chunks)).is_none());
+            }
+            let table = pairing.into_table();
+            let observed = table.rows().map(|row| {
+                (
+                    row.source_position().map(|chunk| chunk.index()),
+                    row.relation_index(),
+                )
+            });
+            let expected = (0..chunks.max(relations)).map(|index| {
+                (
+                    (index < chunks).then(|| MorChunkIndex::new(index)),
+                    (index < relations).then(|| GraIndex::new(index)),
+                )
+            });
+            assert!(
+                observed.eq(expected),
+                "display preserves the unmatched suffix"
+            );
+            let projected = turn
+                .gra_pairing()
+                .expect("computed tier pairing")
+                .into_dependencies();
             match expected_edges {
                 Some(expected) => {
                     let graph = projected.expect("matched prefix projects");
@@ -95,64 +195,108 @@ fn rejected_gra_heads_distinguish_projection_from_validation() {
 
 /// Authored insertion/deletion specs retain the matching prefix and the
 /// unmatched side; JSON must preserve the same domain-indexed rows.
-/// Guards: Morphology insertion and deletion retain exact domain-indexed gaps and wire observations
+/// Guards: Both parsers' source reviews retain the written MOR body and the exact alignment
+///   gaps reported for a missing or extra item. Those same rows and findings survive the wire.
 /// Kind: wire
 /// Not a type: Private producer and wire admission retain immutable rows and counts.
-///   E705/E706 bytes still determine the ordered rows, the unplaced finding and the
+///   E705/E706 bytes still determine the written body, ordered rows, unplaced finding and
 ///   serialized positional gap. Imported
 ///   rows preserve the external observations without conferring native provenance.
 /// State: [recovery-json-inputs]
 /// Concurrency: [recovery-json-isolation]
 #[test]
 fn morphology_count_specs_preserve_unmatched_positions() {
-    use talkbank_model::alignment::{MainWordIndex, MorItemIndex, align_main_to_mor};
+    use talkbank_model::alignment::{MainWordIndex, MorItemIndex, MorPairingRow};
+    use talkbank_model::{DocumentParser, RuleSelection, SourceBoundParse, SourceLine};
 
-    let parser = TreeSitterParser::new().expect("parser");
-    for (spec, expected_main, expected_mor, code) in [
-        (
-            "rules/E705/one-mor-item-missing.cha",
-            3,
-            2,
-            ErrorCode::MorCountMismatchTooFew,
-        ),
-        (
-            "rules/E706/one-mor-item-extra.cha",
-            2,
-            3,
-            ErrorCode::MorCountMismatchTooMany,
-        ),
-    ] {
-        let source = spec_example(spec);
-        let file = strict_parse(parser.parse_chat_file(&source)).expect("spec syntax parses");
-        let utterance = file.utterances().next().expect("spec utterance");
-        let mor = utterance.mor_tier().expect("authored morphology tier");
-        let alignment = align_main_to_mor(&utterance.main, mor);
-        let [finding] = alignment.errors() else {
-            panic!("{} must produce one morphology count finding", spec);
-        };
-        assert_eq!(finding.code, code);
-        assert!(finding.context.is_none());
-        let pairs = alignment
-            .pairs()
-            .map(|pair| (pair.source_index, pair.target_index));
-        let expected = (0..3).map(|index| {
+    fn check(parser: &impl DocumentParser) {
+        for (spec, written, expected_main, expected_mor, code) in [
             (
-                (index < expected_main).then(|| MainWordIndex::new(index)),
-                (index < expected_mor).then(|| MorItemIndex::new(index)),
-            )
-        });
-        assert!(
-            pairs.eq(expected),
-            "{spec}: exact rows with a one-sided gap"
-        );
-        let wire = serde_json::to_vec(&alignment).expect("alignment output");
-        let restored: talkbank_model::alignment::MorAlignment =
-            serde_json::from_slice(&wire).expect("alignment input");
-        assert_eq!(
-            restored, alignment,
-            "{spec}: rows and findings survive JSON"
-        );
+                "rules/E705/one-mor-item-missing.cha",
+                "pro|I v|want .",
+                3,
+                2,
+                ErrorCode::MorCountMismatchTooFew,
+            ),
+            (
+                "rules/E706/one-mor-item-extra.cha",
+                "pro|I v|want n|cookie .",
+                2,
+                3,
+                ErrorCode::MorCountMismatchTooMany,
+            ),
+        ] {
+            let source = spec_example(spec);
+            let review = SourceBoundParse::parse(parser, &source)
+                .review_with_policy(RuleSelection::new(), TranscriptName::Anonymous)
+                .expect("spec syntax yields a completed review");
+            assert!(review.parse_diagnostics().is_empty());
+            assert!(
+                review
+                    .model_review()
+                    .diagnostics()
+                    .iter()
+                    .any(|finding| finding.code == code)
+            );
+            let turn = review
+                .source_transcript()
+                .lines()
+                .find_map(|line| match line {
+                    SourceLine::Utterance(turn) => Some(turn),
+                    SourceLine::Header(_) | SourceLine::Unreadable(_) | SourceLine::Record(_) => {
+                        None
+                    }
+                })
+                .expect("spec utterance");
+            let mor = turn
+                .dependent_tiers()
+                .find(|tier| tier.entry().kind() == "mor")
+                .expect("authored morphology tier");
+            assert_eq!(
+                mor.body().expect("source-bound morphology body").text(),
+                written
+            );
+            let pairing = turn
+                .utterance()
+                .mor_pairing()
+                .expect("review retains the mismatch rows");
+            let alignment = pairing.alignment();
+            let [finding] = alignment.errors() else {
+                panic!("{} must produce one morphology count finding", spec);
+            };
+            assert_eq!(finding.code, code);
+            assert!(finding.context.is_none());
+            let mut pairs = Vec::new();
+            pairing.visit_rows(&mut |row| {
+                pairs.push(match row {
+                    MorPairingRow::Matched { main, morphology } => {
+                        (Some(main.index()), Some(morphology.index()))
+                    }
+                    MorPairingRow::MainOnly(main) => (Some(main.index()), None),
+                    MorPairingRow::MorphologyOnly(item) => (None, Some(item.index())),
+                });
+            });
+            let expected = (0..3).map(|index| {
+                (
+                    (index < expected_main).then(|| MainWordIndex::new(index)),
+                    (index < expected_mor).then(|| MorItemIndex::new(index)),
+                )
+            });
+            assert!(
+                pairs.into_iter().eq(expected),
+                "{spec}: exact rows with a one-sided gap"
+            );
+            let wire = serde_json::to_vec(alignment).expect("alignment output");
+            let restored: talkbank_model::alignment::MorAlignment =
+                serde_json::from_slice(&wire).expect("alignment input");
+            assert_eq!(
+                &restored, alignment,
+                "{spec}: rows and findings survive JSON"
+            );
+        }
     }
+    check(&TreeSitterParser::new().expect("parser"));
+    check(&talkbank_parser_re2c::Re2cParser::new());
 }
 
 /// Position labels are a presentation contract, not another alignment counter.
@@ -337,91 +481,6 @@ fn reference_action_only_turn_has_no_morphology_positions() {
         .next()
         .expect("action-only reference turn");
     assert!(utterance.mor_alignable_word_count().is_zero());
-}
-
-/// Tag separators, including commas, occupy morphology positions without
-/// becoming lexical words. Utterance terminators are not item positions.
-/// Guards: Actual commas and tag markers occupy MOR positions without creating lexical phone or
-///   sign words
-/// Kind: policy
-/// Not a type: Typed indices prevent cross-tier use. The three authored turns still decide
-///   which commas and tags occupy a MOR position without a lexical word, and whether the
-///   phonetic and sign projections skip those positions.
-/// State: [recovery-json-inputs]
-/// Concurrency: [recovery-json-isolation]
-#[test]
-fn reference_separators_preserve_domain_positions_without_inventing_words() {
-    use talkbank_model::alignment::helpers::visit_mor_positions;
-
-    let corpus =
-        talkbank_parser_tests::chat_corpus::ChatCorpus::reference().expect("reference corpus");
-    let path = workspace_root().join("corpus/reference/content/separators.cha");
-    let fixture = corpus.fixture(&path).expect("separator reference");
-    let parser = TreeSitterParser::new().expect("parser");
-    let file = fixture
-        .parsed_tree_sitter(&parser)
-        .expect("reference parses");
-    let expected = [
-        vec!["well", ",", "I", "think", "so"],
-        vec![
-            "it", "was", "lowering", "concrete", "girders", "off", "a", "lorry", "„", "wasn't",
-            "it",
-        ],
-        vec![
-            "it", "was", "lowering", "concrete", "girders", "off", "a", "lorry", "‡", "wasn't",
-            "it",
-        ],
-    ];
-    let utterances: Vec<_> = file.utterances().collect();
-    assert_eq!(utterances.len(), expected.len());
-    for (utterance, expected) in utterances.into_iter().zip(expected) {
-        let content = &utterance.main.content.content;
-        let positions = collect_tier_items(content, PositionalDomain::Mor);
-        assert_eq!(
-            positions
-                .iter()
-                .map(|position| position.text.as_str())
-                .collect::<Vec<_>>(),
-            expected
-        );
-        assert!(
-            positions
-                .iter()
-                .all(|position| position.description.is_none())
-        );
-        let mut visited = 0;
-        visit_mor_positions(content, &mut |position| {
-            assert_eq!(
-                position.index(),
-                talkbank_model::alignment::MainWordIndex::new(visited)
-            );
-            let spelling = expected[visited];
-            if matches!(spelling, "," | "„" | "‡") {
-                assert!(position.word().is_none(), "a tag position is not a Word");
-            } else {
-                assert_eq!(
-                    position.word().expect("lexical position").to_chat_string(),
-                    spelling
-                );
-            }
-            visited += 1;
-        });
-        assert_eq!(visited, expected.len());
-        let lexical: Vec<_> = expected
-            .into_iter()
-            .filter(|word| !matches!(*word, "," | "„" | "‡"))
-            .collect();
-        for domain in [PositionalDomain::Pho, PositionalDomain::Sin] {
-            let positions = collect_tier_items(content, domain);
-            assert_eq!(
-                positions
-                    .iter()
-                    .map(|position| position.text.as_str())
-                    .collect::<Vec<_>>(),
-                lexical
-            );
-        }
-    }
 }
 
 /// Guards: GRA alignment JSON retains ordered clitic rows, including missing sides, and

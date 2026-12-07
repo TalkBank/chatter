@@ -22,10 +22,11 @@ mod rules;
 mod walk;
 
 pub use count::{
-    MorAlignableWordCount, MorItemCount, MorPosition, PhoPosition, PhoWordPosition, SinPosition,
-    TierPosition, collect_tier_items, count_tier_positions, try_visit_mor_positions,
-    try_visit_pho_positions, try_visit_sin_positions, visit_mor_positions, visit_pho_positions,
-    visit_pho_words, visit_sin_positions,
+    MorAlignableWordCount, MorItemCount, MorLexicalPosition, MorPosition, MorPositionPayload,
+    PhoPosition, PhoWordPosition, SinPosition, TierPosition, collect_tier_items,
+    count_tier_positions, try_visit_mor_positions, try_visit_pho_positions,
+    try_visit_sin_positions, visit_mor_positions, visit_pho_positions, visit_pho_words,
+    visit_sin_positions,
 };
 pub(crate) use count::{MorphologyAndSignPositions, PhoSlot, visit_pho_slots};
 
@@ -38,6 +39,7 @@ pub fn to_chat_display_string<T: crate::model::WriteChat>(item: &T) -> String {
 }
 pub use domain::{NotPositional, PositionalDomain, TierDomain};
 pub use overlap::{OverlapMarkerInfo, OverlapRegion, OverlapRegionKind, extract_overlap_info};
+pub use positions::MorTagPosition;
 pub use rules::{
     SpokenOriginal, TierWord, annotations_have_alignment_ignore, is_tag_marker_separator,
     spoken_replacement,

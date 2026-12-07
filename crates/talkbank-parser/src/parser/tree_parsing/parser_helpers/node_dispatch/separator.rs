@@ -7,7 +7,7 @@
 use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, NonColonSeparatorNode, Placement, Recovery, SeparatorNode, SourceBound,
-    SourceMember, SourceWalk, non_colon_separator, separator,
+    SourceSelectedMember, SourceWalk, non_colon_separator, separator,
 };
 use crate::model::Separator;
 use crate::parser::node_span::span_of;
@@ -30,14 +30,13 @@ fn parse_non_colon_separator<'tree>(
     macro_rules! separator {
         ($variant:ident, $member:expr) => {
             match $member {
-                SourceMember::Present(child) => ParseOutcome::parsed(Separator::$variant {
+                SourceSelectedMember::Present(child) => ParseOutcome::parsed(Separator::$variant {
                     location: span_of(child.raw_node()).into(),
                 }),
-                SourceMember::Missing(child) => {
+                SourceSelectedMember::Missing(child) => {
                     check_not_missing(child.raw_node(), child.source(), errors, RULE);
                     ParseOutcome::Rejected
                 }
-                SourceMember::Absent => reject_empty(view.walk(), RULE, errors),
             }
         };
     }
@@ -136,22 +135,22 @@ pub(crate) fn parse_separator_node<'tree>(
     surface_view_displaced(view.walk(), RULE, errors);
     use separator::Choice0 as C;
     match view.body() {
-        C::Alternative0(SourceMember::Present(member)) => {
+        C::Alternative0(SourceSelectedMember::Present(member)) => {
             let Some(non_colon) = member.typed::<NonColonSeparatorNode>() else {
                 return reject(node, typed.source(), errors, "Expected non_colon_separator");
             };
             parse_non_colon_separator(non_colon, errors)
         }
-        C::Alternative1(SourceMember::Present(colon)) => ParseOutcome::parsed(Separator::Colon {
-            location: span_of(colon.raw_node()).into(),
-        }),
-        C::Alternative0(SourceMember::Missing(child))
-        | C::Alternative1(SourceMember::Missing(child)) => {
+        C::Alternative1(SourceSelectedMember::Present(colon)) => {
+            ParseOutcome::parsed(Separator::Colon {
+                location: span_of(colon.raw_node()).into(),
+            })
+        }
+        C::Alternative0(SourceSelectedMember::Missing(child))
+        | C::Alternative1(SourceSelectedMember::Missing(child)) => {
             check_not_missing(child.raw_node(), child.source(), errors, RULE);
             ParseOutcome::Rejected
         }
-        C::Alternative0(SourceMember::Absent)
-        | C::Alternative1(SourceMember::Absent)
-        | C::Absent => reject_empty(view.walk(), RULE, errors),
+        C::Absent => reject_empty(view.walk(), RULE, errors),
     }
 }
