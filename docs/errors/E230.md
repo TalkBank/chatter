@@ -14,10 +14,8 @@ CA delimiters (faster `∆`, slower `∇`, softer `°`, and the others) mark a s
 A delimiter without its partner leaves the stretch it marks without an end, so a reader cannot tell which speech was faster or softer. CLAN CHECK rejects these files (its error 117) except the unpaired close after a retraced replacement, which it accepts; Chatter is stricter there.
 
 The yawn delimiter is `⍥` (U+2365) since 2026-12-02, replacing the Greek
-capital `Ϋ`. CHECK still knows only the old character, so it reads `⍥` as
-an ordinary character and accepts an unpaired one; Chatter holds it to the
-same pairing as every other delimiter, and the divergence is recorded until
-CHECK follows.
+capital `Ϋ`. CHECK follows the change: it rejects an unpaired `⍥` (its
+error 117), as Chatter does.
 
 CHAT manual:
 [CA Delimiters](https://talkbank.org/0info/manuals/CHAT.html#CA_Delimiters).
