@@ -3,12 +3,45 @@
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+use crate::common::file_events::PromptFileEvents;
+
+/// One step of the journey, each naming the output line that ends it. The
+/// line a step waits for comes from the step, so a wait cannot pair a step
+/// with the wrong line, and a failure names the step that did not finish
+/// (several steps wait for the same `is valid` text).
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    /// The verdict printed when the watch starts.
+    Initial,
+    /// The verdict after a save that leaves the content unchanged.
+    UnchangedSave,
+    /// The diagnostic after a save that removes a terminator.
+    BrokenSave,
+    /// The verdict after a save that restores the terminator.
+    RepairedSave,
+    /// The farewell after SIGINT.
+    Stop,
+}
+
+impl Step {
+    fn ending_line(self) -> &'static str {
+        match self {
+            Self::Initial | Self::UnchangedSave | Self::RepairedSave => "is valid",
+            Self::BrokenSave => "E305",
+            Self::Stop => "Stopping watch mode",
+        }
+    }
+}
+
+/// A live `chatter watch` child, its merged output lines, and the hold on
+/// prompt file-event delivery that the journey depends on.
 struct RunningWatch {
     child: Child,
     lines: Receiver<String>,
+    _events: PromptFileEvents,
 }
 
 impl Drop for RunningWatch {
@@ -19,20 +52,63 @@ impl Drop for RunningWatch {
 }
 
 impl RunningWatch {
-    fn wait_for(&self, needle: &str) -> String {
+    /// Spawn the watch and drain its stdout and stderr on private threads.
+    /// Starting one requires the file-event hold, so no test in this process
+    /// can flood the pipeline while the watch waits on it.
+    fn start(mut command: Command, events: PromptFileEvents) -> Self {
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let (tx, lines) = channel();
+        for reader in [
+            Box::new(stdout) as Box<dyn std::io::Read + Send>,
+            Box::new(stderr),
+        ] {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(reader).lines() {
+                    if tx.send(line.unwrap()).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        Self {
+            child,
+            lines,
+            _events: events,
+        }
+    }
+
+    /// Wait up to 20 s for the line that ends `step`, and return it. A
+    /// failure is reported at the caller's line, naming the step.
+    #[track_caller]
+    fn wait_for(&self, step: Step) -> String {
+        let needle = step.ending_line();
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut seen = Vec::new();
         loop {
-            let line = self
+            match self
                 .lines
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .unwrap_or_else(|error| panic!("waiting for {needle}: {error}; {seen:?}"));
-            if line.contains(needle) {
-                return line;
+            {
+                Ok(line) if line.contains(needle) => return line,
+                Ok(line) => seen.push(line),
+                Err(RecvTimeoutError::Timeout) => panic!(
+                    "{step:?}: no line containing {needle:?} within 20 s; lines since the previous step: {seen:?}"
+                ),
+                Err(RecvTimeoutError::Disconnected) => panic!(
+                    "{step:?}: the watch closed its output before a line containing {needle:?}; lines since the previous step: {seen:?}"
+                ),
             }
-            seen.push(line);
         }
     }
+
     fn stop(mut self) {
         assert!(
             Command::new("kill")
@@ -41,7 +117,7 @@ impl RunningWatch {
                 .unwrap()
                 .success()
         );
-        self.wait_for("Stopping watch mode");
+        self.wait_for(Step::Stop);
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
@@ -54,23 +130,21 @@ impl RunningWatch {
     }
 }
 
-// Test concurrency chatter-watch-tests-isolation: each native world and mutable resource is
-// invocation-owned. Watcher pipes are drained on private reader threads and every wait is bounded.
-// Child environment changes remain local to that child.
+// Test concurrency chatter-watch-tests-isolation: each journey owns its child, pipes, reader
+// threads and files. The one shared resource is the operating system's file-event pipeline: the
+// journey holds PromptFileEvents for its whole life, which excludes any FloodedPopulation in this
+// process (see common::file_events for the measured 39 s delay that made this necessary). Every
+// wait is bounded.
 
-// Test state chatter-watch-tests-state: each invocation owns a CliHarness and private filesystem
-// population for actual input and cache effects. Child-only environment and cwd prevent process-
-// global mutation. Native stdout stderr exit and file bytes are the measured effects. A guarded
-// live child native watcher pipes channel-reader threads replacement files and bounded monotonic
-// deadlines are required for real notification and signal behavior.
+// Test state chatter-watch-tests-state: each journey owns a CliHarness (private home and cache)
+// and a private directory holding the watched file. The child's environment and working directory
+// are set on the child only. The measured effects are the child's output lines and exit status.
 
 /// Guards: The primary watch survives inode-replacing saves and exits on SIGINT
 /// Kind: journey
-/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
-///   and source admission establish typed command and transcript capabilities. Native outcomes must
-///   still be observed at the actual filesystem process descriptor or OS boundary. Actual backend
-///   cache partition native file notifications three atomic replacement saves and real SIGINT
-///   determine observed live output and shutdown behavior.
+/// Not a type: whether the operating system's notifications of an editor's
+///   rename-over save reach the watch, and whether SIGINT ends it cleanly, can
+///   only be observed on a real file system with a real process.
 /// State: [chatter-watch-tests-state]
 /// Concurrency: [chatter-watch-tests-isolation]
 #[test]
@@ -80,11 +154,9 @@ fn watch_survives_repeated_replacement_saves_and_ctrl_c() {
 
 /// Guards: The re2c watch survives inode-replacing saves and exits on SIGINT
 /// Kind: journey
-/// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
-///   and source admission establish typed command and transcript capabilities. Native outcomes must
-///   still be observed at the actual filesystem process descriptor or OS boundary. The same native
-///   notification and shutdown contract runs with the independent parser namespace while a warmed
-///   primary-parser verdict must not satisfy it.
+/// Not a type: as for the primary parser; in addition, the verdict cached by
+///   the other parser must not satisfy this one, which only the real cache
+///   shows.
 /// State: [chatter-watch-tests-state]
 /// Concurrency: [chatter-watch-tests-isolation]
 #[test]
@@ -121,31 +193,8 @@ fn replacement_save_journey(parser: WatchChoice) {
     let mut command = harness.streaming_command();
     command.arg("watch").arg(&path);
     command.args(arguments);
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    let (tx, lines) = channel();
-    for reader in [
-        Box::new(stdout) as Box<dyn std::io::Read + Send>,
-        Box::new(stderr),
-    ] {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            for line in BufReader::new(reader).lines() {
-                if tx.send(line.unwrap()).is_err() {
-                    break;
-                }
-            }
-        });
-    }
-    drop(tx);
-    let watch = RunningWatch { child, lines };
-    let initial = watch.wait_for("is valid");
+    let watch = RunningWatch::start(command, PromptFileEvents::acquire());
+    let initial = watch.wait_for(Step::Initial);
     assert!(
         !initial.contains("(cached)"),
         "wrong-backend cache hit: {initial}"
@@ -153,16 +202,16 @@ fn replacement_save_journey(parser: WatchChoice) {
     let replacement = scratch.path().join("replacement.tmp");
     std::fs::write(&replacement, &valid).unwrap();
     std::fs::rename(&replacement, &path).unwrap();
-    let unchanged = watch.wait_for("is valid");
+    let unchanged = watch.wait_for(Step::UnchangedSave);
     assert!(
         unchanged.contains("(cached)"),
         "same-backend cache was not reused: {unchanged}"
     );
     std::fs::write(&replacement, valid.replace("cookies .", "cookies")).unwrap();
     std::fs::rename(&replacement, &path).unwrap();
-    watch.wait_for("E305");
+    watch.wait_for(Step::BrokenSave);
     std::fs::write(&replacement, &valid).unwrap();
     std::fs::rename(&replacement, &path).unwrap();
-    watch.wait_for("is valid");
+    watch.wait_for(Step::RepairedSave);
     watch.stop();
 }

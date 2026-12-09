@@ -102,6 +102,15 @@ Treat cross-thread/process initialization, contention and cleanup as explicit
 test obligations; one successful cache open is not a concurrency proof. Never
 delete a user's cache without an explicit request.
 
+The operating system's file-event pipeline is shared by every test in a
+process: on macOS a test that wrote and removed 6,000 files delayed every
+watch's events by about 39 s (measured 2026-12-08). A test that waits on file
+events holds `common::file_events::PromptFileEvents`; a test that needs a bulk
+file population takes it as a `FloodedPopulation` and ends it with `finish()`,
+which holds the pipeline exclusively until a sentinel event shows the backlog
+has drained. The exclusion is per test process, and nothing but review stops
+a test from spawning a watch or a flood by another route; don't.
+
 ## LSP reliability
 
 Backend init failures must surface as diagnostics, not panics; handlers must

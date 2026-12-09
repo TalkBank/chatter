@@ -4,6 +4,7 @@
 
 pub mod closed_stdout;
 pub mod command_surface;
+pub mod file_events;
 pub mod json_output;
 #[cfg(unix)]
 pub mod terminal;

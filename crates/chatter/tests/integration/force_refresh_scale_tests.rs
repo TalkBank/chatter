@@ -24,10 +24,9 @@
 
 use std::time::{Duration, Instant};
 
+use crate::common::file_events::FloodedPopulation;
+use crate::common::{CliHarness, assert_success};
 use talkbank_parser_tests::test_error::TestError;
-use tempfile::tempdir;
-
-use crate::common::{CliHarness, assert_success, write_fixture};
 
 /// A minimal valid CHAT file (validates clean, so the warm pass caches
 /// a verdict for every file).
@@ -50,22 +49,24 @@ const TINY_VALID_CHAT: &str =
 ///   SQL/filesystem/process path and monotonic deadline because a double cannot measure the
 ///   historical whole-pipeline superlinear hang.
 /// State: [cli-harness-private-files]
-/// Concurrency: [cli-harness-children]
+/// Concurrency: [cli-harness-children] The 6,000 generated files are a
+///   FloodedPopulation, which holds the file-event pipeline exclusively from
+///   the first write until the pipeline has delivered past the last removal,
+///   so no watch journey in this process waits behind the flood (see
+///   `common::file_events`).
 #[test]
 fn force_refresh_scales_to_corpus_sized_input() -> Result<(), TestError> {
     let harness = CliHarness::new()?;
-    let dir = tempdir().map_err(|e| TestError::Failure(format!("tempdir: {e}")))?;
-    for i in 0..6_000 {
-        write_fixture(dir.path(), &format!("f{i:05}.cha"), TINY_VALID_CHAT)?;
-    }
+    let population = FloodedPopulation::write(6_000, |i| format!("f{i:05}.cha"), TINY_VALID_CHAT)?;
+    let dir = population.path();
 
     // Warm pass: populates one cache entry per file through the real CLI.
-    let warm = harness.run_validate(dir.path(), &[])?;
+    let warm = harness.run_validate(dir, &[])?;
     assert_success(&warm, "warm validate over generated corpus");
 
     // Forced pass: clears every warmed entry, then revalidates.
     let started = Instant::now();
-    let forced = harness.run_validate(dir.path(), &["--refresh-cache"])?;
+    let forced = harness.run_validate(dir, &["--refresh-cache"])?;
     let elapsed = started.elapsed();
     assert_success(&forced, "forced validate over generated corpus");
 
@@ -94,5 +95,5 @@ fn force_refresh_scales_to_corpus_sized_input() -> Result<(), TestError> {
          hang territory: the cache-refresh phase is doing superlinear work \
          again (v0.5.0 DOA class)"
     );
-    Ok(())
+    population.finish()
 }
