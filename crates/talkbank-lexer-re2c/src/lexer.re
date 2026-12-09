@@ -4,7 +4,6 @@
 
 /*!conditions:re2c*/
 
-use tracing::{debug, instrument};
 use crate::token::Token;
 
 /// A span of source code.
@@ -89,12 +88,14 @@ impl<'a> Iterator for Lexer<'a> {
     type Item = (Token<'a>, LexerSpan);
 
     /// Return the next token with its span.
-    #[instrument(level = "debug", skip(self))]
+    ///
+    /// No tracing span or event here: this runs once per token, and with the
+    /// `log` feature of `tracing` even a disabled span did measurable work
+    /// (3% of a whole re2c parse, December 2026). Diagnostic context belongs
+    /// around a whole lexing call, never inside the per-token loop.
     fn next(&mut self) -> Option<Self::Item> {
         let yyinput = self.input.text();
         let start = self.cursor;
-
-        debug!(cursor = start, "Lexing");
 
         macro_rules! emit {
             ($variant:ident) => {

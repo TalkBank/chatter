@@ -284,9 +284,13 @@ impl<T: SemanticEq> SemanticEq for NonEmptyVec<T> {
 }
 
 impl<T: SpanShift> SpanShift for NonEmptyVec<T> {
-    // Mapping spans keeps every element, so the length is unchanged.
-    fn try_map_spans<E>(self, map: &mut impl FnMut(Span) -> Result<Span, E>) -> Result<Self, E> {
-        self.0.try_map_spans(map).map(Self)
+    // Shifting spans in place keeps every element, so the length is unchanged.
+    fn shift_spans<E>(
+        &mut self,
+        map: &mut impl FnMut(Span) -> Result<Span, E>,
+        pass: crate::SpanShiftPass<'_>,
+    ) -> Result<(), E> {
+        self.0.shift_spans(map, pass)
     }
 }
 

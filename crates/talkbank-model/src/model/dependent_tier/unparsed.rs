@@ -520,11 +520,12 @@ impl<L: StructuredTierLabel> crate::model::SemanticDiff for UnparsedStructuredTi
 }
 
 impl<L: StructuredTierLabel> crate::SpanShift for UnparsedStructuredTier<L> {
-    fn try_map_spans<E>(self, map: &mut impl FnMut(Span) -> Result<Span, E>) -> Result<Self, E> {
-        Ok(Self {
-            raw: self.raw.try_map_spans(map)?,
-            label: PhantomData,
-        })
+    fn shift_spans<E>(
+        &mut self,
+        map: &mut impl FnMut(Span) -> Result<Span, E>,
+        pass: crate::SpanShiftPass<'_>,
+    ) -> Result<(), E> {
+        self.raw.shift_spans(map, pass)
     }
 }
 

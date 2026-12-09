@@ -35,7 +35,6 @@
 //! - [Morphological tier](https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier)
 //! - [Grammatical relations tier](https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier)
 
-use crate::SpanShift;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
@@ -111,11 +110,7 @@ macro_rules! zero_indexed_newtype {
         // Newtypes wrap a plain integer and carry no source span, so
         // span shifting is a no-op. Required because pair types deriving
         // `SpanShift` recurse into their fields.
-        impl SpanShift for $name {
-            fn try_map_spans<E>(self, _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>) -> Result<Self, E> {
-        Ok(self)
-    }
-}
+        crate::errors::span_free!($name);
     };
 }
 
@@ -347,14 +342,7 @@ impl std::fmt::Display for SemanticWordIndex1 {
     }
 }
 
-impl SpanShift for SemanticWordIndex1 {
-    fn try_map_spans<E>(
-        self,
-        _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
-    ) -> Result<Self, E> {
-        Ok(self)
-    }
-}
+crate::errors::span_free!(SemanticWordIndex1);
 
 impl std::fmt::Display for GraHeadRef {
     /// The CHAT spelling: `0` for ROOT, the position otherwise.
@@ -375,14 +363,7 @@ impl crate::model::SemanticEq for GraHeadRef {
     }
 }
 
-impl SpanShift for GraHeadRef {
-    fn try_map_spans<E>(
-        self,
-        _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
-    ) -> Result<Self, E> {
-        Ok(self)
-    }
-}
+crate::errors::span_free!(GraHeadRef);
 
 /// The head of a `%gra` relation: either ROOT (authored as `0`) or a
 /// reference to another semantic word position.

@@ -36,7 +36,7 @@ option_if_let_else = "allow"
 empty_enums = "allow"
 
 [dependencies]
-vstd = "=0.0.0-2026-11-29-0413"
+vstd = "=0.0.0-2026-12-06-0432"
 
 [lints]
 workspace = true

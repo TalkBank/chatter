@@ -238,14 +238,15 @@ impl<T: crate::model::SemanticEq> crate::model::SemanticEq for PhonTierBody<T> {
 }
 
 impl<T: crate::SpanShift> crate::SpanShift for PhonTierBody<T> {
-    fn try_map_spans<E>(
-        self,
+    fn shift_spans<E>(
+        &mut self,
         map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
-    ) -> Result<Self, E> {
-        Ok(match self {
-            Self::Declared(items) => Self::Declared(items.try_map_spans(map)?),
-            Self::Empty => Self::Empty,
-        })
+        pass: crate::SpanShiftPass<'_>,
+    ) -> Result<(), E> {
+        match self {
+            Self::Declared(items) => items.shift_spans(map, pass),
+            Self::Empty => Ok(()),
+        }
     }
 }
 

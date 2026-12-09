@@ -65,7 +65,7 @@ fn event_admission_keeps_extent_descriptor_and_wire_without_mutable_model_locati
     let Some((laughs @ Token::Event(_), _)) = lexed.tokens().first() else {
         return Err(format!("expected an event token, got {:?}", lexed.tokens()).into());
     };
-    let tokens = [laughs.clone()];
+    let tokens = [*laughs];
     let parsed = event(source)
         .parse(tokens.as_slice())
         .into_result()

@@ -55,7 +55,7 @@ impl<'a> Token<'a> {
     /// field for the rich header and `%mor`/`%gra` tokens. Placement never
     /// goes through this; it reads the lexeme the token carries.
     #[must_use]
-    pub fn text(&self) -> &'a str {
+    pub const fn text(&self) -> &'a str {
         self.text_view().text()
     }
 
@@ -64,11 +64,11 @@ impl<'a> Token<'a> {
     /// other line kinds (`%mor`, `%gra`, `@ID`, `@Types`), which carry fields
     /// rather than one lexeme.
     #[must_use]
-    pub fn lexeme(&self) -> Option<&'a str> {
+    pub const fn lexeme(&self) -> Option<&'a str> {
         self.text_view().lexeme()
     }
 
-    fn text_view(&self) -> TokenText<'a> {
+    const fn text_view(&self) -> TokenText<'a> {
         match self {
             Token::Postcode(postcode) => TokenText::Payload {
                 text: postcode.text(),
@@ -330,7 +330,7 @@ impl<'a> LexResult<'a> {
         self.error_tokens()
             .map(|(token, span, context)| LexError {
                 context,
-                token: token.clone(),
+                token: *token,
                 span: span.clone(),
             })
             .collect()

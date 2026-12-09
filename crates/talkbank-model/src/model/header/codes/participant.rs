@@ -205,14 +205,7 @@ impl crate::model::SemanticDiff for ParticipantOverflow<ParticipantWord> {
     }
 }
 
-impl crate::SpanShift for ParticipantOverflow<ParticipantWord> {
-    fn try_map_spans<E>(
-        self,
-        _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
-    ) -> Result<Self, E> {
-        Ok(self)
-    }
-}
+crate::errors::span_free!(ParticipantOverflow<ParticipantWord>);
 
 /// Fewer than three words were offered as an overflow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

@@ -9,6 +9,38 @@ version and are listed under "Changed" / "Removed".
 
 ## [Unreleased]
 
+### Fixed
+
+- In a Conversation Analysis transcript, an utterance with a postcode and
+  no terminator before it (`hello [+ bch]`) was valid to the default
+  parser. It now reports E305: the CA waiver covers an utterance that
+  simply stops, and a postcode follows the terminator. The re2c parser
+  already flagged it, and CLAN CHECK rejects it (its error 75).
+
+### Changed
+
+- Parsing a whole file no longer rebuilds the finished model to shift its
+  spans by zero: `SpanShift` now translates spans in place, through the new
+  required method `shift_spans` and its `SpanShiftPass` token, and
+  `try_map_spans` is the provided entry point. The span range check still
+  runs. On Chatter's reference files the re2c parse is 14% faster and the
+  tree-sitter parse 2%.
+- The re2c lexer no longer opens a tracing span for every token, and drops
+  its `tracing` dependency; the re2c parse is about 10% faster again.
+  With the in-place span shift, the re2c parse makes 21% fewer heap
+  allocations and the tree-sitter parse 7% fewer, and peak resident
+  memory is 2.6% lower for both.
+- The tree-sitter parse walks each node's children with fewer allocations
+  (TSGU's walk sizes its placed list once and keeps a few observed
+  children inline): 37% fewer heap allocations and 43% fewer bytes
+  requested, about 3% faster, with peak memory unchanged. The vendored
+  TSGU kernel moves to Verus 0.2026.12.06 (vstd erases at compile time,
+  so built code is unaffected).
+- re2c tokens are `Copy`: every payload was already a borrowed slice or a
+  small value, so the parser's combinators copy a token instead of cloning
+  it field by field. The re2c parse is about 10% faster; allocations and
+  memory are unchanged.
+
 ## [0.39.0] - 2026-12-06
 
 This release gives BA3 the disposition of every main-tier stretch during

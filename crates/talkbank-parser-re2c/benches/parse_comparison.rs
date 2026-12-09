@@ -45,7 +45,7 @@ fn main() {
 // ═══════════════════════════════════════════════════════════════
 
 mod file_parse {
-    use super::*;
+    use super::{Re2cParser, TreeSitterParser, parse_file};
 
     const BASIC: &str = include_str!("../../../corpus/reference/core/basic-conversation.cha");
     const MOR_GRA: &str = include_str!("../../../corpus/reference/tiers/mor-gra.cha");
@@ -149,7 +149,7 @@ mod file_parse {
 // ═══════════════════════════════════════════════════════════════
 
 mod batch_parse {
-    use super::*;
+    use super::{Re2cParser, TreeSitterParser, parse_file};
 
     const fn corpus() -> &'static [&'static str] {
         &[
@@ -221,7 +221,7 @@ mod batch_parse {
 // ═══════════════════════════════════════════════════════════════
 
 mod tier_parse {
-    use super::*;
+    use super::{ChatParser, Re2cParser, TreeSitterParser, observed};
 
     const MAIN: &str = "*CHI:\thello world , do you want ice+cream ?\n";
     const MOR: &str = "pro|I v|want det|a n|cookie-PL .\n";

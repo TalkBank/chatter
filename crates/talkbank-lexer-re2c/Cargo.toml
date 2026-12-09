@@ -24,9 +24,6 @@ links = "talkbank_lexer_re2c"
 serde = { workspace = true }
 strum = { version = "0.28", features = ["derive"] }
 
-# Logging inside the generated DFA.
-tracing = { workspace = true }
-
 [build-dependencies]
 talkbank-build = { workspace = true }
 

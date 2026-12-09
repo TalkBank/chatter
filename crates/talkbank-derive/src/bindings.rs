@@ -121,6 +121,8 @@ impl SemanticBindings {
 pub(crate) struct ShiftBindings {
     pub(crate) map: Ident,
     pub(crate) map_error: Ident,
+    /// The token that proves a shift is in progress, passed to every field.
+    pub(crate) pass: Ident,
 }
 
 impl ShiftBindings {
@@ -128,6 +130,7 @@ impl ShiftBindings {
         Self {
             map: scope.reserve("__tb_map"),
             map_error: scope.reserve("__TalkbankSpanMapError"),
+            pass: scope.reserve("__tb_pass"),
         }
     }
 }

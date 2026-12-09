@@ -49,8 +49,10 @@ crate::closed_vocabulary! {
 /// leniency would be a quieter version of the same conflation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaOptionEffect {
-    /// An utterance need not carry a terminator. A WAIVER: the same text is
-    /// read the same way, and one rule stops being enforced.
+    /// An utterance without postcodes need not carry a terminator (a
+    /// postcode follows a terminator, so one with postcodes still needs it).
+    /// A WAIVER: the same text is read the same way, and one rule stops
+    /// being enforced.
     TerminatorRequirementWaived,
     /// A standalone parenthetical is a CA omission rather than an error. A
     /// REINTERPRETATION: the same bytes mean something different.

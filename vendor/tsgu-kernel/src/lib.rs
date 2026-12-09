@@ -831,7 +831,9 @@ impl Table<'_> {
         proof {
             use_type_invariant(self);
         }
-        let mut children: Vec<(T, Placement)> = Vec::new();
+        // Sized once: the walk places every item, so the output is exactly
+        // as long as the input and never regrows.
+        let mut children: Vec<(T, Placement)> = Vec::with_capacity(items.len());
         let ghost mut placements: Seq<Placement> = Seq::empty();
         let mut state = State::Start;
         let mut all_quiet = true;

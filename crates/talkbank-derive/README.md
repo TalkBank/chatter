@@ -81,7 +81,7 @@ Variant descriptions are emitted as string literals, so a caller's
 also use qualified runtime paths and formatting; local macros and registry
 names such as `String` or `Option` cannot redefine their output or API types.
 Recursive field operations use qualified trait calls: an inherent method named
-`semantic_eq`, `semantic_diff_into` or `try_map_spans` cannot override the
+`semantic_eq`, `semantic_diff_into` or `shift_spans` cannot override the
 corresponding trait operation inside a generated implementation.
 
 The derives accept zero-variant enums as uninhabited types, emitting

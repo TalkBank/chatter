@@ -5,7 +5,7 @@ use serde::Serialize;
 
 /// A pause's payload text and complete extent, including both parentheses.
 /// Only lexical admission constructs this value; parsing and lowering retain it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct PauseLexeme<'source> {
     text: &'source str,
     #[serde(skip)]

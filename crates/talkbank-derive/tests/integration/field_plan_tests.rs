@@ -257,8 +257,15 @@ impl MethodCollision {
         }
     }
 
-    fn try_map_spans<E>(self, map: &mut impl FnMut(Span) -> Result<Span, E>) -> Result<Self, E> {
-        map(Span::new(0, 0)).map(|span| Self { span, ..self })
+    // Same name and shape as the trait method generated code calls; an
+    // unqualified call would select this inherent one first.
+    fn shift_spans<E>(
+        &mut self,
+        map: &mut impl FnMut(Span) -> Result<Span, E>,
+        _pass: talkbank_model::SpanShiftPass<'_>,
+    ) -> Result<(), E> {
+        self.span = map(Span::new(0, 0))?;
+        Ok(())
     }
 }
 

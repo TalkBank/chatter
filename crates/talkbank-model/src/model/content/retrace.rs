@@ -321,14 +321,7 @@ impl std::fmt::Display for RetraceKind {
     }
 }
 
-impl crate::SpanShift for RetraceKind {
-    fn try_map_spans<E>(
-        self,
-        _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
-    ) -> Result<Self, E> {
-        Ok(self)
-    }
-}
+crate::errors::span_free!(RetraceKind);
 
 impl crate::model::WriteChat for RetraceKind {
     fn write_chat<W: crate::model::ChatWriter>(&self, w: &mut W) -> Result<(), W::Error> {

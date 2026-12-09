@@ -154,14 +154,7 @@ impl JsonSchema for AlignmentUnitSequence {
     }
 }
 
-impl crate::SpanShift for AlignmentUnitSequence {
-    fn try_map_spans<E>(
-        self,
-        _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
-    ) -> Result<Self, E> {
-        Ok(self)
-    }
-}
+crate::errors::span_free!(AlignmentUnitSequence);
 
 /// Alignable units for each tier/domain pair.
 ///

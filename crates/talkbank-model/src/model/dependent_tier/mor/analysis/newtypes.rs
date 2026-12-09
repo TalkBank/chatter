@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use smallvec::SmallVec;
 
-use crate::SpanShift;
 use crate::model::SemanticEq;
 use crate::model::semantic_diff::{
     SemanticDiff, SemanticDiffContext, SemanticDiffKind, SemanticDiffReport, SemanticPath,
@@ -1394,14 +1393,7 @@ impl SemanticEq for MorFeatures {
     }
 }
 
-impl SpanShift for MorFeatures {
-    fn try_map_spans<E>(
-        self,
-        _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
-    ) -> Result<Self, E> {
-        Ok(self)
-    }
-}
+crate::errors::span_free!(MorFeatures);
 
 impl SemanticDiff for MorFeatures {
     /// Emits a value mismatch when the written features differ.

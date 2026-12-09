@@ -114,7 +114,8 @@ pub use source_location::{
     DiagnosticLocation, DiagnosticLocationWireError, ErrorLabel, ErrorVec, LineColumn, Severity,
     SourceLocationError,
 };
-pub use span_shift::SpanShift;
+pub(crate) use span_shift::span_free;
+pub use span_shift::{SpanShift, SpanShiftPass};
 pub use tee_sink::TeeErrorSink;
 pub use tier_findings::{
     FragmentFindings, FunnelSink, ParseFindings, ParseFunnel, ParseResidue, RecoveryFinding,

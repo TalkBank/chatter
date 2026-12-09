@@ -36,7 +36,7 @@ use strum::EnumDiscriminants;
 /// token retains the text needed for placement. A token alone does not prove
 /// that its slice belongs to a particular source; placement still requires
 /// source-ownership admission.
-#[derive(Clone, Debug, PartialEq, EnumDiscriminants, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, EnumDiscriminants, Serialize)]
 #[strum_discriminants(derive(strum::EnumCount))]
 pub enum Token<'a> {
     // ── Structure ───────────────────────────────────────────

@@ -783,8 +783,12 @@ pub enum PhonAlignmentOutcome<B: PhonBinding> {
 /// An outcome holds positions and counts, and no source span: there is
 /// nothing in it for an edit to move.
 impl<B: PhonBinding> SpanShift for PhonAlignmentOutcome<B> {
-    fn try_map_spans<E>(self, _map: &mut impl FnMut(Span) -> Result<Span, E>) -> Result<Self, E> {
-        Ok(self)
+    fn shift_spans<E>(
+        &mut self,
+        _map: &mut impl FnMut(Span) -> Result<Span, E>,
+        _pass: crate::SpanShiftPass<'_>,
+    ) -> Result<(), E> {
+        Ok(())
     }
 }
 

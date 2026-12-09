@@ -186,15 +186,8 @@ impl crate::model::SemanticEq for FileRecordLine {
     }
 }
 
-/// A record has no source position, so moving spans leaves it as it is.
-impl crate::SpanShift for FileRecordLine {
-    fn try_map_spans<E>(
-        self,
-        _map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
-    ) -> Result<Self, E> {
-        Ok(self)
-    }
-}
+// A record has no source position, so moving spans leaves it as it is.
+crate::errors::span_free!(FileRecordLine);
 
 impl Line {
     /// Build a header line with no recovery record.

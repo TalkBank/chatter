@@ -19,7 +19,8 @@ option in newly generated transcripts.
 Each supported symbol has a spelling and a role. [Symbol catalog](symbols.md)
 For example, in `*CHI:\twell→ .` the arrow is a separator and the
 period terminates the utterance. With `@Options: CA` the period can be
-omitted. The arrow's role stays the same. [Terminator resolution](../architecture/parser-and-grammar/ca-terminator-resolution.md)
+omitted, unless postcodes follow (`well→ [+ bch]` still needs its
+terminator). The arrow's role stays the same. [Terminator resolution](../architecture/parser-and-grammar/ca-terminator-resolution.md)
 
 Word adjacency determines where an overlap point is stored. A later
 file-level pass pairs points across speakers and resolves region ends.

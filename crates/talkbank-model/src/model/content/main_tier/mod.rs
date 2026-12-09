@@ -469,36 +469,7 @@ impl crate::validation::Validate for MainTier {
 
         crate::validation::main_tier::check_leading_bullets(self, context, errors);
 
-        // E305: missing terminator, main tier utterances must end with a
-        // terminator unless the mode waives that requirement. Skipped on a parse-recovered
-        // tier: the terminator may sit inside the unparsed region, so its
-        // absence from the model is unknowable, not a finding (the E316
-        // recovery diagnostic already marks the utterance invalid).
-        if tier_content.terminator.is_none()
-            && !context
-                .shared()
-                .conversation_mode()
-                .has_effect(crate::model::CaOptionEffect::TerminatorRequirementWaived)
-            && matches!(
-                context.main_tier_parse,
-                crate::validation::MainTierParse::Read
-            )
-        {
-            errors.report(
-                ParseError::at_location(
-                    ErrorCode::MissingTerminator,
-                    self.location,
-                    "Expected terminator not found",
-                )
-                // The suggestion names examples rather than copying the
-                // terminator list: a hand copy drifted (it named a `+/??`
-                // that does not exist, omitted `+!?`, and listed CA arrows,
-                // which the model keeps as separators or linkers).
-                .with_suggestion(
-                    "Add a terminator at the end, such as . ? ! or +... or +/.; a final CA arrow (\u{2197} \u{2192} \u{2198}) or \u{2248} \u{224B} is a separator and does not end the utterance",
-                ),
-            );
-        }
+        self.check_missing_terminator(context, errors);
 
         // Validate content at the content region's own location (the portion
         // after the colon) for precise highlighting; programmatic content
@@ -603,5 +574,58 @@ impl crate::validation::Validate for MainTier {
 
         // Style-level whitespace checks are intentionally disabled in core
         // validation to avoid false positives on valid reference CHAT corpora.
+    }
+}
+
+impl MainTier {
+    /// E305: an utterance needs a terminator, unless the transcript's mode
+    /// waives it and the utterance has no postcode.
+    fn check_missing_terminator(
+        &self,
+        context: &crate::validation::ValidationContext,
+        errors: &impl ErrorSink,
+    ) {
+        // E305: missing terminator. A main tier utterance ends with a
+        // terminator unless the mode waives that requirement. Skipped on a
+        // parse-recovered tier: the terminator may sit inside the unparsed
+        // region, so its absence from the model is unknowable, not a finding
+        // (the E316 recovery diagnostic already marks the utterance invalid).
+        if self.content.terminator.is_none()
+            && matches!(
+                context.main_tier_parse,
+                crate::validation::MainTierParse::Read
+            )
+        {
+            let waived = context
+                .shared()
+                .conversation_mode()
+                .has_effect(crate::model::CaOptionEffect::TerminatorRequirementWaived);
+            // The CA waiver covers an utterance that simply stops. A postcode
+            // is defined as following the terminator, so a tier with a
+            // postcode needs one even in CA (CLAN CHECK error 75); the
+            // waiver never reaches it. Matched on both facts, so each of the
+            // four combinations states its outcome.
+            let missing = match (waived, self.content.postcodes.first()) {
+                (false, _) => Some((
+                    "Expected terminator not found",
+                    "Add a terminator at the end, such as . ? ! or +... or +/.; a final CA arrow (\u{2197} \u{2192} \u{2198}) or \u{2248} \u{224B} is a separator and does not end the utterance",
+                )),
+                (true, Some(_)) => Some((
+                    "A postcode follows the utterance's terminator, and this utterance has none; Conversation Analysis waives the terminator only for an utterance without postcodes",
+                    "Add the terminator before the first postcode, such as `hello . [+ bch]`",
+                )),
+                (true, None) => None,
+            };
+            if let Some((message, suggestion)) = missing {
+                // The suggestion names examples rather than copying the
+                // terminator list: a hand copy drifted (it named a `+/??`
+                // that does not exist, omitted `+!?`, and listed CA arrows,
+                // which the model keeps as separators or linkers).
+                errors.report(
+                    ParseError::at_location(ErrorCode::MissingTerminator, self.location, message)
+                        .with_suggestion(suggestion),
+                );
+            }
+        }
     }
 }

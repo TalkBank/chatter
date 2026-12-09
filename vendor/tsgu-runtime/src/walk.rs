@@ -24,8 +24,13 @@ use std::marker::PhantomData;
 
 use std::convert::Infallible;
 
+use smallvec::SmallVec;
 use tree_sitter::Node;
-use tsgu_kernel::{Placement, Reconstruction, Table, Verdict};
+use tsgu_kernel::{Child, Placement, Reconstruction, Table, Verdict};
+
+/// How many observed children a walk holds without allocating. Most nodes
+/// of a typical grammar have one child, and few have more than four.
+const INLINE_CHILDREN: usize = 4;
 
 use crate::grammar::{GeneratedGrammar, Grammar};
 use crate::node::LanguageNode;
@@ -173,8 +178,11 @@ pub fn place<'t, G: GeneratedGrammar, T: Children<'t, G>>(
     table: &Table<'_>,
 ) -> Result<(T, Reconstruction<T>), T::Refusal> {
     let grammar = source.grammar();
-    let capacity = usize::try_from(source.node().child_count()).unwrap_or_default();
-    let mut items = Vec::with_capacity(capacity);
+    // The observed children are scratch: the kernel copies each into the
+    // walk it returns. Most nodes have a few children, so they stay inline
+    // and observing them allocates nothing; a longer list spills to the
+    // heap once.
+    let mut items: SmallVec<[(T, Child); INLINE_CHILDREN]> = SmallVec::new();
     source.visit_children(|child| {
         items.push((child, grammar.observe(child.node())));
     })?;

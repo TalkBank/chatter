@@ -1,5 +1,5 @@
 //! Compare both parser models over an explicitly selected source population.
-//! Usage: corpus_model_survey <FILE_OR_DIRECTORY> <REPORT.json>
+//! Usage: `corpus_model_survey` <`FILE_OR_DIRECTORY`> <REPORT.json>
 
 use std::path::PathBuf;
 

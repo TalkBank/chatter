@@ -200,9 +200,11 @@ pub fn derive_semantic_eq(input: TokenStream) -> TokenStream {
 
 /// Derive macro for the `SpanShift` trait (defined in `talkbank_model`).
 ///
-/// Generates the consuming `try_map_spans`, which recursively applies a
-/// fallible span translation to every field and returns no partial model on
-/// failure. It moves skipped fields unchanged and does not require `Clone`.
+/// Generates the in-place `shift_spans`, which recursively applies a
+/// fallible span translation to every participating field where it lies:
+/// nothing is moved or rebuilt, and skipped fields are not touched. Callers
+/// reach it only through the trait's consuming `try_map_spans`, which returns
+/// no partial model on failure. It does not require `Clone`.
 /// Fragment rebasing uses it, so out-of-source spans cannot be clamped into
 /// success; any other span movement is a closure over the same map.
 ///

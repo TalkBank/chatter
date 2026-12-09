@@ -236,14 +236,12 @@ impl serde::Serialize for LenientChatFile {
 /// Moving a parse's locations (a fragment's origin, an edit before it) moves
 /// where its content points, never what it holds.
 impl crate::SpanShift for LenientChatFile {
-    fn try_map_spans<E>(
-        self,
+    fn shift_spans<E>(
+        &mut self,
         map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
-    ) -> Result<Self, E> {
-        Ok(Self {
-            file: ReadOnlyChatFile(self.file.0.try_map_spans(map)?),
-            omissions: self.omissions,
-        })
+        pass: crate::SpanShiftPass<'_>,
+    ) -> Result<(), E> {
+        self.file.0.shift_spans(map, pass)
     }
 }
 

@@ -26,7 +26,8 @@ Speaker codes are short identifiers (ASCII letters, digits, `_` and `'`; at most
 ### Terminators
 
 Ordinary utterances require a terminator. The legacy
-[`@Options: CA`](options.md) declaration waives the missing-terminator check;
+[`@Options: CA`](options.md) declaration waives the missing-terminator check
+for an utterance without postcodes (a postcode always follows a terminator);
 intonation arrows themselves are not ordinary terminators. Do not add CA merely
 to silence a diagnostic: it also changes parenthetical interpretation.
 

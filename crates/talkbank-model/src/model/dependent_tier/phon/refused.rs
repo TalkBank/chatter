@@ -470,12 +470,12 @@ impl<K: PhonRelation> crate::model::SemanticDiff for RefusedPhonTier<K> {
 }
 
 impl<K: PhonRelation> SpanShift for RefusedPhonTier<K> {
-    fn try_map_spans<E>(self, map: &mut impl FnMut(Span) -> Result<Span, E>) -> Result<Self, E> {
-        Ok(Self {
-            raw: self.raw.try_map_spans(map)?,
-            refusal: self.refusal,
-            relation: PhantomData,
-        })
+    fn shift_spans<E>(
+        &mut self,
+        map: &mut impl FnMut(Span) -> Result<Span, E>,
+        pass: crate::SpanShiftPass<'_>,
+    ) -> Result<(), E> {
+        self.raw.shift_spans(map, pass)
     }
 }
 

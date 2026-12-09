@@ -26,7 +26,7 @@ impl ColonTab {
 
 /// Prefix payload, excluding the separator and any extra whitespace its
 /// lexer rule consumed after the tab.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct PrefixToken<'a> {
     text: &'a str,
 }
@@ -69,7 +69,7 @@ pub enum LabelGap {
 /// A prefix whose lexer rule matched its colon and tab, carrying them as a
 /// required [`ColonTab`]: the speaker-qualified headers' (`@Birth of SPK:\t`)
 /// tokens, whose rules cannot match without one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct SeparatedPrefixToken<'a> {
     #[serde(flatten)]
     prefix: PrefixToken<'a>,
@@ -130,7 +130,7 @@ pub enum DependentBodyKind {
 }
 
 /// Complete dependent prefix carrying the lexer-selected body grammar.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct DependentPrefixToken<'a> {
     #[serde(flatten)]
     prefix: PrefixToken<'a>,
@@ -255,7 +255,7 @@ pub enum HeaderPrefixFamily {
 ///     prefix.family = HeaderPrefixFamily::Unknown;
 /// }
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct HeaderPrefixToken<'a> {
     #[serde(flatten)]
     prefix: PrefixToken<'a>,

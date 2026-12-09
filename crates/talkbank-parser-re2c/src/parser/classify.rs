@@ -105,7 +105,7 @@ pub(crate) fn token_to_parsed_annotation<'a>(
             s.lexeme(),
         )?,
         Token::Langcode(s) => ParsedAnnotation::Langcode(*s),
-        Token::Postcode(s) => ParsedAnnotation::Postcode(s.clone()),
+        Token::Postcode(s) => ParsedAnnotation::Postcode(*s),
     }
 }
 

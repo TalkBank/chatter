@@ -75,7 +75,7 @@ pub(in crate::parser) fn parse_dependent_tiers<'a>(
             reason = "a non-dependent prefix belongs to the next line and must remain unconsumed"
         )]
         let prefix = match prefix {
-            Token::TierPrefix(prefix) => DependentPrefix::Complete(prefix.clone()),
+            Token::TierPrefix(prefix) => DependentPrefix::Complete(*prefix),
             Token::IncompleteTierPrefix(_) => DependentPrefix::Incomplete,
             _ => break,
         };

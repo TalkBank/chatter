@@ -160,15 +160,12 @@ impl SemanticDiff for UntranscribedStretch<Box<Word>> {
 
 /// Moving spans changes where the word is reported, never what it is.
 impl SpanShift for UntranscribedStretch<Box<Word>> {
-    fn try_map_spans<E>(
-        self,
+    fn shift_spans<E>(
+        &mut self,
         map: &mut impl FnMut(crate::Span) -> Result<crate::Span, E>,
-    ) -> Result<Self, E> {
-        let Self { word, kind } = self;
-        Ok(Self {
-            word: word.try_map_spans(map)?,
-            kind,
-        })
+        pass: crate::SpanShiftPass<'_>,
+    ) -> Result<(), E> {
+        self.word.shift_spans(map, pass)
     }
 }
 

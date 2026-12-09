@@ -28,6 +28,16 @@ owns at least one edit and exposes `edits()` for reporting before
 `apply_verified()` consumes it. A caller that previously checked
 `SelectedRepairs::is_empty()` can go directly to admission.
 
+## Span shifting is in place
+
+A hand-written `SpanShift` implementation now supplies
+`shift_spans(&mut self, map, pass: SpanShiftPass<'_>) -> Result<(), E>`,
+which changes each span where it lies and passes `pass` to every field it
+shifts, propagating errors with `?`. `try_map_spans` is no longer written
+by implementations: it is the trait's provided method and still the one
+way to start a shift, with the same signature and result. Derived
+implementations need no change.
+
 ## The laugh and yawn marks are new characters
 
 Two CA marks changed character. The old ones were Greek capitals, so a

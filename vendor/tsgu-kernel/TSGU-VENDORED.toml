@@ -5,14 +5,14 @@
 # Edit nothing; vendor again instead.
 producer = "tree-sitter-grammar-utils"
 crate = "tsgu-kernel"
-revision = "620c2f0cabf6e08b54ef25421a6d7a39e0bafb16"
+revision = "0d7ca3cd3327a30fd066a74600147488ad60addf"
 
 [files]
-"Cargo.toml" = "1e049d3349fce16ed4760e65aabdfc76814b47d0"
+"Cargo.toml" = "cd03f522f83ecb71346c616ebdc80d95528e00f0"
 LICENSE-APACHE = "eae2cf6e0b411cc8c19bb5d6fc25537f70ed11aa"
 LICENSE-MIT = "e9d00295f8cedb7ef0c4a58315c263e86509507c"
 "src/edit.rs" = "82eb8402b1b2b115962f9bbb8f72efb999cb249c"
-"src/lib.rs" = "58d739d1341b587a7af2903a3fa9527cb8824d57"
+"src/lib.rs" = "1c6c2448e21021c7bf691e52c50d17881f859c59"
 "src/projection.rs" = "66bd95f8ce26dec9852b37fde394e4ce0e9f34d9"
 "src/recovery.rs" = "b6bb259c5fd3da88f21be16a2ab23d9c0d776af3"
 "src/tests.rs" = "d8e271da4e9da8ab80aafb58698bf8ec6b0b1536"

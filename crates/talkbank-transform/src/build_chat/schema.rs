@@ -439,7 +439,8 @@ pub struct TypedMainTier {
     /// rest. Nonempty: an utterance with nothing in it cannot be stated.
     pub content: NonEmptyVec<UtteranceContent>,
     /// The terminator. Optional, as in CHAT: a CA transcript may end an
-    /// utterance without one, and validation decides where that is legal.
+    /// utterance without one when it has no postcodes, and validation
+    /// decides where that is legal.
     pub terminator: Option<Terminator>,
     /// Postcodes after the terminator (`[+ bch]`, ...).
     pub postcodes: Vec<Postcode>,

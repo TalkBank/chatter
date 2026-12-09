@@ -108,23 +108,23 @@ pub(crate) fn parse_file_with_errors<'a>(
             }
 
             Token::HeaderPrefix(prefix) => {
-                let Ok(header) = headers::ContentHeaderPrefix::Named(prefix.clone())
-                    .parse_line(&mut cursor, errors)
+                let Ok(header) =
+                    headers::ContentHeaderPrefix::Named(*prefix).parse_line(&mut cursor, errors)
                 else {
                     break;
                 };
                 lines.push(Line::Header(Box::new(header)));
             }
             Token::HeaderBirthOf(prefix) => {
-                let Ok(header) = headers::ContentHeaderPrefix::BirthOf(prefix.clone())
-                    .parse_line(&mut cursor, errors)
+                let Ok(header) =
+                    headers::ContentHeaderPrefix::BirthOf(*prefix).parse_line(&mut cursor, errors)
                 else {
                     break;
                 };
                 lines.push(Line::Header(Box::new(header)));
             }
             Token::HeaderBirthplaceOf(prefix) => {
-                let Ok(header) = headers::ContentHeaderPrefix::BirthplaceOf(prefix.clone())
+                let Ok(header) = headers::ContentHeaderPrefix::BirthplaceOf(*prefix)
                     .parse_line(&mut cursor, errors)
                 else {
                     break;
@@ -132,8 +132,8 @@ pub(crate) fn parse_file_with_errors<'a>(
                 lines.push(Line::Header(Box::new(header)));
             }
             Token::HeaderL1Of(prefix) => {
-                let Ok(header) = headers::ContentHeaderPrefix::L1Of(prefix.clone())
-                    .parse_line(&mut cursor, errors)
+                let Ok(header) =
+                    headers::ContentHeaderPrefix::L1Of(*prefix).parse_line(&mut cursor, errors)
                 else {
                     break;
                 };

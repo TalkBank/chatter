@@ -5,7 +5,7 @@ use serde::Serialize;
 /// A postcode matched by the lexer, including recoverable missing content.
 /// The shared model classifies content during conversion; the whole
 /// `[+ code]` is kept for placement.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct PostcodeToken<'a> {
     payload: &'a str,
     #[serde(skip)]

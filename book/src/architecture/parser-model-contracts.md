@@ -144,15 +144,19 @@ Fragment source admission checks input length and document extent. Model
 rebasing is a separate consuming admission: `FragmentSource::rebase` and
 `rebase_from` return `Result<T, FragmentRebaseError>` and reject every located
 span outside the admitted input. This check also runs when the document origin
-is zero. `SpanShift::try_map_spans` reconstructs a complete result or returns a
-failure; it never lends a partly translated model to the caller. Skipped fields
-and independently owned diagnostic snippets retain their own coordinates.
+is zero. `SpanShift::try_map_spans` owns the value for the whole pass and
+translates each span where it lies (nothing is moved or rebuilt), then returns
+the value or a failure; on failure the partly translated value is dropped, never
+lent to the caller. Implementations write `SpanShift::shift_spans`, which only a
+pass can call: it needs a `SpanShiftPass` token, branded to that pass, that only
+`try_map_spans` makes. Skipped fields and independently owned diagnostic
+snippets retain their own coordinates.
 
 Tree-sitter wrappers may explicitly project their own container extents and
 diagnostic ranges onto the caller input before translation. Payload spans are
 checked, not blanket-clipped. `try_map_spans` is the model's only span
-operation; an edit-style shift is a closure over it, kept with the tests that
-need one.
+operation callers can start; an edit-style shift is a closure over it, kept with
+the tests that need one.
 When a diagnostic cannot be translated, the sink reports an internal failure with the
 original message and snippet and no fabricated document location or labels.
 

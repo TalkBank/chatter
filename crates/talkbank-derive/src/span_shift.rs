@@ -74,70 +74,79 @@ fn shift_generics(input: &InputPlan<Shift>) -> syn::Generics {
     generics
 }
 
-/// Reconstruct all fields, retaining opaque fields without cloning them.
-fn mapped_fields(fields: &FieldsPlan, constructor: &TokenStream, map: &syn::Ident) -> TokenStream {
-    let bindings = fields
-        .fields
-        .iter()
-        .map(|field| {
-            let member = &field.member;
-            let binding = &field.left;
-            match fields.shape {
-                Shape::Named => quote! { #member: #binding },
-                Shape::Tuple | Shape::Unit => quote! { #binding },
-            }
-        })
-        .collect::<Vec<_>>();
-    let values = fields.fields.iter().map(|field| {
+/// Shift every participating field in place; skipped fields are not bound.
+fn shifted_fields(
+    fields: &FieldsPlan,
+    constructor: &TokenStream,
+    map: &syn::Ident,
+    pass: &syn::Ident,
+) -> TokenStream {
+    let bindings = fields.fields.iter().map(|field| {
         let member = &field.member;
-        let binding = &field.left;
-        let value = if field.included() {
-            quote! { ::talkbank_model::SpanShift::try_map_spans(#binding, #map)? }
+        let binding = if field.included() {
+            let left = &field.left;
+            quote! { #left }
         } else {
-            quote! { #binding }
+            quote! { _ }
         };
         match fields.shape {
-            Shape::Named => quote! { #member: #value },
-            Shape::Tuple | Shape::Unit => value,
+            Shape::Named => quote! { #member: #binding },
+            Shape::Tuple | Shape::Unit => binding,
         }
     });
-    match fields.shape {
-        Shape::Named => {
-            quote! { #constructor { #(#bindings,)* } => ::core::result::Result::Ok(#constructor { #(#values,)* }) }
-        }
-        Shape::Tuple => {
-            quote! { #constructor(#(#bindings,)*) => ::core::result::Result::Ok(#constructor(#(#values,)*)) }
-        }
-        Shape::Unit => quote! { #constructor => ::core::result::Result::Ok(#constructor) },
-    }
+    let shifts = fields.active().map(|field| {
+        let binding = &field.left;
+        quote! { ::talkbank_model::SpanShift::shift_spans(#binding, #map, #pass)?; }
+    });
+    let pattern = match fields.shape {
+        Shape::Named => quote! { #constructor { #(#bindings,)* } },
+        Shape::Tuple => quote! { #constructor(#(#bindings,)*) },
+        Shape::Unit => quote! { #constructor },
+    };
+    quote! { #pattern => { #(#shifts)* ::core::result::Result::Ok(()) } }
 }
 
-/// Emit the consuming span map without binding user names as locals.
+/// Emit the in-place span map without binding user names as locals.
+///
+/// The generated method is the trait's required `shift_spans`, which only a
+/// shift already in progress can call (it needs the pass token). Callers use
+/// the trait's provided `try_map_spans`, which owns the value for the whole
+/// pass and so never exposes a partially shifted one.
 pub(crate) fn impl_span_shift(input: &InputPlan<Shift>) -> TokenStream {
     let name = &input.name;
     let map = &input.bindings.map;
     let error = &input.bindings.map_error;
+    let pass = &input.bindings.pass;
     let generics = shift_generics(input);
     let (impl_generics, _, where_clause) = generics.split_for_impl();
     let ty_generics = TypeArguments::new(&generics);
-    let map_arms = match &input.body {
-        BodyPlan::Struct(fields) => mapped_fields(fields, &quote! { Self }, map),
+    let body = match &input.body {
+        BodyPlan::Struct(fields) => {
+            let arm = shifted_fields(fields, &quote! { Self }, map, pass);
+            quote! { match self { #arm } }
+        }
+        // An uninhabited enum has no value to shift. A reference is always
+        // inhabited, so the empty match must be on the dereferenced receiver.
+        BodyPlan::Enum(variants) if variants.is_empty() => {
+            quote! { let _ = (#map, #pass); match *self {} }
+        }
         BodyPlan::Enum(variants) => {
             let arms = variants.iter().map(|variant| {
                 let variant_name = &variant.name;
-                mapped_fields(&variant.fields, &quote! { Self::#variant_name }, map)
+                shifted_fields(&variant.fields, &quote! { Self::#variant_name }, map, pass)
             });
-            quote! { #(#arms,)* }
+            quote! { match self { #(#arms,)* } }
         }
     };
     quote! {
         #[allow(non_upper_case_globals, non_camel_case_types)] // Generic declarations were linted on the input type.
         impl #impl_generics ::talkbank_model::SpanShift for #name #ty_generics #where_clause {
-            fn try_map_spans<#error>(
-                self,
+            fn shift_spans<#error>(
+                &mut self,
                 #map: &mut impl ::core::ops::FnMut(::talkbank_model::Span) -> ::core::result::Result<::talkbank_model::Span, #error>,
-            ) -> ::core::result::Result<Self, #error> {
-                match self { #map_arms }
+                #pass: ::talkbank_model::SpanShiftPass<'_>,
+            ) -> ::core::result::Result<(), #error> {
+                #body
             }
         }
     }
