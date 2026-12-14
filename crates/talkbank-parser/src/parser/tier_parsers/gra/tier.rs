@@ -14,20 +14,22 @@ use crate::parser::tier_parsers::located::HealthyTierEnvelope;
 use crate::parser::typed_cst::{require_clean_view, required_view_member};
 use talkbank_model::model::{GraLowering, GraTier};
 use talkbank_model::{ErrorSink, ParseOutcome};
+use tree_sitter::TreeCursor;
 
 /// Lower a document graph whose whole source passed native recovery admission.
 pub(in crate::parser) fn parse_healthy_gra_envelope<'tree, 'source>(
     selected: HealthyTierEnvelope<'tree, 'source, GraContentsNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<GraTier>, crate::CstFailure> {
     selected.lower(|contents, _, span| {
         const RULE: &str = "gra_contents";
-        let view = gra_contents::SourceView::of(contents)?;
+        let view = gra_contents::SourceView::of(contents, cursor)?;
         require_clean_view(view.walk(), RULE)?;
         let body = view.body();
-        let relation = |slot| {
+        let mut relation = |slot| {
             let selected = required_view_member::<GraRelationNode>(slot, RULE, "gra_relation")?;
-            parse_gra_relation(selected, errors)
+            parse_gra_relation(selected, errors, cursor)
         };
         let first = relation(body.gra_relation())?;
         // Each further relation has a separator. Extras can only increase

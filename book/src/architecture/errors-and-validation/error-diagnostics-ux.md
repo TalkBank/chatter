@@ -24,17 +24,18 @@ readability for downstream tools.
 ## Core evidence and output contracts
 
 `ParseError` is the core evidence type. It carries a typed code, severity,
-source location, optional context, secondary labels, message, optional
-suggestion and optional help URL. See the [core types](chat-core-errors.md#core-types)
+source location, secondary labels, message, optional suggestion and
+optional help URL, and no source text. See the [core types](chat-core-errors.md#core-types)
 for the actual fields; there is no core `Info` severity or `category` field.
 
 Original source evidence and checked display context are distinct types.
-Raw miette rendering borrows the diagnostic's current `ErrorContext`. Editing
-or replacing that public context therefore changes the next render; there is no
-independent cached source copy to invalidate. Snippet line-offset overflow is a
-rendering error, not a wrapped or fabricated line number. This does not admit
-the context as original-source evidence: checked `SourceDiagnostic` attachment
-still owns full-source presentation and its separate immutable projection.
+A `ParseError` renders through miette without a snippet. A snippet exists
+only once `SourceDiagnostic` attaches the file's source and
+`SourceDiagnostic::named` attaches the file's name (a `SourceName`, one per
+file); the resulting `NamedDiagnostic` is the only type miette renders with
+a source window, so every snippet says which file it shows. Snippet
+line-offset overflow is a rendering error, not a wrapped or fabricated line
+number.
 
 Consumer projections are not identical serializations of `ParseError`:
 CLI NDJSON, audit records and LSP diagnostics have their own shapes and
@@ -43,11 +44,14 @@ owns the CLI wire format and source-presentation boundary.
 
 ### Source-owned diagnostic windows
 
-`SourceIndex` retains the immutable source and its physical line map. Its private
-`IndexedLine` view borrows that same index, so the final line extent always uses
-the producing source length. A caller cannot supply an unrelated length for a
+`SourceIndex` retains the immutable source and its physical line map: each
+line's start and content end (terminator excluded), computed by the one line
+splitter, `PhysicalLines`. Its `line` and `line_containing` return
+`PhysicalLine`s borrowing that same source, so a line's extent always comes
+from the producing source. A caller cannot supply an unrelated length for a
 line-end calculation. The former `LineMap::line_end(line, source_len)` API is
-removed.
+removed. The LSP's protocol positions use this same index
+(`LineIndex` wraps `SourceIndex`); there is no second line table.
 
 Display admission checks the primary range, then checks each secondary range
 while accumulating the window bounds in the same pass. The greatest referenced
@@ -63,7 +67,7 @@ flowchart TD
     ranges[Primary and secondary ranges] --> admission[Check ranges and accumulate extents]
     admission -->|accepted| bounds[First and last referenced bytes]
     admission -->|refused| unavailable[Explicit unavailable presentation]
-    index --> lines[Borrowed IndexedLine bounds]
+    index --> lines[Borrowed PhysicalLine bounds]
     bounds --> lines
     lines --> window[Source-owned display window]
     window --> projection[Display text and projected labels]

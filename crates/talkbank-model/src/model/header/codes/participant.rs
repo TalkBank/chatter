@@ -484,7 +484,6 @@ impl ParticipantEntry {
                 errors.report(crate::ParseError::new(
                     crate::ErrorCode::EmptyParticipantCode,
                     location,
-                    crate::ErrorContext::new("", crate::Span::new(0, 0), "speaker_code"),
                     "Participant speaker code cannot be empty",
                 ));
             }
@@ -524,7 +523,7 @@ impl ParticipantEntry {
         };
         if let ParticipantRole::Unsupported(role) = role {
             crate::validation::header::participant::report_unrecognized_role(
-                role, location, "role", errors,
+                role, location, errors,
             );
         }
     }

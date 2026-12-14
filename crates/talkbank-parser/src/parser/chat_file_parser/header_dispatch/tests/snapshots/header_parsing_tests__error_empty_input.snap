@@ -14,16 +14,6 @@ Err(
                     },
                     position: None,
                 },
-                context: Some(
-                    ErrorContext {
-                        source_text: "",
-                        span: Span {
-                            start: 0,
-                            end: 0,
-                        },
-                        found: "header",
-                    },
-                ),
                 labels: [],
                 message: "Tier validation error: header node resolved outside input range (wrapper artifact)",
                 suggestion: Some(

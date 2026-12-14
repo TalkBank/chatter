@@ -12,7 +12,6 @@ ampersand
 annotation_content
 audio_value
 base_annotation
-base_annotations
 base_content_item
 bck_header
 bck_prefix
@@ -30,7 +29,6 @@ break_for_coding
 broken_question
 bullet
 bullet_end
-bullet_separator
 bullet_start
 bullet_timestamp
 ca_continuation_marker
@@ -86,7 +84,6 @@ fac_tier_prefix
 falling_to_low
 falling_to_mid
 female_value
-final_codes
 flo_dependent_tier
 flo_tier_prefix
 font_header
@@ -120,7 +117,7 @@ gra_relation
 gra_relation_name
 gra_tier_prefix
 greater_than
-group_with_annotations
+group
 header
 header_gap
 header_sep
@@ -156,7 +153,6 @@ language_comma_padding
 languages_contents
 languages_header
 languages_prefix
-left_bracket
 left_double_quote
 lengthening
 less_than
@@ -215,7 +211,6 @@ nonvocal_end
 nonvocal_end_marker
 nonvocal_simple
 nonword
-nonword_with_optional_annotations
 notrans_value
 number_header
 number_option
@@ -269,7 +264,6 @@ postcode
 pre_begin_header
 question
 quotation
-quotation_with_optional_annotations
 quoted_new_line
 quoted_period_simple
 recording_quality_header
@@ -363,6 +357,9 @@ types_prefix
 underline_begin
 underline_end
 underscore
+unknown_bracketed_code
+unknown_code_marker
+unknown_code_rest
 unlinked_value
 unmarked_ending
 unsupported_dependent_tier
@@ -394,7 +391,6 @@ word_body
 word_lang_suffix
 word_prefix
 word_segment
-word_with_optional_annotations
 x_dependent_tier
 x_tier_prefix
 zero

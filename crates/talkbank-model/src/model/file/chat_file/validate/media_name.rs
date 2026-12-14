@@ -159,18 +159,9 @@ impl<'a> MediaNameSite<'a> {
     }
 
     fn diagnostic(&self, code: crate::ErrorCode, message: String) -> crate::ParseError {
-        use crate::{DiagnosticLocation, ErrorContext, ParseError};
+        use crate::{DiagnosticLocation, ParseError};
 
-        ParseError::new(
-            code,
-            DiagnosticLocation::from(self.location),
-            ErrorContext::new(
-                self.name(),
-                crate::Span::new(0, self.name().len()),
-                "media_filename",
-            ),
-            message,
-        )
+        ParseError::new(code, DiagnosticLocation::from(self.location), message)
     }
 
     /// W110: the names differ only in ASCII letter case. The suggestion uses

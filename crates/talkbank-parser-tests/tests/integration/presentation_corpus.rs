@@ -3,7 +3,8 @@ use super::*;
 use talkbank_model::{CompletedDiagnostics, Severity};
 use talkbank_transform::SuppressedCodes;
 
-/// Guards: Reference display processing preserves styles and UTF8 source-to-display coordinates.
+/// Guards: Reference display processing preserves styles and UTF8 source-to-display coordinates,
+///   and every tab stops at a multiple of eight characters of its own line.
 /// Kind: contract
 /// Not a type: SourceIndex owns immutable source geometry and diagnostic display mapping retains
 ///   its producing source. Consumers use the public index and mapped display APIs after internal
@@ -56,7 +57,10 @@ fn reference_display_events_preserve_style_and_byte_mapping() {
             match event {
                 DisplayEvent::Char(ch) => display.push(ch),
                 DisplayEvent::TabSpaces(count) => {
-                    assert_eq!(count, 8 - display.len() % 8);
+                    // A tab stop counts characters from the start of its own
+                    // line, never bytes and never across a line break.
+                    let line_start = display.rfind(['\n', '\r']).map_or(0, |at| at + 1);
+                    assert_eq!(count, 8 - display[line_start..].chars().count() % 8);
                     display.extend(std::iter::repeat_n(' ', count));
                 }
                 DisplayEvent::Bullet => display.push('•'),
@@ -159,7 +163,6 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
     let corpus = ChatCorpus::specification().expect("canonical spec corpus");
     let mut observed = [0; 2];
     let mut interior_span_witnesses = 0;
-    let mut context_source_witnesses = 0;
     for fixture in corpus.fixtures() {
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(fixture.source(), &errors);
@@ -176,9 +179,6 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
         };
         let target = first.code;
         for finding in computed {
-            // Raw diagnostics lend their current immutable context directly.
-            context_source_witnesses +=
-                usize::from(miette::Diagnostic::source_code(finding).is_some());
             assert_ne!(
                 finding.code.check_status(),
                 CheckStatus::Planned,
@@ -232,43 +232,11 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
                 assert_eq!(located.location.position().map(|p| p.line.get()), None);
                 assert_eq!(located.location.position().map(|p| p.column.get()), None);
             }
-            if let Some(context) = &finding.context {
-                let contextual = talkbank_model::ParseError::build(finding.code)
-                    .message(finding.message.clone())
-                    .location(finding.location)
-                    .context_from_source(
-                        context.source_text.clone(),
-                        context.span.start()..context.span.end(),
-                        context.found.clone(),
-                    )
-                    .finish();
-                let actual = contextual.context.expect("requested source context");
-                assert_eq!(actual.source_text, context.source_text);
-                assert_eq!(actual.span, context.span);
-                assert_eq!(actual.found, context.found);
-                let from_span = talkbank_model::ParseError::from_source_span(
-                    finding.code,
-                    context.span,
-                    context.source_text.clone(),
-                    context.found.clone(),
-                    finding.message.clone(),
-                );
-                assert_eq!(from_span.context, Some(actual));
-                assert_eq!(
-                    from_span.location.span().expect("located diagnostic"),
-                    context.span
-                );
-                assert_eq!(from_span.severity(), finding.severity());
-                assert_eq!(from_span.message, finding.message);
-            }
             // Reconstruct actual producer findings through the public builder.
             // Only the complete message/location state permits `finish`.
             let mut builder = talkbank_model::ParseError::build(finding.code)
                 .location(finding.location)
                 .message(finding.message.clone());
-            if let Some(context) = &finding.context {
-                builder = builder.context(context.clone());
-            }
             if let Some(suggestion) = &finding.suggestion {
                 builder = builder.suggestion(suggestion.clone());
             }
@@ -319,16 +287,12 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
         interior_span_witnesses > 0,
         "spec diagnostics must witness an interior insertion point"
     );
-    assert!(
-        context_source_witnesses > 0,
-        "spec diagnostics must exercise current source-context borrowing"
-    );
 }
 
 /// Guards: Missing-end insertion remains valid at exact source EOF
 /// Kind: contract
 /// Not a type: CompletedDiagnostics admits intrinsic producer completion before rendering or policy
-///   selection. Raw ParseError now borrows its current ErrorContext and has no rendering cache, so
+///   selection. Raw ParseError holds no source text and has no rendering cache, so
 ///   two finding clones, three Debug renders and two JSON snapshots per finding are removed. Closed
 ///   View derives its concrete policy, five kind wire rows run once, and expected
 ///   severity counts are retained across all delivery adapters. The E502 no-end-header example with and without its final
@@ -339,7 +303,7 @@ fn spec_findings_preserve_evidence_through_presentation_policies() {
 #[test]
 fn missing_end_spec_keeps_its_legitimate_eof_location_when_rendered() {
     use talkbank_model::model::TranscriptName;
-    use talkbank_model::{ErrorCollector, SourceIndex, enhance_errors_with_index};
+    use talkbank_model::{ErrorCollector, SourceDiagnostic, SourceIndex};
     use talkbank_parser::TreeSitterParser;
     let fixture = include_str!("../../../../spec/rules/E502/no-end-header.cha");
     let parser = TreeSitterParser::new().expect("parser");
@@ -366,7 +330,10 @@ fn missing_end_spec_keeps_its_legitimate_eof_location_when_rendered() {
         assert_eq!(span.start(), span.end());
         let index = SourceIndex::new(source);
         let (line, column) = index.line_col_of(span.start());
-        let rendered: Vec<_> = enhance_errors_with_index(diagnostics, &index).collect();
+        let rendered: Vec<_> = diagnostics
+            .iter()
+            .map(|error| SourceDiagnostic::with_index(error.clone(), &index))
+            .collect();
         let rendered = &rendered[0];
         assert_eq!(
             rendered
@@ -406,7 +373,7 @@ fn missing_end_spec_keeps_its_legitimate_eof_location_when_rendered() {
 /// Guards: Deleting a real revision preserves complete diagnostics without fabricated context
 /// Kind: journey
 /// Not a type: CompletedDiagnostics admits intrinsic producer completion before rendering or policy
-///   selection. Raw ParseError now borrows its current ErrorContext and has no rendering cache, so
+///   selection. Raw ParseError holds no source text and has no rendering cache, so
 ///   two finding clones, three Debug renders and two JSON snapshots per finding are removed. Closed
 ///   View derives its concrete policy, five kind wire rows run once, and expected
 ///   severity counts are retained across all delivery adapters. A native incremental deletion from
@@ -418,7 +385,7 @@ fn missing_end_spec_keeps_its_legitimate_eof_location_when_rendered() {
 #[test]
 fn deleting_spec_buffer_preserves_empty_source_diagnostics_when_rendered() {
     use talkbank_model::model::TranscriptName;
-    use talkbank_model::{ErrorCollector, SourceIndex, enhance_errors_with_index};
+    use talkbank_model::{ErrorCollector, SourceDiagnostic, SourceIndex};
     use talkbank_parser::TreeSitterParser;
 
     let fixture = include_str!("../../../../spec/rules/E502/no-end-header.cha");
@@ -443,7 +410,11 @@ fn deleting_spec_buffer_preserves_empty_source_diagnostics_when_rendered() {
         "deleting all text must not certify valid CHAT"
     );
     let original = serde_json::to_value(diagnostics).expect("diagnostic JSON");
-    let rendered: Vec<_> = enhance_errors_with_index(diagnostics, &SourceIndex::new("")).collect();
+    let empty = SourceIndex::new("");
+    let rendered: Vec<_> = diagnostics
+        .iter()
+        .map(|error| SourceDiagnostic::with_index(error.clone(), &empty))
+        .collect();
     assert_eq!(
         serde_json::to_value(
             rendered

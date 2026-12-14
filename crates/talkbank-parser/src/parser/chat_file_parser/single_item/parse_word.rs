@@ -9,9 +9,7 @@
 use super::TreeSitterParser;
 use super::helpers::{FragmentChoice, FragmentRoot};
 use crate::api::fragment::reported;
-use crate::error::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ParseError, ParseErrors, ParseResult,
-};
+use crate::error::{DiagnosticLocation, ErrorCode, ParseError, ParseErrors, ParseResult};
 use crate::generated_views::{AsRawNode, ParsedSource, SourceBound, StandaloneWordNode};
 use crate::model::Word;
 use crate::parser::tree_parsing::main_tier::word::convert_word_node;
@@ -33,7 +31,6 @@ pub(super) fn lower_word(
         errors.report(ParseError::new(
             ErrorCode::InvalidWordFormat,
             DiagnosticLocation::from_offsets(0, 0),
-            ErrorContext::new(input, talkbank_model::Span::new(0, 0), input),
             "Empty word input",
         ));
         return ParseOutcome::Rejected;
@@ -64,7 +61,6 @@ impl<'tree, 'source> WordFragment<'tree, 'source> {
             ParseErrors::from(vec![ParseError::new(
                 code,
                 DiagnosticLocation::from_offsets(0, input.len()),
-                ErrorContext::new(input, talkbank_model::Span::new(0, input.len()), input),
                 message,
             )])
         };
@@ -107,13 +103,13 @@ impl<'tree, 'source> WordFragment<'tree, 'source> {
 
     fn lower(self, errors: &impl ErrorSink) -> ParseOutcome<Word> {
         let input = self.source.source();
-        let word_span = crate::parser::node_span::span_of(self.source.raw_node());
 
         // Every diagnostic of the conversion reaches the caller; a word
         // lowered past an error is returned for the fragment admission to
         // refuse. A rejection, or a CST failure, was reported by its producer.
         let recorder = talkbank_model::TierFindings::new(errors);
-        let converted = convert_word_node(self.source, &recorder);
+        let mut cursor = self.source.raw_node().walk();
+        let converted = convert_word_node(self.source, &recorder, &mut cursor);
         // A conversion that reported an error is refused on it: the shape
         // and suffix checks below would only add a cascade.
         if let talkbank_model::TierParse::Damaged(_) = recorder.finish() {
@@ -126,7 +122,6 @@ impl<'tree, 'source> WordFragment<'tree, 'source> {
             ParseError::new(
                 ErrorCode::InvalidWordFormat,
                 DiagnosticLocation::from_offsets(0, input.len()),
-                ErrorContext::new(input, talkbank_model::Span::new(0, input.len()), input),
                 "Failed to build word from parse tree",
             )
         };
@@ -140,8 +135,7 @@ impl<'tree, 'source> WordFragment<'tree, 'source> {
                     .form_type()
                     .and_then(|form| form.recovery_diagnostic(word.location))
                 {
-                    Some(mut diagnostic) => {
-                        diagnostic.context = Some(ErrorContext::new(input, word_span, input));
+                    Some(diagnostic) => {
                         errors.report(diagnostic);
                         ParseOutcome::Rejected
                     }

@@ -2223,7 +2223,7 @@
         },
         {
           "const": "E207",
-          "description": "Unknown annotation type in word.",
+          "description": "A bracketed code in a main tier that no CHAT code's rule reads where it\nstands: an unknown marker (`[\" zho]`, `[@ xyz]`, the retired `[x 2]`), a\ncode that may stand only elsewhere (`[- spa]` after a word), or a malformed\nknown code (`[<0]`). The grammar recognizes any bracketed code closed on its\nline, so the fault is reported at the code itself; an unclosed bracket is\nunparsable content (E316).",
           "type": "string"
         },
         {
@@ -2887,6 +2887,11 @@
           "type": "string"
         },
         {
+          "const": "E556",
+          "description": "A free-text header (`@Situation`, `@Location`, `@Activities`, `@Bck`,\n`@Room Layout`, `@Tape Location`, `@Transcriber`) contains a square or\ncurly bracket. In CHAT a bracket begins a code, and only `@Comment` and\n`@Warning` take arbitrary bracketed text; move the note there.",
+          "type": "string"
+        },
+        {
           "const": "E600",
           "description": "A header fragment the fragment API cannot parse (a library caller's input,\nnever a whole file). The note that a tier's alignment was not checked,\nwhich shared this code until 2026-11-25, is W600.",
           "type": "string"
@@ -3168,12 +3173,12 @@
         },
         {
           "const": "E757",
-          "description": "Bracketed code's closing `]` glued to the following content with\nno space (`hello [/]x`), or a freecode glued to the word before it\n(`we[^ c] ll`). Codes are free-standing space-delimited items, as commas\n(E749) and pauses (E751) are. Matches CLAN CHECK errors 19 and 161.",
+          "description": "Bracketed code glued to a neighbour with no space: its closing `]` to\nthe content after it (`hello [/]x`), or its opening `[` to the item before\nit (`hello[?]`, `hello[: hi]`, `[?][!]`, `.[+ bch]`, `we[^ c] ll`). Codes are free-standing space-delimited items, as commas\n(E749) and pauses (E751) are. Matches CLAN CHECK errors 19 and 161.",
           "type": "string"
         },
         {
           "const": "E759",
-          "description": "Postfix annotation without preceding material. The experimental re2c backend emits this dedicated diagnostic; tree-sitter rejects the construct through structural recovery (E375 or E316).",
+          "description": "A postfix annotation, retrace marker or replacement with nothing before it\nto scope over: at the start of an utterance or group, or after an item that\ncannot host one (a separator, pause, linker, freecode, interposed word,\nlong-feature or nonvocal mark, overlap point, phonological or sign group,\nor bullet). The hosts are a word, a nonword event or action, a quotation\nand a group (maintainer ruling, 2026-12-09).",
           "type": "string"
         },
         {
@@ -3193,7 +3198,7 @@
         },
         {
           "const": "E764",
-          "description": "A `&`-prefixed form runs directly into the preceding word\n(`dog&-um`, `dog&~gaga`, `dog&+fr`), including an event\n(`dog&=laughs`), another speaker's event (`dog&*MOT:yes`), or a long\nfeature or nonvocal marker (`am&{l=singing`).\n\n`&` cannot continue a word, so the shape parses as TWO words: the\nmissing space silently manufactures a word boundary that the\ntranscriber did not write and no other diagnostic reports. An\ninvalidity in the [`PauseGluedToWord`] / [`CodeGluedToFollowingContent`]\nfamily: the parse is unambiguous, which is exactly why the source\nmust be canonically spaced.\n\nGlued omission (`dog0is`) is a different shape and is not this\ncode: `0` is ordinary word text, so it yields ONE malformed word,\nalready rejected by `E220`.\n\nJuxtaposition-matrix cell 6, ruled REJECT 2026-07-18. Zero\nmain-tier attestations in the kept corpus at adoption.\n\n[`PauseGluedToWord`]: Self::PauseGluedToWord\n[`CodeGluedToFollowingContent`]: Self::CodeGluedToFollowingContent",
+          "description": "A `&`-prefixed form runs directly into the preceding word\n(`dog&-um`, `dog&~gaga`, `dog&+fr`), including an event\n(`dog&=laughs`), another speaker's event (`dog&*MOT:yes`), or a long\nfeature or nonvocal marker (`am&{l=singing`).\n\n`&` cannot continue a word, so the shape parses as TWO words: the\nmissing space silently manufactures a word boundary that the\ntranscriber did not write and no other diagnostic reports. An\ninvalidity in the [`PauseGluedToWord`] / [`CodeGluedToNeighbour`]\nfamily: the parse is unambiguous, which is exactly why the source\nmust be canonically spaced.\n\nGlued omission (`dog0is`) is a different shape and is not this\ncode: `0` is ordinary word text, so it yields ONE malformed word,\nalready rejected by `E220`.\n\nJuxtaposition-matrix cell 6, ruled REJECT 2026-07-18. Zero\nmain-tier attestations in the kept corpus at adoption.\n\n[`PauseGluedToWord`]: Self::PauseGluedToWord\n[`CodeGluedToNeighbour`]: Self::CodeGluedToNeighbour",
           "type": "string"
         },
         {
@@ -3262,6 +3267,26 @@
           "type": "string"
         },
         {
+          "const": "E781",
+          "description": "A replacement `[: text]` that does not stand directly after a bare word:\nafter an annotation (`hello [?] [: hi]`), after a group, event, action or\nquotation, or after another replacement (`hello [: hi] [: ho]`). A\nreplacement gives the standard form of the word it follows, so it follows\na word, once, before any annotation. Matches CLAN CHECK error 141.",
+          "type": "string"
+        },
+        {
+          "const": "E782",
+          "description": "Something written after the utterance's ending: content, an annotation or\nreplacement after the terminator (`hello . there`), a second terminator, a\nsecond bullet, or a postcode after the final bullet. A main tier ends with\none terminator, then its postcodes, then at most one bullet, and nothing\nafter. CLAN CHECK rejects these forms with errors 36, 72, 73, 108, 112 or\n149, by what follows the ending.",
+          "type": "string"
+        },
+        {
+          "const": "E783",
+          "description": "A postcode `[+ code]` with no terminator before it: written before the\nterminator (`hello [+ bch] .`) or on an utterance with none\n(`hello [+ bch]`), in a CA transcript too. A postcode codes the whole\nutterance and follows its terminator (maintainer ruling, 2026-12-08).\nMatches CLAN CHECK error 75.",
+          "type": "string"
+        },
+        {
+          "const": "E784",
+          "description": "A terminator or postcode inside a group, quotation, phonological group\nor sign group (`<hello .> [/]`, `<hello [+ bch]> [/]`). Both belong to\nthe utterance's ending, outside every enclosed scope. Matches CLAN CHECK\nerrors 72 and 75.",
+          "type": "string"
+        },
+        {
           "const": "E999",
           "description": "Unknown or unrecognized error code: the fallback the model gives a\ndiagnostic built without a specific code. A fault in Chatter, never a\nfinding about a transcript; no production site reports it.",
           "type": "string"
@@ -3297,38 +3322,6 @@
           "type": "string"
         }
       ]
-    },
-    "ErrorContext": {
-      "description": "Rich error context for helpful error messages",
-      "properties": {
-        "end": {
-          "description": "End byte offset (0-indexed, exclusive)",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "found": {
-          "description": "What was actually found",
-          "type": "string"
-        },
-        "source_text": {
-          "description": "The source text containing the error",
-          "type": "string"
-        },
-        "start": {
-          "description": "Start byte offset (0-indexed, inclusive)",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "source_text",
-        "start",
-        "end",
-        "found"
-      ],
-      "type": "object"
     },
     "ErrorLabel": {
       "description": "A secondary label attached to a diagnostic, pointing to a related source span.",
@@ -5368,22 +5361,11 @@
       "type": "string"
     },
     "ParseError": {
-      "description": "Structured parse/validation diagnostic with optional source-backed context.\nIts severity is the one its code's registry kind implies.",
+      "description": "Structured parse/validation diagnostic: a code, a location, labels and a message.\nIts severity is the one its code's registry kind implies.",
       "properties": {
         "code": {
           "$ref": "#/$defs/ErrorCode",
           "description": "Typed error code identifying the rule that fired (an\n[`ErrorCode`] enum variant such as `ErrorCode::UnparsableContent`,\nrendered as `E316` in output). It also decides the severity."
-        },
-        "context": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ErrorContext"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Rich context for the error (optional - None when source not available during validation)"
         },
         "labels": {
           "description": "Optional secondary labels for multi-span diagnostics",
@@ -7008,6 +6990,21 @@
       "minLength": 1,
       "type": "string"
     },
+    "TerminatedEnding": {
+      "description": "A written terminator and the postcodes after it.",
+      "properties": {
+        "postcodes": {
+          "$ref": "#/$defs/TierPostcodes"
+        },
+        "terminator": {
+          "$ref": "#/$defs/Terminator"
+        }
+      },
+      "required": [
+        "terminator"
+      ],
+      "type": "object"
+    },
     "Terminator": {
       "description": "End-of-utterance token variant.\n\n# Standard Terminators\n\n- `.` - Period (declarative)\n- `?` - Question mark (interrogative)\n- `!` - Exclamation (imperative/exclamatory)\n\n# Interruption Terminators\n\n- `+...` - Trailing off (incomplete thought)\n- `+/.` - Interruption by another speaker\n- `+//.` - Self-interruption\n- `+/?` - Interrupted question\n- `+//?` - Self-interrupted question\n- `+!?` - Broken off question\n\n# CHAT Format Examples\n\n```text\n*CHI: I want that .         Standard declarative\n*MOT: what do you want ?    Question\n*CHI: look at this !        Exclamation\n*CHI: I was going to +...   Trailing off\n*MOT: did you +/.          Interrupted by CHI\n*CHI: yes I did .          Next speaker's utterance\n*CHI: um the +//.          Self-interruption\n*CHI: the dog .            Next utterance\n```\n\n# References\n\n- [Terminators](https://talkbank.org/0info/manuals/CHAT.html#Terminators)\n- [Interruption Terminator](https://talkbank.org/0info/manuals/CHAT.html#Interruption_Terminator)\n- [CA Intonation](https://talkbank.org/0info/manuals/CHAT.html#CA_Intonation)",
       "oneOf": [
@@ -7194,6 +7191,7 @@
       "description": "A simple text-only dependent tier with span tracking.\n\nUsed for tiers that carry free-form text without inline bullets or\nstructural alignment: %alt, %coh, %def, %eng, %err, %fac, %flo,\n%gls, %ort, %par, %tim.\n\nReferences:\n- <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>\n- <https://talkbank.org/0info/manuals/CHAT.html#Comment_Tier>"
     },
     "TierContent": {
+      "additionalProperties": false,
       "description": "Shared utterance-like content structure.\n\nUsed by:\n- `MainTier` (with speaker field)\n- `WorTier` (without speaker field)\n\nThis structure contains all the components of an utterance except the speaker code.\n\n# References\n\n- [Words](https://talkbank.org/0info/manuals/CHAT.html#Words)\n- [Word tier](https://talkbank.org/0info/manuals/CHAT.html#Word_Tier)",
       "properties": {
         "bullet": {
@@ -7211,6 +7209,10 @@
           "$ref": "#/$defs/TierContentItems",
           "description": "Ordered tier content items (words, groups, events, pauses, etc.)."
         },
+        "ending": {
+          "$ref": "#/$defs/TierEnding",
+          "description": "The utterance ending: no terminator, or a terminator with the\npostcodes written after it. A postcode cannot exist without one, so\nthe two are one value rather than independent fields."
+        },
         "language_code": {
           "anyOf": [
             {
@@ -7225,21 +7227,6 @@
         "linkers": {
           "$ref": "#/$defs/TierLinkers",
           "description": "Discourse linkers at the start of the tier (for example `++`, `+<`, `+^`)."
-        },
-        "postcodes": {
-          "$ref": "#/$defs/TierPostcodes",
-          "description": "Tier-level postcodes that appear after the terminator."
-        },
-        "terminator": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Terminator"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Optional utterance terminator (`.`, `?`, `!`, `+...`, etc.)."
         }
       },
       "required": [
@@ -7253,6 +7240,29 @@
         "$ref": "#/$defs/UtteranceContent"
       },
       "type": "array"
+    },
+    "TierEnding": {
+      "description": "The ending of an utterance-like tier.\n\nA postcode is defined as following the terminator (CLAN CHECK error 75),\nso the two are one value: either nothing was written, or a terminator was,\nwith the postcodes after it. A postcode with no terminator has no\nrepresentation here, and every route into the model (both parsers, the\nbuilders, JSON read) goes through this type.\n\nThe terminal media bullet is not part of the ending: it is a separate slot\non [`TierContent`], and an unterminated tier may still carry one.\n\n# Reference\n\n- [Terminators](https://talkbank.org/0info/manuals/CHAT.html#Terminators)\n- [Postcodes](https://talkbank.org/0info/manuals/CHAT.html#Postcodes)",
+      "oneOf": [
+        {
+          "const": "unterminated",
+          "description": "No terminator was written.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A terminator, with the postcodes that follow it.",
+          "properties": {
+            "terminated": {
+              "$ref": "#/$defs/TerminatedEnding"
+            }
+          },
+          "required": [
+            "terminated"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "TierLinkers": {
       "description": "Collection of linkers at the start of a tier.\n\n# Reference\n\n- [Utterance linkers](https://talkbank.org/0info/manuals/CHAT.html#Utterance_Linkers)",
@@ -7990,7 +8000,7 @@
       "type": "object"
     },
     "WorTimingSidecar": {
-      "description": "Describes the correspondence between the main tier's Wor-filtered words\nand the entries in a `%wor` tier, at the moment of read.\n\nVariants describe placement. `%wor` placement is independent of\ntranscript validity and does not prove common origin.\n\n- [`Positional`](Self::Positional), all recorded slots have a provisional\n  placement. The count is of words; a placed `xxx` stretch is not a\n  word. Timing consumers still call [`bind_wor_timing`] and\n  [`corroborate_wor_timing`].\n- [`Drifted`](Self::Drifted), filtered counts differ (typically a main\n  tier edit after `align` without a re-run). No positional correspondence\n  is available; timing recovery must be skipped or the file must be\n  re-aligned. Carries the two counts so callers can log or display them.\n- [`UnplacedUntranscribed`](Self::UnplacedUntranscribed), one or more\n  supplied `xxx` entries have no unique source position.\n\n`None` at the containing [`Option<WorTimingSidecar>`] level on\n[`AlignmentSet`](crate::model::AlignmentSet) means the utterance has no\n`%wor` tier at all.",
+      "description": "Describes the correspondence between the main tier's Wor-filtered words\nand the entries in a `%wor` tier, at the moment of read.\n\nPlacement is independent of CHAT validity and does not prove common origin.\n\n- [`Positional`](Self::Positional), all recorded slots have a provisional\n  placement. The count is of words; a placed `xxx` stretch is not a\n  word. Timing consumers still call [`bind_wor_timing`] and\n  [`corroborate_wor_timing`].\n- [`Drifted`](Self::Drifted), filtered counts differ: the main tier was\n  edited after `align` without a re-run, or `%wor` was written under an\n  older membership convention (one that timed fragments and nonwords).\n  No positional correspondence is available; the file must be\n  re-aligned before reusing timing.\n- [`UnplacedUntranscribed`](Self::UnplacedUntranscribed), the word counts\n  agree but a written `xxx`, `yyy` or `www` has no unique place.\n\n`None` at the containing [`Option<WorTimingSidecar>`] level on\n[`AlignmentSet`](crate::model::AlignmentSet) means the utterance has no\n`%wor` tier at all.",
       "oneOf": [
         {
           "description": "All recorded slots have a unique position under the membership policy.",
@@ -8040,33 +8050,26 @@
           "type": "object"
         },
         {
-          "description": "An explicitly supplied `xxx` has no unique placement.",
+          "description": "The word counts agree, but a written `xxx`, `yyy` or `www` has no\nunique place on the main tier.",
           "properties": {
+            "count": {
+              "description": "Number of words, the same on both tiers; a marker is not one.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "kind": {
               "const": "unplaced_untranscribed",
               "type": "string"
             },
-            "main_count": {
-              "description": "Number of required main-tier slots, excluding optional `xxx`.",
-              "format": "uint",
-              "minimum": 0,
-              "type": "integer"
-            },
             "reason": {
               "$ref": "#/$defs/WorUntranscribedPlacement",
               "description": "Why placement was refused."
-            },
-            "wor_count": {
-              "description": "Number of recorded words plus the supplied `xxx` markers.",
-              "format": "uint",
-              "minimum": 0,
-              "type": "integer"
             }
           },
           "required": [
             "kind",
-            "main_count",
-            "wor_count",
+            "count",
             "reason"
           ],
           "type": "object"
@@ -8074,16 +8077,16 @@
       ]
     },
     "WorUntranscribedPlacement": {
-      "description": "Why a supplied `xxx` could not be placed on the main tier.",
+      "description": "Why a written `xxx`, `yyy` or `www` could not be placed on the main tier,\nwhose word count it agrees with.",
       "oneOf": [
         {
           "const": "ambiguous",
-          "description": "Some but not all markers in a consecutive source run were supplied.",
+          "description": "Some but not all markers of a run between two main-tier words were\nwritten.",
           "type": "string"
         },
         {
           "const": "unmatched",
-          "description": "There is no remaining main-tier `xxx` at this recorded position.",
+          "description": "No main-tier marker of its kind stands between the same two words:\nthe gap has none, has one of another kind, or has fewer than written.",
           "type": "string"
         }
       ]
@@ -8755,7 +8758,7 @@
       "type": "object"
     }
   },
-  "$id": "https://talkbank.org/schemas/v0.2/chat-file.json",
+  "$id": "https://talkbank.org/schemas/v0.3/chat-file.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "JSON Schema for valid TalkBank CHAT transcripts. This schema defines the structure of a valid CHAT file serialized to JSON; an invalid file has no model JSON (its diagnostics are reported instead).",

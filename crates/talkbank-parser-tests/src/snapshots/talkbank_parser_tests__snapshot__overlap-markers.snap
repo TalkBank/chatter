@@ -219,8 +219,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -248,8 +252,12 @@ expression: snapshot
               "type": "annotated_word"
             }
           ],
-          "terminator": {
-            "type": "exclamation"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "exclamation"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -419,8 +427,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -449,8 +461,12 @@ expression: snapshot
               "type": "annotated_word"
             }
           ],
-          "terminator": {
-            "type": "exclamation"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "exclamation"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -530,8 +546,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -606,8 +626,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"

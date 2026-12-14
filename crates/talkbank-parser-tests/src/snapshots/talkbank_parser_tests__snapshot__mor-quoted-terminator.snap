@@ -200,8 +200,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "quoted_period_simple"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "quoted_period_simple"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -308,8 +312,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "quoted_new_line"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "quoted_new_line"
+              }
+            }
           }
         },
         "speaker": "MOT"

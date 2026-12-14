@@ -6,7 +6,7 @@
 @ID:	eng|corpus|MOT|||||Mother|||
 @Comment:	Postcodes [+ code] and freecodes [^ text]:
 	pre-utterance, inline, and post-terminator positions
-@Comment:	Constructs: postcode, freecode, final_codes
+@Comment:	Constructs: postcode, freecode
 *CHI:	hello . [+ bch] [+ foo]
 *CHI:	[^ freecode 1] this is child speaking .
 *CHI:	[^ freecode 1] [^ freecode 2] this is child speaking .

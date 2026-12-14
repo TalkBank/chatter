@@ -19,4 +19,4 @@ mod scoped;
 // Re-export public API
 pub(in crate::parser) use replacement::parse_replacement;
 pub(crate) use scoped::ParsedAnnotation;
-pub(in crate::parser) use scoped::parse_scoped_annotations;
+pub(in crate::parser) use scoped::parse_single_annotation;

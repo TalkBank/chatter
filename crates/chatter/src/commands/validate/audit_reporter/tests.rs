@@ -262,7 +262,6 @@ fn test_diagnostic(code: ErrorCode, message: &str, line: usize, column: usize) -
     ParseError::new(
         code,
         DiagnosticLocation::from(talkbank_model::Span::new(start, start + 1)),
-        Option::<talkbank_model::ErrorContext>::None,
         message,
     )
 }

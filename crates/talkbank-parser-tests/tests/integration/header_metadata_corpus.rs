@@ -47,7 +47,8 @@ fn edited_option_policy(parser: &impl ChatParser) {
     assert!(is_ca(&file));
     for line in file.lines_mut() {
         if let Line::Utterance(utterance) = line {
-            utterance.edit_tiers().main.content.terminator = None;
+            utterance.edit_tiers().main.content.ending =
+                talkbank_model::model::TierEnding::Unterminated;
             utterance.forget_parse_provenance();
         }
     }

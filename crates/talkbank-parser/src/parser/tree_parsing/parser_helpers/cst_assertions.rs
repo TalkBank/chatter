@@ -8,7 +8,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::SourceBindingError;
 use crate::parser::node_span::span_of;
 use talkbank_model::ParseOutcome;
@@ -19,12 +19,11 @@ use tree_sitter::Node;
 /// **Purpose:** Report MISSING nodes at raw-node boundaries not yet using typed slots.
 ///
 /// Returns `true` if node is valid (not MISSING), `false` if MISSING (error already reported)
-pub fn check_not_missing(node: Node, source: &str, errors: &impl ErrorSink, context: &str) -> bool {
+pub fn check_not_missing(node: Node, errors: &impl ErrorSink, context: &str) -> bool {
     if node.is_missing() {
         errors.report(ParseError::new(
             ErrorCode::MissingRequiredElement,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), node.kind()),
             format!(
                 "Tree-sitter error recovery: MISSING '{}' node inserted in {}",
                 node.kind(),
@@ -55,7 +54,6 @@ pub fn extract_utf8_text<'a>(
         None => {
             errors.report(crate::parser::typed_cst::cst_failure_diagnostic(
                 node,
-                source,
                 SourceBindingError::InvalidRange,
             ).with_suggestion(format!(
                 "While reading {context}, use the source that produced this tree; node ranges must be valid UTF-8 boundaries in that source."

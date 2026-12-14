@@ -30,9 +30,23 @@ pub(crate) fn main_tier_to_model(
         .iter()
         .map(|c| content_item_to_model(c, source, errors))
         .collect();
-    let terminator = mt.tier_body.terminator;
+    // The AST admitted the ending as one value, so this lowers totally: a
+    // postcode is never handed over without its terminator.
+    let ending = match mt.tier_body.ending {
+        ast::MainTierEnding::Unterminated => talkbank_model::model::TierEnding::Unterminated,
+        ast::MainTierEnding::Terminated {
+            terminator,
+            postcodes,
+        } => talkbank_model::model::TierEnding::terminated_with(
+            terminator,
+            postcodes
+                .iter()
+                .map(|postcode| postcode_to_model(postcode, source, errors))
+                .collect(),
+        ),
+    };
 
-    let mut main_tier = MainTier::new(locations, speaker, content_items, terminator);
+    let mut main_tier = MainTier::new(locations, speaker, content_items, ending);
     // A byte beside an unreadable stretch that no item holds (the bell of
     // `hel\u{7}lo`) belongs to the stretch, so writing back keeps it.
     main_tier
@@ -64,13 +78,7 @@ pub(crate) fn main_tier_to_model(
         main_tier = main_tier.with_language_code(precode);
     }
 
-    main_tier.with_postcodes(
-        mt.tier_body
-            .postcodes
-            .iter()
-            .map(|postcode| postcode_to_model(postcode, source, errors))
-            .collect(),
-    )
+    main_tier
 }
 
 /// Lower a lexed postcode at its own bytes in `source`, or report the
@@ -89,7 +97,6 @@ fn postcode_to_model(
         errors.report(talkbank_model::ParseError::new(
             talkbank_model::ErrorCode::InvalidPostcode,
             diagnostic_location(source, postcode.lexeme()),
-            None,
             "Postcode is missing required content",
         ));
     }

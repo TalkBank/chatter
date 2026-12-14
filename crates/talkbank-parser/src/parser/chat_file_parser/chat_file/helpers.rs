@@ -8,7 +8,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::parser::TreeSitterParser;
 use crate::parser::document_root::DocumentRoot;
 use talkbank_model::DocumentLines;
@@ -19,7 +19,7 @@ use super::plan_decision::{PlanDecision, PlanEntry};
 use super::recovery_coverage::RecoveryRecorder;
 use super::source_admission::{ObservedFileSource, Produced, ProducedSyntax};
 use super::tier_plan::LoweredPlan;
-use crate::generated_views::ParsedSource;
+use crate::generated_views::{AsRawNode, ParsedSource};
 
 /// What whole-file lowering returns: the lines, the producing tree handed
 /// back, and the decided plan, which exists exactly when lowering ran, so a
@@ -86,20 +86,19 @@ fn lower_tree<P: PlanDecision>(
     let input = tree.text();
 
     trace!("Tree-sitter parse completed");
+    // One cursor for the whole document: Tree-sitter resets it to each node
+    // whose children are read, so every walk below borrows this one instead
+    // of allocating its own.
+    let mut cursor = tree.root_node().raw_node().walk();
     // One owner of "where is the document, and what did it turn out to be".
     let classified = tree
         .root()
         .map_err(crate::CstFailure::from)
-        .and_then(DocumentRoot::classify_root);
+        .and_then(|slice| DocumentRoot::classify_root(slice, &mut cursor));
     let root = match classified {
         Ok(root) => root,
         Err(error) => {
-            crate::parser::typed_cst::report_cst_failure(
-                tree.root_node().node(),
-                input,
-                error,
-                errors,
-            );
+            crate::parser::typed_cst::report_cst_failure(tree.root_node().node(), error, errors);
             return (DocumentLines::default(), None);
         }
     };
@@ -112,7 +111,6 @@ fn lower_tree<P: PlanDecision>(
             ParseError::new(
                 ErrorCode::UnparsableContent,
                 DiagnosticLocation::new(span),
-                ErrorContext::new(input, span, input),
                 "Unparsable content: file is empty or contains no recognizable CHAT structure",
             )
             .with_suggestion("CHAT files must contain at minimum @UTF8, @Begin, and @End headers"),
@@ -128,7 +126,7 @@ fn lower_tree<P: PlanDecision>(
     // Record only the coverage needed by an admitted backstop. Normal CST
     // lowering can forward its own diagnostics without a second collector.
     let recording = RecoveryRecorder::new(errors, root.syntax_recovery());
-    let (lines, plan) = DocumentLowering::lower(root, &recording, entry);
+    let (lines, plan) = DocumentLowering::lower(root, &recording, entry, &mut cursor);
 
     // When the root IS an ERROR node and the loop couldn't recover any valid
     // lines, the file is completely unparsable.  Report this so the strict caller
@@ -140,7 +138,6 @@ fn lower_tree<P: PlanDecision>(
             ParseError::new(
                 ErrorCode::UnparsableContent,
                 DiagnosticLocation::from_offsets(0, input.len().max(1)),
-                ErrorContext::new(input, talkbank_model::Span::new(0, input.len().max(1)), input),
                 "Unparsable content: file structure is not valid CHAT and no lines could be recovered",
             )
             .with_suggestion("CHAT files must contain @UTF8, @Begin, @Participants, @Languages, and @End headers"),

@@ -168,20 +168,8 @@ export default grammar({
   extras: $ => [],
 
   conflicts: $ => [
-    [$.contents],
     [$.contents, $.word_body],  // overlap_point/ca_element/underline can be standalone content or word-internal
     [$.base_content_item, $.word_body],  // underline_begin can be standalone or word-internal
-    [$.word_with_optional_annotations],
-    [$.nonword_with_optional_annotations],  // Annotations create ambiguity with following content
-    // Same ambiguity as its two siblings above: after a quotation, whitespace
-    // may begin this quotation's `base_annotations` or separate it from the
-    // next content item, and only the token after the whitespace decides.
-    [$.quotation_with_optional_annotations],
-    [$.base_annotations],
-    [$.final_codes],
-    // A space after the last code is padding before a comma or the header's
-    // trailing space; the next token decides. Both have their own kinds.
-    [$.languages_contents],
   ],
 
   // The document entry mirrors the CHAT File Format section (#File_Format): an `@UTF8` marker,
@@ -339,8 +327,9 @@ export default grammar({
     // Media bullet: \u0015START_END\u0015 or \u0015START_END-\u0015 (skip)
     //
     // ONE structured rule used everywhere bullets appear:
-    // - `utterance_end` (terminal timing after terminator)
-    // - `base_content_item` (inline timing between words)
+    // - `base_content_item` (on a main tier: inline timing between words and
+    //   the terminal bullet alike; the content is one flat sequence, and the
+    //   Rust pass, not the grammar, decides where a bullet may stand)
     // - `text_with_bullets` (dependent tier timing)
     // - `wor_tier_body` (word-level timing)
     //
@@ -493,7 +482,6 @@ export default grammar({
     left_paren: $ => '(' ,
     right_paren: $ => ')',
     right_brace: $ => '}',
-    left_bracket: $ => '[',
     right_bracket: $ => ']',
 
     // === CODE MARKERS ===
@@ -905,33 +893,11 @@ export default grammar({
     // ANTLR: uend: anyTerminator finalCodes? (NEWLINE | url NEWLINE)
     // finalCodes: finalCode+ where finalCode is SSEXT anyWordsAndMedia RBRACKET (postcode annotations)
     // url: URL milliseconds BULLET_UNDERSCORE milliseconds (BULLET_URL | BULLET_URL_SKIP)
-    // Utterance ending: terminator + postcodes + media bullet + newline
+    // Utterance ending: the newline. The terminator, postcodes and media bullet
+    // are ordinary items of `contents` (see below); the typed Rust pass decides
+    // their attachment and order, so this node only names the end of the line.
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Utterance_Terminator
-    // NOTE: Space before terminator is consumed by contents rule's trailing whitespace.
-    // Space before media_url and trailing whitespace must be handled here (post-terminator).
-    utterance_end: $ => seq(
-      // Terminator section - optional in CA transcription mode
-      optional($.terminator),
-      // Postcode annotations: [+ bch], [+ foo], etc.
-      optional($.final_codes),
-      // Optional media bullet, appears AFTER terminator in CHAT text.
-      // The alias carries the bullet-prefix role into the child kind.
-      // Trailing whitespace keeps its own ordinary kind.
-      optional(seq(optional(alias($.whitespaces, $.bullet_separator)), $.bullet)),
-      optional($.whitespaces),  // Allow trailing whitespace before newline
-      $.newline
-    ),
-
-    // ANTLR: finalCodes: finalCode+ where finalCode is SSEXT anyWordsAndMedia RBRACKET
-    // SSEXT = "[+ " so finalCode is postcode annotations like [+ bch], [+ foo]
-    // Note: SSEXT includes the space, so no additional space needed before each annotation
-    // But there can be spaces between multiple postcode annotations
-    final_codes: $ => repeat1(
-      seq(
-        $.whitespaces,
-        $.postcode
-      )
-    ),
+    utterance_end: $ => $.newline,
 
     // media_url DELETED, replaced by the unified `bullet` rule (structured,
     // not opaque). See `bullet` definition near `text_with_bullets`.
@@ -957,8 +923,8 @@ export default grammar({
       $.underline_begin,
       $.underline_end,
       $.pause_token,
-      $.word_with_optional_annotations,
-      $.nonword_with_optional_annotations,
+      $.standalone_word,
+      $.nonword,
       $.other_spoken_event,
       $.long_feature,
       $.nonvocal,
@@ -1017,16 +983,17 @@ export default grammar({
     falling_to_low: $ => token(prec(10, '\u21D8')), // ⇘ U+21D8 SOUTH EAST DOUBLE ARROW - Falling to low pitch
 
     // ===== CONTENTS =====
-    // Flat sequence of content items with explicit boundaries:
-    // - Adjacent content_items require whitespace OR an explicit overlap/separator.
-    // - Overlap/separator can appear without whitespace.
+    // Whitespace is an ordinary item of the flat `contents` run below, so the
+    // grammar does not require it between items. Items written against each
+    // other are checked on the typed values: the model's spacing rules (E749,
+    // E751, E757) and the main-tier pass (E757 before a bracketed code).
 
     // Content item: the semantic unit within contents (words, groups, quotations, inline tiers).
     // Overlap points and separators are handled separately in the contents rule.
     content_item: $ => choice(
       $.base_content_item,
-      $.group_with_annotations,
-      $.quotation_with_optional_annotations,
+      $.group,
+      $.quotation,
       $.illegal_curly_quote,
       $.main_pho_group,
       $.main_sin_group,
@@ -1112,9 +1079,14 @@ export default grammar({
     // 1. Word-internal prosody markers: a:b:c (no whitespace around colons)
     // 2. Free-floating punctuation: ": hello" or "word :" (whitespace-delimited)
     //
-    // SOLUTION: Only allow standalone colons when FOLLOWED by whitespace or at end.
-    // Flat repeat of content items. Ordering constraints (e.g., separators must be
-    // whitespace-delimited) are enforced by Rust validation, not the grammar.
+    // A word body cannot begin with a lengthening colon (see word_body), and
+    // `separator` has low precedence, so a colon touching word text belongs to
+    // the word and a colon standing alone is a separator.
+    // Flat repeat of every main-tier item, in source order: content, separators,
+    // overlap points, annotations, replacements, terminators and postcodes.
+    // Attachment and ordering (which item an annotation belongs to, where the
+    // terminator, postcodes and bullet may stand, that an enclosed construct has
+    // no terminator) are decided by the typed Rust pass, not the grammar.
     // LINT NOTE (2026-03-24): repeat1(choice(...)) is flagged as degenerate because
     // it can produce minimal parses with only whitespaces+overlap_point (no words).
     // This is intentional, CHAT allows bare overlap markers in content, and the
@@ -1124,7 +1096,50 @@ export default grammar({
       $.content_item,
       $.separator,
       $.overlap_point,
+      $.base_annotation,
+      $.replacement,
+      $.terminator,
+      $.postcode,
+      $.unknown_bracketed_code,
     )),
+
+    // An error production for a single-line bracketed code that no rule
+    // reads at this place, such as `[" zho]` or `[@ xyz]`, and also a known
+    // code where it may not stand (`[- spa]` after a word: context-aware
+    // lexing offers `[-` only at the tier's start) or malformed (`[<0]`).
+    // Like `unsupported_header` (`@Name`) and `unsupported_dependent_tier`
+    // (`%name`), it is the general shape with its parts, a marker and the
+    // rest, so the main-tier pass refuses it at its own place with E207 and
+    // can name the marker, never an unreadable stretch (E316) that swallows
+    // the items after it.
+    //
+    // Neither part holds a `[`: bracketed codes do not nest, so `[,> [!]`
+    // is an unclosed bracket before a known code, not one unknown code.
+    //
+    // The rest is one token that must find the `]` on the same line. A
+    // marker, content and `bracketClose` in sequence let recovery insert a
+    // MISSING `]` into an unclosed code (`we [/ we go home .`) and read the
+    // terminator into it; as one token, an unclosed bracket stays an ERROR.
+    //
+    // The marker is `[` and the characters up to a space or `]`, at lexical
+    // precedence -1, so every known code wins where both match: the lexer
+    // applies precedence before match length, so `[: want to]` lexes as the
+    // replacement opener `[:` (precedence 8), and `[/]`, `[e]`, `[^c]`
+    // (strings, precedence 0) win at their longer length too. Context-aware
+    // lexing offers the marker only where a main-tier item may start, so it
+    // never reaches headers or dependent tiers.
+    // Reference: https://tree-sitter.github.io/tree-sitter/creating-parsers/3-writing-the-grammar.html#conflicting-tokens
+    unknown_bracketed_code: $ => seq(
+      field('marker', $.unknown_code_marker),
+      field('rest', $.unknown_code_rest),
+    ),
+
+    // The rest of an unknown bracketed code through its `]`, one token that
+    // must find the `]` on the same line, with no `[` before it.
+    unknown_code_rest: $ => token.immediate(/([ \t][^\[\]\r\n]*)?\]/),
+
+    // `[` and the marker characters of an unknown bracketed code (`["`, `[@`).
+    unknown_code_marker: $ => token(prec(-1, /\[[^ \t\[\]\r\n]*/)),
 
     // NOTE: No optional whitespace wrappers, contents handles its own whitespace
     main_sin_group: $ => seq(
@@ -1287,6 +1302,13 @@ export default grammar({
     //   word [replacement] [annotation]*
     //   <group content> [annotation]+    (groups REQUIRE annotations)
     //
+    // The grammar does not attach them: a word, group, quotation or nonword and
+    // the replacement and annotations after it are separate items of `contents`,
+    // and the typed Rust pass attaches each run to its host and orders the
+    // terminator, postcodes and bullet. A glued form (`word[?]`) is also just a
+    // sequence here; the model's spacing validation names it, as it already
+    // does for the re2c backend.
+    //
     // Annotations are square-bracket constructs like [!], [= text], [//], [*].
     // Most are atomic tokens, the Rust parser extracts their internal content.
     //
@@ -1294,44 +1316,16 @@ export default grammar({
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Error_Coding
     // ============================================================================
 
-    // Word with optional replacement and annotations
-    // Example: "wurd [: word] [!]" - misspelling with replacement and stressing
-    // Reference: https://talkbank.org/0info/manuals/CHAT.html#Error_Coding
-    word_with_optional_annotations: $ => seq(
-      field('word', $.standalone_word),
-      optional(seq(
-        // A replacement `[: ...]` is a separate token and MUST be preceded by
-        // whitespace, exactly like every `base_annotation` (see `base_annotations`
-        // below, which already requires `$.whitespaces`). A glued `word[: foo]`
-        // is invalid CHAT (CLAN CHECK error 161, "space required before [ code");
-        // requiring the space here makes the glued form an ERROR node so the
-        // parser rejects it, instead of silently accepting it.
-        $.whitespaces,
-        field('replacement', $.replacement)
-      )),
-      field('annotations', optional($.base_annotations))
-    ),
-
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes
-    // Group with annotations: <content> [annotation]
-    // Groups MUST have annotations - cannot be standalone (ANTLR: annotatedGroup)
-    // Example: <I dunno> [?] - uncertain transcription of phrase
+    // Group: <content>. Its annotations are separate items of `contents`, and the
+    // pass requires at least one (a group is never standalone; ANTLR:
+    // annotatedGroup). Example: <I dunno> [?] - uncertain transcription of phrase
     // NOTE: No optional whitespace wrappers, contents handles its own whitespace
-    group_with_annotations: $ => seq(
+    group: $ => seq(
       $.less_than,
       field('content', $.contents),
       $.greater_than,
-      field('annotations', $.base_annotations)  // REQUIRED - groups must be annotated
     ),
-
-    base_annotations: $ =>
-      repeat1(
-        seq(
-          $.whitespaces,  // Required whitespace before each annotation
-          $.base_annotation
-        )
-      )
-    ,
 
     // Base annotations that can follow words, events, or groups
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Annotations
@@ -1690,13 +1684,17 @@ export default grammar({
     // `whitespaces` before `right_bracket`: the optional node made recovery
     // close an unclosed replacement (`hello [: world .`) with a MISSING `]`
     // instead of keeping its established ERROR.
+    //
+    // The opener `[:` is one token at precedence 8, like every other code's
+    // opener (`[+`, `[-`, `[=`), so that it outranks `unknown_bracketed_code`
+    // (see there). A bare `[` token would also outrank it, and then match
+    // `[" zho]` up to its first character and leave the rest unreadable.
     replacement: $ => seq(
-      $.left_bracket,
-      $.colon,
+      token(prec(8, '[:')),
       repeat1(
         seq(
           optional($.whitespaces),
-          $.standalone_word
+          field('word', $.standalone_word)
         )
       ),
       bracketClose($)
@@ -1714,15 +1712,8 @@ export default grammar({
       bracketClose($),
     ),
 
-    // Nonword with optional annotations
-    // Unifies events (&=action) and zero/action (0) with optional annotations
-    // Example: &=laughs [% comment], 0 [= points]
-    nonword_with_optional_annotations: $ => seq(
-      field('nonword', $.nonword),
-      field('annotations', optional($.base_annotations))
-    ),
-
-    // Nonword: events (&=action) and standalone zero/action (0).
+    // Nonword: events (&=action) and standalone zero/action (0). Its annotations
+    // are separate items of `contents`, attached by the pass.
     // NOT other_spoken_event (&*SPK), that's a separate rule.
     //
     // prec(1) on nonword vs prec(6) on standalone_word resolves the zero ambiguity:
@@ -2091,32 +2082,19 @@ export default grammar({
       $.newline
     ),
 
-    // A quotation may carry scoped annotations, exactly as a word or a
-    // `<...>` group may.
-    //
-    // Modelled on `nonword_with_optional_annotations`, and added 2026-08-26
-    // after the CHAT maintainer reported `“plant” [//] what is “plant” ?`
-    // against a real transcript. `content_item` offered a BARE `quotation`
-    // while only `group_with_annotations` could take `base_annotations`, so
-    // there was no production for a quotation followed by `[//]`: the region
-    // became an ERROR node, and the ERROR-text classifier then reported E242
-    // "unmatched curly quote" on a line whose four quotes were two matched
-    // pairs. `plant [//] plant` and `<“plant”> [//] plant` both parsed, which
-    // is what showed the gap was in what may CARRY an annotation.
-    //
-    // Real CLAN CHECK accepts all three forms, so this is CHECK parity rather
-    // than a widening: 53 files under the data repos use the unbracketed form
-    // and 247 use the bracketed one. Pinned by `legal` examples on E242 and
-    // E375, which is the assertion shape R2 added for exactly this case.
-    quotation_with_optional_annotations: $ => seq(
-      field('quotation', $.quotation),
-      field('annotations', optional($.base_annotations))
-    ),
-
     // Quotation: "quoted speech"
     // Uses curly/smart quotes to delimit quoted material
     // Reference: https://talkbank.org/0info/manuals/CHAT.html#Quotation
     // NOTE: No optional whitespace wrappers, contents handles its own whitespace
+    //
+    // A quotation may carry scoped annotations, exactly as a word or a `<...>`
+    // group may. Until 2026-12-09 that was a wrapper rule
+    // (`quotation_with_optional_annotations`), added 2026-08-26 after the CHAT
+    // maintainer reported ``“plant” [//] what is “plant” ?``: with no production
+    // for a quotation followed by `[//]` the region became an ERROR node and
+    // the classifier reported E242 on a line whose quotes were two matched
+    // pairs. Now the annotation is a separate item of `contents` and the typed
+    // pass attaches it to the quotation, so the same forms stay accepted.
     quotation: $ => seq(
       $.left_double_quote,
       $.contents,

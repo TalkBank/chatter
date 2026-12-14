@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	wor-times-a-fragment-the-main-tier-does-not, audio
+*CHI:	&+fr hello . 0_3000
+%wor:	&+fr 0_200 hello 200_600 .
+@End

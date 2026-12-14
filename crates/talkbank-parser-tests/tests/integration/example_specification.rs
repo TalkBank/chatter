@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use talkbank_model::model::{TranscriptName, WriteChat};
 use talkbank_model::validation::ValidChatFile;
-use talkbank_model::{ParserKind, Severity, SourceDiagnostic};
+use talkbank_model::{NamedDiagnostic, ParserKind, Severity};
 use talkbank_parser_tests::example_claims::known_failures::{
     KnownFailure, KnownFailures, spelling,
 };
@@ -61,7 +61,7 @@ fn known_failures(spec: &Path) -> Result<HashMap<(ExampleName, ParserKind), Know
 }
 
 /// Guards: The console and desktop forms of an authored malformed MOR tier keep its finding
-/// on source line 7. Desktop output also receives the original producing CHAT.
+/// on source line 7 of the named file. Desktop output also receives the original producing CHAT.
 /// Kind: contract
 /// Not a type: The file owns the diagnostic positions and text from which both renderers borrow.
 ///   The authored CHAT and the miette formatter still determine the displayed source line.
@@ -69,7 +69,7 @@ fn known_failures(spec: &Path) -> Result<HashMap<(ExampleName, ParserKind), Know
 /// Concurrency: [example-specification-runs]
 #[test]
 fn example_specification_renders_the_authored_diagnostic_line() {
-    use talkbank_model::{ParseValidateOptions, SourceDiagnostics};
+    use talkbank_model::{NamedSource, ParseValidateOptions, SourceDiagnostics, SourceName};
     use talkbank_transform::{
         parse_and_validate, render_text_and_ansi_diagnostics, render_text_diagnostics,
     };
@@ -83,7 +83,10 @@ fn example_specification_renders_the_authored_diagnostic_line() {
         .iter()
         .find(|finding| finding.is_error())
         .expect("the authored tier triggers a finding");
-    let shown = SourceDiagnostics::new(vec![finding.clone()], source.to_owned());
+    let shown = SourceDiagnostics::new(
+        vec![finding.clone()],
+        NamedSource::new(SourceName::new("malformed-mor.cha"), source.to_owned()),
+    );
     let console = render_text_diagnostics(shown.display())
         .next()
         .expect("console rendered the finding");
@@ -98,7 +101,7 @@ fn example_specification_renders_the_authored_diagnostic_line() {
     assert_eq!(desktop.text, console);
     for shown in [&console, &desktop.ansi] {
         assert!(
-            shown.contains(finding.code.as_str()) && shown.contains(":7:"),
+            shown.contains(finding.code.as_str()) && shown.contains("malformed-mor.cha:7:"),
             "{shown}"
         );
     }
@@ -124,7 +127,7 @@ fn reported(status: FileStatus) -> Result<Vec<Reported>, String> {
     let mut reports = Vec::with_capacity(display.len());
     let mut unshown = Vec::new();
     for diagnostic in display {
-        let finding = diagnostic.original();
+        let finding = diagnostic.diagnostic().original();
         if let Some(reason) = unreadable_presentation(&diagnostic, file_end) {
             unshown.push(reason);
             continue;
@@ -150,11 +153,11 @@ fn reported(status: FileStatus) -> Result<Vec<Reported>, String> {
 
 /// Every located diagnostic must admit the primary and secondary spans
 /// which miette reads for console and desktop presentation.
-fn unreadable_presentation(diagnostic: &SourceDiagnostic, file_end: usize) -> Option<String> {
+fn unreadable_presentation(named: &NamedDiagnostic, file_end: usize) -> Option<String> {
     use talkbank_model::{DiagnosticLocation, DiagnosticSourceError};
 
-    let finding = diagnostic.original();
-    match (finding.location, diagnostic.presentation()) {
+    let finding = named.diagnostic().original();
+    match (finding.location, named.diagnostic().presentation()) {
         (DiagnosticLocation::Known { .. }, Err(DiagnosticSourceError::EmptySource))
             if file_end == 0 =>
         {
@@ -165,8 +168,8 @@ fn unreadable_presentation(diagnostic: &SourceDiagnostic, file_end: usize) -> Op
             Some(format!("{} cannot be shown: {reason}", finding.code))
         }
         (DiagnosticLocation::Known { .. }, Ok(_)) => {
-            let source_code = miette::Diagnostic::source_code(diagnostic);
-            let labels = miette::Diagnostic::labels(diagnostic);
+            let source_code = miette::Diagnostic::source_code(named);
+            let labels = miette::Diagnostic::labels(named);
             let (Some(source), Some(mut labels)) = (source_code, labels) else {
                 return Some(format!(
                     "{} has no projected source or labels",
@@ -348,9 +351,9 @@ fn describe(reports: &[Reported]) -> String {
 /// Every example in the specification satisfies its claim on both parsers.
 /// Guards: For each row of every `spec/rules`, `spec/notation` and
 ///   `spec/gallery` page, what `chatter validate`'s runner reports with each
-///   parser satisfies the page's claim (Tree-sitter by an error at each
-///   claimed place, any code, and a claimed warning by its code; re2c by
-///   verdict only; see `example_claims::judge`), or the example is listed as a known
+///   parser satisfies the page's claim (Tree-sitter by each claimed code at
+///   its claimed place; re2c by verdict only; see `example_claims::judge`),
+///   or the example is listed as a known
 ///   failure with a reason and an owner, and no listed example passes; every
 ///   valid example survives the CHAT and JSON roundtrips; every located
 ///   diagnostic can be shown in its file; CHAT to JSON gives
@@ -659,37 +662,20 @@ enum StretchParser {
 /// more are kept; lower it only with the reason in the commit.
 const KEPT_STRETCH_TIER_FLOOR: usize = 275;
 
-const STRETCH_WRITE_BACK_RESIDUALS: [(&str, StretchParser, &str); 5] = [
+const STRETCH_WRITE_BACK_RESIDUALS: [(&str, StretchParser, &str); 2] = [
     (
-        "rules/E316/a-glued-replacement-lacks-required-whitespace.cha",
-        StretchParser::TreeSitter,
-        "Tree-sitter reads `hello[:` as the word `hello:`, dropping the `[` its word body could \
-         not read; owed: a word whose body holds an ERROR is an unreadable stretch",
-    ),
-    (
-        "rules/E375/a-replacement-glued-to-its-word.cha",
-        StretchParser::TreeSitter,
-        "as the glued replacement above: Tree-sitter's word `word:` drops the `[`",
-    ),
-    (
-        "rules/E370/a-quotation-precode-after-linkers.cha",
+        "rules/E207/a-quotation-precode-after-linkers.cha",
         StretchParser::Re2c,
         "re2c's kept stretch over `[\" zho] bamboo` is written back without the `+<` after \
          it, a linker in a refused tier that no model item holds; recovery fidelity on an \
          invalid file, so a residual rather than a verdict fault",
     ),
     (
-        "rules/E370/a-sign-group-opener-on-the-main-tier.cha",
+        "rules/E316/alder-unclosed-replacement-before-the-ending.cha",
         StretchParser::TreeSitter,
-        "Tree-sitter's stretch over a main tier opening with `〔` runs on through the `%sin` \
-         line and is written back with a `〕` the source does not hold; recovery fidelity on \
-         an invalid file",
-    ),
-    (
-        "rules/E375/a-language-scope-on-a-group-holding-a-comma.cha",
-        StretchParser::TreeSitter,
-        "Tree-sitter writes the scope `[@s#:eng]` after a group back as `#:eng]`, dropping \
-         the `[@s` its recovery read as a MISSING node; recovery fidelity on an invalid file",
+        "the ERROR inside the unclosed replacement (`. [+ bch]`) is surfaced but its bytes \
+         are not kept, so the replacement's own hull writes them out; recovery fidelity on \
+         an invalid file, so a residual rather than a verdict fault",
     ),
 ];
 

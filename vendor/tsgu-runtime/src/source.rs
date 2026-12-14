@@ -845,6 +845,7 @@ impl<'tree, 'source, G: GeneratedGrammar> ErrorSource<'tree, 'source, G> {
     /// is not a UTF-8 slice of the source.
     pub fn recover<const KIND: usize>(
         self,
+        cursor: &mut TreeCursor<'tree>,
     ) -> Result<
         PlacedWalk<SourceSlice<'tree, 'source, G>, ErrorParent<RuleOf<G, KIND>>>,
         SourceBindingError,
@@ -852,7 +853,7 @@ impl<'tree, 'source, G: GeneratedGrammar> ErrorSource<'tree, 'source, G> {
     where
         G: Ruled<KIND>,
     {
-        place(self.0, &RuleOf::<G, KIND>::TABLE).map(PlacedWalk::of_error)
+        place(self.0, &RuleOf::<G, KIND>::TABLE, cursor).map(PlacedWalk::of_error)
     }
 }
 

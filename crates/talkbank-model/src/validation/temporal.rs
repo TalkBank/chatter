@@ -61,10 +61,7 @@ use crate::model::{
     ChatFile, SelectedMedia, SelectedMediaBullet, SelectedMediaTiming, SpeakerCode, Utterance,
     UtteranceContent, Word, WrittenTiming,
 };
-use crate::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, Location, ParseError, Span,
-    UtteranceIdx,
-};
+use crate::{DiagnosticLocation, ErrorCode, ErrorSink, Location, ParseError, UtteranceIdx};
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -779,7 +776,6 @@ impl LocatedFinding {
                 ParseError::new(
                     code,
                     DiagnosticLocation::from(at),
-                    bullet_context(current.timing()),
                     format!(
                         "Same-speaker start time not monotonic: speaker '{speaker}' utterance {current_number} \
                          starts at {current_start}ms but their utterance {previous_number} started at {previous_start}ms",
@@ -800,7 +796,6 @@ impl LocatedFinding {
                 ParseError::new(
                     code,
                     DiagnosticLocation::from(at),
-                    bullet_context(current.timing()),
                     format!(
                         "Speaker '{speaker}' overlaps with self: utterance {previous_number} ends at {previous_end}ms \
                          but utterance {current_number} starts at {current_start}ms ({overlap}ms overlap exceeds {SPEAKER_OVERLAP_TOLERANCE_MS}ms tolerance)",
@@ -825,12 +820,6 @@ impl LocatedFinding {
         };
         diagnostic.with_speaker_timing(finding)
     }
-}
-
-fn bullet_context(timing: WrittenTiming) -> ErrorContext {
-    let text = format!("{}_{}", timing.start_ms, timing.end_ms);
-    let span = Span::new(0, text.len());
-    ErrorContext::new(text.clone(), span, text)
 }
 
 /// Returns whether utterance content includes at least one transcribed word,

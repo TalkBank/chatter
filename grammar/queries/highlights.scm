@@ -10,8 +10,8 @@
 
 ; Main-tier basics
 (speaker) @variable.builtin
-(word_with_optional_annotations) @string
-(nonword_with_optional_annotations) @tag
+(standalone_word) @string
+(nonword) @tag
 (pause_token) @comment.block
 (event) @tag
 (linker) @keyword.control

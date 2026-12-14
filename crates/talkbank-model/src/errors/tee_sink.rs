@@ -41,8 +41,7 @@ mod tests {
     //! Tee sink tests.
 
     use crate::{
-        DiagnosticLocation, ErrorCode, ErrorCollector, ErrorContext, ErrorSink, ParseError,
-        TeeErrorSink,
+        DiagnosticLocation, ErrorCode, ErrorCollector, ErrorSink, ParseError, TeeErrorSink,
     };
 
     /// Guards: A tee preserves the complete finding on separate borrowed and owned sinks.
@@ -79,7 +78,6 @@ mod tests {
         let first = ParseError::new(
             ErrorCode::InternalError,
             DiagnosticLocation::from_offsets(0, 1),
-            ErrorContext::new("test", crate::Span::new(0, 1), "t"),
             "producer failure",
         );
         let second = ParseError::at_span(

@@ -255,8 +255,9 @@ fn w109_media_name(
     if header.raw_node().has_error() {
         return Err(CatalogIneligibility::RecoveredCarrier.into());
     }
-    let view =
-        talkbank_parser::generated_views::media_header::SourceView::of(header).map_err(|_| {
+    let mut cursor = header.raw_node().walk();
+    let view = talkbank_parser::generated_views::media_header::SourceView::of(header, &mut cursor)
+        .map_err(|_| {
             CatalogFault::from(talkbank_parser::CstFailure::DeterministicRuleMismatch {
                 rule: "media_header",
             })
@@ -268,12 +269,13 @@ fn w109_media_name(
         view.body().part2(),
     )
     .ok_or(CatalogIneligibility::MissingCarrier)?;
-    let fields = talkbank_parser::generated_views::media_contents::SourceView::of(contents)
-        .map_err(|_| {
-            CatalogFault::from(talkbank_parser::CstFailure::DeterministicRuleMismatch {
-                rule: "media_contents",
-            })
-        })?;
+    let fields =
+        talkbank_parser::generated_views::media_contents::SourceView::of(contents, &mut cursor)
+            .map_err(|_| {
+                CatalogFault::from(talkbank_parser::CstFailure::DeterministicRuleMismatch {
+                    rule: "media_contents",
+                })
+            })?;
     if fields.walk().verdict() != Verdict::Clean {
         return Err(CatalogIneligibility::RecoveredCarrier.into());
     }
@@ -461,25 +463,41 @@ fn e259_comma_after_non_spoken_content(
 /// equally valid answers (`.`, `?`, `!`) and no evidence in the file picks
 /// one, so this is never a single deterministic fix.
 ///
-/// Main tiers insert before the grammar-owned ending (including final codes);
-/// MOR inserts before its terminal newline. Neither splits CRLF or guesses
-/// structure from diagnostic text. Recovered tiers decline a proposal.
+/// Main tiers insert before the ending (postcodes and the terminal bullet),
+/// which since the lenient main-tier grammar are items of `contents`, not of
+/// `utterance_end` (now only the newline); MOR inserts before its terminal
+/// newline. Neither splits CRLF or guesses structure from diagnostic text.
+/// Recovered tiers decline a proposal.
 fn e305_missing_terminator(
     diagnosis: Diagnosis,
     parsed: &talkbank_parser::generated_views::ParsedSource<'_>,
 ) -> CatalogResult {
     use talkbank_parser::generated_views::{
-        AsRawNode, MainTierNode, MorDependentTierNode, NewlineNode, UtteranceEndNode,
+        AsRawNode, ContentsNode, MainTierNode, MorDependentTierNode, NewlineNode,
     };
-    let anchor = match enclosing_node::<MainTierNode>(parsed, diagnosis.span) {
-        Ok(main) => terminal_descendant::<UtteranceEndNode>(main.source_slice())?.source_slice(),
+    let insert_at = match enclosing_node::<MainTierNode>(parsed, diagnosis.span) {
+        Ok(main) => {
+            if main.raw_node().has_error() {
+                return Err(CatalogIneligibility::RecoveredCarrier.into());
+            }
+            // The tier body's own contents is the first in preorder; a
+            // nested construct's contents can only come later.
+            let contents = main
+                .source_slice()
+                .descendants()
+                .find_map(|node| node.ok()?.typed::<ContentsNode>())
+                .ok_or(CatalogIneligibility::MissingCarrier)?;
+            ending_insert_offset(contents.source_slice())?
+        }
         Err(CatalogRefusal::Ineligible(CatalogIneligibility::MissingCarrier)) => {
             let mor = enclosing_node::<MorDependentTierNode>(parsed, diagnosis.span)?;
-            terminal_descendant::<NewlineNode>(mor.source_slice())?.source_slice()
+            terminal_descendant::<NewlineNode>(mor.source_slice())?
+                .source_slice()
+                .raw_node()
+                .start_byte()
         }
         Err(reason) => return Err(reason),
     };
-    let insert_at = anchor.raw_node().start_byte();
     let alternatives = [
         (".", "Add '.' (declarative/default)"),
         ("?", "Add '?' (question)"),
@@ -498,6 +516,54 @@ fn e305_missing_terminator(
     Ok(CatalogFix::alternatives(alternatives))
 }
 
+/// Where a missing terminator belongs: before the trailing run of postcodes
+/// and bullets in `contents`, or at the contents' end when there is none.
+/// Inserting at the tier's newline instead would put it after them.
+fn ending_insert_offset(
+    contents: talkbank_parser::generated_views::SourceSlice<'_, '_>,
+) -> Result<usize, CatalogRefusal> {
+    use talkbank_parser::generated_views::{AsRawNode, BulletNode, PostcodeNode, WhitespacesNode};
+    let mut cursor = contents.raw_node().walk();
+    let mut insert_at = None;
+    let mut last_end = contents.raw_node().start_byte();
+    for child in contents.children(&mut cursor) {
+        let child = child?;
+        if child.typed::<PostcodeNode>().is_some() || child.typed::<BulletNode>().is_some() {
+            // The terminator goes after the last content item and before the
+            // ending; the whitespace already before the ending separates them.
+            insert_at.get_or_insert(last_end);
+        } else if child.typed::<WhitespacesNode>().is_none() {
+            // Any other item ends the ending run: a later bullet or postcode
+            // starts a new one.
+            insert_at = None;
+            last_end = child.raw_node().end_byte();
+        }
+    }
+    if let Some(at) = insert_at {
+        return Ok(at);
+    }
+    // The media bullet is nested in a content item, so the scan above counts
+    // it as content. When it is the last thing written, the terminator still
+    // belongs before it (the ending type keeps the bullet after the
+    // terminator). Found as a typed node, never by its source character.
+    let mut bullet = None;
+    let mut last_named_end = contents.raw_node().start_byte();
+    for node in contents.descendants() {
+        let node = node?;
+        if node.typed::<BulletNode>().is_some() {
+            bullet = Some(node.raw_node());
+        }
+        if node.raw_node().is_named() {
+            last_named_end = node.raw_node().end_byte();
+        }
+    }
+    if let Some(bullet) = bullet
+        && bullet.end_byte() == last_named_end
+    {
+        return Ok(bullet.start_byte());
+    }
+    Ok(contents.raw_node().end_byte())
+}
 /// Admit a unique typed descendant ending at its clean carrier's boundary.
 fn terminal_descendant<'tree, 'source, T>(
     tier: talkbank_parser::generated_views::SourceSlice<'tree, 'source>,

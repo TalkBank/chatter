@@ -2,7 +2,6 @@
 
 use super::Span;
 use super::codes::ErrorCode;
-use super::context::ErrorContext;
 use super::parse_error::ParseError;
 use super::source_location::{DiagnosticLocation, ErrorLabel};
 
@@ -26,7 +25,6 @@ use super::source_location::{DiagnosticLocation, ErrorLabel};
 /// There is no severity to set: the finished diagnostic derives it from the
 /// code's registry kind ([`ParseError::severity`]).
 ///
-/// - `context` - No context by default
 /// - `suggestion` - No suggestion by default
 ///
 /// # Example
@@ -43,7 +41,6 @@ use super::source_location::{DiagnosticLocation, ErrorLabel};
 /// // Full usage
 /// let _error = ParseError::build(ErrorCode::MissingTerminator)
 ///     .at(0, 5)
-///     .context_from_source("hello world", 0..5, "hello")
 ///     .message("Missing utterance terminator")
 ///     .suggestion("Add a period, question mark, or exclamation point")
 ///     .finish();
@@ -64,7 +61,6 @@ use super::source_location::{DiagnosticLocation, ErrorLabel};
 pub struct ParseErrorBuilder<Message = (), Location = ()> {
     code: ErrorCode,
     location: Location,
-    context: Option<ErrorContext>,
     message: Message,
     suggestion: Option<String>,
     labels: Vec<ErrorLabel>,
@@ -76,7 +72,6 @@ impl ParseErrorBuilder {
         Self {
             code,
             location: (),
-            context: None,
             message: (),
             suggestion: None,
             labels: Vec::new(),
@@ -103,40 +98,10 @@ impl<Message, Location> ParseErrorBuilder<Message, Location> {
         ParseErrorBuilder {
             code: self.code,
             location,
-            context: self.context,
             message: self.message,
             suggestion: self.suggestion,
             labels: self.labels,
         }
-    }
-
-    /// Set the error context directly.
-    #[must_use]
-    pub fn context(mut self, context: ErrorContext) -> Self {
-        self.context = Some(context);
-        self
-    }
-
-    /// Set the error context from source text components.
-    ///
-    /// # Arguments
-    ///
-    /// * `source_text` - The source code containing the error
-    /// * `span` - Byte range of the error within `source_text`
-    /// * `offending_text` - The specific text that caused the error
-    #[must_use]
-    pub fn context_from_source(
-        mut self,
-        source_text: impl Into<String>,
-        span: std::ops::Range<usize>,
-        offending_text: impl Into<String>,
-    ) -> Self {
-        self.context = Some(ErrorContext::new(
-            source_text,
-            crate::Span::new(span.start, span.end),
-            offending_text,
-        ));
-        self
     }
 
     /// Set the human-readable error message (required).
@@ -144,7 +109,6 @@ impl<Message, Location> ParseErrorBuilder<Message, Location> {
         ParseErrorBuilder {
             code: self.code,
             location: self.location,
-            context: self.context,
             message: message.into(),
             suggestion: self.suggestion,
             labels: self.labels,
@@ -173,7 +137,6 @@ impl ParseErrorBuilder<String, DiagnosticLocation> {
         ParseError {
             code: self.code,
             location: self.location,
-            context: self.context,
             labels: self.labels,
             message: self.message,
             suggestion: self.suggestion,

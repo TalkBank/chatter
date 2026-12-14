@@ -34,7 +34,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-use tree_sitter::Node;
+use tree_sitter::{Node, TreeCursor};
 use tsgu_kernel::KindId;
 
 use crate::grammar::{GeneratedGrammar, Kind, RuleOf, Ruled};
@@ -271,8 +271,11 @@ impl<'tree, G: Ruled<KIND>, const KIND: usize> KindNode<'tree, G, KIND> {
     /// table is a constant, and the children of a node of the admitted
     /// language are nodes of it.
     #[must_use]
-    pub fn walk(self) -> PlacedWalk<LanguageNode<'tree, G>, RuleParent<RuleOf<G, KIND>>> {
-        match place(self.node, &RuleOf::<G, KIND>::TABLE) {
+    pub fn walk(
+        self,
+        cursor: &mut TreeCursor<'tree>,
+    ) -> PlacedWalk<LanguageNode<'tree, G>, RuleParent<RuleOf<G, KIND>>> {
+        match place(self.node, &RuleOf::<G, KIND>::TABLE, cursor) {
             Ok(walked) => PlacedWalk::of_rule(walked),
             Err(never) => match never {},
         }
@@ -375,11 +378,12 @@ impl<'tree, 'source, G: Ruled<KIND>, const KIND: usize>
     /// is not a UTF-8 slice of the source.
     pub fn walk(
         self,
+        cursor: &mut TreeCursor<'tree>,
     ) -> Result<
         PlacedWalk<SourceSlice<'tree, 'source, G>, RuleParent<RuleOf<G, KIND>>>,
         SourceBindingError,
     > {
-        place(self.slice, &RuleOf::<G, KIND>::TABLE).map(PlacedWalk::of_rule)
+        place(self.slice, &RuleOf::<G, KIND>::TABLE, cursor).map(PlacedWalk::of_rule)
     }
 }
 

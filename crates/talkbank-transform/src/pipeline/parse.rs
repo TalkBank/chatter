@@ -314,7 +314,7 @@ mod tests {
     /// Concurrency: [pipeline-parse-isolation]
     #[test]
     fn optional_completion_refuses_internal_failure_in_either_product_shape() {
-        use talkbank_model::{DiagnosticLocation, ErrorContext, ParseError, ParseProduct, Span};
+        use talkbank_model::{DiagnosticLocation, ParseError, ParseProduct};
         let source = include_str!("../../../../corpus/reference/core/basic-conversation.cha");
         let file = TreeSitterParser::new()
             .expect("grammar")
@@ -323,7 +323,6 @@ mod tests {
         let failure = ParseError::new(
             ErrorCode::InternalError,
             DiagnosticLocation::from_offsets(0, 1),
-            ErrorContext::new(source, Span::new(0, 1), source),
             "injected producer fault",
         );
         for product in [

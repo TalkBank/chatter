@@ -9,7 +9,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Comment_Scope>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, BaseAnnotationChoice, CodeSwitchAnnotationNode, Placement, SourceBound,
     SourceMember, SourceSelectedMember, code_switch_annotation::Choice0,
@@ -24,6 +24,7 @@ use talkbank_model::ParseOutcome;
 use talkbank_model::Span;
 use talkbank_model::model::CodeSwitchSpan;
 use talkbank_model::model::RetraceKind;
+use tree_sitter::TreeCursor;
 
 /// Result of parsing a single annotation token: either a content annotation
 /// or a retrace marker.
@@ -42,6 +43,15 @@ pub(crate) enum ParsedAnnotation {
     Retrace { kind: RetraceKind, span: Span },
 }
 
+impl ParsedAnnotation {
+    /// The marker's own source bytes, whichever kind it is.
+    pub(crate) fn span(&self) -> Span {
+        match self {
+            Self::Content { span, .. } | Self::Retrace { span, .. } => *span,
+        }
+    }
+}
+
 /// The byte span of a CST node.
 fn node_span<'tree, T: BoundKind<'tree>>(node: SourceBound<'tree, '_, T>) -> Span {
     let node = node.raw_node();
@@ -51,9 +61,10 @@ fn node_span<'tree, T: BoundKind<'tree>>(node: SourceBound<'tree, '_, T>) -> Spa
 /// Decode an already source-bound generated alternative. Kind/source admission
 /// is not lexical validity: payload tokens retain their policy refusals, and
 /// recovery slots are never passed here as present marker values.
-pub(super) fn parse_single_annotation(
-    choice: BaseAnnotationChoice<'_, crate::generated_views::Bound<'_>>,
+pub(in crate::parser) fn parse_single_annotation<'tree, 'source>(
+    choice: BaseAnnotationChoice<'tree, crate::generated_views::Bound<'source>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<ParsedAnnotation>, ReportedCstFailure> {
     Ok(match choice {
         BaseAnnotationChoice::ExplanationAnnotation(node) => {
@@ -126,7 +137,7 @@ pub(super) fn parse_single_annotation(
             })
         }
         BaseAnnotationChoice::CodeSwitchAnnotation(node) => {
-            return parse_code_switch(node, errors);
+            return parse_code_switch(node, errors, cursor);
         }
     })
 }
@@ -145,12 +156,12 @@ fn parse_content_token<'tree, T: BoundKind<'tree>>(
 fn parse_code_switch<'tree>(
     node: SourceBound<'tree, '_, CodeSwitchAnnotationNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<ParsedAnnotation>, ReportedCstFailure> {
     let view = report_admission(
-        crate::generated_views::code_switch_annotation::SourceView::of(node)
+        crate::generated_views::code_switch_annotation::SourceView::of(node, cursor)
             .map_err(crate::CstFailure::from),
         node.raw_node(),
-        node.source(),
         errors,
     )?;
     let span = match view.body().part1() {
@@ -195,7 +206,6 @@ fn delegate_content_or_error<'tree, T: BoundKind<'tree>>(
             errors.report(ParseError::new(
                 ErrorCode::ContentAnnotationParseError,
                 DiagnosticLocation::new(span_of(node)),
-                ErrorContext::new(token.source(), span_of(node), ""),
                 format!("Failed to parse {} token: '{}'", node.kind(), token.text()),
             ));
             ParseOutcome::rejected()

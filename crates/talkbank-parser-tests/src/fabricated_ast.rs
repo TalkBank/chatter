@@ -204,7 +204,8 @@ const CEILING: &[(&str, usize)] = &[
     // span off the parse and asserts the diagnostic points there, whatever
     // the offset, which a hardcoded number cannot say. What stays asserts
     // internal values a user never sees, `WorTimingSidecar::Drifted` and the
-    // absence of an `ErrorContext` before it is populated.
+    // absence of a source snippet before it was populated (snippets left the
+    // diagnostic entirely on 2026-12-10).
     //
     // 385 -> 358 the same day: sixteen utterance-balance tests, which built
     // an `Utterance` and called `check_quotation_balance`,

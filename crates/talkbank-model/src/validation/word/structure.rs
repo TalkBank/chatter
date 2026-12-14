@@ -392,25 +392,14 @@ impl AdmittedSymbolWord {
     }
 }
 
-/// Whether a character's Unicode general category is a Letter, Number or Mark.
-/// The categories are listed rather than tested by `char::is_alphabetic`,
-/// whose Alphabetic property also admits some symbols (circled letters).
+/// Whether a character is a Letter, Number or Mark
+/// ([`crate::chars::CharacterClass`]).
 fn is_lexical_character(character: char) -> bool {
-    use unicode_general_category::GeneralCategory as Category;
-    matches!(
-        unicode_general_category::get_general_category(character),
-        Category::UppercaseLetter
-            | Category::LowercaseLetter
-            | Category::TitlecaseLetter
-            | Category::ModifierLetter
-            | Category::OtherLetter
-            | Category::DecimalNumber
-            | Category::LetterNumber
-            | Category::OtherNumber
-            | Category::NonspacingMark
-            | Category::SpacingMark
-            | Category::EnclosingMark
-    )
+    use crate::chars::CharacterClass;
+    match CharacterClass::of(character) {
+        CharacterClass::Letter | CharacterClass::Number | CharacterClass::Mark => true,
+        CharacterClass::Other => false,
+    }
 }
 
 impl SpokenExtent {

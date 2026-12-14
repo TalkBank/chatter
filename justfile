@@ -471,10 +471,15 @@ node-types-check: lockfile-check
     # nobody edits.
     node scripts/check-node-type-docs.js
 
-# The grammar's own corpus tests and editor queries.
+# The grammar's own corpus tests and editor queries. `--rebuild` because
+# tree-sitter reuses a cached compiled parser that can predate the current
+# `src/parser.c`: on 2026-12-10 a stale one passed 39 cases while 33 failed.
+# It runs the CLI `TREE_SITTER_STOCK_CLI` names (the release
+# `tree-sitter-version` pins, as `grammar-generate-check` and CI use), never
+# whatever `tree-sitter` is first on PATH.
 grammar-test:
-    cd grammar && tree-sitter test
-    cd grammar && for q in queries/*.scm; do tree-sitter query "$q" ../corpus/reference/edge-cases/postcodes-and-gems.cha >/dev/null || exit 1; done
+    cd grammar && "${TREE_SITTER_STOCK_CLI:?set TREE_SITTER_STOCK_CLI to the pinned tree-sitter CLI}" test --rebuild
+    cd grammar && for q in queries/*.scm; do "$TREE_SITTER_STOCK_CLI" query "$q" ../corpus/reference/edge-cases/postcodes-and-gems.cha >/dev/null || exit 1; done
 
 # The model, re2c lexer and re2c parser must keep compiling for wasm32 (no C
 # toolchain).
@@ -701,6 +706,9 @@ local-only-status:
 
 # Push HEAD to `candidate/NAME` on `origin`, run `check-local-only` unless a
 # receipt already covers HEAD's tree, then post the `local-only` status.
+# Before the push it refuses a lockfile the dependency policy rejects
+# (`deps-check`), which candidate CI would fail only after the push (the
+# yanked serde 1.0.229, 2026-12-08).
 #
 # Pushing first is deliberate: candidate CI starts at once and runs while the
 # local-only checks do, and the status needs a commit GitHub has. The pre-push
@@ -719,6 +727,7 @@ push-candidate name:
         echo "push-candidate: REFUSED: an unscoped 'just check' has not passed on HEAD's tree; run it first." >&2
         exit 1
     fi
+    just deps-check
     git push origin {{ quote("HEAD:refs/heads/candidate/" + name) }}
     if gate_receipt_covers local-only "$(git rev-parse 'HEAD^{tree}')"; then
         echo "push-candidate: 'just check-local-only' already passed on this tree; not running it again."

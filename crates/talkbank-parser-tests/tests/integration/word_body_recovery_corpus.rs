@@ -40,7 +40,7 @@ impl Case {
             Self::MissingReplacementBody => {
                 "spec/rules/E342/a-replacement-of-a-bare-omission-marker.cha"
             }
-            Self::MissingSuffixBody => "spec/rules/E342/a-language-suffix-with-no-word.cha",
+            Self::MissingSuffixBody => "spec/rules/E316/a-language-suffix-with-no-word.cha",
             Self::Replacement(Replacement::Omitted) => {
                 "spec/rules/E390/a-replacement-holding-an-omitted-word.cha"
             }
@@ -168,8 +168,11 @@ fn recovered_affixes_never_become_spoken_word_bodies() {
                     omission.location,
                     DiagnosticLocation::new(observed.span("0"))
                 );
+                // The refused replacement keeps its own bytes as one
+                // unreadable stretch; it must never become a word.
                 let [
                     UtteranceContent::Word(base),
+                    UtteranceContent::Unreadable(_),
                     UtteranceContent::Word(following),
                 ] = observed.content()
                 else {
@@ -188,7 +191,10 @@ fn recovered_affixes_never_become_spoken_word_bodies() {
                         observed.parsed.diagnostics()
                     );
                 };
-                assert_eq!(error.code, ErrorCode::MissingRequiredElement);
+                // The suffix with no word is kept as the unreadable stretch it
+                // is, so the parse-stage finding is that stretch's E316; the
+                // model's missing-element rule still rejects the file.
+                assert_eq!(error.code, ErrorCode::UnparsableContent);
                 // A suffix is not a spoken word: the refused item is kept as
                 // the unreadable bytes it is, never as a Word.
                 let [UtteranceContent::Unreadable(kept)] = observed.content() else {

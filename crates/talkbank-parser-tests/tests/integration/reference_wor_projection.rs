@@ -46,7 +46,10 @@ fn generated_wor_retains_its_projection_and_inline_timing() {
                 identity_example.get_or_insert(*root);
             }
             let generated = projection.generate_tier();
-            assert_eq!(generated.terminator, utterance.main.content.terminator);
+            assert_eq!(
+                generated.terminator,
+                utterance.main.content.ending.terminator().cloned()
+            );
             assert!(
                 generated.location.span().is_none(),
                 "generation does not invent a source location"
@@ -161,7 +164,9 @@ fn check_drift(file: &talkbank_model::model::ChatFile) {
             panic!("stale word counts must refuse timing binding");
         };
         assert_eq!(drift.main_count().get(), main_words);
-        assert_eq!(drift.wor_count().get(), recorded_words);
+        assert!(
+            matches!(drift.misfit(), talkbank_model::alignment::WorTimingMisfit::WordCount(n) if n.get() == recorded_words)
+        );
     }
 
     let edited = utterances.next().expect("authored lexical edit");

@@ -320,8 +320,12 @@ fn lemma_sources<'input>(
         crate::cst_source::enclosing(parsed, span, |child| child.typed::<MorDependentTierNode>())
             .map_err(|_| refused)?
             .ok_or(refused)?;
-    let tier_view = talkbank_parser::generated_views::mor_dependent_tier::SourceView::of(tier_node)
-        .map_err(|_| refused)?;
+    let mut cursor = tier_node.raw_node().walk();
+    let tier_view = talkbank_parser::generated_views::mor_dependent_tier::SourceView::of(
+        tier_node,
+        &mut cursor,
+    )
+    .map_err(|_| refused)?;
     if tier_view.walk().verdict() != Verdict::Clean {
         return Err(refused);
     }
@@ -329,8 +333,9 @@ fn lemma_sources<'input>(
         tier_view.body().mor_contents(),
     )
     .ok_or(refused)?;
-    let contents = talkbank_parser::generated_views::mor_contents::SourceView::of(contents)
-        .map_err(|_| refused)?;
+    let contents =
+        talkbank_parser::generated_views::mor_contents::SourceView::of(contents, &mut cursor)
+            .map_err(|_| refused)?;
     if contents.walk().verdict() != Verdict::Clean {
         return Err(refused);
     }
@@ -345,8 +350,11 @@ fn lemma_sources<'input>(
                     talkbank_parser::generated_views::MorContentNode,
                 >(member)
                 .ok_or(refused)?;
-                let item = talkbank_parser::generated_views::mor_content::SourceView::of(source)
-                    .map_err(|_| refused)?;
+                let item = talkbank_parser::generated_views::mor_content::SourceView::of(
+                    source,
+                    &mut cursor,
+                )
+                .map_err(|_| refused)?;
                 if item.walk().verdict() != Verdict::Clean {
                     return Err(refused);
                 }
@@ -355,8 +363,9 @@ fn lemma_sources<'input>(
                         item.body().main(),
                     )
                     .ok_or(refused)?;
-                let main = talkbank_parser::generated_views::mor_word::SourceView::of(main)
-                    .map_err(|_| refused)?;
+                let main =
+                    talkbank_parser::generated_views::mor_word::SourceView::of(main, &mut cursor)
+                        .map_err(|_| refused)?;
                 if main.walk().verdict() != Verdict::Clean {
                     return Err(refused);
                 }

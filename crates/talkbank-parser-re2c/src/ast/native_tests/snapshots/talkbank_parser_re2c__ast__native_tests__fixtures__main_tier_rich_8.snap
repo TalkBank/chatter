@@ -21,7 +21,9 @@ tier_body:
               code: ~
             lexeme: "[*]"
         raw_text: co-operate
-  terminator:
-    type: period
-  postcodes: []
+  ending:
+    Terminated:
+      terminator:
+        type: period
+      postcodes: []
   media_bullet: ~

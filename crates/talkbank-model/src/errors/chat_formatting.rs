@@ -4,7 +4,8 @@
 //! offset mappings so diagnostics can still point to the right source region.
 //!
 //! Normalization rules:
-//! - Tabs expand to spaces at 8-column tab stops.
+//! - Tabs expand to spaces at 8-column tab stops, counted from the start of
+//!   each line, in characters.
 //! - Media bullet delimiters (`\u{0015}`) render as `•`.
 //! - Underline control-marker pairs are removed from plain output.
 //!
@@ -13,19 +14,28 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#File_Format>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Special_Markers>
-///
+
+/// Columns between tab stops in displayed CHAT.
+const TAB_STOP: usize = 8;
+
 /// Stateful processor that yields display events from CHAT control text.
 ///
 /// This iterator handles:
-/// - Tab expansion to 8-column boundaries
+/// - Tab expansion to 8-column boundaries of the current line
 /// - Bullet delimiter rendering (\u0015 -> '•')
 /// - Underline marker tracking (\u0002\u0001 begin, \u0002\u0002 end)
 ///
 /// Consumers can use this to build styled output (TUI) or plain text (miette).
 pub struct ChatTextProcessor<'a> {
     chars: std::iter::Peekable<std::str::Chars<'a>>,
-    char_pos: usize,     // Byte offset in original text
-    display_pos: usize,  // Byte offset in display output
+    char_pos: usize,    // Byte offset in original text
+    display_pos: usize, // Byte offset in display output
+    // Display column within the current line, in characters, for tab stops.
+    // It restarts at every LF or CR: a tab stop belongs to its line, and the
+    // window a snippet shows can span several lines (2026-12-10: every line
+    // after the first was misaligned while this counted the whole window's
+    // bytes).
+    column: usize,
     is_underlined: bool, // Current underline state
 }
 
@@ -52,6 +62,7 @@ impl<'a> ChatTextProcessor<'a> {
             chars: text.chars().peekable(),
             char_pos: 0,
             display_pos: 0,
+            column: 0,
             is_underlined: false,
         }
     }
@@ -104,16 +115,24 @@ impl<'a> ChatTextProcessor<'a> {
         // Handle special characters
         let event = match ch {
             '\t' => {
-                let spaces_to_add = 8 - (self.display_pos % 8);
+                let spaces_to_add = TAB_STOP - (self.column % TAB_STOP);
                 self.display_pos += spaces_to_add;
+                self.column += spaces_to_add;
                 DisplayEvent::TabSpaces(spaces_to_add)
             }
             '\u{0015}' => {
                 self.display_pos += '•'.len_utf8();
+                self.column += 1;
                 DisplayEvent::Bullet
+            }
+            '\n' | '\r' => {
+                self.display_pos += ch_len;
+                self.column = 0;
+                DisplayEvent::Char(ch)
             }
             _ => {
                 self.display_pos += ch_len;
+                self.column += 1;
                 DisplayEvent::Char(ch)
             }
         };
@@ -309,6 +328,38 @@ mod tests {
 
         assert_eq!(proc.next_event(), Some(DisplayEvent::Char('b')));
         assert_eq!(proc.display_pos(), 9);
+    }
+
+    /// Guards: A tab stop belongs to its own line. In a snippet window that
+    ///   spans lines, `*CHI:<tab>` on the second line expands to the same
+    ///   three spaces it gets on the first, so E705's main tier and dependent
+    ///   tier stay aligned (before 2026-12-10 the stop counted the whole
+    ///   window's bytes and every later line drifted).
+    /// Kind: wire
+    /// Not a type: The column is private processor state reset by the line
+    ///   terminators the processor reads; the claim is the expansion rule on
+    ///   actual LF, CRLF and CR bytes.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn tab_stops_restart_at_every_line_terminator() {
+        for text in [
+            "*CHI:\ta\n%mor:\tb",
+            "*CHI:\ta\r\n%mor:\tb",
+            "*CHI:\ta\r%mor:\tb",
+        ] {
+            let tabs: Vec<_> = std::iter::from_fn({
+                let mut proc = ChatTextProcessor::new(text);
+                move || proc.next_event()
+            })
+            .filter(|event| matches!(event, DisplayEvent::TabSpaces(_)))
+            .collect();
+            assert_eq!(
+                tabs,
+                [DisplayEvent::TabSpaces(3), DisplayEvent::TabSpaces(3)],
+                "{text:?}"
+            );
+        }
     }
 
     /// Tests processor bullet.

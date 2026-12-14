@@ -204,7 +204,9 @@ fn missing_inner_annotation_retains_bare_group_and_exact_recovery_position() {
                         );
                     };
                     assert_eq!(diagnostic.code, ErrorCode::MissingRequiredElement);
-                    let point = observed.span("<hello> ").end();
+                    // No MISSING marker node exists now: the bare group is
+                    // refused at the group itself, before the outer close.
+                    let point = observed.span("<hello>").end();
                     assert_eq!(
                         diagnostic.location,
                         DiagnosticLocation::new(Span::new(point, point)),

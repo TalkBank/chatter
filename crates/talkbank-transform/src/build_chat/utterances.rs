@@ -133,8 +133,7 @@ fn build_typed(
     let TypedMainTier {
         linkers,
         content,
-        terminator,
-        postcodes,
+        ending,
     } = typed;
     // Precode and bullet are the description's own facts, stated by
     // `state_facts` for both routes; nothing else of a main tier is left out.
@@ -142,10 +141,9 @@ fn build_typed(
         MainTierLocations::UNLOCATED,
         speaker.as_code().clone(),
         content.into_vec(),
-        terminator,
+        ending,
     )
-    .with_linkers(linkers)
-    .with_postcodes(postcodes);
+    .with_linkers(linkers);
     main.content.extract_terminal_bullet();
     context
         .interpret(main)

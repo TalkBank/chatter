@@ -4,7 +4,7 @@
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Pause_Marker>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, PauseTokenNode};
 use crate::model::{Pause, PauseDuration, TimedPause};
 use crate::parser::node_span::span_of;
@@ -42,7 +42,6 @@ pub(crate) fn parse_pause_node(
                 errors.report(ParseError::new(
                     ErrorCode::TreeParsingError,
                     DiagnosticLocation::new(span_of(node)),
-                    ErrorContext::new(source, span_of(node), text),
                     "pause_token is not enclosed in parentheses",
                 ));
                 return ParseOutcome::rejected();
@@ -52,7 +51,6 @@ pub(crate) fn parse_pause_node(
                 errors.report(ParseError::new(
                     ErrorCode::TreeParsingError,
                     DiagnosticLocation::new(span_of(node)),
-                    ErrorContext::new(source, span_of(node), duration_text),
                     "pause_token duration has invalid CHAT spelling",
                 ));
                 return ParseOutcome::rejected();

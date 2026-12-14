@@ -18,7 +18,7 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use super::state::{DetailMetrics, Focus, TuiState};
-use super::text_processing::{process_source_line_for_display, process_text_for_display};
+use super::text_processing::process_text_for_display;
 use crate::commands::RunPhase;
 use talkbank_transform::validation_runner::RunEnding;
 
@@ -283,56 +283,37 @@ pub fn render_error_details(
                 .style(bg_style),
             );
 
-            // Source context (miette-style)
-            if let Ok(ctx) = error.context()
-                && !ctx.source_text().is_empty()
-            {
-                let context_line = ctx.first_line();
-
-                let span_start = ctx.span().start();
-                let span_end = ctx.span().end();
-                let source_lines: Vec<&str> = ctx.source_text().split('\n').collect();
-
+            // Source context (miette-style), drawn from the one display
+            // projection the CLI and desktop render: its lines, numbers and
+            // highlight come from the model; only the terminal width of the
+            // text before and under the highlight is measured here.
+            if let Ok(ctx) = error.context() {
                 all_lines.push(Line::from(""));
-
-                let mut byte_offset = 0usize;
-                for (i, src_line) in source_lines.iter().enumerate() {
-                    let line_start = byte_offset;
-                    let line_end = byte_offset + src_line.len();
-                    let line_num = context_line + i;
-
-                    let line_span_start = span_start.max(line_start).saturating_sub(line_start);
-                    let line_span_end = span_end.min(line_end).saturating_sub(line_start);
-
-                    let (display_spans, display_offset, display_length) =
-                        process_source_line_for_display(src_line, line_span_start, line_span_end);
-
-                    let line_num_prefix = format!("    {} ", line_num);
-                    let mut source_spans = vec![Span::styled(
-                        format!("{}│ ", line_num_prefix),
-                        Style::default().fg(color_line_num),
-                    )];
-                    source_spans.extend(display_spans);
-                    all_lines.push(Line::from(source_spans));
-
-                    if span_start < line_end && span_end > line_start {
-                        let line_num_display_width = line_num_prefix.width();
-                        let spaces = " ".repeat(display_offset);
-                        let carets = "^".repeat(display_length.max(1));
-
+                for line in ctx.lines() {
+                    let line_num_prefix = format!("    {} ", line.number());
+                    all_lines.push(Line::from(vec![
+                        Span::styled(
+                            format!("{line_num_prefix}│ "),
+                            Style::default().fg(color_line_num),
+                        ),
+                        Span::raw(line.text().to_owned()),
+                    ]));
+                    if let Some((before, highlighted)) = line.highlight() {
                         all_lines.push(Line::from(vec![
-                            Span::raw(" ".repeat(line_num_display_width)),
+                            Span::raw(" ".repeat(line_num_prefix.width())),
                             Span::raw("│ "),
                             Span::styled(
-                                format!("{}{}", spaces, carets),
+                                format!(
+                                    "{}{}",
+                                    " ".repeat(before.width()),
+                                    "^".repeat(highlighted.width().max(1))
+                                ),
                                 Style::default()
                                     .fg(color_caret)
                                     .add_modifier(Modifier::BOLD),
                             ),
                         ]));
                     }
-
-                    byte_offset = line_end + 1;
                 }
             }
 

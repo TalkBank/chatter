@@ -1,35 +1,101 @@
-//! Place each recorded timing slot against the required words and optional
-//! untranscribed stretches of the producing main tier.
+//! Place a `%wor` tier on its main tier: compare the word counts, and place
+//! each written `xxx`, `yyy` or `www` on the main tier's marker of its kind.
+//!
+//! Words need no placement of their own. Once the two tiers have the same
+//! number of words, the n-th `%wor` word times the n-th main-tier word, so a
+//! caller pairs them by position after [`WorPlacement::finish`] has said the
+//! counts agree. What remains to place is the optional markers, and those
+//! are placed by *gap*: a marker written after k `%wor` words can only time
+//! a main-tier marker of the same kind standing after k main-tier words.
+//!
+//! The walk therefore never pairs a word, and cannot fail for a count. The
+//! main tier's word count exists only once the walk has seen every item, so
+//! the count is compared in `finish`, and a count difference takes
+//! precedence over a marker that failed to place: a timed fragment or a
+//! missing filler shifts every later slot and makes the first marker that
+//! collides a symptom.
 
-use std::iter::Peekable;
+use std::cmp::Ordering;
 
-use super::projection::{ProjectedWorStretch, ProjectedWorWord};
+use super::projection::{ProjectedWorStretch, WorMainTierProjectionItem};
 use super::{
-    CountMatchedWorSlot, CountMatchedWorStretch, MainWorSlotCount, MainWorStretchCount,
-    WorSlotMembershipPolicy, WorTierSlotCount, WorTimingDrift, WorUntranscribedPlacement,
+    CountMatchedWorStretch, MainWorSlotCount, MainWorStretchCount, WorSlotMembershipPolicy,
+    WorTierSlotCount, WorTimingDrift, WorTimingMisfit, WorUntranscribedPlacement,
 };
-use crate::model::dependent_tier::wor::WorRecordedSlot;
+use crate::model::dependent_tier::WorItem;
+use crate::model::{Bullet, UntranscribedStatus, WorTier};
 
+/// Whether the current gap's run of main-tier markers has taken a written
+/// marker yet. A run binds all or none of its written markers: once one was
+/// supplied, a later marker of the same run with none written is ambiguous.
 enum StretchRun {
     NoSuppliedSlot,
     Supplied,
 }
 
-enum PlacementFailure {
-    Count,
-    Untranscribed(WorUntranscribedPlacement),
+/// A written marker and its gap: the number of `%wor` words written before it.
+struct RecordedMarker<'source> {
+    gap: usize,
+    kind: UntranscribedStatus,
+    bullet: Option<&'source Bullet>,
 }
 
-enum PlacementState {
-    Matching(StretchRun),
-    Refused(PlacementFailure),
+/// One pass over a `%wor` tier's items: its written markers in tier order,
+/// one held ahead, and the words between them counted, not kept. Reading it
+/// to the end in `finish` completes the word count, so the tier is read once.
+struct GappedMarkers<'source> {
+    items: std::slice::Iter<'source, WorItem>,
+    words: usize,
+    next: Option<RecordedMarker<'source>>,
 }
 
-/// One placed pair. A word pair and a stretch pair are different types, so
-/// neither collector can file one as the other.
-pub(super) enum PlacedWorSlot<'source> {
-    Word(CountMatchedWorSlot<'source>),
-    Stretch(CountMatchedWorStretch<'source>),
+impl<'source> GappedMarkers<'source> {
+    fn new(wor: &'source WorTier) -> Self {
+        let mut markers = Self {
+            items: wor.items.iter(),
+            words: 0,
+            next: None,
+        };
+        markers.advance();
+        markers
+    }
+
+    /// Hold the next written marker, counting the words before it.
+    fn advance(&mut self) {
+        self.next = None;
+        for item in self.items.by_ref() {
+            match item {
+                WorItem::Word(_) => self.words += 1,
+                WorItem::Untranscribed(stretch) => {
+                    self.next = Some(RecordedMarker {
+                        gap: self.words,
+                        kind: stretch.kind(),
+                        bullet: stretch.bullet(),
+                    });
+                    return;
+                }
+                WorItem::Separator { .. } => {}
+            }
+        }
+    }
+
+    /// The held marker, taken when `admit` accepts it.
+    fn take_if(
+        &mut self,
+        admit: impl FnOnce(&RecordedMarker<'source>) -> bool,
+    ) -> Option<RecordedMarker<'source>> {
+        let marker = self.next.take_if(|marker| admit(marker))?;
+        self.advance();
+        Some(marker)
+    }
+
+    /// The tier's word count, read to its end.
+    fn word_count(mut self) -> WorTierSlotCount {
+        while self.next.is_some() {
+            self.advance();
+        }
+        WorTierSlotCount(self.words)
+    }
 }
 
 pub(super) struct PlacementCounts {
@@ -37,133 +103,127 @@ pub(super) struct PlacementCounts {
     pub(super) stretches: MainWorStretchCount,
 }
 
-/// Both the allocation-free report and the pair collector consume this same
-/// placement. A run of optional slots can bind all or none of its entries.
-/// A nonempty proper subset lacks a unique assignment.
-pub(super) struct WorPlacement<'source, Slots: Iterator<Item = WorRecordedSlot<'source>>> {
-    recorded: Peekable<Slots>,
-    paired_words: usize,
-    paired_stretches: usize,
+/// Placement of one `%wor` tier, fed every main-tier item in order through
+/// [`Self::observe`]. Both the allocation-free count report and the pair
+/// collector consume this same placement.
+pub(super) struct WorPlacement<'source> {
+    recorded: GappedMarkers<'source>,
+    /// Main-tier words observed so far: the current gap.
+    main_words: usize,
     main_stretches: MainWorStretchCount,
-    state: PlacementState,
+    /// The current run, or why a marker could not be placed. Words are
+    /// still counted after a refusal, for the count comparison.
+    state: Result<StretchRun, WorUntranscribedPlacement>,
 }
 
-impl<'source, Slots: Iterator<Item = WorRecordedSlot<'source>>> WorPlacement<'source, Slots> {
-    pub(super) fn new(recorded: Slots) -> Self {
+impl<'source> WorPlacement<'source> {
+    /// Start placing `wor` on a main tier.
+    pub(super) fn new(wor: &'source WorTier) -> Self {
         Self {
-            recorded: recorded.peekable(),
-            paired_words: 0,
-            paired_stretches: 0,
+            recorded: GappedMarkers::new(wor),
+            main_words: 0,
             main_stretches: MainWorStretchCount(0),
-            state: PlacementState::Matching(StretchRun::NoSuppliedSlot),
+            state: Ok(StretchRun::NoSuppliedSlot),
         }
     }
 
-    /// A required word takes the next recorded word, or placement is refused.
-    pub(super) fn observe_word(
+    /// Observe the main tier's next item; a placed marker goes to `pair`.
+    pub(super) fn observe(
         &mut self,
-        main: ProjectedWorWord<'source>,
-        mut pair: impl FnMut(PlacedWorSlot<'source>),
+        item: WorMainTierProjectionItem<'source>,
+        pair: impl FnMut(CountMatchedWorStretch<'source>),
     ) {
-        let PlacementState::Matching(run) = &mut self.state else {
-            return;
-        };
-        *run = StretchRun::NoSuppliedSlot;
-        match self.recorded.peek().copied() {
-            Some(WorRecordedSlot::Word(recorded)) => {
-                self.recorded.next();
-                self.paired_words += 1;
-                pair(PlacedWorSlot::Word(CountMatchedWorSlot { main, recorded }));
-            }
-            Some(WorRecordedSlot::Untranscribed(..)) => {
-                self.state = PlacementState::Refused(PlacementFailure::Untranscribed(
-                    WorUntranscribedPlacement::Unmatched,
-                ));
-            }
-            None => self.state = PlacementState::Refused(PlacementFailure::Count),
+        match item {
+            WorMainTierProjectionItem::Slot(_) => self.observe_word(),
+            WorMainTierProjectionItem::Stretch(stretch) => self.observe_stretch(stretch, pair),
+            WorMainTierProjectionItem::Separator(..) => {}
         }
     }
 
-    /// An untranscribed stretch takes the next recorded marker of its kind
-    /// if one is written here; an omitted slot is no failure.
-    pub(super) fn observe_stretch(
+    /// A main-tier word closes the current gap.
+    fn observe_word(&mut self) {
+        self.main_words += 1;
+        if let Ok(run) = &mut self.state {
+            *run = StretchRun::NoSuppliedSlot;
+        }
+    }
+
+    /// A main-tier marker takes the written marker of its kind standing in
+    /// the same gap, if one is written; an omitted slot is no failure.
+    fn observe_stretch(
         &mut self,
         main: ProjectedWorStretch<'source>,
-        mut pair: impl FnMut(PlacedWorSlot<'source>),
+        mut pair: impl FnMut(CountMatchedWorStretch<'source>),
     ) {
-        let PlacementState::Matching(run) = &mut self.state else {
+        let index = self.main_stretches.observe_next();
+        let Ok(run) = &mut self.state else {
             return;
         };
-        let index = self.main_stretches.observe_next();
-        match self.recorded.peek().copied() {
-            // A written marker binds only the main-tier marker of its own
-            // kind: `yyy` written where the main tier has `xxx` has no
-            // placement.
-            Some(WorRecordedSlot::Untranscribed(kind, _)) if kind != main.kind() => {
-                self.state = PlacementState::Refused(PlacementFailure::Untranscribed(
-                    WorUntranscribedPlacement::Unmatched,
-                ));
+        let gap = self.main_words;
+        if let Some(marker) = self
+            .recorded
+            .take_if(|marker| marker.gap == gap && marker.kind == main.kind())
+        {
+            *run = StretchRun::Supplied;
+            pair(CountMatchedWorStretch {
+                main,
+                index,
+                bullet: marker.bullet,
+            });
+            return;
+        }
+        match self
+            .recorded
+            .next
+            .as_ref()
+            .map(|marker| marker.gap.cmp(&gap))
+        {
+            // A marker of an earlier gap that no main-tier marker took, or
+            // one of this gap whose kind differs (`yyy` written where the
+            // main tier has `xxx`): neither has a place.
+            Some(Ordering::Less | Ordering::Equal) => {
+                self.state = Err(WorUntranscribedPlacement::Unmatched);
             }
-            Some(WorRecordedSlot::Untranscribed(_, bullet)) => {
-                self.recorded.next();
-                *run = StretchRun::Supplied;
-                self.paired_stretches += 1;
-                pair(PlacedWorSlot::Stretch(CountMatchedWorStretch {
-                    main,
-                    index,
-                    bullet,
-                }));
-            }
-            Some(WorRecordedSlot::Word(_)) | None => {
-                if matches!(run, StretchRun::Supplied) {
-                    self.state = PlacementState::Refused(PlacementFailure::Untranscribed(
-                        WorUntranscribedPlacement::Ambiguous,
-                    ));
-                }
-            }
+            // Nothing written in this gap: omitted, unless an earlier marker
+            // of the same run was written.
+            Some(Ordering::Greater) | None => match run {
+                StretchRun::Supplied => self.state = Err(WorUntranscribedPlacement::Ambiguous),
+                StretchRun::NoSuppliedSlot => {}
+            },
         }
     }
 
-    /// Retain the distinct word and stretch populations after unique placement.
+    /// The counts of a placed tier, or why it cannot be placed: a word count
+    /// difference first, then a marker without a place.
     pub(super) fn finish(
-        mut self,
+        self,
         policy: WorSlotMembershipPolicy,
-        lexical_count: MainWorSlotCount,
     ) -> Result<PlacementCounts, WorTimingDrift> {
-        let failure = match self.state {
-            PlacementState::Refused(failure) => failure,
-            PlacementState::Matching(_) => match self.recorded.peek() {
-                None => {
-                    return Ok(PlacementCounts {
-                        words: MainWorSlotCount(self.paired_words),
-                        stretches: self.main_stretches,
-                    });
-                }
-                Some(WorRecordedSlot::Untranscribed(..)) => {
-                    PlacementFailure::Untranscribed(WorUntranscribedPlacement::Unmatched)
-                }
-                Some(WorRecordedSlot::Word(_)) => PlacementFailure::Count,
-            },
+        let main_count = MainWorSlotCount(self.main_words);
+        let refusal = match self.state {
+            Err(refusal) => Some(refusal),
+            // A marker still held after the main tier's last marker has no place.
+            Ok(_) => self
+                .recorded
+                .next
+                .as_ref()
+                .map(|_| WorUntranscribedPlacement::Unmatched),
         };
-        let (mut words, mut stretches) = (self.paired_words, self.paired_stretches);
-        for slot in self.recorded {
-            match slot {
-                WorRecordedSlot::Word(_) => words += 1,
-                WorRecordedSlot::Untranscribed(..) => stretches += 1,
-            }
-        }
-        Err(WorTimingDrift {
+        let wor_words = self.recorded.word_count();
+        let drift = |misfit| WorTimingDrift {
             policy,
-            main_count: lexical_count,
-            wor_count: WorTierSlotCount(match failure {
-                PlacementFailure::Count => words,
-                // The refusal is about a written marker, so it counts them.
-                PlacementFailure::Untranscribed(_) => words + stretches,
+            main_count,
+            misfit,
+        };
+        if wor_words.get() != main_count.get() {
+            return Err(drift(WorTimingMisfit::WordCount(wor_words)));
+        }
+        match refusal {
+            Some(refusal) => Err(drift(WorTimingMisfit::Untranscribed(refusal))),
+            None => Ok(PlacementCounts {
+                words: main_count,
+                stretches: self.main_stretches,
             }),
-            unintelligible: match failure {
-                PlacementFailure::Count => None,
-                PlacementFailure::Untranscribed(reason) => Some(reason),
-            },
-        })
+        }
     }
 }

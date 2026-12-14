@@ -606,25 +606,6 @@
     }
   },
   {
-    "type": "base_annotations",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "base_annotation",
-          "named": true
-        },
-        {
-          "type": "whitespaces",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "base_content_item",
     "named": true,
     "fields": {},
@@ -649,7 +630,7 @@
           "named": true
         },
         {
-          "type": "nonword_with_optional_annotations",
+          "type": "nonword",
           "named": true
         },
         {
@@ -661,15 +642,15 @@
           "named": true
         },
         {
+          "type": "standalone_word",
+          "named": true
+        },
+        {
           "type": "underline_begin",
           "named": true
         },
         {
           "type": "underline_end",
-          "named": true
-        },
-        {
-          "type": "word_with_optional_annotations",
           "named": true
         }
       ]
@@ -1084,7 +1065,7 @@
           "named": true
         },
         {
-          "type": "group_with_annotations",
+          "type": "group",
           "named": true
         },
         {
@@ -1104,7 +1085,7 @@
           "named": true
         },
         {
-          "type": "quotation_with_optional_annotations",
+          "type": "quotation",
           "named": true
         }
       ]
@@ -1119,6 +1100,10 @@
       "required": true,
       "types": [
         {
+          "type": "base_annotation",
+          "named": true
+        },
+        {
           "type": "content_item",
           "named": true
         },
@@ -1127,7 +1112,23 @@
           "named": true
         },
         {
+          "type": "postcode",
+          "named": true
+        },
+        {
+          "type": "replacement",
+          "named": true
+        },
+        {
           "type": "separator",
+          "named": true
+        },
+        {
+          "type": "terminator",
+          "named": true
+        },
+        {
+          "type": "unknown_bracketed_code",
           "named": true
         },
         {
@@ -1419,25 +1420,6 @@
         },
         {
           "type": "tier_sep",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "final_codes",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "postcode",
-          "named": true
-        },
-        {
-          "type": "whitespaces",
           "named": true
         }
       ]
@@ -1776,19 +1758,9 @@
     }
   },
   {
-    "type": "group_with_annotations",
+    "type": "group",
     "named": true,
     "fields": {
-      "annotations": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "base_annotations",
-            "named": true
-          }
-        ]
-      },
       "content": {
         "multiple": false,
         "required": true,
@@ -3000,32 +2972,6 @@
     }
   },
   {
-    "type": "nonword_with_optional_annotations",
-    "named": true,
-    "fields": {
-      "annotations": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "base_annotations",
-            "named": true
-          }
-        ]
-      },
-      "nonword": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "nonword",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
     "type": "number_header",
     "named": true,
     "fields": {},
@@ -3703,32 +3649,6 @@
     }
   },
   {
-    "type": "quotation_with_optional_annotations",
-    "named": true,
-    "fields": {
-      "annotations": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "base_annotations",
-            "named": true
-          }
-        ]
-      },
-      "quotation": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "quotation",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
     "type": "recording_quality_header",
     "named": true,
     "fields": {},
@@ -3773,29 +3693,28 @@
   {
     "type": "replacement",
     "named": true,
-    "fields": {},
+    "fields": {
+      "word": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "standalone_word",
+            "named": true
+          }
+        ]
+      }
+    },
     "children": {
       "multiple": true,
       "required": true,
       "types": [
-        {
-          "type": "colon",
-          "named": true
-        },
-        {
-          "type": "left_bracket",
-          "named": true
-        },
         {
           "type": "padded_right_bracket",
           "named": true
         },
         {
           "type": "right_bracket",
-          "named": true
-        },
-        {
-          "type": "standalone_word",
           "named": true
         },
         {
@@ -4600,6 +4519,32 @@
     "fields": {}
   },
   {
+    "type": "unknown_bracketed_code",
+    "named": true,
+    "fields": {
+      "marker": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "unknown_code_marker",
+            "named": true
+          }
+        ]
+      },
+      "rest": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "unknown_code_rest",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "unsupported_dependent_tier",
     "named": true,
     "fields": {},
@@ -4703,31 +4648,11 @@
     "named": true,
     "fields": {},
     "children": {
-      "multiple": true,
+      "multiple": false,
       "required": true,
       "types": [
         {
-          "type": "bullet",
-          "named": true
-        },
-        {
-          "type": "bullet_separator",
-          "named": true
-        },
-        {
-          "type": "final_codes",
-          "named": true
-        },
-        {
           "type": "newline",
-          "named": true
-        },
-        {
-          "type": "terminator",
-          "named": true
-        },
-        {
-          "type": "whitespaces",
           "named": true
         }
       ]
@@ -5010,52 +4935,6 @@
     "fields": {}
   },
   {
-    "type": "word_with_optional_annotations",
-    "named": true,
-    "fields": {
-      "annotations": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "base_annotations",
-            "named": true
-          }
-        ]
-      },
-      "replacement": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "replacement",
-            "named": true
-          }
-        ]
-      },
-      "word": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "standalone_word",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "whitespaces",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "x_dependent_tier",
     "named": true,
     "fields": {},
@@ -5171,6 +5050,10 @@
     "named": false
   },
   {
+    "type": "[:",
+    "named": false
+  },
+  {
     "type": "[=",
     "named": false
   },
@@ -5256,10 +5139,6 @@
   },
   {
     "type": "broken_question",
-    "named": true
-  },
-  {
-    "type": "bullet_separator",
     "named": true
   },
   {
@@ -5520,10 +5399,6 @@
   },
   {
     "type": "languages_prefix",
-    "named": true
-  },
-  {
-    "type": "left_bracket",
     "named": true
   },
   {
@@ -5964,6 +5839,14 @@
   },
   {
     "type": "underline_end",
+    "named": true
+  },
+  {
+    "type": "unknown_code_marker",
+    "named": true
+  },
+  {
+    "type": "unknown_code_rest",
     "named": true
   },
   {

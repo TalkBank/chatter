@@ -53,7 +53,7 @@ impl<'a> CacheBinding<'a> {
         Some(Self {
             access,
             stored: source.stored,
-            hash: ContentHash::of(source.text.as_bytes()),
+            hash: ContentHash::of(source.text().as_bytes()),
             alignment,
         })
     }

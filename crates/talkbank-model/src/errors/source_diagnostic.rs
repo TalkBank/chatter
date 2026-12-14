@@ -53,8 +53,9 @@ pub struct DiagnosticPresentation {
 
 /// A source window in display coordinates, with a mandatory first file line.
 ///
-/// Unlike producer `ErrorContext`, this has no optional line offset or partial
-/// snippet state. It cannot be constructed or edited by presentation consumers.
+/// Only presentation builds one, from the file's own source at render time;
+/// no diagnostic carries source text of its own. It cannot be constructed or
+/// edited by presentation consumers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagnosticContext {
     pub(super) source_text: String,
@@ -78,24 +79,114 @@ impl DiagnosticContext {
     pub const fn first_line(&self) -> usize {
         self.first_line.get()
     }
+
+    /// The window's lines in order, split by the same LF, CRLF and CR rule as
+    /// every line number Chatter reports, each with its file line number and
+    /// the part of the primary span that falls on it. A surface that draws
+    /// the snippet itself (the TUI) reads this instead of mapping the source
+    /// a second time; it only has to measure the highlight's terminal width.
+    pub fn lines(&self) -> impl Iterator<Item = ContextLine<'_>> {
+        let span = self.span;
+        let mut number = Some(self.first_line);
+        super::physical_lines::PhysicalLines::new(&self.source_text).map_while(move |line| {
+            // A window past `usize::MAX` lines cannot exist; stop rather than wrap.
+            let this = number?;
+            number = this.checked_add(1);
+            Some(ContextLine {
+                number: this,
+                text: line.text(),
+                highlight: highlight_on(span, &line),
+            })
+        })
+    }
 }
 
-impl miette::SourceCode for DiagnosticContext {
-    fn read_span<'a>(
-        &'a self,
-        span: &miette::SourceSpan,
-        context_lines_before: usize,
-        context_lines_after: usize,
-    ) -> Result<Box<dyn miette::SpanContents<'a> + 'a>, miette::MietteError> {
-        super::context::read_source_span(
-            "input",
-            &self.source_text,
-            self.first_line,
-            span,
-            context_lines_before,
-            context_lines_after,
+/// The part of `span` on `line` of the display text: the line's text before
+/// it and the highlighted text. A zero-width span, or one that begins on the
+/// line's terminator, highlights an empty point on its own line.
+fn highlight_on<'a>(
+    span: DisplaySpan,
+    line: &super::physical_lines::PhysicalLine<'a>,
+) -> Option<(&'a str, &'a str)> {
+    let from = span.start().max(line.start());
+    let to = span.end().min(line.end());
+    let starts_here = (line.start()..=line.end()).contains(&span.start());
+    (from < to || (from == to && starts_here)).then(|| {
+        let text = line.text();
+        (
+            &text[..from - line.start()],
+            &text[from - line.start()..to - line.start()],
         )
+    })
+}
+
+/// One line of a [`DiagnosticContext`] window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextLine<'a> {
+    number: NonZeroUsize,
+    text: &'a str,
+    highlight: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> ContextLine<'a> {
+    /// One-based line number in the file.
+    #[must_use]
+    pub const fn number(&self) -> NonZeroUsize {
+        self.number
     }
+
+    /// The line's display text, without its terminator.
+    #[must_use]
+    pub const fn text(&self) -> &'a str {
+        self.text
+    }
+
+    /// The text before the highlight and the highlighted text, when the
+    /// primary span falls on this line. The highlighted text is empty for a
+    /// zero-width span.
+    #[must_use]
+    pub const fn highlight(&self) -> Option<(&'a str, &'a str)> {
+        self.highlight
+    }
+}
+
+/// Read a borrowed snippet of the display window, numbered from the file's
+/// own first line and labelled with the file's name.
+fn read_source_span<'a>(
+    name: &str,
+    source: &'a str,
+    line_offset: NonZeroUsize,
+    span: &miette::SourceSpan,
+    context_lines_before: usize,
+    context_lines_after: usize,
+) -> Result<Box<dyn miette::SpanContents<'a> + 'a>, miette::MietteError> {
+    let contents = miette::SourceCode::read_span(
+        source.as_bytes(),
+        span,
+        context_lines_before,
+        context_lines_after,
+    )?;
+    let line = (line_offset.get() - 1)
+        .checked_add(contents.line())
+        .ok_or(miette::MietteError::OutOfBounds)?;
+    // Handlers add one-based line numbers and walk the entire returned context.
+    // miette's line_count counts separators, not a final unterminated line.
+    let trailing_line = usize::from(!matches!(contents.data().last(), Some(b'\n' | b'\r')));
+    let extent = contents
+        .line_count()
+        .checked_add(trailing_line)
+        .ok_or(miette::MietteError::OutOfBounds)?
+        .max(1);
+    line.checked_add(extent)
+        .ok_or(miette::MietteError::OutOfBounds)?;
+    Ok(Box::new(miette::MietteSpanContents::new_named(
+        name.to_owned(),
+        contents.data(),
+        *contents.span(),
+        line,
+        contents.column(),
+        contents.line_count(),
+    )))
 }
 
 /// A range in projected display text, not in the original source.
@@ -211,9 +302,19 @@ impl fmt::Debug for DiagnosticPresentation {
 /// A different same-length source may contain admissible but unrelated ranges.
 ///
 /// ```compile_fail
-/// # use talkbank_model::{SourceDiagnostic, SourceIndex, enhance_errors_with_index};
-/// # fn project_again(display: SourceDiagnostic, index: &SourceIndex<'_>) {
-/// enhance_errors_with_index(&[display], index);
+/// # use talkbank_model::{SourceDiagnostic, SourceName, enhance_errors_with_source};
+/// # fn project_again(display: SourceDiagnostic, source: &str) {
+/// enhance_errors_with_source(&[display], source, SourceName::new("again.cha"));
+/// # }
+/// ```
+///
+/// A projected diagnostic cannot be given a name after the fact: only the
+/// owner of a source and its name makes a [`NamedDiagnostic`].
+///
+/// ```compile_fail,E0624
+/// # use talkbank_model::{SourceDiagnostic, SourceName};
+/// # fn rename(display: SourceDiagnostic) {
+/// let _ = display.named(SourceName::new("another-file.cha"));
 /// # }
 /// ```
 #[derive(Debug, Clone, PartialEq)]
@@ -227,14 +328,7 @@ impl SourceDiagnostic {
     /// the original diagnostic and exposes no guessed source coordinates.
     #[must_use]
     pub fn with_index(original: ParseError, index: &SourceIndex<'_>) -> Self {
-        Self::with_geometry(original, index.geometry())
-    }
-
-    pub(super) fn with_geometry(
-        original: ParseError,
-        geometry: super::line_map::SourceGeometry<'_>,
-    ) -> Self {
-        let presentation = super::enhance::project(&original, geometry, None);
+        let presentation = super::enhance::project(&original, index, None);
         Self {
             original,
             presentation,
@@ -243,9 +337,8 @@ impl SourceDiagnostic {
 
     /// Only a source-owned positioned batch lends its admitted coordinates.
     pub(super) fn with_positioned(finding: PositionedFinding<'_>) -> Self {
-        let (original, geometry) = finding.evidence();
-        let presentation =
-            super::enhance::project(&original, geometry, original.location.position());
+        let (original, index) = finding.evidence();
+        let presentation = super::enhance::project(&original, &index, original.location.position());
         Self {
             original: original.into_owned(),
             presentation,
@@ -298,21 +391,162 @@ impl fmt::Display for SourceDiagnostic {
 
 impl std::error::Error for SourceDiagnostic {}
 
-impl Diagnostic for SourceDiagnostic {
+impl SourceDiagnostic {
+    /// Attach the name of the source this diagnostic was projected from.
+    /// Private to the errors module: only an owner that holds the source
+    /// and its name together (a [`NamedSource`], or a display iterator made
+    /// from one) names a diagnostic, so no caller can pair one file's
+    /// findings with another file's name.
+    pub(super) fn named(self, name: SourceName) -> NamedDiagnostic {
+        NamedDiagnostic {
+            diagnostic: self,
+            name,
+        }
+    }
+}
+
+/// The name a person knows a source by, usually its path, shown in the
+/// header of every snippet taken from it. One per file, shared by every
+/// diagnostic in it: cloning shares the one allocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceName(std::sync::Arc<str>);
+
+impl SourceName {
+    /// A name as given, for a source that is not a file on disk.
+    #[must_use]
+    pub fn new(name: &str) -> Self {
+        Self(name.into())
+    }
+
+    /// The name of a file, as its path is written for people. For display
+    /// only, never an identity or a lookup key.
+    #[must_use]
+    pub fn of_path(path: &std::path::Path) -> Self {
+        Self(path.display().to_string().into())
+    }
+
+    /// The name as it is shown.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A source text and the name a person knows it by, paired once, where the
+/// text is read (from its path, or as a named input). Every diagnostic
+/// shown from this text takes its name from here, so the snippet and the
+/// file name in its header cannot come from two different files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedSource {
+    name: SourceName,
+    text: String,
+}
+
+impl NamedSource {
+    /// Pair a text with its name.
+    #[must_use]
+    pub const fn new(name: SourceName, text: String) -> Self {
+        Self { name, text }
+    }
+
+    /// The name shown in every snippet header.
+    #[must_use]
+    pub const fn name(&self) -> &SourceName {
+        &self.name
+    }
+
+    /// The text.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Release the text.
+    #[must_use]
+    pub fn into_text(self) -> String {
+        self.text
+    }
+}
+
+/// The text, so an [`IndexedSource`](super::IndexedSource) can index a
+/// named source and keep its name beside the map.
+impl AsRef<str> for NamedSource {
+    fn as_ref(&self) -> &str {
+        &self.text
+    }
+}
+
+/// A [`SourceDiagnostic`] with the name of its file: what miette renders.
+/// Made only by an owner of the source and its name (see [`NamedSource`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedDiagnostic {
+    diagnostic: SourceDiagnostic,
+    name: SourceName,
+}
+
+impl NamedDiagnostic {
+    /// The projected diagnostic.
+    #[must_use]
+    pub const fn diagnostic(&self) -> &SourceDiagnostic {
+        &self.diagnostic
+    }
+
+    /// Move the diagnostic out, dropping the name.
+    pub fn into_diagnostic(self) -> SourceDiagnostic {
+        self.diagnostic
+    }
+}
+
+impl fmt::Display for NamedDiagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.diagnostic, f)
+    }
+}
+
+impl std::error::Error for NamedDiagnostic {}
+
+impl miette::SourceCode for NamedDiagnostic {
+    fn read_span<'a>(
+        &'a self,
+        span: &miette::SourceSpan,
+        context_lines_before: usize,
+        context_lines_after: usize,
+    ) -> Result<Box<dyn miette::SpanContents<'a> + 'a>, miette::MietteError> {
+        // `source_code` offers this only when the context exists.
+        let context = self
+            .diagnostic
+            .context()
+            .map_err(|_| miette::MietteError::OutOfBounds)?;
+        read_source_span(
+            self.name.as_str(),
+            &context.source_text,
+            context.first_line,
+            span,
+            context_lines_before,
+            context_lines_after,
+        )
+    }
+}
+
+impl Diagnostic for NamedDiagnostic {
     fn code<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
-        Diagnostic::code(self.original())
+        Some(Box::new(self.diagnostic.original().code.as_str()))
     }
     fn severity(&self) -> Option<miette::Severity> {
-        Diagnostic::severity(self.original())
+        Some(self.diagnostic.original().severity().into())
     }
     fn help<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
-        Diagnostic::help(self.original())
+        self.diagnostic
+            .original()
+            .suggestion
+            .as_ref()
+            .map(|suggestion| Box::new(suggestion) as Box<dyn fmt::Display>)
     }
     fn url<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
-        Diagnostic::url(self.original())
+        Some(Box::new(self.diagnostic.original().help_url()))
     }
     fn labels(&self) -> Option<Box<dyn Iterator<Item = miette::LabeledSpan> + '_>> {
-        let p = match self.presentation() {
+        let p = match self.diagnostic.presentation() {
             Ok(p) => p,
             Err(_) => return None,
         };
@@ -327,8 +561,9 @@ impl Diagnostic for SourceDiagnostic {
         ))
     }
     fn source_code(&self) -> Option<&dyn miette::SourceCode> {
-        self.context()
+        self.diagnostic
+            .context()
             .ok()
-            .map(|context| context as &dyn miette::SourceCode)
+            .map(|_| self as &dyn miette::SourceCode)
     }
 }

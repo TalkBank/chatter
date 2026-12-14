@@ -16,7 +16,7 @@
 use super::lowering_lines::{HeldLines, LineSink, RecoveryPlace};
 use super::plan_decision::{PlanDecision, PlanEntry};
 use crate::CstFailure;
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ParseError};
 use crate::generated_views::PlacedWalk;
 use crate::generated_views::{
     AsRawNode, BeginHeaderNode, BlankLineNode, EndHeaderNode, LineNode, MainTierNode, Placement,
@@ -24,7 +24,6 @@ use crate::generated_views::{
     UnsupportedLineNode, Utf8HeaderNode, UtteranceNode, Verdict, line as line_view,
 };
 use crate::model::Header;
-use crate::node_types::{BLANK_LINE, UNSUPPORTED_LINE};
 use crate::parser::ChildCapacity;
 use crate::parser::chat_file_parser::header_parser::{handle_pre_begin_header, parse_header_node};
 use crate::parser::chat_file_parser::utterance_parser::{
@@ -39,6 +38,7 @@ use crate::parser::typed_cst::Classified;
 use crate::parser::typed_cst::{report_cst_failure, selected_view_member};
 use talkbank_model::model::UnreadableLine;
 use talkbank_model::{DocumentLines, ParseOutcome, Span};
+use tree_sitter::TreeCursor;
 
 /// Parser-state for the document/line entry point.
 ///
@@ -64,13 +64,14 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
         root: crate::parser::document_root::DocumentRoot<'a>,
         errors: &S,
         entry: PlanEntry<'_, P>,
+        cursor: &mut TreeCursor<'a>,
     ) -> (DocumentLines, P::Lowered) {
         match entry {
-            PlanEntry::Decided(plan) => P::lower_direct(root, errors, plan),
+            PlanEntry::Decided(plan) => P::lower_direct(root, errors, plan, cursor),
             PlanEntry::AfterHeaders(select) => {
                 let mut held = HeldLines::with_capacity(ChildCapacity::for_node(root.node()));
-                DocumentLowering::walk(root, errors, &mut held);
-                held.lower(errors, select)
+                DocumentLowering::walk(root, errors, &mut held, cursor);
+                held.lower(errors, select, cursor)
             }
         }
     }
@@ -80,6 +81,7 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
         root: crate::parser::document_root::DocumentRoot<'a>,
         errors: &S,
         lines: &mut dyn LineSink<'a>,
+        cursor: &mut TreeCursor<'a>,
     ) {
         let mut lowering = DocumentLowering {
             errors,
@@ -88,25 +90,28 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
             recovered_end_candidate: None,
         };
         let root_node = root.node();
-        let source = root.source();
-        if let Err(error) = root.for_each_part(|part| match part {
+        if let Err(error) = root.for_each_part(cursor, |part, cursor| match part {
             crate::parser::document_root::DocumentPart::Document(view) => {
-                lowering.lower_document(view.walk());
+                lowering.lower_document(view.walk(), cursor);
             }
             crate::parser::document_root::DocumentPart::Recovered(view) => {
-                lowering.lower_document(view.walk());
+                lowering.lower_document(view.walk(), cursor);
             }
             crate::parser::document_root::DocumentPart::Recovery(node) => {
                 lowering.handle_bound_top_level_error(node);
             }
         }) {
-            crate::parser::typed_cst::report_cst_failure(root_node, source, error, errors);
+            crate::parser::typed_cst::report_cst_failure(root_node, error, errors);
         }
     }
 
     /// Consume placed lines and report direct ERROR siblings in source order.
     /// Displaced terminal tokens retain the same source for the EOF policy.
-    fn lower_document<O>(&mut self, walk: &PlacedWalk<SourceSlice<'a, 'a>, O>) {
+    fn lower_document<O>(
+        &mut self,
+        walk: &PlacedWalk<SourceSlice<'a, 'a>, O>,
+        cursor: &mut TreeCursor<'a>,
+    ) {
         self.report_duplicate_end_headers(walk.source().source());
         let mut end = None;
         let mut unexpected = Vec::new();
@@ -122,15 +127,14 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
                         self.lines.header(span, Header::End);
                         end = Some(span);
                     } else if let Some(line) = child.typed::<LineNode>() {
-                        self.dispatch_line(line);
+                        self.dispatch_line(line, cursor);
                     } else if let Some(header) = Classified::<PreBeginHeaderChoice>::of(child) {
-                        handle_pre_begin_header(header, self.errors, |span, model| {
+                        handle_pre_begin_header(header, self.errors, cursor, |span, model| {
                             self.lines.header(span, model);
                         });
                     } else {
                         report_cst_failure(
                             child.raw_node(),
-                            child.source(),
                             CstFailure::DeterministicRuleMismatch {
                                 rule: "full_document",
                             },
@@ -153,10 +157,15 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
             self.recovered_end = Some(span);
             self.lines.header(span, Header::End);
         }
-        self.lower_displaced(&unexpected, end);
+        self.lower_displaced(&unexpected, end, cursor);
     }
 
-    fn lower_displaced(&mut self, unexpected: &[SourceSlice<'a, 'a>], end: Option<Span>) {
+    fn lower_displaced(
+        &mut self,
+        unexpected: &[SourceSlice<'a, 'a>],
+        end: Option<Span>,
+        cursor: &mut TreeCursor<'a>,
+    ) {
         let end_absent = end.is_none() && self.recovered_end.is_none();
         for (index, field) in unexpected.iter().copied().enumerate() {
             let span = span_of(field.raw_node());
@@ -173,14 +182,9 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
             }
             if self.recovered_end.is_some() {
                 let span = span_of(field.raw_node());
-                let text = field
-                    .source()
-                    .get(span.to_range())
-                    .unwrap_or("line after @End");
                 self.errors.report(ParseError::new(
                     ErrorCode::UnparsableContent,
                     DiagnosticLocation::new(span),
-                    ErrorContext::new(field.source(), span, text),
                     "Content follows the explicit @End boundary".to_string(),
                 ));
                 self.keep_unreadable(field.source(), span.to_range());
@@ -192,7 +196,7 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
                 let refused = flattened
                     .refused_last_line(unexpected.iter().skip(index).map(|f| f.raw_node()))
                     .filter(|_| end_absent);
-                let lowered = recover_flattened_main_tier(flattened, self.errors, refused);
+                let lowered = recover_flattened_main_tier(flattened, self.errors, refused, cursor);
                 self.lower_terminal_main(field, extent, lowered);
                 // A recognized flat tier owns the complete remaining suffix.
                 break;
@@ -203,7 +207,7 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
             {
                 let refused =
                     refused_last_line(main.raw_node(), main.source()).filter(|_| end_absent);
-                let lowered = recover_wrapped_main_tier(main, self.errors, refused);
+                let lowered = recover_wrapped_main_tier(main, self.errors, refused, cursor);
                 self.lower_terminal_main(field, node.byte_range(), lowered);
                 continue;
             }
@@ -244,7 +248,6 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
                         self.errors.report(ParseError::new(
                             ErrorCode::DuplicateHeader,
                             DiagnosticLocation::new(span),
-                            ErrorContext::new(source, span, "@End"),
                             "Duplicate @End header".to_string(),
                         ));
                     }
@@ -266,7 +269,6 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
                 self.errors.report(ParseError::new(
                     ErrorCode::DuplicateHeader,
                     DiagnosticLocation::new(span),
-                    ErrorContext::new(source, span, "@End"),
                     "Duplicate @End header".to_string(),
                 ));
             }
@@ -304,24 +306,14 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
             }
             Ok(None) => {}
             Err(error) => {
-                crate::parser::typed_cst::report_cst_failure(
-                    bound.raw_node(),
-                    bound.source(),
-                    error,
-                    self.errors,
-                );
+                crate::parser::typed_cst::report_cst_failure(bound.raw_node(), error, self.errors);
                 return;
             }
         }
         let tier = match super::recovered_tier::read(bound) {
             Ok(tier) => tier,
             Err(error) => {
-                crate::parser::typed_cst::report_cst_failure(
-                    bound.raw_node(),
-                    bound.source(),
-                    error,
-                    self.errors,
-                );
+                crate::parser::typed_cst::report_cst_failure(bound.raw_node(), error, self.errors);
                 return;
             }
         };
@@ -344,28 +336,31 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
     }
 
     /// Lower the selected line content and its unplaced recovery from one walk.
-    fn dispatch_line(&mut self, line: SourceBound<'a, 'a, LineNode<'a>>) {
+    fn dispatch_line(
+        &mut self,
+        line: SourceBound<'a, 'a, LineNode<'a>>,
+        cursor: &mut TreeCursor<'a>,
+    ) {
         const RULE: &str = "line";
-        let view =
-            crate::generated_views::line::SourceView::of(line).map_err(crate::CstFailure::from);
+        let view = crate::generated_views::line::SourceView::of(line, cursor)
+            .map_err(crate::CstFailure::from);
         let view = match view {
             Ok(view) => view,
             Err(fault) => {
-                report_cst_failure(line.raw_node(), line.source(), fault, self.errors);
+                report_cst_failure(line.raw_node(), fault, self.errors);
                 return;
             }
         };
         if view.walk().verdict() == Verdict::Disagrees && !line.raw_node().has_error() {
             report_cst_failure(
                 line.raw_node(),
-                line.source(),
                 CstFailure::DeterministicRuleMismatch { rule: RULE },
                 self.errors,
             );
             return;
         }
-        if let Err(fault) = self.lower_line_choice(view.body()) {
-            report_cst_failure(line.raw_node(), line.source(), fault, self.errors);
+        if let Err(fault) = self.lower_line_choice(view.body(), cursor) {
+            report_cst_failure(line.raw_node(), fault, self.errors);
         }
         for &(child, placement) in view.walk().children() {
             match placement {
@@ -386,12 +381,13 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
     fn lower_line_choice(
         &mut self,
         choice: line_view::Choice0<SourceSlice<'a, 'a>>,
+        cursor: &mut TreeCursor<'a>,
     ) -> Result<(), CstFailure> {
         const RULE: &str = "line";
         match choice {
             line_view::Choice0::Alternative0(SourceSelectedMember::Present(header)) => {
                 let node = header.raw_node();
-                match parse_header_node(header, self.errors) {
+                match parse_header_node(header, self.errors, cursor) {
                     ParseOutcome::Parsed(model) => self.lines.header(span_of(node), model),
                     ParseOutcome::Rejected => {
                         self.keep_unreadable(header.source(), node.byte_range())
@@ -400,7 +396,7 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
             }
             line_view::Choice0::Alternative1(member @ SourceSelectedMember::Present(_)) => {
                 let utterance = selected_view_member::<UtteranceNode>(member, RULE)?;
-                self.lines.utterance(utterance);
+                self.lines.utterance(utterance, cursor);
             }
             line_view::Choice0::Alternative2(member @ SourceSelectedMember::Present(_)) => {
                 let blank = selected_view_member::<BlankLineNode>(member, RULE)?;
@@ -454,11 +450,6 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
             self.errors.report(ParseError::new(
                 ErrorCode::BlankLineNotAllowed,
                 DiagnosticLocation::from_offsets(start, node.end_byte()),
-                ErrorContext::new(
-                    source,
-                    talkbank_model::Span::new(start, node.end_byte()),
-                    BLANK_LINE,
-                ),
                 "Blank lines are not allowed".to_string(),
             ));
             // The refused blank line stays in the model as an
@@ -484,7 +475,6 @@ impl<'a, S: talkbank_model::FunnelSink> DocumentLowering<'a, '_, '_, S> {
             ParseError::new(
                 ErrorCode::UnexpectedLineType,
                 DiagnosticLocation::new(line_span),
-                ErrorContext::new(line.source(), line_span, UNSUPPORTED_LINE),
                 message,
             )
         };

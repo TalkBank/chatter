@@ -7,7 +7,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use miette::{GraphicalReportHandler, GraphicalTheme, Report};
-use talkbank_model::SourceDiagnostic;
+use talkbank_model::{NamedDiagnostic, SourceDiagnostic};
 
 /// Both display forms of one projected diagnostic. The ANSI form is
 /// present by construction for consumers that convert it to HTML.
@@ -20,34 +20,36 @@ pub struct RenderedDiagnostic {
     pub ansi: String,
 }
 
-/// Stream console reports from one source index. Each completed projection
+/// Stream console reports from one source's display projection, each
+/// snippet headed by the name its source carries. Each completed projection
 /// moves into miette, which owns it until its text has been formatted.
 pub fn render_text_diagnostics(
-    findings: impl Iterator<Item = SourceDiagnostic>,
+    findings: impl Iterator<Item = NamedDiagnostic>,
 ) -> impl Iterator<Item = String> {
     findings.map(render_text)
 }
 
-/// Produce the two display forms from the same source projection. The
-/// consumer receives the checked evidence needed for navigation.
+/// Produce the two display forms from the same source projection, each
+/// snippet headed by the name its source carries. The consumer receives the
+/// checked evidence needed for navigation.
 pub fn render_text_and_ansi_diagnostics(
-    findings: impl Iterator<Item = SourceDiagnostic>,
+    findings: impl Iterator<Item = NamedDiagnostic>,
 ) -> impl Iterator<Item = RenderedDiagnostic> {
-    findings.map(|error| RenderedDiagnostic {
-        text: render_text(error.clone()),
-        ansi: render_error_with_miette(&error),
-        error,
+    findings.map(|named| RenderedDiagnostic {
+        ansi: render_error_with_miette(&named),
+        text: render_text(named.clone()),
+        error: named.into_diagnostic(),
     })
 }
 
-fn render_text(error: SourceDiagnostic) -> String {
+fn render_text(error: NamedDiagnostic) -> String {
     format!("{:?}", Report::new(error))
 }
 
 /// Render an already checked diagnostic. Reusing it is safe and idempotent.
 /// A failed graphical render discards its partial output before returning the
 /// diagnostic's plain message.
-pub fn render_error_with_miette(error: &SourceDiagnostic) -> String {
+pub fn render_error_with_miette(error: &NamedDiagnostic) -> String {
     let mut output = String::new();
     let handler = GraphicalReportHandler::new_themed(GraphicalTheme::unicode())
         .with_links(false)

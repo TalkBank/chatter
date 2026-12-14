@@ -2,7 +2,7 @@
 
 use talkbank_model::Header;
 use talkbank_parser::generated_views::{
-    IdHeaderNode, ParticipantsHeaderNode, SourceSlice, Verdict,
+    AsRawNode, IdHeaderNode, ParticipantsHeaderNode, SourceSlice, Verdict,
 };
 
 use super::{FreeTextDecision, PseudonymizationInput};
@@ -96,13 +96,17 @@ pub(super) fn plan<'input>(
         })
         .map_err(|_| HeaderFieldRefusal)?
         .ok_or(HeaderFieldRefusal)?;
+        let mut cursor = raw.raw_node().walk();
         if matches!(header, Header::Participants { .. }) {
             let header = raw
                 .typed::<talkbank_parser::generated_views::ParticipantsHeaderNode>()
                 .ok_or(HeaderFieldRefusal)
                 .and_then(|typed| {
-                    talkbank_parser::generated_views::participants_header::SourceView::of(typed)
-                        .map_err(|_| HeaderFieldRefusal)
+                    talkbank_parser::generated_views::participants_header::SourceView::of(
+                        typed,
+                        &mut cursor,
+                    )
+                    .map_err(|_| HeaderFieldRefusal)
                 })?;
             if header.walk().verdict() != Verdict::Clean {
                 return Err(HeaderFieldRefusal);
@@ -111,9 +115,11 @@ pub(super) fn plan<'input>(
                 talkbank_parser::generated_views::ParticipantsContentsNode,
             >(header.body().participants_contents())
             .ok_or(HeaderFieldRefusal)?;
-            let contents =
-                talkbank_parser::generated_views::participants_contents::SourceView::of(contents)
-                    .map_err(|_| HeaderFieldRefusal)?;
+            let contents = talkbank_parser::generated_views::participants_contents::SourceView::of(
+                contents,
+                &mut cursor,
+            )
+            .map_err(|_| HeaderFieldRefusal)?;
             if contents.walk().verdict() != Verdict::Clean {
                 return Err(HeaderFieldRefusal);
             }
@@ -134,7 +140,7 @@ pub(super) fn plan<'input>(
             .typed::<talkbank_parser::generated_views::IdHeaderNode>()
             .ok_or(HeaderFieldRefusal)
             .and_then(|typed| {
-                talkbank_parser::generated_views::id_header::SourceView::of(typed)
+                talkbank_parser::generated_views::id_header::SourceView::of(typed, &mut cursor)
                     .map_err(|_| HeaderFieldRefusal)
             })?;
         if header.walk().verdict() != Verdict::Clean {
@@ -145,8 +151,9 @@ pub(super) fn plan<'input>(
                 header.body().id_contents(),
             )
             .ok_or(HeaderFieldRefusal)?;
-        let fields = talkbank_parser::generated_views::id_contents::SourceView::of(contents)
-            .map_err(|_| HeaderFieldRefusal)?;
+        let fields =
+            talkbank_parser::generated_views::id_contents::SourceView::of(contents, &mut cursor)
+                .map_err(|_| HeaderFieldRefusal)?;
         if fields.walk().verdict() != Verdict::Clean {
             return Err(HeaderFieldRefusal);
         }
@@ -189,11 +196,12 @@ fn participant<'input>(
     node: SourceSlice<'input, 'input>,
     findings: &mut Vec<HeaderFieldReview<'input>>,
 ) -> Result<(), HeaderFieldRefusal> {
+    let mut cursor = node.raw_node().walk();
     let fields = node
         .typed::<talkbank_parser::generated_views::ParticipantNode>()
         .ok_or(HeaderFieldRefusal)
         .and_then(|typed| {
-            talkbank_parser::generated_views::participant::SourceView::of(typed)
+            talkbank_parser::generated_views::participant::SourceView::of(typed, &mut cursor)
                 .map_err(|_| HeaderFieldRefusal)
         })?;
     if fields.walk().verdict() != Verdict::Clean {

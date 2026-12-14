@@ -2,7 +2,6 @@
 //!
 
 use super::*;
-use miette::Diagnostic;
 
 // Test state diagnostic-sinks-local: raw diagnostics and synchronized collector and counter
 // adapters are local; channel cases use their own sender and receiver pairs, including a
@@ -16,51 +15,6 @@ use miette::Diagnostic;
 
 // Test concurrency error-pages-read-only: concurrent tests may read the same tracked pages; none
 // writes them.
-
-/// Guards: Replacing raw context updates the source exposed to miette.
-/// Kind: boundary
-/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. External mutation invalidates earlier render observations.
-/// State: [diagnostic-sinks-local]
-/// Concurrency: [diagnostic-sinks-owned]
-#[test]
-fn mutable_error_context_is_the_raw_render_source() -> Result<(), Box<dyn std::error::Error>> {
-    let mut error = ParseError::new(
-        ErrorCode::MissingNode,
-        DiagnosticLocation::from_offsets(0, 3),
-        ErrorContext::new("old\n", crate::Span::new(0, 3), "old"),
-        "context boundary",
-    );
-    let span = miette::SourceSpan::from((0, 3));
-    {
-        let source = error.source_code().ok_or("initial context")?;
-        let contents = source
-            .read_span(&span, 0, 0)
-            .map_err(|error| format!("initial span: {error:?}"))?;
-        assert!(contents.data().starts_with(b"old"));
-        assert_eq!(contents.line(), 0);
-    }
-    let context = error.context.as_mut().ok_or("mutable context")?;
-    context.source_text = "new\n".to_owned();
-    {
-        let source = error.source_code().ok_or("updated context")?;
-        let contents = source
-            .read_span(&span, 0, 0)
-            .map_err(|error| format!("updated span: {error:?}"))?;
-        assert!(contents.data().starts_with(b"new"));
-        assert_eq!(contents.line(), 0);
-    }
-    error.context = None;
-    assert!(error.source_code().is_none());
-    error.context = Some(ErrorContext::new("end\n", crate::Span::new(0, 3), "end"));
-    let source = error.source_code().ok_or("replacement context")?;
-    let contents = source
-        .read_span(&span, 0, 0)
-        .map_err(|error| format!("replacement span: {error:?}"))?;
-    assert!(contents.data().starts_with(b"end"));
-    assert_eq!(contents.line(), 0);
-    Ok(())
-}
 
 /// Every diagnostic's link opens a page that exists.
 /// Guards: For every live code, `documentation_url` is
@@ -110,8 +64,7 @@ fn every_documentation_url_names_a_tracked_error_page() -> Result<(), String> {
 /// Guards: Error JSON retains the code, message and suggestion fields, writes the derived
 ///   severity, and reading ignores a stored severity in favor of the code's.
 /// Kind: wire
-/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. The serializer must preserve these actual bytes and keys.
+/// Not a type: The serializer must preserve these actual bytes and keys.
 /// State: [diagnostic-sinks-local]
 /// Concurrency: [diagnostic-sinks-owned]
 #[test]
@@ -119,7 +72,6 @@ fn test_error_json_serialization() -> Result<(), String> {
     let error = ParseError::new(
         ErrorCode::InternalError,
         DiagnosticLocation::from_offsets(0, 4),
-        ErrorContext::new("*CHI:\thello", crate::Span::new(0, 4), "*CHI"),
         "Invalid speaker name",
     )
     .with_suggestion("Use only ASCII characters in speaker names");
@@ -139,25 +91,6 @@ fn test_error_json_serialization() -> Result<(), String> {
     Ok(())
 }
 
-/// Tests parse error at span constructor.
-/// Guards: Span-only construction retains geometry with absent context.
-/// Kind: contract
-/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. The raw constructor adapter must preserve the supplied finding
-///   data.
-/// State: [diagnostic-sinks-local]
-/// Concurrency: [diagnostic-sinks-owned]
-#[test]
-fn test_parse_error_at_span_constructor() -> Result<(), Box<dyn std::error::Error>> {
-    let span = Span::new(2, 5);
-    let error = ParseError::at_span(ErrorCode::InternalError, span, "span-only error");
-
-    assert_eq!(error.location.span().ok_or("located diagnostic")?, span);
-    assert_eq!(error.context, None);
-    assert_eq!(error.message, "span-only error");
-    Ok(())
-}
-
 // =========================================================================
 // ErrorSink Tests
 // =========================================================================
@@ -171,7 +104,6 @@ fn make_test_error(code: ErrorCode) -> ParseError {
     ParseError::new(
         code,
         DiagnosticLocation::from_offsets(0, 4),
-        ErrorContext::new("test", crate::Span::new(0, 4), "test"),
         format!("Test error {code}"),
     )
 }
@@ -179,8 +111,7 @@ fn make_test_error(code: ErrorCode) -> ParseError {
 /// Tests parse tracker counting for errors and warnings.
 /// Guards: The real tracker counts error and warning reports independently.
 /// Kind: contract
-/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. Atomic storage cannot establish the adapter's severity routing.
+/// Not a type: Atomic storage cannot establish the adapter's severity routing.
 /// State: [diagnostic-sinks-local]
 /// Concurrency: [diagnostic-sinks-owned]
 #[test]
@@ -192,7 +123,6 @@ fn test_parse_tracker_counts_severities() {
     tracker.report(ParseError::new(
         ErrorCode::MediaFilenameCaseDiffers,
         DiagnosticLocation::from_offsets(0, 4),
-        ErrorContext::new("test", crate::Span::new(0, 4), "test"),
         "Warning",
     ));
 
@@ -204,8 +134,7 @@ fn test_parse_tracker_counts_severities() {
 /// Tests the canonical in-memory error collector.
 /// Guards: A local collector retains ordered E001/E002 delivery through consumption.
 /// Kind: contract
-/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. The real `ErrorSink` adapter must preserve emitted values and their
+/// Not a type: The real `ErrorSink` adapter must preserve emitted values and their
 ///   order.
 /// State: [diagnostic-sinks-local]
 /// Concurrency: [diagnostic-sinks-owned]
@@ -231,8 +160,7 @@ fn test_error_collector_basic() {
 /// Tests collector severity inspection.
 /// Guards: Warning-only delivery stays nonblocking until an error is reported.
 /// Kind: policy
-/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. Severity-based blocking remains a policy over observed reports.
+/// Not a type: Severity-based blocking remains a policy over observed reports.
 /// State: [diagnostic-sinks-local]
 /// Concurrency: [diagnostic-sinks-owned]
 #[test]
@@ -244,7 +172,6 @@ fn test_error_collector_has_errors() {
     sink.report(ParseError::new(
         ErrorCode::MediaFilenameCaseDiffers,
         DiagnosticLocation::from_offsets(0, 4),
-        ErrorContext::new("test", crate::Span::new(0, 4), "test"),
         "Warning",
     ));
     assert!(!sink.has_errors());
@@ -257,8 +184,7 @@ fn test_error_collector_has_errors() {
 /// Tests collector batch reporting.
 /// Guards: Batch reporting retains all three emitted findings.
 /// Kind: contract
-/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. The trait adapter must actually deliver each supplied value.
+/// Not a type: The trait adapter must actually deliver each supplied value.
 /// State: [diagnostic-sinks-local]
 /// Concurrency: [diagnostic-sinks-owned]
 #[test]
@@ -277,8 +203,7 @@ fn test_error_collector_report_all() {
 /// Tests collector cloning without consuming stored diagnostics.
 /// Guards: An observed copy remains independent while later reports extend the collector.
 /// Kind: contract
-/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. The real mutable sink can change after its earlier snapshot.
+/// Not a type: The real mutable sink can change after its earlier snapshot.
 /// State: [diagnostic-sinks-local]
 /// Concurrency: [diagnostic-sinks-owned]
 #[test]
@@ -300,8 +225,7 @@ fn test_error_collector_to_vec() {
 #[cfg(feature = "channels")]
 /// Guards: A channel delivers both diagnostic codes in order before sender closure.
 /// Kind: contract
-/// Not a type: Raw ParseError contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. Receiver delivery is an external effect beyond payload ownership.
+/// Not a type: Receiver delivery is an external effect beyond payload ownership.
 /// State: [diagnostic-sinks-local]
 /// Concurrency: [diagnostic-sinks-owned]
 #[test]
@@ -327,8 +251,7 @@ fn test_channel_error_sink() {
 #[cfg(feature = "channels")]
 /// Guards: Reporting to a dropped receiver completes without panic.
 /// Kind: contract
-/// Not a type: Raw ParseError contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. The receiver can disappear dynamically after sender construction.
+/// Not a type: The receiver can disappear dynamically after sender construction.
 /// State: [diagnostic-sinks-local]
 /// Concurrency: [diagnostic-sinks-owned]
 #[test]
@@ -345,8 +268,7 @@ fn test_channel_error_sink_handles_closed_receiver() {
 /// Tests error sink reference impl.
 /// Guards: Dynamic `ErrorSink` reference dispatch reaches its actual collector.
 /// Kind: contract
-/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. Trait-object dispatch still requires the correct forwarding
+/// Not a type: Trait-object dispatch still requires the correct forwarding
 ///   effect.
 /// State: [diagnostic-sinks-local]
 /// Concurrency: [diagnostic-sinks-owned]
@@ -362,8 +284,7 @@ fn test_error_sink_reference_impl() {
 /// Tests miette output uses source line numbers.
 /// Guards: Miette reports the finding on the source's third line.
 /// Kind: transcript
-/// Not a type: Raw `ParseError` contexts remain mutable observations while source-backed presentation
-///   admits their actual ranges. The real report formatter must consume the supplied source offset
+/// Not a type: The real report formatter must consume the supplied source offset
 ///   correctly.
 /// State: [diagnostic-sinks-local]
 /// Concurrency: [diagnostic-sinks-owned]
@@ -378,20 +299,20 @@ fn test_miette_output_uses_source_line() -> Result<(), String> {
     let errors = vec![ParseError::new(
         ErrorCode::UnknownError,
         DiagnosticLocation::from_offsets(error_start, error_end),
-        ErrorContext::new("", Span::new(0, 0), ""),
         "Test error".to_string(),
     )];
 
-    let errors: Vec<_> = enhance_errors_with_source(&errors, source).collect();
+    let errors: Vec<_> =
+        enhance_errors_with_source(&errors, source, crate::SourceName::new("sample.cha")).collect();
 
     let output = format!("{:?}", miette::Report::new(errors[0].clone()));
     assert!(
-        output.contains("input:3:") || output.contains("line 3"),
+        output.contains("sample.cha:3:") || output.contains("line 3"),
         "Miette output should reference line 3, got:\n{output}"
     );
 
     assert!(
-        !(output.contains("input:1:") || output.contains("line 1")),
+        !(output.contains("sample.cha:1:") || output.contains("line 1")),
         "Miette output incorrectly references line 1 instead of line 3:\n{output}"
     );
     Ok(())

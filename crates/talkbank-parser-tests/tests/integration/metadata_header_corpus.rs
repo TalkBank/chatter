@@ -181,8 +181,10 @@ fn metadata_headers_types_truncation_is_source_owned_and_not_fabricated() {
         let Some(types) = node.typed::<TypesHeaderNode>() else {
             continue;
         };
-        let view = talkbank_parser::generated_views::types_header::SourceView::of(types)
-            .expect("types placement");
+        let mut cursor = types.raw_node().walk();
+        let view =
+            talkbank_parser::generated_views::types_header::SourceView::of(types, &mut cursor)
+                .expect("types placement");
         let fields = view.body().part2().expect("control type fields");
         let SourceMember::Present(design) = fields.types_design() else {
             panic!("control design")

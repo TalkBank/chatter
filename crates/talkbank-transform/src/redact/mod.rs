@@ -89,6 +89,17 @@ pub(crate) const REDACTED_CONTENT: talkbank_model::model::HeaderText<'static> =
         Err(_) => panic!("the redaction placeholder is not blank"),
     };
 
+/// The placeholder for a free description (`@Situation`, `@Location`,
+/// `@Activities`, `@Bck`, `@Room Layout`, `@Tape Location`,
+/// `@Transcriber`): a plain word, because a bracket there begins a code
+/// (E556). `@Comment` and `@Warning` take bracketed text and keep
+/// [`REDACTED_TEXT`].
+pub(crate) const REDACTED_DESCRIPTION: talkbank_model::model::HeaderText<'static> =
+    match talkbank_model::model::HeaderContent::classify_literal("redacted") {
+        Ok(text) => text,
+        Err(_) => panic!("the description placeholder is not blank"),
+    };
+
 pub use document::{SanitizedDocument, sanitize};
 pub use error::{RedactError, SourceSanitizationError};
 pub use placeholder::{PlaceholderIndex, PlaceholderToken};

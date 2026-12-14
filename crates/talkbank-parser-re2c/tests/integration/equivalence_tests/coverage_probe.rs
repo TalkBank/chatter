@@ -151,7 +151,7 @@ fn plan_edits(
                 }
             }
             Mutation::Terminators(spellings) => {
-                let Some(marker) = &body.terminator else {
+                let Some(marker) = body.ending.terminator() else {
                     continue;
                 };
                 let marker_range = marker

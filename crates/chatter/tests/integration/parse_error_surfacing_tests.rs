@@ -68,7 +68,7 @@ fn assert_parity_fixture_rejected(fixture: &str, code: &str) -> Result<(), TestE
 /// Kind: journey
 /// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
 ///   validity; the real worker must still carry the intended finding to CLI streams. Native
-///   recovery bytes must select E342 versus E253/E306 without cascades.
+///   recovery bytes must select E306 versus E253/E306 without cascades.
 /// State: [chatter-parse-error-surfacing-tests-state]
 /// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
@@ -76,9 +76,11 @@ fn missing_separator_recovery_has_no_empty_content_cascade() -> Result<(), TestE
     let harness = CliHarness::new()?;
     for (path, required, absent) in [
         (
+            // The terminator alone is one contents item now, so the model's
+            // empty-utterance rule names it; no separator is invented.
             parity_fixture("CHECK_070_no_text.cha"),
-            &["E342"][..],
-            &["E253", "E306"][..],
+            &["E306"][..],
+            &["E253", "E342"][..],
         ),
         (
             reference_fixture(
@@ -143,9 +145,9 @@ fn code_spanning_a_newline_is_rejected_via_cli() -> Result<(), TestError> {
     assert_parity_fixture_rejected("CHECK_106_code_spans_newline.cha", "E375")
 }
 
-/// A postcode (`[+ trn]`) placed after the final time bullet leaves an ERROR
-/// node in the utterance. CLAN CHECK 108.
-/// Guards: postcode after final bullet reaches CLI as E316
+/// A postcode (`[+ trn]`) placed after the final time bullet is refused by
+/// the main-tier pass: nothing follows the ending's bullet. CLAN CHECK 108.
+/// Guards: postcode after final bullet reaches CLI as E782
 /// Kind: journey
 /// Not a type: ParseProduct and completed diagnostics distinguish syntax recovery from admitted
 ///   validity; the real worker must still carry the intended finding to CLI streams. Actual
@@ -154,7 +156,7 @@ fn code_spanning_a_newline_is_rejected_via_cli() -> Result<(), TestError> {
 /// Concurrency: [chatter-parse-error-surfacing-tests-isolation]
 #[test]
 fn postcode_after_final_bullet_is_rejected_via_cli() -> Result<(), TestError> {
-    assert_parity_fixture_rejected("CHECK_108_postcode_after_bullet.cha", "E316")
+    assert_parity_fixture_rejected("CHECK_108_postcode_after_bullet.cha", "E782")
 }
 
 /// A missing `@End` makes tree-sitter wrap the WHOLE document in one ERROR node

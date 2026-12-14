@@ -376,10 +376,6 @@ fn linker_specs_bind_lifecycle_locations_and_selected_policy() {
                     target_span.span().expect("located"),
                     "{name}"
                 );
-                assert!(
-                    error.context.is_none(),
-                    "{name}: AST-only linker checks must not fabricate source snippets"
-                );
                 let display = talkbank_model::SourceDiagnostic::with_index(error.clone(), &index);
                 // Presentation expands tabs, so its snippet is not byte-identical
                 // to the source. The attached location stays source-relative.

@@ -165,7 +165,7 @@ pub fn run_linker_audit(
         for (idx, utt) in utterances.iter().enumerate() {
             let speaker = utt.main.speaker.as_str();
             let linkers = utt.main.content.linkers.as_slice();
-            let terminator = utt.main.content.terminator.as_ref();
+            let terminator = utt.main.content.ending.terminator();
 
             let mut has_lazy = false;
             let mut has_other_linker = false;

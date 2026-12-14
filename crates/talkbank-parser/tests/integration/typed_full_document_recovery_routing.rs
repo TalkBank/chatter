@@ -12,7 +12,7 @@
 
 //! Real Tree-sitter ERROR nodes do not invalidate the following document anchors.
 
-use talkbank_parser::generated_views::{Placement, Recovery, SourceMember};
+use talkbank_parser::generated_views::{AsRawNode, Placement, Recovery, SourceMember};
 use talkbank_parser::{DocumentRoot, TreeSitterParser};
 
 /// Guards: A native ERROR inside a document keeps its source and leaves the real end selected.
@@ -28,9 +28,10 @@ fn native_document_error_keeps_the_written_end_selected() {
         @Participants:\tCHI Child\n@ID:\teng|corpus|CHI|||||Child|||\n@Date!\n@End\n";
     let parser = TreeSitterParser::new().expect("grammar loads");
     let parsed = parser.parse_source(SOURCE).expect("native source");
-    let document = DocumentRoot::classify(&parsed).expect("document owner");
+    let mut cursor = parsed.root_node().raw_node().walk();
+    let document = DocumentRoot::classify(&parsed, &mut cursor).expect("document owner");
     let actual = document.full_document().expect("native full_document");
-    let view = talkbank_parser::generated_views::full_document::SourceView::of(actual)
+    let view = talkbank_parser::generated_views::full_document::SourceView::of(actual, &mut cursor)
         .expect("native rule view");
     let SourceMember::Present(end) = view.body().end_header() else {
         panic!("written end must be placed");
@@ -64,7 +65,8 @@ fn native_document_error_keeps_the_written_end_selected() {
 /// Kind: boundary
 /// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
 ///   variants represent the decoded alternatives. The raw annotation-first utterance must emit
-///   exactly one E316 while suppressing a false missing-terminator E305.
+///   exactly one E759 (a replacement with no host) while suppressing a false
+///   missing-terminator E305.
 /// State: [native-parser-embedded-bytes]
 /// Concurrency: [parser-findings-owned]
 #[test]
@@ -83,9 +85,9 @@ fn an_error_at_the_tier_body_slot_does_not_lose_the_terminator() {
     assert_eq!(
         diags
             .iter()
-            .filter(|error| error.code.as_str() == "E316")
+            .filter(|error| error.code.as_str() == "E759")
             .count(),
         1,
-        "the displaced recovery node reports once: {diags:#?}"
+        "the hostless replacement reports once: {diags:#?}"
     );
 }

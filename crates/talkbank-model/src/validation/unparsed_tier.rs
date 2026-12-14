@@ -14,7 +14,7 @@
 //!
 //! Reference: <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 
 /// Report a dependent tier that declares no content.
 ///
@@ -40,7 +40,6 @@ pub(crate) fn check_dependent_tier_content(
     let err = ParseError::new(
         ErrorCode::EmptyDependentTier,
         DiagnosticLocation::from(location),
-        ErrorContext::new("", crate::Span::new(0, 0), ""),
         format!("Dependent tier %{label} has no content"),
     )
     .with_suggestion(

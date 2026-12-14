@@ -58,19 +58,9 @@ pub(super) fn terminator<'tokens, 'a: 'tokens>(
     })
 }
 
-/// Postcodes after content with no terminator. Content items already
-/// consume their trailing whitespace, so none is required here.
-fn postcodes<'tokens, 'a: 'tokens>()
--> impl Parser<'tokens, Tokens<'tokens, 'a>, Vec<crate::token::PostcodeToken<'a>>, Faulted> + Clone
-{
-    select! { Token::Postcode(postcode) => postcode }
-        .padded_by(ws())
-        .repeated()
-        .collect::<Vec<_>>()
-}
-
 /// Postcodes after a terminator: each needs whitespace before it
-/// (grammar.js `final_codes`; CLAN CHECK 161), so `?[+ bch]` is refused.
+/// (postcodes are items of `contents` in grammar.js; CLAN CHECK 161), so
+/// `?[+ bch]` is refused.
 fn postcodes_after_terminator<'tokens, 'a: 'tokens>()
 -> impl Parser<'tokens, Tokens<'tokens, 'a>, Vec<crate::token::PostcodeToken<'a>>, Faulted> + Clone
 {
@@ -137,25 +127,29 @@ pub fn tier_body_parser<'tokens, 'a: 'tokens>(
     linkers(source)
         .then(langcode.or_not())
         .then(contents_parser(source))
-        .then(choice((
+        // The ending is one admitted value: a terminator may be absent, but
+        // postcodes are read only after one (a postcode needs a terminator,
+        // in CA too), so there is no postcode-without-terminator production.
+        .then(
             ws().ignore_then(terminator(source))
                 .then(postcodes_after_terminator())
-                .map(|(terminator, postcodes)| (Some(terminator), postcodes)),
-            postcodes().map(|postcodes| (None, postcodes)),
-        )))
+                .map(|(terminator, postcodes)| MainTierEnding::Terminated {
+                    terminator,
+                    postcodes,
+                })
+                .or_not()
+                .map(|ending| ending.unwrap_or(MainTierEnding::Unterminated)),
+        )
         .then(ws().ignore_then(media_bullet).or_not())
         .then_ignore(ws())
         .then_ignore(opt_newline())
         .map(
-            |((((linkers, langcode), contents), (terminator_tok, postcodes)), media_bullet)| {
-                TierBody {
-                    linkers,
-                    langcode,
-                    contents,
-                    terminator: terminator_tok,
-                    postcodes,
-                    media_bullet,
-                }
+            |((((linkers, langcode), contents), ending), media_bullet)| TierBody {
+                linkers,
+                langcode,
+                contents,
+                ending,
+                media_bullet,
             },
         )
 }

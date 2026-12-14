@@ -4,7 +4,7 @@
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, InlinePicNode, SourceBound};
 use crate::parser::node_span::span_of;
 use talkbank_model::{
@@ -59,7 +59,6 @@ pub(super) fn parse_inline_pic<'tree, 'source>(
     errors: &impl ErrorSink,
 ) -> ParseOutcome<InlinePictureFilename> {
     let node = typed.raw_node();
-    let source = typed.source();
     let text = typed.text();
 
     match InlinePictureFilename::admit(text) {
@@ -68,7 +67,6 @@ pub(super) fn parse_inline_pic<'tree, 'source>(
             errors.report(ParseError::new(
                 ErrorCode::TreeParsingError,
                 DiagnosticLocation::new(span_of(node)),
-                ErrorContext::new(source, span_of(node), "inline_pic"),
                 format!("Invalid inline picture reference: {error}"),
             ));
             ParseOutcome::rejected()

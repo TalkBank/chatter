@@ -7,10 +7,9 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use crate::chat_formatting::{PlainDisplayResult, process_for_plain_display_mapped};
-use crate::line_map::SourceIndex;
 use crate::{
     DiagnosticContext, DiagnosticLabel, DiagnosticLocation, DiagnosticPresentation,
-    DiagnosticSourceError, DisplaySpan, ErrorCode, LineColumn, ParseError, SourceDiagnostic, Span,
+    DiagnosticSourceError, DisplaySpan, ErrorCode, LineColumn, ParseError, Span,
 };
 
 /// Check if an error code requires raw source display (no CHAT formatting)
@@ -28,38 +27,25 @@ const fn requires_raw_display(code: &ErrorCode) -> bool {
     )
 }
 
-/// Enhance errors with line/column information and source context from full source.
+/// Project errors against the full source they were reported in, each named
+/// with that source's name.
 ///
-/// Builds a source-bound index once for the batch. For repeated batches on
-/// the same immutable source, retain a [`SourceIndex`] and use
-/// [`enhance_errors_with_index`]. Construction is O(source bytes), followed
-/// by one label-admission pass and a fixed number of O(log lines) lookups
-/// per diagnostic. Display projection additionally walks the selected snippet.
+/// Builds a source-bound index once for the batch, on the first finding.
+/// Construction is O(source bytes), followed by one label-admission pass and
+/// a fixed number of O(log lines) lookups per diagnostic. Display projection
+/// additionally walks the selected snippet.
 pub fn enhance_errors_with_source<'a>(
     errors: &'a [ParseError],
     full_source: &'a str,
+    name: crate::SourceName,
 ) -> super::DisplayDiagnostics<'a> {
-    super::DisplayDiagnostics::from_unpositioned(errors, full_source)
-}
-
-/// Enhance diagnostics using an index bound to its original immutable source.
-///
-/// Source and line boundaries share an owner. Every diagnostic range is checked
-/// separately; range admission does not prove that the diagnostic originated in
-/// this source. The caller must retain the producing snapshot.
-pub fn enhance_errors_with_index<'a>(
-    errors: &'a [ParseError],
-    index: &'a SourceIndex<'_>,
-) -> impl Iterator<Item = SourceDiagnostic> + 'a {
-    errors
-        .iter()
-        .map(move |error| SourceDiagnostic::with_index(error.clone(), index))
+    super::DisplayDiagnostics::from_unpositioned(errors, full_source, name)
 }
 
 /// Admit all absolute ranges before computing the display window.
 pub(super) fn project(
     error: &ParseError,
-    index: super::line_map::SourceGeometry<'_>,
+    index: &super::SourceIndex<'_>,
     observed: Option<LineColumn>,
 ) -> Result<DiagnosticPresentation, DiagnosticSourceError> {
     let full_source = index.source();
@@ -102,17 +88,12 @@ pub(super) fn project(
     }
 
     let position = observed.unwrap_or_else(|| index.position_of(primary.start));
-    let first_line = index.line_at(min_byte);
+    let (first_row, first_line) = index.line_containing(min_byte);
     let context_start = first_line.start();
-    let mut context_end = index.line_at(last_byte).end();
-    // Strip only the unreferenced part of the final physical terminator.
-    // Never shorten an admitted span, including one ending inside CRLF.
-    let window = &full_source[context_start..context_end];
-    let content = window
-        .strip_suffix("\r\n")
-        .or_else(|| window.strip_suffix(['\r', '\n']))
-        .unwrap_or(window);
-    context_end = (context_start + content.len()).max(max_byte);
+    // The last line's content, without its terminator, unless a span
+    // reaches into the terminator: an admitted span is never shortened,
+    // including one ending inside CRLF.
+    let context_end = index.line_containing(last_byte).1.end().max(max_byte);
     let context_text = &full_source[context_start..context_end];
     let mapped = if requires_raw_display(&error.code) {
         PlainDisplayResult::unformatted(context_text)
@@ -139,7 +120,7 @@ pub(super) fn project(
     let context = DiagnosticContext {
         source_text: mapped.into_text(),
         span: display_span,
-        first_line: LineColumn::from_zero_based(first_line.number(), 0).line,
+        first_line: LineColumn::from_zero_based(first_row, 0).line,
     };
     Ok(DiagnosticPresentation::new(
         primary, position, context, labels,
@@ -149,13 +130,12 @@ pub(super) fn project(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DiagnosticLocation, ErrorContext, ErrorLabel};
+    use crate::{DiagnosticLocation, ErrorLabel, SourceDiagnostic, SourceIndex};
 
     fn render(source: &str, start: usize, end: usize, code: ErrorCode) -> SourceDiagnostic {
         let raw = ParseError::new(
             code,
             DiagnosticLocation::from_offsets(start, end),
-            ErrorContext::new("partial", crate::Span::new(0, 0), "original"),
             "Test error",
         );
         SourceDiagnostic::with_index(raw, &SourceIndex::new(source))
@@ -163,8 +143,8 @@ mod tests {
 
     /// Guards: LF, CRLF and CR excerpts retain referenced terminator bytes.
     /// Kind: boundary
-    /// Not a type: `SourceDiagnostic` admits all ranges and `IndexedLine` binds physical-window bounds
-    ///   to the immutable source. Range admission cannot choose which unreferenced final terminator
+    /// Not a type: `SourceDiagnostic` admits all ranges and `SourceIndex::line_containing` binds
+    ///   physical-window bounds to the immutable source. Range admission cannot choose which unreferenced final terminator
     ///   bytes display.
     /// State: none
     /// Concurrency: none
@@ -193,8 +173,8 @@ mod tests {
 
     /// Guards: Source projection supplies the second-line excerpt without changing the raw finding.
     /// Kind: boundary
-    /// Not a type: `SourceDiagnostic` admits all ranges and `IndexedLine` binds physical-window bounds
-    ///   to the immutable source. The actual offsets and source bytes determine the rendered
+    /// Not a type: `SourceDiagnostic` admits all ranges and `SourceIndex::line_containing` binds
+    ///   physical-window bounds to the immutable source. The actual offsets and source bytes determine the rendered
     ///   window.
     /// State: none
     /// Concurrency: none
@@ -220,8 +200,8 @@ mod tests {
     /// Guards: Display uses a complete source line while retaining the original partial producer
     ///   context.
     /// Kind: boundary
-    /// Not a type: `SourceDiagnostic` admits all ranges and `IndexedLine` binds physical-window bounds
-    ///   to the immutable source. The two observable representations have distinct output
+    /// Not a type: `SourceDiagnostic` admits all ranges and `SourceIndex::line_containing` binds
+    ///   physical-window bounds to the immutable source. The two observable representations have distinct output
     ///   obligations.
     /// State: none
     /// Concurrency: none
@@ -238,31 +218,13 @@ mod tests {
             .context()
             .map_err(|error| format!("source admission: {error:?}"))?;
         assert_eq!(context.source_text(), "line 2 with error");
-        assert_eq!(
-            rendered
-                .original()
-                .context
-                .as_ref()
-                .ok_or("producer context")?
-                .source_text,
-            "partial"
-        );
-        assert_eq!(
-            rendered
-                .original()
-                .context
-                .as_ref()
-                .ok_or("producer context")?
-                .found,
-            "original"
-        );
         Ok(())
     }
 
     /// Guards: The first-line finding renders at one-based position one.
     /// Kind: boundary
-    /// Not a type: `SourceDiagnostic` admits all ranges and `IndexedLine` binds physical-window bounds
-    ///   to the immutable source. The external source prefix must map to the intended visible
+    /// Not a type: `SourceDiagnostic` admits all ranges and `SourceIndex::line_containing` binds
+    ///   physical-window bounds to the immutable source. The external source prefix must map to the intended visible
     ///   position.
     /// State: none
     /// Concurrency: none
@@ -280,8 +242,8 @@ mod tests {
 
     /// Guards: An unterminated last line retains its entire excerpt.
     /// Kind: boundary
-    /// Not a type: `SourceDiagnostic` admits all ranges and `IndexedLine` binds physical-window bounds
-    ///   to the immutable source. EOF source bytes still determine final display geometry.
+    /// Not a type: `SourceDiagnostic` admits all ranges and `SourceIndex::line_containing` binds
+    ///   physical-window bounds to the immutable source. EOF source bytes still determine final display geometry.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -300,8 +262,8 @@ mod tests {
 
     /// Guards: Marker-error excerpts preserve raw underline control characters.
     /// Kind: policy
-    /// Not a type: `SourceDiagnostic` admits all ranges and `IndexedLine` binds physical-window bounds
-    ///   to the immutable source. The diagnostic-code-specific raw-display policy is semantic.
+    /// Not a type: `SourceDiagnostic` admits all ranges and `SourceIndex::line_containing` binds
+    ///   physical-window bounds to the immutable source. The diagnostic-code-specific raw-display policy is semantic.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -319,8 +281,8 @@ mod tests {
 
     /// Guards: Ordinary excerpts remove controls and map the highlight into display bytes.
     /// Kind: boundary
-    /// Not a type: `SourceDiagnostic` admits all ranges and `IndexedLine` binds physical-window bounds
-    ///   to the immutable source. The actual normalization and offset mapping require observable
+    /// Not a type: `SourceDiagnostic` admits all ranges and `SourceIndex::line_containing` binds
+    ///   physical-window bounds to the immutable source. The actual normalization and offset mapping require observable
     ///   output.
     /// State: none
     /// Concurrency: none
@@ -339,8 +301,8 @@ mod tests {
 
     /// Guards: Main and secondary tier labels share one formatted multi-line context.
     /// Kind: boundary
-    /// Not a type: `SourceDiagnostic` admits all ranges and `IndexedLine` binds physical-window bounds
-    ///   to the immutable source. Admitted ranges cannot establish that every projected label
+    /// Not a type: `SourceDiagnostic` admits all ranges and `SourceIndex::line_containing` binds
+    ///   physical-window bounds to the immutable source. Admitted ranges cannot establish that every projected label
     ///   selects its intended text.
     /// State: none
     /// Concurrency: none
@@ -375,8 +337,8 @@ mod tests {
 
     /// Guards: A backward label expands the context to preceding lines.
     /// Kind: boundary
-    /// Not a type: `SourceDiagnostic` admits all ranges and `IndexedLine` binds physical-window bounds
-    ///   to the immutable source. The window must include the actual earlier referenced range.
+    /// Not a type: `SourceDiagnostic` admits all ranges and `SourceIndex::line_containing` binds
+    ///   physical-window bounds to the immutable source. The window must include the actual earlier referenced range.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -395,6 +357,53 @@ mod tests {
         assert_eq!(p.context().source_text(), "alpha\nbeta\ngamma error");
         assert_eq!(p.context().first_line(), 1);
         assert_eq!(p.labels()[0].span().to_range(), 0..5);
+        Ok(())
+    }
+
+    /// Guards: The per-line view the TUI draws splits the display window by
+    ///   LF, CRLF and CR, numbers lines from the file, and puts the primary
+    ///   span's part on each line it covers: after a multibyte word and an
+    ///   expanded tab on the first line, from the start of the second, and as
+    ///   an empty point for a zero-width span.
+    /// Kind: boundary
+    /// Not a type: `ContextLine` is built only from an admitted projection;
+    ///   the claim is the splitting and intersection arithmetic on actual
+    ///   bytes with each terminator.
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn context_lines_carry_each_lines_part_of_the_span() -> Result<(), Box<dyn std::error::Error>> {
+        for ending in ["\n", "\r\n", "\r"] {
+            let source = format!("@Begin{ending}*CHI:\tcafé x .{ending}%mor:\tn|x .{ending}@End");
+            let start = source.find("x .").ok_or("x")?;
+            let end = source.find("n|x").ok_or("n|x")? + "n|x".len();
+            let spanning = render(&source, start, end, ErrorCode::UnknownError);
+            let lines: Vec<_> = spanning
+                .context()
+                .map_err(|e| e.to_string())?
+                .lines()
+                .collect();
+            let seen: Vec<_> = lines
+                .iter()
+                .map(|line| (line.number().get(), line.highlight()))
+                .collect();
+            assert_eq!(
+                seen,
+                [
+                    (2, Some(("*CHI:   café ", "x ."))),
+                    (3, Some(("", "%mor:   n|x"))),
+                ],
+                "{ending:?}"
+            );
+            let point = render(&source, start, start, ErrorCode::UnknownError);
+            let lines: Vec<_> = point
+                .context()
+                .map_err(|e| e.to_string())?
+                .lines()
+                .collect();
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].highlight(), Some(("*CHI:   café ", "")));
+        }
         Ok(())
     }
 }

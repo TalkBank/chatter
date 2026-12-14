@@ -1,6 +1,6 @@
 # E233: Empty compound part
 
-**Last modified:** 2026-12-01 10:46 EST
+**Last modified:** 2026-12-14 05:51 EST
 
 A compound marker `+`, linkage `_`, or clitic boundary `~` joins written
 components. E233 flags an empty or disallowed component. When a word
@@ -73,3 +73,4 @@ CHAT manual:
 | `an-underscore-beside-inner-shortening-edges.cha` | `go(_ing)now` and `right(a_)way`: a linkage touches the inside of a shortening despite spoken material on both sides | E233 line 6; E233 line 7 |
 | `an-underscore-beside-outer-shortening-edges.cha` | `go(ing)_now` and `right_(a)way`: a linkage can touch the outside of a shortening when both parts contain spoken material | nothing |
 | `linked-omission-with-multiple-components.cha` | A linkage with two omitted components and a fully omitted linkage marked with `0` | nothing |
+| `a-plus-terminator-written-twice-after-a-filler.cha` | `+...` glued into a `+/.` after a filler | E233 line 6; E782 line 6 |

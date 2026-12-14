@@ -196,8 +196,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -250,8 +254,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -328,8 +336,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -362,8 +374,12 @@ expression: snapshot
               "type": "overlap_point"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -438,8 +454,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "FAT"
@@ -481,8 +501,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -521,8 +545,12 @@ expression: snapshot
               "type": "overlap_point"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -553,8 +581,12 @@ expression: snapshot
               "type": "overlap_point"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -596,8 +628,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "FAT"
@@ -628,8 +664,12 @@ expression: snapshot
               "type": "overlap_point"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"

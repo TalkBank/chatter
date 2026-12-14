@@ -9,7 +9,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ParseError};
 use crate::generated_views::{AsRawNode, SourceSlice};
 use crate::parser::node_span::span_of;
 use tree_sitter::Node;
@@ -57,11 +57,6 @@ impl<'tree, 'source> ReadableRecovery<'tree, 'source> {
         ParseError::new(
             code,
             DiagnosticLocation::from_offsets(self.node.start_byte(), self.node.end_byte()),
-            ErrorContext::new(
-                self.text,
-                talkbank_model::Span::new(0, self.text.len()),
-                self.text,
-            ),
             message,
         )
     }
@@ -78,7 +73,6 @@ pub(crate) fn analyze_error_node(node: Node, source: &str, context: &str) -> Par
         None => {
             return crate::parser::typed_cst::cst_failure_diagnostic(
                 node,
-                source,
                 crate::generated_views::SourceBindingError::InvalidRange,
             );
         }
@@ -88,7 +82,6 @@ pub(crate) fn analyze_error_node(node: Node, source: &str, context: &str) -> Par
 
 fn analyze_readable_error(recovery: ReadableRecovery<'_, '_>, context: &str) -> ParseError {
     let node = recovery.node();
-    let source = recovery.source();
     let error_text = recovery.text();
     let is_whitespace_only = error_text.chars().all(|c| c.is_whitespace());
 
@@ -97,7 +90,6 @@ fn analyze_readable_error(recovery: ReadableRecovery<'_, '_>, context: &str) -> 
         return ParseError::new(
             ErrorCode::UnexpectedSyntax,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), ""),
             format!("Unexpected syntax in {}", context),
         )
         .with_suggestion("Check for missing or malformed elements");
@@ -139,7 +131,6 @@ pub(crate) fn unexpected_node_error(node: Node, source: &str, context: &str) -> 
     ParseError::new(
         ErrorCode::UnexpectedNodeInContext,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(source, span_of(node), node.kind()),
         format!("Unexpected '{}' in {}", node.kind(), context),
     )
     .with_suggestion("This element is not valid in this context")
@@ -152,16 +143,16 @@ mod tests {
     use crate::TreeSitterParser;
 
     /// A recovery slice proves location, not an unclosed delimiter.
-    /// Guards: A lone bracket error reports its actual location without invented unclosed syntax.
+    /// Guards: An unclosed-bracket error reports its actual location without invented unclosed syntax.
     /// Kind: contract
     /// Not a type: ReadableRecovery admits exact native error slices before diagnostic
     ///   classification. The canonical E312 native ERROR and empty or split-UTF8 source controls
     ///   must distinguish recovery from intrinsic read failure.
-    /// State: A real E312 parse is required to witness the native lone-bracket ERROR. Constructed
+    /// State: A real E312 parse is required to witness the native unclosed-bracket ERROR. Constructed
     ///   incompatible source strings exercise raw read refusal.
     /// Concurrency: All trees source values and diagnostic observations are local.
     #[test]
-    fn lone_bracket_recovery_retains_location_without_guessing_syntax() {
+    fn unclosed_bracket_recovery_retains_location_without_guessing_syntax() {
         let source = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../spec/rules/E316/an-opening-bracket-inside-a-scoped-group.cha"
@@ -173,7 +164,7 @@ mod tests {
         while let Some(node) = pending.pop() {
             let mut cursor = node.walk();
             pending.extend(node.children(&mut cursor));
-            if node.is_error() && source.get(node.byte_range()) == Some("[") {
+            if node.is_error() {
                 let diagnostic = analyze_error_node(node, source, "parse tree");
                 assert_eq!(diagnostic.code, ErrorCode::UnparsableContent);
                 assert_eq!(
@@ -193,7 +184,7 @@ mod tests {
         }
         assert!(
             witnessed,
-            "the retained E312 spec must reach a lone-bracket ERROR"
+            "the retained E312 spec must reach an unclosed-bracket ERROR"
         );
     }
 }

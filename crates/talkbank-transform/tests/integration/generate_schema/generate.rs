@@ -35,7 +35,7 @@ fn build_canonical_schema_json() -> Result<String, TestError> {
 
     metadata::add_schema_metadata(
         &mut schema_value,
-        "https://talkbank.org/schemas/v0.2/chat-file.json",
+        "https://talkbank.org/schemas/v0.3/chat-file.json",
         "JSON Schema for valid TalkBank CHAT transcripts. \
          This schema defines the structure of a valid CHAT file serialized to JSON; \
          an invalid file has no model JSON (its diagnostics are reported instead).",

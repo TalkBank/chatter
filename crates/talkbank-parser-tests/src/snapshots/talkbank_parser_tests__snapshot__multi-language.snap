@@ -166,8 +166,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -212,10 +216,14 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "language_code": "spa",
-          "terminator": {
-            "type": "period"
-          }
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
+          },
+          "language_code": "spa"
         },
         "speaker": "MOT"
       }
@@ -289,8 +297,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -357,8 +369,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -392,10 +408,14 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "language_code": "spa",
-          "terminator": {
-            "type": "period"
-          }
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
+          },
+          "language_code": "spa"
         },
         "speaker": "CHI"
       }
@@ -439,8 +459,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "question"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "question"
+              }
+            }
           }
         },
         "speaker": "MOT"

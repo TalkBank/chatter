@@ -208,7 +208,7 @@ fn lex_all_terminators() {
                     panic!("reference terminator must parse: {input:?}");
                 };
                 assert_eq!(
-                    shared.content.terminator,
+                    shared.content.ending.terminator().cloned(),
                     Terminator::try_from_chat_str(
                         Span::new(origin + begin, origin + begin + token.text().len()),
                         token.text()

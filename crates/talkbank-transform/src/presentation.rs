@@ -106,16 +106,11 @@ impl SuppressedCodes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use talkbank_model::{DiagnosticLocation, ErrorContext};
+    use talkbank_model::DiagnosticLocation;
 
     /// Builds a diagnostic to push through a suppression.
     fn make_test_error(code: ErrorCode) -> ParseError {
-        ParseError::new(
-            code,
-            DiagnosticLocation::at_offset(0),
-            ErrorContext::new("test", talkbank_model::Span::new(0, 4), "test"),
-            "Test error",
-        )
+        ParseError::new(code, DiagnosticLocation::at_offset(0), "Test error")
     }
 
     /// Guards: suppression admission sorts and deduplicates once, suppresses nothing by default,

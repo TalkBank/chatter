@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 use talkbank_model::SpeakerCode;
 use talkbank_model::alignment::helpers::{WordItem, walk_words};
-use talkbank_model::model::ChatFile;
+use talkbank_model::chars::CharacterClass;
+use talkbank_model::model::{ChatFile, LexicalKey, Word};
 
 use crate::PipelineError;
 
@@ -16,10 +17,14 @@ use super::types::{ConfidenceMargin, ConfidenceThreshold, JaccardScore};
 /// Default confidence threshold for reference mode: the
 /// winner→runner-up Jaccard margin must be at least 2.0× for the
 /// auto-decision to stand. Below threshold the operator is asked to
-/// adjudicate. Picked empirically from a pilot validation sweep on
-/// real two-speaker clinical recordings: clean-winner sessions sat at
-/// margins >= 2.6x while ambiguous/mixed sessions sat <= 1.95x, so
-/// 2.0x separates the two populations with headroom on both sides.
+/// adjudicate.
+///
+/// Hand-set and uncalibrated. The only record behind it is a pilot sweep
+/// over 20 two-speaker sessions that printed margins without knowing the
+/// true speakers: 15 of 20 at 2.0× or more, five between 1.6× and 1.9×.
+/// That is coverage, not accuracy; how often an automatic decision at
+/// 2.0× names the wrong speaker has never been measured. Calibrating it
+/// needs sessions whose speakers a person identified independently.
 pub const DEFAULT_CONFIDENCE_THRESHOLD: ConfidenceThreshold = ConfidenceThreshold::DEFAULT;
 
 /// Lexical-ranking outcome produced before the confidence policy accepts or
@@ -435,18 +440,28 @@ impl From<LexicalMatchEvidence> for RecordedLexicalMatchEvidence {
 /// Token multiplicities and their completed total are updated through one edge.
 #[derive(Default)]
 struct TokenBag {
-    counts: HashMap<String, u64>,
+    counts: HashMap<SpeakerToken, u64>,
     total: u64,
 }
 
 impl TokenBag {
-    fn record(&mut self, token: String) {
+    fn record(&mut self, token: SpeakerToken) {
         *self.counts.entry(token).or_insert(0) += 1;
         self.total += 1;
     }
 
+    /// A bag from authored spellings, each admitted through the token
+    /// policy as an outside word would be.
     #[cfg(test)]
-    fn from_counts(counts: HashMap<String, u64>) -> Self {
+    fn from_counts(counts: &[(&str, u64)]) -> Self {
+        let counts: HashMap<SpeakerToken, u64> = counts
+            .iter()
+            .map(|(spelling, count)| {
+                let token =
+                    SpeakerToken::spelled(spelling).expect("authored token passes the policy");
+                (token, *count)
+            })
+            .collect();
         let total = counts.values().copied().sum();
         Self { counts, total }
     }
@@ -527,8 +542,8 @@ fn jaccard(a: &TokenBag, b: &TokenBag) -> LexicalMatchEvidence {
 /// `walk_words` to traverse each utterance's AST and collect Word
 /// leaves' cleaned text. A replaced word contributes its spoken original,
 /// never the annotation's replacement targets. Separators carry no lexical
-/// content. Tokens are lowercased and filtered to alphabetic-only forms of
-/// length ≥ 2. This lexical policy is not an empirical identity guarantee.
+/// content. Each word passes through [`SpeakerToken::admit`]. This lexical
+/// policy is not an empirical identity guarantee.
 ///
 /// A present reference speaker can have no eligible tokens. Absence and an
 /// empty observed bag have distinct meanings at this admission edge.
@@ -551,7 +566,7 @@ fn extend_bag(bag: &mut TokenBag, utterance: &talkbank_model::Utterance) {
             WordItem::ReplacedWord(replaced) => &replaced.word,
             WordItem::Separator(_) => return,
         };
-        if let Some(token) = clean_token(word.cleaned_text()) {
+        if let Some(token) = SpeakerToken::admit(word) {
             bag.record(token);
         }
     });
@@ -646,23 +661,55 @@ impl RankedDonors {
     }
 }
 
-/// Normalize a raw word's cleaned text to a Jaccard-comparable token:
-/// ASCII lowercase, alphabetic-only, length ≥ 2. Rejected words have no
-/// lexical token; absence is not represented by a fabricated empty string.
+/// The fewest characters a token may have. Hand-set, inherited from the
+/// Python prototype and never measured: it drops one-letter English words
+/// (`a`, `I`) and, equally, one-character words in any script (`这`).
+const MIN_TOKEN_CHARS: usize = 2;
+
+/// One word's contribution to a speaker's bag: its [`LexicalKey`] (the
+/// model's one answer to "same word?": Unicode case folding, NFC, no key for
+/// `xxx`, `yyy` or `www`), admitted only when every character is a letter or
+/// a combining mark, at least one is a letter, and there are at least
+/// [`MIN_TOKEN_CHARS`] of them. Any script qualifies; digits, apostrophes and
+/// other punctuation do not.
 ///
-/// This matches the Python prototype's `clean_text_for_matching`
-/// post-walk filter, relying on the AST's `cleaned_text` to have
-/// already stripped CHAT markup means the regex pipeline collapses to
-/// this one normalization step.
-fn clean_token(raw: &str) -> Option<String> {
-    let lowered = raw.trim().to_ascii_lowercase();
-    if lowered.len() < 2 {
-        return None;
+/// Made only by [`SpeakerToken::admit`], so a bag never holds text that
+/// skipped the policy. Until 2026-12-09 the policy read the raw cleaned text
+/// and admitted ASCII letters only, which silently emptied the bags of every
+/// accented or non-Latin transcript and counted `xxx` as a word.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SpeakerToken(LexicalKey);
+
+impl SpeakerToken {
+    /// The token for `word`, or none when the word has no key or its key
+    /// fails the policy.
+    fn admit(word: &Word) -> Option<Self> {
+        word.lexical_key().ok().and_then(Self::from_key)
     }
-    if !lowered.chars().all(|c| c.is_ascii_alphabetic()) {
-        return None;
+
+    /// Apply the character and length policy to a key.
+    fn from_key(key: LexicalKey) -> Option<Self> {
+        let mut length = 0;
+        let mut has_letter = false;
+        for character in key.as_str().chars() {
+            length += 1;
+            match CharacterClass::of(character) {
+                CharacterClass::Letter => has_letter = true,
+                CharacterClass::Mark => {}
+                CharacterClass::Number | CharacterClass::Other => return None,
+            }
+        }
+        (length >= MIN_TOKEN_CHARS && has_letter).then_some(Self(key))
     }
-    Some(lowered)
+
+    /// An authored spelling admitted as a word from outside CHAT would be.
+    #[cfg(test)]
+    fn spelled(spelling: &str) -> Option<Self> {
+        let text = talkbank_model::model::NonEmptyStr::new(spelling).ok()?;
+        LexicalKey::from_external_token(text)
+            .ok()
+            .and_then(Self::from_key)
+    }
 }
 
 /// Reference-mode identification: pick the donor speaker whose token
@@ -695,12 +742,44 @@ pub fn identify_mapping(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
 
     use super::jaccard;
 
     // Test state speaker-id-identify-state: in-memory authored token bags, counted evidence and
     // local JSON values. No external resources.
+
+    /// Guards: the token policy admits words of any script through the model's lexical key, and
+    ///   rejects digits, apostrophes, untranscribed markers and one-character words
+    /// Kind: policy
+    /// Not a type: SpeakerToken already makes "passed the policy" a type; which characters are
+    ///   letters or marks is Unicode data read at run time, so each class is checked on an
+    ///   authored word.
+    /// State: [speaker-id-identify-state]
+    /// Concurrency: none
+    #[test]
+    fn tokens_follow_unicode_letters_in_any_script() {
+        let admitted = [
+            ("Niño", "niño"),
+            // NFD spelling (n + combining tilde) composes to the same token.
+            ("nin\u{303}o", "niño"),
+            ("Straße", "strasse"),
+            ("ΠΑΙΔΙ", "παιδι"),
+            ("动物", "动物"),
+            ("ничего", "ничего"),
+            ("frog", "frog"),
+        ];
+        for (raw, token) in admitted {
+            let admitted = super::SpeakerToken::spelled(raw);
+            assert_eq!(
+                admitted.as_ref().map(|t| t.0.as_str()),
+                Some(token),
+                "{raw}"
+            );
+        }
+        for rejected in ["a", "这", "don't", "2nd", "4", "xxx", "\u{303}\u{303}", ""] {
+            assert_eq!(super::SpeakerToken::spelled(rejected), None, "{rejected}");
+        }
+    }
 
     ///
     /// Guards: Multiset overlap retains exact counted support in both size directions
@@ -716,15 +795,8 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn lexical_match_retains_the_counts_that_produce_its_score() {
-        let reference = super::TokenBag::from_counts(HashMap::from([
-            ("frog".to_owned(), 2),
-            ("jumped".to_owned(), 1),
-        ]));
-        let donor = super::TokenBag::from_counts(HashMap::from([
-            ("frog".to_owned(), 1),
-            ("pond".to_owned(), 1),
-            ("grass".to_owned(), 1),
-        ]));
+        let reference = super::TokenBag::from_counts(&[("frog", 2), ("jumped", 1)]);
+        let donor = super::TokenBag::from_counts(&[("frog", 1), ("pond", 1), ("grass", 1)]);
 
         for (left, right) in [(&reference, &donor), (&donor, &reference)] {
             let evidence = jaccard(left, right);
@@ -750,9 +822,9 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn recorded_report_preserves_support_and_margin_state() {
-        let reference = super::TokenBag::from_counts(HashMap::from([("frog".to_owned(), 2)]));
-        let winner_bag = super::TokenBag::from_counts(HashMap::from([("frog".to_owned(), 1)]));
-        let runner_up_bag = super::TokenBag::from_counts(HashMap::from([("pond".to_owned(), 1)]));
+        let reference = super::TokenBag::from_counts(&[("frog", 2)]);
+        let winner_bag = super::TokenBag::from_counts(&[("frog", 1)]);
+        let runner_up_bag = super::TokenBag::from_counts(&[("pond", 1)]);
         let winner = talkbank_model::SpeakerCode::new("PAR0");
         let runner_up = talkbank_model::SpeakerCode::new("PAR1");
         let winner_evidence = jaccard(&reference, &winner_bag);

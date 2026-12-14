@@ -14,16 +14,6 @@ Err(
                     },
                     position: None,
                 },
-                context: Some(
-                    ErrorContext {
-                        source_text: "hel(lo",
-                        span: Span {
-                            start: 0,
-                            end: 6,
-                        },
-                        found: "hel(lo",
-                    },
-                ),
                 labels: [],
                 message: "Word input contains unparsable content",
                 suggestion: None,

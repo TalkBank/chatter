@@ -279,11 +279,6 @@ pub(crate) fn parse_file_with_errors<'a>(
                 errors.report(ParseError::new(
                     talkbank_model::ErrorCode::UnexpectedLineType,
                     talkbank_model::DiagnosticLocation::from_offsets(span.start, span.end),
-                    talkbank_model::ErrorContext::new(
-                        source,
-                        talkbank_model::Span::new(span.start, span.end),
-                        "unsupported_line",
-                    ),
                     "Unsupported line skipped",
                 ));
                 keep_refused_bytes(&mut lines, source, span.start..span.end);
@@ -299,7 +294,6 @@ pub(crate) fn parse_file_with_errors<'a>(
                 errors.report(ParseError::new(
                     talkbank_model::errors::codes::ErrorCode::UnexpectedSyntax,
                     talkbank_model::DiagnosticLocation::from_offsets(span.start, span.end),
-                    None,
                     format!("unhandled token in parse_chat_file: {:?}", tok.text()),
                 ));
                 cursor.skip_to_newline();

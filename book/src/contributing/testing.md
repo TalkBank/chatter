@@ -1448,8 +1448,8 @@ readers before checking exact mappings, roles, engine and threshold. The pending
 source has PAR1 overlap 8/16 and PAR0 overlap 9/20. Exact assertions now cover
 which source speaker is dropped and which receives the inserted role.
 
-Raw `ParseError` lends its current `ErrorContext` directly to `miette`. Its
-former private rendering cache is gone. Retained immutable source ownership
+Raw `ParseError` holds no source text (since 2026-12-10). Its former
+private rendering cache is gone. Retained immutable source ownership
 removes obsolete cache-mutation replays. Across 1,712 source findings this
 eliminates 3,424 finding clones, 5,136 Debug renders and 3,424 JSON snapshots.
 A single twenty-row kind/profile wire matrix replaces 6,848 repeated rows while
@@ -2655,20 +2655,14 @@ before/after snapshots still observe the real mutation's semantic behavior.
 
 Spec diagnostics also exercise fragment-coordinate projection through single,
 vector and inline-batch sink delivery. Primary and secondary document spans
-must use the same clipped projection; snippet text and snippet-relative spans
-remain unchanged. These checks retain the diagnostic's code, message and other
-payload rather than treating a rendered string as the golden authority.
-Forward/inverse document-rebasing tests derive cached coordinates from actual
-spec sources, require those caches to be cleared on translation, and preserve
-the documented dummy-span policy for unlocated diagnostics.
-For confirmed non-dummy source ranges with retained context, the suite also
-constructs a fresh excerpt and checks snippet-relative span, source line offset,
-unchanged found/expected evidence and JSON roundtrip. The public excerpt helper
-returns a typed error for invalid source slices, then uses `FragmentSource` to
-admit snippet coordinate capacity. Reference-derived Unicode controls distinguish
-valid whole-scalar and zero-width ranges from reversed, out-of-source and
-split-scalar ranges. No empty excerpt is fabricated on refusal. These controls
-do not allocate oversized source buffers or certify reconstructed contexts.
+must use the same clipped projection. These checks retain the diagnostic's
+code, message and other payload rather than treating a rendered string as the
+golden authority. Forward/inverse document-rebasing tests derive cached
+coordinates from actual spec sources, require those caches to be cleared on
+translation, and preserve the documented dummy-span policy for unlocated
+diagnostics. A diagnostic holds no source text (since 2026-12-10), so no
+excerpt is built or checked here: snippets are cut at presentation, and the
+presentation corpus checks them.
 
 The JSON word boundary has a separate suffix contract: serialize a parsed
 reference word, append a dangling or repeated `@` to only its wire spelling,

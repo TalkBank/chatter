@@ -23,6 +23,7 @@ use talkbank_model::content::word::{
     WordLengthening, WordLinkageMarker, WordShortening, WordStressMarker, WordStressMarkerType,
     WordSyllablePause, WrittenWordBodyBuilder, WrittenWordText,
 };
+use tree_sitter::TreeCursor;
 
 /// One piece of a word body, whichever of the grammar's positions it came
 /// through.
@@ -70,7 +71,6 @@ fn shortening_item(
                 report_tree_shape(
                     segment.raw_node(),
                     format!("shortening word_segment is not word text: {refusal}"),
-                    segment.source(),
                     errors,
                 );
                 None
@@ -88,15 +88,15 @@ fn shortening_item(
 /// the "empty" and "unknown" arms below are unreachable from a parse; they
 /// are reported rather than silently skipped, which is what the old walk
 /// did with them.
-pub(super) fn push_piece(
-    piece: Piece<'_, '_>,
+pub(super) fn push_piece<'tree>(
+    piece: Piece<'tree, '_>,
     errors: &impl ErrorSink,
     items: &mut WrittenWordBodyBuilder,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<(), ReportedCstFailure> {
     match piece {
         Piece::Segment(node) => {
             let raw = node.raw_node();
-            let source = node.source();
             let text = node.text();
             // The grammar's word_segment token refuses every join, so only
             // an empty token is not word text; and its overlap_point token
@@ -110,14 +110,14 @@ pub(super) fn push_piece(
                     })
                 });
             if let Err(message) = appended {
-                report_tree_shape(raw, message, source, errors);
+                report_tree_shape(raw, message, errors);
             }
         }
         Piece::Shortening(node) => {
             const RULE: &str = "shortening";
-            let view = crate::generated_views::shortening::SourceView::of(node)
+            let view = crate::generated_views::shortening::SourceView::of(node, cursor)
                 .map_err(crate::CstFailure::from);
-            let view = report_admission(view, node.raw_node(), node.source(), errors)?;
+            let view = report_admission(view, node.raw_node(), errors)?;
             surface_view_displaced(view.walk(), RULE, errors);
             let fields = view.body();
             let parenthesis = |member| match member {
@@ -164,14 +164,12 @@ pub(super) fn push_piece(
                 (None, _, _) | (_, None, _) | (_, _, None) => report_tree_shape(
                     node.raw_node(),
                     "Shortening without both parentheses and a body".to_string(),
-                    node.source(),
                     errors,
                 ),
             }
         }
         Piece::Stress(node) => {
             let raw = node.raw_node();
-            let source = node.source();
             let text = node.text();
             let marker_type = match text.chars().next() {
                 Some('\u{02C8}') => WordStressMarkerType::Primary,
@@ -180,12 +178,7 @@ pub(super) fn push_piece(
                 // two characters, exactly. Widening the token without a new
                 // arm here would drop the piece with this report.
                 other => {
-                    report_tree_shape(
-                        raw,
-                        format!("Unknown stress marker {other:?}"),
-                        source,
-                        errors,
-                    );
+                    report_tree_shape(raw, format!("Unknown stress marker {other:?}"), errors);
                     return Ok(());
                 }
             };
@@ -209,7 +202,6 @@ pub(super) fn push_piece(
                 report_tree_shape(
                     raw,
                     format!("lengthening token cannot follow a lengthening: {refusal}"),
-                    node.source(),
                     errors,
                 );
             }

@@ -4,7 +4,7 @@
 //! consumed as unrelated word structure. Decode only the source-bound kind,
 //! then convert every component atomically; registry validity is a later policy.
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, SourceBound, WordLangSuffixNode};
 use crate::parser::node_span::span_of;
 use talkbank_model::ParseOutcome;
@@ -19,7 +19,6 @@ fn report_fault<'tree>(
     errors.report(ParseError::new(
         ErrorCode::TreeParsingError,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(token.source(), span_of(node), WordLangSuffixNode::KIND.name),
         message,
     ));
 }

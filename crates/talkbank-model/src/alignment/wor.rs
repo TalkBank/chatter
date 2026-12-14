@@ -6,10 +6,9 @@
 //!
 //! The older `WorAlignment` / `align_main_to_wor` /
 //! `WorTier: AlignableTier` design modeled `%wor` as a fifth positional
-//! alignment alongside `%mor`, `%gra`, `%pho`, `%sin`. It didn't fit: count
-//! mismatches are tolerated (stale `%wor` after main-tier edits is
-//! legitimate), and error codes were never surfaced. This module replaces
-//! that machinery with a sidecar summary plus [`WorTimingBinding`]. Binding
+//! alignment alongside `%mor`, `%gra`, `%pho`, `%sin`. It didn't fit: its
+//! membership is a named policy over main-tier words, not a structural
+//! correspondence. The sidecar records the outcome. [`WorTimingBinding`]
 //! proves positional placement under a named membership policy. A
 //! placed pair must then pass [`corroborate_wor_timing`], which compares
 //! the canonical display-token sequences and refuses detectable same-count
@@ -29,19 +28,19 @@ use talkbank_derive::SpanShift;
 /// Describes the correspondence between the main tier's Wor-filtered words
 /// and the entries in a `%wor` tier, at the moment of read.
 ///
-/// Variants describe placement. `%wor` placement is independent of
-/// transcript validity and does not prove common origin.
+/// Placement is independent of CHAT validity and does not prove common origin.
 ///
 /// - [`Positional`](Self::Positional), all recorded slots have a provisional
 ///   placement. The count is of words; a placed `xxx` stretch is not a
 ///   word. Timing consumers still call [`bind_wor_timing`] and
 ///   [`corroborate_wor_timing`].
-/// - [`Drifted`](Self::Drifted), filtered counts differ (typically a main
-///   tier edit after `align` without a re-run). No positional correspondence
-///   is available; timing recovery must be skipped or the file must be
-///   re-aligned. Carries the two counts so callers can log or display them.
-/// - [`UnplacedUntranscribed`](Self::UnplacedUntranscribed), one or more
-///   supplied `xxx` entries have no unique source position.
+/// - [`Drifted`](Self::Drifted), filtered counts differ: the main tier was
+///   edited after `align` without a re-run, or `%wor` was written under an
+///   older membership convention (one that timed fragments and nonwords).
+///   No positional correspondence is available; the file must be
+///   re-aligned before reusing timing.
+/// - [`UnplacedUntranscribed`](Self::UnplacedUntranscribed), the word counts
+///   agree but a written `xxx`, `yyy` or `www` has no unique place.
 ///
 /// `None` at the containing [`Option<WorTimingSidecar>`] level on
 /// [`AlignmentSet`](crate::model::AlignmentSet) means the utterance has no
@@ -65,26 +64,55 @@ pub enum WorTimingSidecar {
         /// Number of `%wor.words()` entries; a written `xxx` is not one.
         wor_count: usize,
     },
-    /// An explicitly supplied `xxx` has no unique placement.
+    /// The word counts agree, but a written `xxx`, `yyy` or `www` has no
+    /// unique place on the main tier.
     UnplacedUntranscribed {
-        /// Number of required main-tier slots, excluding optional `xxx`.
-        main_count: usize,
-        /// Number of recorded words plus the supplied `xxx` markers.
-        wor_count: usize,
+        /// Number of words, the same on both tiers; a marker is not one.
+        count: usize,
         /// Why placement was refused.
         reason: WorUntranscribedPlacement,
     },
 }
 
-/// Why a supplied `xxx` could not be placed on the main tier.
+/// `word` or `words`, for a count.
+const fn words(count: usize) -> &'static str {
+    if count == 1 { "word" } else { "words" }
+}
+
+/// Explain why the timing consumer refused this tier.
+impl std::fmt::Display for WorTimingDrift {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let main = self.main_count.get();
+        match self.misfit {
+            WorTimingMisfit::WordCount(wor) => write!(
+                f,
+                "%wor records {} {} but the main tier has {main} timed {}",
+                wor.get(),
+                words(wor.get()),
+                words(main),
+            ),
+            WorTimingMisfit::Untranscribed(WorUntranscribedPlacement::Ambiguous) => f.write_str(
+                "%wor writes only part of a run of xxx, yyy or www markers, so which of them it times is ambiguous",
+            ),
+            WorTimingMisfit::Untranscribed(WorUntranscribedPlacement::Unmatched) => f.write_str(
+                "%wor writes an xxx, yyy or www where the main tier has no marker of that kind",
+            ),
+        }
+    }
+}
+
+/// Why a written `xxx`, `yyy` or `www` could not be placed on the main tier,
+/// whose word count it agrees with.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, JsonSchema, SpanShift,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum WorUntranscribedPlacement {
-    /// Some but not all markers in a consecutive source run were supplied.
+    /// Some but not all markers of a run between two main-tier words were
+    /// written.
     Ambiguous,
-    /// There is no remaining main-tier `xxx` at this recorded position.
+    /// No main-tier marker of its kind stands between the same two words:
+    /// the gap has none, has one of another kind, or has fewer than written.
     Unmatched,
 }
 
@@ -134,8 +162,8 @@ impl std::fmt::Display for MainWorSlotCount {
     }
 }
 
-/// Number of word entries physically present on a `%wor` tier. A refusal
-/// about a written `xxx` also counts the tier's `xxx` markers.
+/// Number of word entries on a `%wor` tier. A written `xxx`, `yyy` or `www`
+/// is the slot of a stretch, never a word, and is in no count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorTierSlotCount(usize);
 
@@ -191,8 +219,19 @@ impl MissingWorTimings {
 pub struct WorTimingDrift {
     policy: WorSlotMembershipPolicy,
     main_count: MainWorSlotCount,
-    wor_count: WorTierSlotCount,
-    unintelligible: Option<WorUntranscribedPlacement>,
+    misfit: WorTimingMisfit,
+}
+
+/// What keeps a `%wor` tier from being placed on its main tier. A count
+/// difference is decided before any marker is placed, so a tier with both
+/// faults reports its count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorTimingMisfit {
+    /// The tier records this many words, not the main tier's number.
+    WordCount(WorTierSlotCount),
+    /// The word counts agree, but a written `xxx`, `yyy` or `www` has no
+    /// unique place on the main tier.
+    Untranscribed(WorUntranscribedPlacement),
 }
 
 impl WorTimingDrift {
@@ -208,30 +247,31 @@ impl WorTimingDrift {
         self.main_count
     }
 
-    /// Physical `%wor` word-entry count.
+    /// Why the tier cannot be placed.
     #[must_use]
-    pub const fn wor_count(&self) -> WorTierSlotCount {
-        self.wor_count
+    pub const fn misfit(&self) -> WorTimingMisfit {
+        self.misfit
     }
 
-    /// Placement failure for a supplied marker, if the binding had one.
-    #[must_use]
-    pub const fn untranscribed_placement(&self) -> Option<WorUntranscribedPlacement> {
-        self.unintelligible
+    /// The `%wor` word count: the misfit's own count, or the main tier's
+    /// when the counts agree and a marker failed to place.
+    const fn wor_count(&self) -> WorTierSlotCount {
+        match self.misfit {
+            WorTimingMisfit::WordCount(wor) => wor,
+            WorTimingMisfit::Untranscribed(_) => WorTierSlotCount(self.main_count.get()),
+        }
     }
 
-    fn into_sidecar(self) -> WorTimingSidecar {
+    const fn into_sidecar(self) -> WorTimingSidecar {
         let main_count = self.main_count.get();
-        let wor_count = self.wor_count.get();
-        match self.unintelligible {
-            Some(reason) => WorTimingSidecar::UnplacedUntranscribed {
+        match self.misfit {
+            WorTimingMisfit::WordCount(wor) => WorTimingSidecar::Drifted {
                 main_count,
-                wor_count,
-                reason,
+                wor_count: wor.get(),
             },
-            None => WorTimingSidecar::Drifted {
-                main_count,
-                wor_count,
+            WorTimingMisfit::Untranscribed(reason) => WorTimingSidecar::UnplacedUntranscribed {
+                count: main_count,
+                reason,
             },
         }
     }
@@ -479,17 +519,11 @@ impl ObservedWorCounts {
 
     fn observe_present(main: &MainTier, wor: &WorTier) -> Result<MainWorSlotCount, WorTimingDrift> {
         let policy = WorSlotMembershipPolicy::FilteredLexicalV1;
-        let mut placement = placement::WorPlacement::new(wor.recorded_slots());
-        let lexical = projection::visit_main_slots(main, policy, |item| match item {
-            projection::WorMainTierProjectionItem::Slot(word) => {
-                placement.observe_word(word, |_| ());
-            }
-            projection::WorMainTierProjectionItem::Stretch(stretch) => {
-                placement.observe_stretch(stretch, |_| ());
-            }
-            projection::WorMainTierProjectionItem::Separator(..) => {}
-        });
-        placement.finish(policy, lexical).map(|counts| counts.words)
+        let mut placement = placement::WorPlacement::new(wor);
+        // The placement counts the main tier's words as it observes them.
+        let _: MainWorSlotCount =
+            projection::visit_main_slots(main, policy, |item| placement.observe(item, |_| ()));
+        placement.finish(policy).map(|counts| counts.words)
     }
 
     pub(crate) const fn main(&self) -> MainWorSlotCount {

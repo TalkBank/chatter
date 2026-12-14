@@ -2,9 +2,7 @@
 
 use crate::model::header::HeaderPlace;
 use crate::model::{FixedKind, HeaderKind};
-use crate::{
-    ChatFile, DiagnosticLocation, ErrorCode, ErrorContext, Header, Line, Location, ParseError, Span,
-};
+use crate::{ChatFile, DiagnosticLocation, ErrorCode, Header, Line, Location, ParseError};
 
 /// Located headers with the position at which the first utterance closed the
 /// preamble. Constructed from the same line sequence used for validation.
@@ -133,7 +131,6 @@ impl OpeningPrefix {
         let expected = expected.label();
         let actual = actual.label();
         Some(order_finding(
-            actual,
             location,
             format!("@{expected} must be the next visible header before @{actual}"),
             "Place @Begin, @Languages and @Participants first in that order",
@@ -180,7 +177,6 @@ impl BeginBoundary {
             (Self::BeforeLateUtf8 { first, at }, _) if kind == UTF8 => {
                 let label = first.label();
                 findings.push(order_finding(
-                    label,
                     at,
                     format!("@{label} is written above @UTF8, which must be the first line"),
                     "Move @UTF8 to the first line, above every other header",
@@ -197,7 +193,6 @@ impl BeginBoundary {
             (Self::After, HeaderPlace::Hidden) => {
                 let label = kind.label();
                 findings.push(order_finding(
-                    label,
                     location,
                     format!("@{label} is a hidden header and must come before @Begin"),
                     "Move the header above @Begin",
@@ -222,7 +217,6 @@ pub(super) fn body_finding(kind: HeaderKind, location: Location) -> Option<Parse
     }
     let label = kind.label();
     Some(order_finding(
-        label,
         location,
         format!("@{label} is an opening header and must come before the first utterance"),
         "Move the header into the opening headers",
@@ -230,7 +224,6 @@ pub(super) fn body_finding(kind: HeaderKind, location: Location) -> Option<Parse
 }
 
 fn order_finding(
-    label: &str,
     location: Location,
     message: impl Into<String>,
     suggestion: &'static str,
@@ -238,7 +231,6 @@ fn order_finding(
     ParseError::new(
         ErrorCode::HeaderOutOfOrder,
         DiagnosticLocation::from(location),
-        ErrorContext::new(label, Span::new(0, label.len()), label),
         message,
     )
     .with_suggestion(suggestion)

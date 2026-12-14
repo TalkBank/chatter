@@ -21,14 +21,10 @@ pub enum WordSpeakerSplitRefusal {
     /// No source word tier exists; a parent bullet does not time its words.
     #[error("word-level speaker attribution requires a source %wor tier")]
     MissingWordTiming,
-    /// Positional counts do not match the producing main tier.
-    #[error("source %wor has {wor} words but the main tier has {main}")]
-    WordCount {
-        /// Main-tier lexical slots.
-        main: usize,
-        /// Recorded word-tier slots.
-        wor: usize,
-    },
+    /// The source `%wor` tier does not fit its main tier: another word
+    /// count, or a written `xxx`, `yyy` or `www` with no place.
+    #[error("source {0}")]
+    DoesNotFit(talkbank_model::alignment::WorTimingDrift),
     /// Equal counts alone do not prove lexical correspondence.
     #[error("source %wor disagrees lexically at word slots {slots:?}")]
     LexicalMismatch {
@@ -169,7 +165,8 @@ impl<'source> WordSpeakerSource<'source> {
     /// Admit nonempty, corroborated, positive timing from the exact source.
     ///
     /// # Errors
-    /// Refuses missing, empty, count-drifted, lexically stale or incomplete timing.
+    /// Refuses missing, empty, count-drifted, lexically stale or
+    /// incomplete timing.
     /// The utterance belongs to an error-free document: the children of a
     /// split are written out, and a recovered utterance does not describe
     /// its source.
@@ -185,10 +182,7 @@ impl<'source> WordSpeakerSource<'source> {
                 });
             }
             WorTimingBinding::Drifted(drift) => {
-                return Err(WordSpeakerSplitRefusal::WordCount {
-                    main: drift.main_count().get(),
-                    wor: drift.wor_count().get(),
-                });
+                return Err(WordSpeakerSplitRefusal::DoesNotFit(drift));
             }
         };
         let corroborated = match corroborate_wor_timing(matched) {

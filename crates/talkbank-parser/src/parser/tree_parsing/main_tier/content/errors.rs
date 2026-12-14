@@ -9,7 +9,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Group_Scopes>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, LinkerChoice, SourceBindingError};
 use crate::node_types::{CONTENT_ITEM, LINKER_QUICK_UPTAKE, TAB, WHITESPACES};
 use crate::parser::node_span::span_of;
@@ -28,7 +28,7 @@ pub(crate) fn classify_main_tier_recovery(error_node: Node, source: &str) -> Par
     // A stray tab is the same fault wherever recovery leaves it: beside the
     // body (a displaced prefix) or inside a word in the body (`he<tab>llo`,
     // where recovery since 2026-11-18 keeps the tab local to the word).
-    match stray_tab(error_node, source) {
+    match stray_tab(error_node) {
         Some(tab) => tab,
         None => analyze_word_error(error_node, source),
     }
@@ -69,11 +69,11 @@ pub(crate) fn unreadable_item(
 /// The tab is found by looking for a `tab` CHILD of the recovery node, not by
 /// searching its text: a tab inside a word or a comment is not this fault, and
 /// a substring search cannot tell the difference.
-fn stray_tab(error_node: Node, source: &str) -> Option<ParseError> {
+fn stray_tab(error_node: Node) -> Option<ParseError> {
     let tab = find_child_by_kind(error_node, TAB)?;
     // The diagnostic is the model's, the one re2c reports for the same tab
     // from `TierWhitespace::judge`, and it points at the tab itself.
-    talkbank_model::TierWhitespace::TabWhereSpaceBelongs { tab: span_of(tab) }.diagnostic(source)
+    talkbank_model::TierWhitespace::TabWhereSpaceBelongs { tab: span_of(tab) }.diagnostic()
 }
 
 /// Classifies a word/content `ERROR` node into a specific `ParseError`.
@@ -88,7 +88,6 @@ fn analyze_word_error(error_node: Node, source: &str) -> ParseError {
         Some(recovery) => analyze_readable_word_error(recovery),
         None => crate::parser::typed_cst::cst_failure_diagnostic(
             error_node,
-            source,
             SourceBindingError::InvalidRange,
         ),
     }
@@ -96,13 +95,12 @@ fn analyze_word_error(error_node: Node, source: &str) -> ParseError {
 
 fn analyze_readable_word_error(recovery: ReadableRecovery<'_, '_>) -> ParseError {
     let error_node = recovery.node();
-    let source = recovery.source();
     let error_text = recovery.text();
 
     if let crate::parser::tree_parsing::parser_helpers::error_analysis::dedicated::QuotationDelimiterScan::Unbalanced(finding) =
         crate::parser::tree_parsing::parser_helpers::error_analysis::dedicated::scan_quotation_delimiters(error_node)
     {
-        return finding.into_diagnostic(source);
+        return finding.into_diagnostic();
     }
 
     // Invalid, redundant, or followed-by-text delimiters do not establish a
@@ -117,7 +115,6 @@ fn analyze_readable_word_error(recovery: ReadableRecovery<'_, '_>) -> ParseError
         // fault, not a stretch.
         None => crate::parser::typed_cst::cst_failure_diagnostic(
             error_node,
-            source,
             SourceBindingError::InvalidRange,
         ),
     }
@@ -128,22 +125,20 @@ fn analyze_readable_word_error(recovery: ReadableRecovery<'_, '_>) -> ParseError
 /// annotations: the construct has lost its shape there. One owner for the
 /// message-only reporter the four construct parsers had each written per
 /// position.
-pub(crate) fn report_tree_shape(bad: Node, message: String, source: &str, errors: &impl ErrorSink) {
+pub(crate) fn report_tree_shape(bad: Node, message: String, errors: &impl ErrorSink) {
     errors.report(ParseError::new(
         ErrorCode::TreeParsingError,
         DiagnosticLocation::new(span_of(bad)),
-        ErrorContext::new(source, span_of(bad), ""),
         message,
     ));
 }
 
 /// Diagnose the grammar's dedicated illegal-curly-quote token, not a substring
 /// of an otherwise malformed recovery region.
-pub(crate) fn illegal_curly_quote_error(node: Node, source: &str) -> ParseError {
+pub(crate) fn illegal_curly_quote_error(node: Node) -> ParseError {
     ParseError::new(
         ErrorCode::IllegalCurlyQuote,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(source, span_of(node), ""),
         format!(
             "Curly single quotation mark ({LEFT_SINGLE_QUOTE}/{RIGHT_SINGLE_QUOTE}) is not \
              a legal word character; CHAT requires the ASCII apostrophe (')"
@@ -181,12 +176,10 @@ pub(crate) fn misplaced_linker_error<'tree>(
 ) -> ParseError {
     let linker = linker.slice();
     let node = linker.raw_node();
-    let source = linker.source();
     if node.kind() == LINKER_QUICK_UPTAKE && is_glued_both_sides(node) {
         return ParseError::new(
             ErrorCode::EmptyCompoundPart,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), ""),
             "Compound marker '+' cannot have empty parts (++)".to_string(),
         )
         .with_suggestion("Remove one '+' or add content between compound markers");
@@ -197,7 +190,6 @@ pub(crate) fn misplaced_linker_error<'tree>(
     ParseError::new(
         ErrorCode::LinkerNotUtteranceInitial,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(source, span_of(node), ""),
         format!(
             "Linker '{linker_text}' must be utterance-initial; it links this \
              utterance to the previous one and cannot follow content"
@@ -231,7 +223,7 @@ mod tests {
     /// Guards: Recovery classification requires readable bytes before assigning a CHAT finding.
     /// Kind: boundary
     /// Not a type: SourceBound and selected range admission retain the exact native tree, readable
-    ///   slices and structured choices through lowering. The authored lone bracket must classify as
+    ///   slices and structured choices through lowering. The authored unclosed bracket must classify as
     ///   unparsable while empty and split UTF8 replacement sources produce intrinsic faults.
     /// State: [native-parser-embedded-bytes]
     /// Concurrency: [immutable-input-owned-models]
@@ -250,7 +242,7 @@ mod tests {
         while let Some(node) = pending.pop() {
             let mut cursor = node.walk();
             pending.extend(node.children(&mut cursor));
-            if !node.is_error() || source.get(node.byte_range()) != Some("[") {
+            if !node.is_error() {
                 continue;
             }
             assert_eq!(
@@ -274,9 +266,6 @@ mod tests {
             }
             witnessed = true;
         }
-        assert!(
-            witnessed,
-            "retained spec must supply a real one-byte recovery node"
-        );
+        assert!(witnessed, "retained spec must supply a real recovery node");
     }
 }

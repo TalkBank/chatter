@@ -51,6 +51,7 @@ pub(crate) trait TierRouting: LoweredPlan {
     fn route<'tree>(
         &mut self,
         choice: Choice<'tree, crate::generated_views::Bound<'_>>,
+        cursor: &mut tree_sitter::TreeCursor<'tree>,
     ) -> TierRoute<Self::Deferred>;
 
     /// Finish one lowered utterance inside the parse (`funnel`), placing
@@ -74,6 +75,7 @@ impl TierRouting for RetainAll {
     fn route<'tree>(
         &mut self,
         _choice: Choice<'tree, crate::generated_views::Bound<'_>>,
+        _cursor: &mut tree_sitter::TreeCursor<'tree>,
     ) -> TierRoute<Self::Deferred> {
         TierRoute::Lower
     }

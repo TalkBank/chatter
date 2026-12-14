@@ -163,7 +163,7 @@ impl Observing {
         {
             self.findings.code_glue.push(
                 ParseError::at_span(
-                    ErrorCode::CodeGluedToFollowingContent,
+                    ErrorCode::CodeGluedToNeighbour,
                     Span::new(span.start(), span.start()),
                     "Bracketed code must be separated from the preceding word by a space",
                 )

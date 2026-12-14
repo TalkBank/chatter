@@ -38,7 +38,9 @@ impl<'a> ScopedOverlapIndex<'a> {
 
 /// grammar.js: `standalone_word` = seq(optional(prefix|zero), `word_body`, `optional(form_marker)`,
 ///   `optional(word_lang_suffix)`, `optional(pos_tag)`)
-/// `word_with_optional_annotations` = `seq(standalone_word`, optional(replacement), `base_annotations`?)
+///
+/// A replacement and annotations are separate items of `contents` in
+/// grammar.js; re2c keeps its own chain over them.
 ///
 /// Mirrors the model Word structure: category prefix, body content, suffix markers.
 #[derive(Debug, Clone, Serialize)]

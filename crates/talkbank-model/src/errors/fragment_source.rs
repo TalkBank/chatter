@@ -293,7 +293,7 @@ impl<'a> FragmentSource<'a> {
         }
     }
 
-    /// Rebase locations and labels, retaining snippet-relative context spans.
+    /// Rebase locations and labels into document coordinates.
     pub fn error_sink<S: ErrorSink>(self, inner: &S) -> impl ErrorSink {
         FragmentSink {
             source: self,
@@ -452,26 +452,25 @@ mod tests {
         Ok(())
     }
 
-    /// Guards: invalid secondary spans reject diagnostic admission while preserving original message and snippet evidence.
+    /// Guards: invalid secondary spans reject diagnostic admission while preserving the original message.
     /// Kind: wire
     /// Not a type: external diagnostic payloads can contain an out-of-input label before the source-bound sink admits them.
     /// State: [errors-fragment-source-state]
     /// Concurrency: [immutable-input-owned-models]
     #[test]
-    fn fragment_diagnostic_rejection_preserves_the_message_and_snippet()
+    fn fragment_diagnostic_rejection_preserves_the_message()
     -> Result<(), Box<dyn std::error::Error>> {
-        use crate::{DiagnosticLocation, ErrorCollector, ErrorContext, ErrorLabel};
+        use crate::{DiagnosticLocation, ErrorCollector, ErrorLabel};
         let source =
             FragmentSource::new("abc", 10).map_err(|error| format!("source: {error:?}"))?;
         let original = ParseError::new(
             ErrorCode::TestError,
             DiagnosticLocation::new(Span::new(0, 1)),
-            ErrorContext::new("abc", Span::new(0, 1), "a"),
             "original failure",
         )
         .with_label(ErrorLabel::new(Span::new(2, 4), "invalid related extent"));
         let errors = ErrorCollector::new();
-        source.error_sink(&errors).report(original.clone());
+        source.error_sink(&errors).report(original);
         let received = errors.into_vec();
         assert_eq!(received.len(), 1);
         assert_eq!(received[0].code, ErrorCode::InternalError);
@@ -480,7 +479,6 @@ mod tests {
             received[0].labels,
             [] as [crate::errors::source_location::ErrorLabel; 0]
         );
-        assert_eq!(received[0].context, original.context);
         assert!(crate::CompletedDiagnostics::admit(received.clone()).is_err());
         assert!(received[0].message.contains("original failure"));
         assert!(received[0].message.contains("end: 3"));

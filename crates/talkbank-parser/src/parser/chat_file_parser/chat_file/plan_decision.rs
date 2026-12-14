@@ -42,36 +42,40 @@ impl<P: TierRouting> PlanEntry<'_, P> {
 pub(super) trait PlanDecision: Sized {
     type Direct;
     type Lowered: LoweredPlan;
-    fn lower_direct<S: talkbank_model::FunnelSink>(
-        root: crate::parser::document_root::DocumentRoot<'_>,
+    fn lower_direct<'tree, S: talkbank_model::FunnelSink>(
+        root: crate::parser::document_root::DocumentRoot<'tree>,
         errors: &S,
         direct: Self::Direct,
+        cursor: &mut tree_sitter::TreeCursor<'tree>,
     ) -> (DocumentLines, Self::Lowered);
     fn lower_selected<'a>(
         self,
         held: super::lowering_lines::HeldLines<'a>,
         errors: &impl talkbank_model::FunnelSink,
+        cursor: &mut tree_sitter::TreeCursor<'a>,
     ) -> (DocumentLines, Self::Lowered);
 }
 
 impl<P: TierRouting> PlanDecision for P {
     type Direct = P;
     type Lowered = P;
-    fn lower_direct<S: talkbank_model::FunnelSink>(
-        root: crate::parser::document_root::DocumentRoot<'_>,
+    fn lower_direct<'tree, S: talkbank_model::FunnelSink>(
+        root: crate::parser::document_root::DocumentRoot<'tree>,
         errors: &S,
         plan: P,
+        cursor: &mut tree_sitter::TreeCursor<'tree>,
     ) -> (DocumentLines, P) {
         let capacity = crate::parser::ChildCapacity::for_node(root.node());
         let mut direct = super::lowering_lines::DirectLines::new(capacity, errors, plan);
-        super::document_lowering::DocumentLowering::walk(root, errors, &mut direct);
+        super::document_lowering::DocumentLowering::walk(root, errors, &mut direct, cursor);
         direct.into_parts()
     }
     fn lower_selected<'a>(
         self,
         held: super::lowering_lines::HeldLines<'a>,
         errors: &impl talkbank_model::FunnelSink,
+        cursor: &mut tree_sitter::TreeCursor<'a>,
     ) -> (DocumentLines, P) {
-        held.lower_routed(errors, self)
+        held.lower_routed(errors, self, cursor)
     }
 }

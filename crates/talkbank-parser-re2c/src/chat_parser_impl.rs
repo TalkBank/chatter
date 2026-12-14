@@ -89,21 +89,17 @@ impl Re2cParser {
         }
     }
 
-    /// Report the location in caller coordinates, quoting only a located word.
+    /// Report the location in caller coordinates.
     fn report_missing_omission_context(
         source: FragmentSource<'_>,
         errors: &impl ErrorSink,
         location: talkbank_model::Location,
     ) {
-        let context = location.span().map(|span| {
-            talkbank_model::ErrorContext::new(source.input(), span, "CA omission shorthand")
-        });
         source
             .error_sink(errors)
             .report(talkbank_model::ParseError::new(
                 talkbank_model::ErrorCode::InvalidWordFormat,
                 talkbank_model::DiagnosticLocation::from(location),
-                context,
                 "Main-tier fragment requires an explicit CA option to interpret omission shorthand",
             ));
     }
@@ -130,11 +126,6 @@ impl Re2cParser {
         talkbank_model::ParseError::new(
             talkbank_model::ErrorCode::UnparsableContent,
             talkbank_model::DiagnosticLocation::from_offsets(0, input.len()),
-            talkbank_model::ErrorContext::new(
-                input,
-                talkbank_model::Span::new(0, input.len()),
-                context,
-            ),
             format!("Native re2c grammar rejected the {context} fragment"),
         )
     }

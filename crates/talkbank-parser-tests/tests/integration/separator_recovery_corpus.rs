@@ -5,6 +5,9 @@ use talkbank_model::{ErrorCode, WriteChat};
 
 enum Expected {
     MissingContent,
+    /// The terminator alone: lowered, then refused by the model's own
+    /// empty-utterance rule (E306), with no fabricated word content.
+    EmptyUtterance,
     AuthoredSeparatorOnly,
     Clean,
 }
@@ -29,14 +32,14 @@ fn authored_empty_tiers_do_not_render_missing_separators() {
             include_str!("../../../../spec/rules/E306/terminator-alone.cha"),
             1,
             0,
-            Expected::MissingContent,
+            Expected::EmptyUtterance,
         ),
         (
             "empty-word",
             include_str!("../../../../spec/rules/E253/spaces-and-a-terminator-alone.cha"),
             1,
             0,
-            Expected::MissingContent,
+            Expected::EmptyUtterance,
         ),
         (
             "comma",
@@ -91,6 +94,22 @@ fn authored_empty_tiers_do_not_render_missing_separators() {
             let file = captured.document();
             let diagnostics: Vec<_> = captured.diagnostics().collect();
             match expected {
+                // The terminator alone is one contents item now, so the tier
+                // lowers and the model's own empty-utterance rule names it.
+                Expected::EmptyUtterance => {
+                    assert!(
+                        diagnostics
+                            .iter()
+                            .any(|error| error.code == ErrorCode::EmptyUtterance),
+                        "{name}: {diagnostics:?}"
+                    );
+                    assert!(
+                        diagnostics
+                            .iter()
+                            .all(|error| error.code != ErrorCode::EmptyWordContent),
+                        "{name}: no fabricated word-content cascade: {diagnostics:?}"
+                    );
+                }
                 Expected::MissingContent => {
                     assert!(
                         diagnostics

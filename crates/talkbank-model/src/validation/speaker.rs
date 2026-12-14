@@ -32,9 +32,7 @@
 //!
 //! Reference: <https://talkbank.org/0info/manuals/CHAT.html#Speaker_ID>
 
-use crate::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Span, SpeakerCode,
-};
+use crate::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError, SpeakerCode};
 
 /// The longest speaker code a main tier can carry, in characters.
 ///
@@ -181,8 +179,7 @@ impl MainTierSpeaker {
 /// Parsed models retain malformed codes so diagnostics can quote and
 /// round-trip recoverable source; a validator admits the code by the step its
 /// site needs and hands any refusal here. `location` is the location in the
-/// original file. Diagnostic context uses a code-local span because its
-/// `source_text` is only the code, not the full file.
+/// original file.
 pub fn report_invalid_speaker(
     speaker: &SpeakerCode,
     refusal: &impl std::fmt::Display,
@@ -190,11 +187,9 @@ pub fn report_invalid_speaker(
     errors: &impl ErrorSink,
 ) {
     let speaker = speaker.as_str();
-    let local_span = Span::new(0, speaker.len());
     errors.report(ParseError::new(
         ErrorCode::InvalidSpeaker,
         DiagnosticLocation::from(location),
-        ErrorContext::new(speaker, local_span, speaker),
         format!("Speaker ID '{speaker}' {refusal}"),
     ));
 }

@@ -11,17 +11,18 @@ use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::parser_helpers::check_not_missing;
 use crate::parser::typed_cst::{report_admission, required_view_member};
 use talkbank_model::ParseOutcome;
+use tree_sitter::TreeCursor;
 
 /// Lower the generated event shape, never a raw node plus guessed positions.
 pub(crate) fn parse_other_spoken_event<'tree>(
     event: SourceBound<'tree, '_, OtherSpokenEventNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> ParseOutcome<UtteranceContent> {
     const RULE: &str = "other_spoken_event";
-    let source = event.source();
-    let view = crate::generated_views::other_spoken_event::SourceView::of(event)
+    let view = crate::generated_views::other_spoken_event::SourceView::of(event, cursor)
         .map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, event.raw_node(), source, errors) else {
+    let Ok(view) = report_admission(view, event.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     if view
@@ -42,7 +43,7 @@ pub(crate) fn parse_other_spoken_event<'tree>(
         match member {
             SourceMember::Present(_) => {}
             SourceMember::Missing(node) => {
-                check_not_missing(node.raw_node(), node.source(), errors, RULE);
+                check_not_missing(node.raw_node(), errors, RULE);
                 return ParseOutcome::Rejected;
             }
             SourceMember::Absent => return ParseOutcome::Rejected,
@@ -59,10 +60,11 @@ pub(crate) fn parse_other_spoken_event<'tree>(
                 )?,
             ))
         });
-    let Ok((speaker, text)) = report_admission(projected, event.raw_node(), source, errors) else {
+    let Ok((speaker, text)) = report_admission(projected, event.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
-    let Ok(lowered) = crate::parser::tree_parsing::main_tier::word::convert_word_node(text, errors)
+    let Ok(lowered) =
+        crate::parser::tree_parsing::main_tier::word::convert_word_node(text, errors, cursor)
     else {
         return ParseOutcome::rejected();
     };

@@ -360,6 +360,10 @@ reason = "maintainer ruling 2026-12-02: a slash ending a filler, nonword or frag
 example = "rules/E243/a-slash-before-lengthening-at-a-word-end.cha"
 reason = "maintainer ruling 2026-12-02: a slash before word-final lengthening (f/:) ends the written text and marks no boundary, a typing slip as CHECK 48 rules a word-final slash"
 
+[[stricter]]
+example = "rules/E556/situation-codes-check-declares.cha"
+reason = "maintainer ruling 2026-12-09: brackets in the free-text headers are rejected like CHECK; Chatter also refuses the two codes CHECK's @Situation template declares (\"[\"]\" and \"[?]\"), since free description takes no code and a note belongs in @Comment"
+
 # The maintainer's rulings of 2026-12-02 on every example Chatter rejects
 # although CLAN CHECK accepts it, recorded from the rulings log. Each reason
 # quotes the ruling (the maintainer's words, or the earlier ruling it cites,
@@ -599,6 +603,10 @@ example = "rules/E315/a-control-character-in-a-free-text-tier.cha"
 reason = "maintainer ruling 2026-12-02 (\"Right\"; the CHAT manual is to be corrected to match): a control character in a free-text tier"
 
 [[stricter]]
+example = "rules/E315/a-c1-control-character-in-a-free-text-tier.cha"
+reason = "maintainer ruling 2026-12-02 (\"Right\"; the CHAT manual is to be corrected to match): a C1 control character (U+0085) in a free-text tier"
+
+[[stricter]]
 example = "notation/pauses/an-empty-minutes-field.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a timed pause with an empty minutes field (:5.)"
 
@@ -703,23 +711,23 @@ example = "rules/E316/interposed-speech-has-one-delimiter-before-its-word.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an interposed word with a doubled delimiter (&*MOT::)"
 
 [[stricter]]
-example = "rules/E316/language-precode-after-action.cha"
+example = "rules/E207/language-precode-after-action.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language precode [- spa] after content instead of at the utterance start"
 
 [[stricter]]
-example = "rules/E316/language-precode-after-annotated-group.cha"
+example = "rules/E207/language-precode-after-annotated-group.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language precode [- spa] after content instead of at the utterance start"
 
 [[stricter]]
-example = "rules/E316/language-precode-after-event.cha"
+example = "rules/E207/language-precode-after-event.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language precode [- spa] after content instead of at the utterance start"
 
 [[stricter]]
-example = "rules/E316/language-precode-after-quotation.cha"
+example = "rules/E207/language-precode-after-quotation.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language precode [- spa] after content instead of at the utterance start"
 
 [[stricter]]
-example = "rules/E316/language-precode-after-word.cha"
+example = "rules/E207/language-precode-after-word.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a language precode [- spa] after content instead of at the utterance start"
 
 [[stricter]]
@@ -767,11 +775,11 @@ example = "rules/E316/punctuation-is-not-part-of-a-types-group-atom.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): an @Types group with punctuation (T-D)"
 
 [[stricter]]
-example = "rules/E316/replacement-cannot-attach-to-action.cha"
+example = "rules/E781/replacement-cannot-attach-to-action.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a replacement on an action (0 [: hello])"
 
 [[stricter]]
-example = "rules/E316/replacement-cannot-attach-to-quotation.cha"
+example = "rules/E781/replacement-cannot-attach-to-quotation.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a replacement on a quotation"
 
 [[stricter]]
@@ -831,11 +839,11 @@ example = "rules/E361/a-bullet-whose-times-are-not-numbers.cha"
 reason = "maintainer ruling 2026-12-02, standing principle (\"if it's illegal according to CHECK or common sense then make illegal for Chatter\"): a bullet whose times are not numbers"
 
 [[stricter]]
-example = "rules/E373/a-zero-overlap-index-is-not-an-index.cha"
+example = "rules/E207/a-zero-overlap-index-is-not-an-index.cha"
 reason = "maintainer ruling 2026-12-02, citing the existing ruling on the range of overlap indices: an overlap index of zero"
 
 [[stricter]]
-example = "rules/E373/changing-scoped-indices-to-two-digits-is-rejected-before-mod.cha"
+example = "rules/E207/changing-scoped-indices-to-two-digits-is-rejected-before-mod.cha"
 reason = "maintainer ruling 2026-12-02, citing the existing ruling on the range of overlap indices: a two-digit overlap index"
 
 [[stricter]]
@@ -2113,3 +2121,48 @@ reason = "maintainer ruling 2026-12-03 (\"Months 0-11, days 0-30\"): an @ID age'
 [[stricter]]
 example = "rules/E307/a-hyphen-in-a-declared-only-code-is-invalid.cha"
 reason = "maintainer ruling 2026-12-03: a hyphen is refused in every speaker code, one alphabet at every site; CHECK refuses it in a main tier's speaker (its error 18) and accepts it only in a code that never speaks"
+
+# Decision 3 (maintainer ruling 2026-12-09): the annotation host set stays
+# today's: a word, a nonword event or action, a quotation, or a group. CHECK
+# accepts an annotation after the nine positions below; Chatter rejects it, as
+# ruled. Widening the set is a separate ruled change with its own controls.
+
+[[stricter]]
+example = "rules/E759/an-annotation-cannot-attach-to-a-separator.cha"
+reason = "maintainer ruling 2026-12-09 (decision 3): an annotation attaches only to a word, nonword event or action, quotation or group; CHECK accepts one after a separator"
+
+[[stricter]]
+example = "rules/E759/an-annotation-cannot-attach-to-a-bullet.cha"
+reason = "maintainer ruling 2026-12-09 (decision 3): an annotation attaches only to a word, nonword event or action, quotation or group; CHECK accepts one after a media bullet (found 2026-12-10, once the example's missing speaker colon was fixed)"
+
+[[stricter]]
+example = "rules/E759/an-annotation-cannot-attach-to-a-pause.cha"
+reason = "maintainer ruling 2026-12-09 (decision 3): an annotation attaches only to a word, nonword event or action, quotation or group; CHECK accepts one after a pause"
+
+[[stricter]]
+example = "rules/E759/an-annotation-cannot-attach-to-a-freecode.cha"
+reason = "maintainer ruling 2026-12-09 (decision 3): an annotation attaches only to a word, nonword event or action, quotation or group; CHECK accepts one after a freecode"
+
+[[stricter]]
+example = "rules/E759/an-annotation-cannot-attach-to-an-interposed-word.cha"
+reason = "maintainer ruling 2026-12-09 (decision 3): an annotation attaches only to a word, nonword event or action, quotation or group; CHECK accepts one after an interposed word"
+
+[[stricter]]
+example = "rules/E759/an-annotation-cannot-attach-to-a-long-feature-mark.cha"
+reason = "maintainer ruling 2026-12-09 (decision 3): an annotation attaches only to a word, nonword event or action, quotation or group; CHECK accepts one after a long-feature mark"
+
+[[stricter]]
+example = "rules/E759/an-annotation-cannot-attach-to-a-nonvocal-mark.cha"
+reason = "maintainer ruling 2026-12-09 (decision 3): an annotation attaches only to a word, nonword event or action, quotation or group; CHECK accepts one after a nonvocal mark"
+
+[[stricter]]
+example = "rules/E759/an-annotation-cannot-attach-to-an-overlap-point.cha"
+reason = "maintainer ruling 2026-12-09 (decision 3): an annotation attaches only to a word, nonword event or action, quotation or group; CHECK accepts one after an overlap point"
+
+[[stricter]]
+example = "rules/E759/an-annotation-cannot-attach-to-a-phonological-group.cha"
+reason = "maintainer ruling 2026-12-09 (decision 3): an annotation attaches only to a word, nonword event or action, quotation or group; CHECK accepts one after a phonological group"
+
+[[stricter]]
+example = "rules/E759/an-annotation-cannot-attach-to-a-sign-group.cha"
+reason = "maintainer ruling 2026-12-09 (decision 3): an annotation attaches only to a word, nonword event or action, quotation or group; CHECK accepts one after a sign group"

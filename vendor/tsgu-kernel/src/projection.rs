@@ -3,7 +3,12 @@
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
-use super::{Lexical, Placement, Pos, Reconstruction, RepeatId};
+use super::{Lexical, Placement, Pos, Reconstruction};
+
+pub mod observations;
+mod repeat;
+
+pub use repeat::*;
 
 verus! {
 
@@ -125,6 +130,19 @@ pub open spec fn last_at<T>(children: Seq<(T, Placement)>, position: Pos, index:
     &&& forall|j: int| index < j < children.len() ==> !fills(#[trigger] children[j].1, position)
 }
 
+pub open spec fn member_of<T>(
+    children: Seq<(T, Placement)>,
+    position: Pos,
+    out: Member<T>,
+) -> bool {
+    match out {
+        Member::Absent => forall|j: int| 0 <= j < children.len()
+            ==> !fills(#[trigger] children[j].1, position),
+        Member::Present(_) | Member::Missing(_) => exists|i: int|
+            #[trigger] last_at(children, position, i) && out == member_value(children[i]),
+    }
+}
+
 const fn last_placement<T: Copy>(
     children: &[(T, Placement)],
     position: Pos,
@@ -161,16 +179,7 @@ const fn last_placement<T: Copy>(
 /// whether Tree-sitter inserted it.
 #[must_use]
 pub const fn member<T: Copy>(scope: &Scope<'_, T>, position: Pos) -> (out: Member<T>)
-    ensures
-        match out {
-            Member::Absent => forall|j: int| 0 <= j < scope.view().len()
-                ==> !fills(#[trigger] scope.view()[j].1, position),
-            _ => exists|i: int| 0 <= i < scope.view().len()
-                && fills(#[trigger] scope.view()[i].1, position)
-                && out == member_value(scope.view()[i])
-                && (forall|j: int| i < j < scope.view().len()
-                    ==> !fills(#[trigger] scope.view()[j].1, position)),
-        },
+    ensures member_of(scope.view(), position, out),
 {
     match last_placement(scope.children, position) {
         Some(selected) => {
@@ -406,146 +415,6 @@ pub fn select<'c, T: Copy>(scope: &Scope<'c, T>, span: Span) -> (out: Option<Sel
     };
     assert(selection.begins_at(scope.view(), span, index as int));
     Some(selection)
-}
-
-/// Whether the placement starts a new iteration of an enclosing repeat
-/// or the repeat itself.
-pub open spec fn opens_iteration(placement: Placement, begins: Seq<RepeatId>) -> bool {
-    &&& placement matches Placement::Placed { arc, .. }
-    &&& arc.opens matches Some(repeat)
-    &&& exists|i: int| 0 <= i < begins.len() && #[trigger] begins[i] == repeat
-}
-
-const fn begins_iteration(placement: Placement, begins: &[RepeatId]) -> (opens: bool)
-    ensures opens == opens_iteration(placement, begins@),
-{
-    #[allow(non_shorthand_field_patterns, reason = "Verus expands the shorthand pattern in the erased Rust")]
-    let Placement::Placed { arc, .. } = placement else { return false; };
-    let Some(repeat) = arc.opens else { return false; };
-    let mut i = 0usize;
-    while i < begins.len()
-        invariant
-            i <= begins.len(),
-            placement matches Placement::Placed { arc, .. } && arc.opens == Some(repeat),
-            forall|j: int| 0 <= j < i ==> #[trigger] begins@[j] != repeat,
-        decreases begins.len() - i,
-    {
-        if begins[i].0 == repeat.0 {
-            assert(exists|j: int| 0 <= j < begins@.len() && #[trigger] begins@[j] == repeat);
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// The first iteration starts at the first matching child, ends after its
-/// last matching child, and resumes at the next matching opening marker
-/// or the end of the input. Gaps between matching children remain inside
-/// the returned iteration.
-pub open spec fn repeat_window<T>(
-    children: Seq<(T, Placement)>,
-    span: Span,
-    begins: Seq<RepeatId>,
-    start: int,
-    end: int,
-    next: int,
-) -> bool {
-    &&& 0 <= start < end <= next <= children.len()
-    &&& in_span(span, children[start].1)
-    &&& in_span(span, children[end - 1].1)
-    &&& forall|i: int| 0 <= i < start ==> !in_span(span, #[trigger] children[i].1)
-    &&& forall|i: int| start < i < next && in_span(span, #[trigger] children[i].1)
-        ==> !opens_iteration(children[i].1, begins)
-    &&& forall|i: int| end <= i < next ==> !in_span(span, #[trigger] children[i].1)
-    &&& next < children.len() ==> in_span(span, children[next].1) && opens_iteration(children[next].1, begins)
-}
-
-/// One iteration and the remaining children of the same slice.
-pub struct RepeatSplit<'c, T> {
-    iteration: Scope<'c, T>,
-    remaining: Scope<'c, T>,
-}
-
-impl<'c, T> RepeatSplit<'c, T> {
-    pub closed spec fn iteration_view(self) -> Seq<(T, Placement)> {
-        self.iteration.view()
-    }
-
-    pub closed spec fn remaining_view(self) -> Seq<(T, Placement)> {
-        self.remaining.view()
-    }
-
-    /// Children belonging to the iteration.
-    #[must_use]
-    pub const fn iteration(&self) -> (scope: Scope<'c, T>)
-        ensures scope.view() == self.iteration_view(),
-    {
-        self.iteration
-    }
-
-    /// The suffix beginning at the next iteration, if any.
-    #[must_use]
-    pub const fn remaining(&self) -> (scope: Scope<'c, T>)
-        ensures scope.view() == self.remaining_view(),
-    {
-        self.remaining
-    }
-}
-
-/// Split out the first repeat iteration, retaining both slices from the
-/// input. Children outside the span between iterations are scanned once.
-#[must_use]
-pub fn split_repeat<'c, T>(
-    scope: Scope<'c, T>,
-    span: Span,
-    begins: &[RepeatId],
-) -> (out: Option<RepeatSplit<'c, T>>)
-    ensures
-        match out {
-            None => forall|i: int| 0 <= i < scope.view().len() ==> !in_span(span, #[trigger] scope.view()[i].1),
-            Some(split) => {
-                &&& split.remaining_view().len() < scope.view().len()
-                &&& exists|start: int, end: int, next: int|
-                    #[trigger] repeat_window(scope.view(), span, begins@, start, end, next)
-                    && split.iteration_view() == scope.view().subrange(start, end)
-                    && split.remaining_view() == scope.view().subrange(next, scope.view().len() as int)
-            },
-        },
-{
-    let children = scope.children;
-    let (start, _, _) = first_placement(children, span)?;
-    assert(start < children.len());
-    let mut next = start + 1;
-    let mut end = next;
-    while next < children.len()
-        invariant
-            start < end <= next <= children.len(),
-            in_span(span, children@[start as int].1),
-            in_span(span, children@[end - 1].1),
-            forall|i: int| 0 <= i < start ==> !in_span(span, #[trigger] children@[i].1),
-            forall|i: int| start < i < next && in_span(span, #[trigger] children@[i].1)
-                ==> !opens_iteration(children@[i].1, begins@),
-            forall|i: int| end <= i < next ==> !in_span(span, #[trigger] children@[i].1),
-        ensures
-            next < children.len() ==> in_span(span, children@[next as int].1)
-                && opens_iteration(children@[next as int].1, begins@),
-        decreases children.len() - next,
-    {
-        let placement = children[next].1;
-        if span_position(span, placement).is_some() {
-            if begins_iteration(placement, begins) {
-                break;
-            }
-            end = next + 1;
-        }
-        next += 1;
-    }
-    assert(repeat_window(children@, span, begins@, start as int, end as int, next as int));
-    Some(RepeatSplit {
-        iteration: Scope { children: slice_subrange(children, start, end) },
-        remaining: Scope { children: slice_subrange(children, next, children.len()) },
-    })
 }
 
 } // verus!

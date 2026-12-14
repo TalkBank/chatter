@@ -99,7 +99,7 @@ impl DocumentFeatureService {
         };
 
         Ok(revision.with_current(backend, |_| {
-            features::selection_range(revision.source(), &params.positions)
+            features::selection_range(&revision.line_index(), &params.positions)
         }))
     }
 
@@ -113,7 +113,7 @@ impl DocumentFeatureService {
         let uri = params.text_document_position.text_document.uri;
         let Some(response) = RevisionResponse::prepare(backend, &uri, |revision| {
             Ok(features::on_type_formatting(
-                revision.source(),
+                &revision.line_index(),
                 position,
                 &ch,
             ))

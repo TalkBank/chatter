@@ -27,9 +27,8 @@ use crate::{DiagnosticLocation, ErrorLabel, Location, ParseError, Span};
 pub trait SpanShift {
     /// Translate each document span of this value in place, through `map`.
     /// On error some spans may already be translated; the caller holding
-    /// `pass` is `try_map_spans`, which then discards the value. Independently
-    /// owned diagnostic snippets and fields marked `span_shift(skip)` stay
-    /// unchanged.
+    /// `pass` is `try_map_spans`, which then discards the value. Fields marked
+    /// `span_shift(skip)` stay unchanged.
     fn shift_spans<E>(
         &mut self,
         map: &mut impl FnMut(Span) -> Result<Span, E>,
@@ -219,7 +218,7 @@ impl<K: Eq + std::hash::Hash, V: SpanShift> SpanShift for indexmap::IndexMap<K, 
     }
 }
 
-/// Translate document coordinates without cloning independently owned snippets.
+/// Translate a diagnostic's location and labels into document coordinates.
 /// Failure is a tool failure, never evidence that the CHAT input is invalid.
 pub(super) fn translate_diagnostic<E: std::fmt::Display>(
     error: ParseError,
@@ -241,17 +240,13 @@ pub(super) fn translate_diagnostic<E: std::fmt::Display>(
             labels,
             ..error
         },
-        Err(failure) => {
-            let mut rejected = ParseError::at_location(
-                crate::ErrorCode::InternalError,
-                DiagnosticLocation::Unlocated,
-                format!(
-                    "Cannot translate diagnostic {} ({:?}): {failure}",
-                    error.code, error.message
-                ),
-            );
-            rejected.context = error.context;
-            rejected
-        }
+        Err(failure) => ParseError::at_location(
+            crate::ErrorCode::InternalError,
+            DiagnosticLocation::Unlocated,
+            format!(
+                "Cannot translate diagnostic {} ({:?}): {failure}",
+                error.code, error.message
+            ),
+        ),
     }
 }

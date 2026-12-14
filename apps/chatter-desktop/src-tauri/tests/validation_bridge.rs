@@ -122,7 +122,10 @@ fn unavailable_source_context_preserves_original_evidence_and_wire_status() {
             status: FileStatus::InternalFailure {
                 failure,
                 attempt: FailedAttempt::Validation {
-                    source: "é🙂".to_owned(),
+                    source: talkbank_model::NamedSource::new(
+                        talkbank_model::SourceName::new("sample.cha"),
+                        "é🙂".to_owned(),
+                    ),
                 },
             },
             cache: talkbank_transform::CacheUse::NotConsulted,

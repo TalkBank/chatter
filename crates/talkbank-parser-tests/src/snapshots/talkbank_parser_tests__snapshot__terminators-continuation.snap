@@ -190,8 +190,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "trailingoff"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "trailingoff"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -258,8 +262,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "interruption"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "interruption"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -326,8 +334,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -383,8 +395,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "selfinterruption"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "selfinterruption"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -418,8 +434,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "break_for_coding"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "break_for_coding"
+              }
+            }
           }
         },
         "speaker": "EXP"

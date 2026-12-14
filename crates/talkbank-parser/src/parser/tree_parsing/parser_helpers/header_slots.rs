@@ -3,7 +3,7 @@
 //! special header families, the pre-`@Begin` headers and `@Media` had each
 //! written for themselves.
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, Generated, HeaderSepNode, KindNode, Placement, RuleOf, SourceBindingError,
     SourceBound, SourceMember, SourceSlice, SourceWalk, ValueHeaderSepNode,
@@ -13,7 +13,7 @@ use crate::parser::node_span::span_of;
 use crate::parser::typed_cst::BoundKind;
 use crate::parser::typed_cst::CstFailure;
 use talkbank_model::ParseOutcome;
-use tree_sitter::Node;
+use tree_sitter::{Node, TreeCursor};
 
 /// Build `Header::Unknown` from malformed header input: the header's own text
 /// with the reason the parser gave up. Unreadable text is a producer failure,
@@ -123,8 +123,10 @@ mod unknown_header_admission_tests {
             let Some(header) = region.typed::<LanguagesHeaderNode>() else {
                 continue;
             };
-            let view = crate::generated_views::languages_header::SourceView::of(header)
-                .expect("reference header view");
+            let mut cursor = region.raw_node().walk();
+            let view =
+                crate::generated_views::languages_header::SourceView::of(header, &mut cursor)
+                    .expect("reference header view");
             let site = HeaderSite::from_walk(view.walk());
             let observed =
                 unknown_header_from_node(node, source, "boundary control", None).expect("readable");
@@ -193,11 +195,6 @@ impl<'view, 'tree, 'src> HeaderSite<'view, 'tree, 'src> {
         self.kind
     }
 
-    /// The document text.
-    pub(crate) fn input(&self) -> &'src str {
-        self.header.source()
-    }
-
     /// Report siblings that the same header view listed as recovery.
     pub(crate) fn surface_displaced(&self, errors: &impl ErrorSink) {
         super::error_checking::surface_listed_children(self.children, self.kind(), errors);
@@ -228,7 +225,10 @@ impl<'view, 'tree, 'src> HeaderSite<'view, 'tree, 'src> {
     /// the separator node's own text, admitted by the model. A colon whose
     /// tab is a recovery placeholder (zero-width, E303) is no written
     /// separator.
-    fn written_separator(&self) -> Result<Option<WrittenSeparator>, CstFailure> {
+    fn written_separator(
+        &self,
+        cursor: &mut TreeCursor<'tree>,
+    ) -> Result<Option<WrittenSeparator>, CstFailure> {
         for &(child, placement) in self.children {
             if !matches!(placement, Placement::Placed { .. }) || child.raw_node().is_missing() {
                 continue;
@@ -239,7 +239,8 @@ impl<'view, 'tree, 'src> HeaderSite<'view, 'tree, 'src> {
             let Some(value_separator) = child.typed::<ValueHeaderSepNode>() else {
                 continue;
             };
-            let view = crate::generated_views::value_header_sep::SourceView::of(value_separator)?;
+            let view =
+                crate::generated_views::value_header_sep::SourceView::of(value_separator, cursor)?;
             let whole = child.raw_node().byte_range();
             let end = match view.body().part3() {
                 SourceMember::Present(lead) | SourceMember::Missing(lead) => {
@@ -262,9 +263,10 @@ impl<'view, 'tree, 'src> HeaderSite<'view, 'tree, 'src> {
     fn empty_body<'w>(
         &self,
         complete: CompleteBody<()>,
+        cursor: &mut TreeCursor<'tree>,
     ) -> Result<WrittenSeparator, ContentReadError<'src, 'w>> {
         let CompleteBody(()) = complete;
-        match self.written_separator() {
+        match self.written_separator(cursor) {
             Ok(Some(separator)) => Ok(separator),
             Ok(None) => Err(ContentReadError::Unseparated),
             Err(failure) => Err(ContentReadError::Producer(failure)),
@@ -407,12 +409,7 @@ impl ContentReadError<'_, '_> {
                 ParseOutcome::parsed(site.unknown("Header colon is not followed by its tab", None))
             }
             Self::Producer(failure) => {
-                crate::parser::typed_cst::report_cst_failure(
-                    site.actual(),
-                    site.input(),
-                    failure,
-                    errors,
-                );
+                crate::parser::typed_cst::report_cst_failure(site.actual(), failure, errors);
                 ParseOutcome::rejected()
             }
         }
@@ -443,7 +440,6 @@ impl<'w> ContentSlot<'w> {
         errors.report(ParseError::new(
             ErrorCode::TreeParsingError,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(site.input(), span_of(node), site.kind()),
             format!("Missing expected {child_kind} node in {}", site.kind()),
         ));
         Refused {
@@ -496,6 +492,7 @@ pub(crate) fn read_view_body<'tree, 'source, 'w, T>(
     content: SourceMember<'tree, 'source>,
     words: &'w ContentSlot<'w>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<Body<'source, SourceBound<'tree, 'source, T>>, ContentReadError<'source, 'w>>
 where
     T: BoundKind<'tree>,
@@ -512,9 +509,9 @@ where
                 errors,
             )));
         }
-        SourceMember::Absent => return site.empty_body(complete).map(Body::Empty),
+        SourceMember::Absent => return site.empty_body(complete, cursor).map(Body::Empty),
     };
-    classify_body(site, complete, body, words, errors)
+    classify_body(site, complete, body, words, errors, cursor)
 }
 
 fn classify_body<'tree, 'source, 'w, T>(
@@ -523,6 +520,7 @@ fn classify_body<'tree, 'source, 'w, T>(
     body: SourceBound<'tree, 'source, T>,
     words: &'w ContentSlot<'w>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<Body<'source, SourceBound<'tree, 'source, T>>, ContentReadError<'source, 'w>>
 where
     T: BoundKind<'tree>,
@@ -537,16 +535,17 @@ where
         HeaderContent::Blank if body.raw_node().has_error() => Err(ContentReadError::Recovery(
             words.refuse(site, T::KIND.name, errors),
         )),
-        HeaderContent::Blank => site.empty_body(complete).map(Body::Empty),
+        HeaderContent::Blank => site.empty_body(complete, cursor).map(Body::Empty),
     }
 }
 
 /// Read the empty state of a header whose body is not a single slot (the
 /// `@Types` field group): the same separator and recovery rules
 /// [`read_view_body`] applies.
-pub(crate) fn read_empty_body<'source, 'w>(
-    site: &HeaderSite<'_, '_, 'source>,
+pub(crate) fn read_empty_body<'tree, 'source, 'w>(
+    site: &HeaderSite<'_, 'tree, 'source>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<WrittenSeparator, ContentReadError<'source, 'w>> {
     site.complete_body(())
-        .and_then(|complete| site.empty_body(complete))
+        .and_then(|complete| site.empty_body(complete, cursor))
 }

@@ -25,21 +25,23 @@ use crate::parser::typed_cst::{
 use talkbank_model::model::{Mor, MorTier, MorTierType, Terminator};
 use talkbank_model::{ErrorSink, ParseOutcome, Span};
 use tree_sitter::Node;
+use tree_sitter::TreeCursor;
 
 /// Lower the same admitted body that located this document tier.
 pub(in crate::parser) fn parse_healthy_mor_envelope<'tree, 'source>(
     selected: HealthyTierEnvelope<'tree, 'source, MorContentsNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> ParseOutcome<MorTier> {
-    selected.lower(
-        |contents, _, span| match parse_mor_contents_body(contents, span, errors) {
+    selected.lower(|contents, _, span| {
+        match parse_mor_contents_body(contents, span, errors, cursor) {
             Ok(outcome) => outcome,
             Err(failure) => {
-                report_cst_failure(contents.raw_node(), contents.source(), failure, errors);
+                report_cst_failure(contents.raw_node(), failure, errors);
                 ParseOutcome::Rejected
             }
-        },
-    )
+        }
+    })
 }
 
 /// Lower the contents' body while sustaining each item's provenance.
@@ -47,8 +49,9 @@ fn parse_mor_contents_body<'tree>(
     typed: SourceBound<'tree, '_, MorContentsNode<'tree>>,
     span: Span,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<MorTier>, CstFailure> {
-    let view = crate::generated_views::mor_contents::SourceView::of(typed)
+    let view = crate::generated_views::mor_contents::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from)?;
     require_clean_view(view.walk(), MOR_CONTENTS)?;
     let (items, terminator) = match view.body().part0() {
@@ -58,11 +61,11 @@ fn parse_mor_contents_body<'tree>(
                 .chain(list.part1().iter().map(|pair| pair.mor_content()));
             for member in members {
                 let item = required_view_member(member, MOR_CONTENTS, "mor_content")?;
-                match parse_mor_content(item, errors) {
+                match parse_mor_content(item, errors, cursor) {
                     Ok(ParseOutcome::Parsed(mor)) => items.push(mor),
                     Ok(ParseOutcome::Rejected) => items.reject(),
                     Err(failure) => {
-                        report_cst_failure(item.raw_node(), item.source(), failure, errors);
+                        report_cst_failure(item.raw_node(), failure, errors);
                         items.reject();
                     }
                 }

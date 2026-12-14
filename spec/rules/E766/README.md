@@ -37,5 +37,4 @@ CHAT manual:
 | `ca-linker-after-fern.cha` | The same in a CA transcript, after `fern` | E766 line 17 |
 | `ca-linker-after-the-precode.cha` | The same in a CA transcript, after the precode | E766 line 11 |
 | `ca-changed-initial-linker-control.cha` | The same in a CA transcript | nothing |
-| `a-plus-terminator-written-twice-after-a-filler.cha` | `+...` glued into a `+/.` after a filler | E766 line 6; E316 line 6 |
 | `a-precode-alone-ending-the-file.cha` | `*SPK:` holding only `[- zho]`, after an utterance with a linker after its precode, and no `@End` | E766 line 7; E321 line 8; E502 end of file |

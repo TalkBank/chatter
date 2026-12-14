@@ -89,8 +89,8 @@ pub enum FailedAttempt {
     /// Validating the file's own text: the failure's diagnostics point into
     /// `source`, so they can be shown against the file.
     Validation {
-        /// The file's text.
-        source: String,
+        /// The file's text, with its name.
+        source: talkbank_model::NamedSource,
     },
     /// Reparsing the serialized text during the roundtrip check: the
     /// failure's diagnostics point into that text, not the file's, so no
@@ -504,7 +504,7 @@ impl FileDiagnostics {
         self.0.display()
     }
 
-    fn of_source(errors: Vec<ParseError>, source: String) -> Self {
+    fn of_source(errors: Vec<ParseError>, source: talkbank_model::NamedSource) -> Self {
         Self(talkbank_model::SourceDiagnostics::new(errors, source))
     }
 
@@ -528,7 +528,7 @@ impl InvalidDiagnostics {
     /// If the producer supplied no error, report the actual missing model.
     pub(super) fn parser_rejected(
         completed: talkbank_model::CompletedDiagnostics,
-        source: String,
+        source: talkbank_model::NamedSource,
     ) -> Self {
         let mut errors = completed.into_diagnostics();
         let error_count =
@@ -537,7 +537,7 @@ impl InvalidDiagnostics {
                 None => {
                     errors.push(ParseError::at_span(
                         talkbank_model::ErrorCode::ParseFailed,
-                        talkbank_model::Span::new(0, source.len()),
+                        talkbank_model::Span::new(0, source.text().len()),
                         "Parser rejected the input without producing a model",
                     ));
                     NonZeroUsize::MIN
@@ -565,7 +565,7 @@ impl InvalidDiagnostics {
     pub(super) fn presented(
         invalid: super::worker::InvalidSet,
         suppressed: &crate::SuppressedCodes,
-        source: String,
+        source: talkbank_model::NamedSource,
     ) -> Self {
         let (complete, error_count) = invalid.into_parts();
         Self {
@@ -581,7 +581,7 @@ impl FileDiagnostics {
     pub(super) fn presented(
         complete: Vec<ParseError>,
         suppressed: &crate::SuppressedCodes,
-        source: String,
+        source: talkbank_model::NamedSource,
     ) -> Option<Self> {
         let errors = suppressed.apply_all(complete);
         match errors.is_empty() {
@@ -601,7 +601,7 @@ enum OwnedShownSource {
     Positioned(FileDiagnostics),
     ToolAttempt {
         errors: Vec<ParseError>,
-        source: String,
+        source: talkbank_model::NamedSource,
     },
 }
 
@@ -624,7 +624,7 @@ impl OwnedShownDiagnostics {
         match self.0 {
             OwnedShownSource::Positioned(file) => file.into_positioned(),
             OwnedShownSource::ToolAttempt { errors, source } => {
-                talkbank_model::PositionedDiagnostics::project(errors, &source)
+                talkbank_model::PositionedDiagnostics::project(errors, source.text())
             }
         }
     }
@@ -640,7 +640,7 @@ enum ShownSource<'a> {
     Positioned(&'a FileDiagnostics),
     ToolAttempt {
         errors: &'a [ParseError],
-        source: &'a str,
+        source: &'a talkbank_model::NamedSource,
     },
 }
 
@@ -657,7 +657,7 @@ impl<'a> ShownDiagnostics<'a> {
     pub fn source(self) -> &'a str {
         match self.0 {
             ShownSource::Positioned(file) => file.source(),
-            ShownSource::ToolAttempt { source, .. } => source,
+            ShownSource::ToolAttempt { source, .. } => source.text(),
         }
     }
 
@@ -667,7 +667,11 @@ impl<'a> ShownDiagnostics<'a> {
         match self.0 {
             ShownSource::Positioned(file) => file.display(),
             ShownSource::ToolAttempt { errors, source } => {
-                talkbank_model::enhance_errors_with_source(errors, source)
+                talkbank_model::enhance_errors_with_source(
+                    errors,
+                    source.text(),
+                    source.name().clone(),
+                )
             }
         }
     }

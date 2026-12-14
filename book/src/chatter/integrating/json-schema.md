@@ -31,7 +31,7 @@ alone is not a compatibility or deployment guarantee.
 
 | Schema | Canonical URL | Repository | Generator |
 |----------|------------|------------|------------|
-| Valid transcript model (`ValidChatFile`) | `https://talkbank.org/schemas/v0.2/chat-file.json` | `schema/chat-file.schema.json` | `just schema-gen` |
+| Valid transcript model (`ValidChatFile`) | `https://talkbank.org/schemas/v0.3/chat-file.json` | `schema/chat-file.schema.json` | `just schema-gen` |
 
 The generated schema declares both `$schema` (JSON Schema 2020-12) and `$id`
 (the canonical URL above). Use the checked-in artifact from the producer's
@@ -63,6 +63,18 @@ always refuses, so a document that uses one does not conform:
 
 Every file the schema describes has its `alignments` computed: validation
 always runs the alignment phase first.
+
+### What changed in `v0.3`
+
+A main tier's ending is one `ending` value instead of the separate
+`terminator` and `postcodes` fields. Chatter writes it as
+`{"terminated": {"terminator": ..., "postcodes": [...]}}` and omits it when
+nothing terminated the tier; on reading, an absent `ending` and the string
+`"unterminated"` both mean no terminator. A postcode is
+defined as following the terminator, so the schema describes no postcode
+without one. `TierContent` is closed (`additionalProperties: false`): a
+document that still carries the `terminator` or `postcodes` keys does not
+conform, rather than being read as an unterminated tier.
 
 ### How `chatter convert to-json` uses it
 

@@ -123,8 +123,10 @@ mod admitted {
                 if main.raw_node().start_byte() != expected.span().expect("located").start() {
                     continue;
                 }
-                let view = talkbank_parser::generated_views::main_tier::SourceView::of(main)
-                    .expect("tier placement");
+                let mut cursor = main.raw_node().walk();
+                let view =
+                    talkbank_parser::generated_views::main_tier::SourceView::of(main, &mut cursor)
+                        .expect("tier placement");
                 let body = view.body();
                 let member = match field {
                     PrefixField::Star => body.star(),
@@ -216,13 +218,18 @@ mod admitted {
                 EndingField::Terminator => {
                     let token = main
                         .content
-                        .terminator
-                        .as_ref()
+                        .ending
+                        .terminator()
                         .expect("admitted terminator");
                     (token.location(), token.to_chat_string())
                 }
                 EndingField::FirstPostcode => {
-                    let token = main.content.postcodes.first().expect("admitted postcode");
+                    let token = main
+                        .content
+                        .ending
+                        .postcodes()
+                        .first()
+                        .expect("admitted postcode");
                     (token.location, token.to_chat_string())
                 }
                 EndingField::Bullet => {
@@ -407,12 +414,6 @@ enum Verdict {
     ValidationInTier(&'static str),
 }
 
-#[derive(Clone, Copy)]
-enum NativeNeighbors {
-    Isolated,
-    AbsorbsNext,
-}
-
 /// Healthy neighboring CST owners must survive lowering; recovery is not validity.
 struct MainObservation<'a> {
     review: talkbank_model::validation::ModelReview<talkbank_model::LenientChatFile>,
@@ -450,7 +451,6 @@ impl<'a> MainObservation<'a> {
 fn observe<'a>(
     candidate: &'a Candidate<'_>,
     verdict: Verdict,
-    neighbors: NativeNeighbors,
     failures: &mut Vec<String>,
 ) -> MainObservation<'a> {
     let parser = TreeSitterParser::new().expect("parser");
@@ -527,38 +527,11 @@ fn observe<'a>(
             }
         }
     }
-    let mut absorbed = 0;
     for expected in candidate.control.file().utterances() {
         if expected.main.location.span().expect("located").start() == candidate.tier.start {
             continue;
         }
         let range = candidate.translated(expected.main.location.span().expect("located"));
-        if matches!(neighbors, NativeNeighbors::AbsorbsNext)
-            && expected.main.location.span().expect("located").start()
-                == candidate.original_tier.end
-        {
-            absorbed += 1;
-            let body_end = range.start
-                + candidate
-                    .source
-                    .get(range.clone())
-                    .expect("translated next tier")
-                    .trim_end_matches('\n')
-                    .len();
-            if healthy.contains(&range)
-                || !recovery
-                    .iter()
-                    .any(|error| error.start <= candidate.tier.start && body_end <= error.end)
-                || file.utterances().any(|utterance| {
-                    utterance.main.location.span().expect("located").start() == range.start
-                })
-            {
-                failures.push(format!(
-                    "{code}: expected next-turn absorption changed: {range:?}"
-                ));
-            }
-            continue;
-        }
         if !healthy.contains(&range) {
             failures.push(format!(
                 "{code}: unchanged neighboring native tier is not healthy: {range:?}"
@@ -577,11 +550,6 @@ fn observe<'a>(
                 "{code}: healthy source-owned neighbor lost or changed: {range:?}"
             ));
         }
-    }
-    if matches!(neighbors, NativeNeighbors::AbsorbsNext) && absorbed != 1 {
-        failures.push(format!(
-            "{code}: expected exactly one absorbed neighboring turn"
-        ));
     }
     observed
 }
@@ -625,12 +593,7 @@ fn prefix_mutations_keep_native_neighbors_and_reject_public_fragments() {
         let path = candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
             example,
         ));
-        observe(
-            &candidate,
-            Verdict::Parse(code),
-            NativeNeighbors::Isolated,
-            &mut failures,
-        );
+        observe(&candidate, Verdict::Parse(code), &mut failures);
         let parser = TreeSitterParser::new().expect("parser");
         let input = candidate
             .source
@@ -661,41 +624,36 @@ fn prefix_mutations_keep_native_neighbors_and_reject_public_fragments() {
 fn malformed_word_specs_preserve_healthy_source_owned_turns() {
     let control = AdmittedControl::parse(RECOVERY);
     let mut failures = Vec::new();
-    use NativeNeighbors::{AbsorbsNext, Isolated};
-    for (example, word, replacement, neighbors) in [
-        ("rules/E316/a-bare-filler-marker.cha", "&-hm", "&", Isolated),
+    for (example, word, replacement) in [
+        ("rules/E316/a-bare-filler-marker.cha", "&-hm", "&"),
         (
             "rules/E316/a-filler-prefix-without-content.cha",
             "&-hm",
             "&-",
-            Isolated,
         ),
         (
             "rules/E316/a-nonword-prefix-without-content.cha",
             "&-hm",
             "&~",
-            Isolated,
         ),
         (
             "rules/E316/replace-the-annotation-host-with-an-unmatched-bracket.cha",
             "willow",
             "]",
-            Isolated,
         ),
-        // A bare ampersand inside a group lets native other_spoken_event recovery
-        // consume the next prefix; that turn is not a healthy main-tier carrier.
+        // A bare ampersand inside a group: the next turn stays a healthy
+        // main-tier carrier (recorded as absorption until 2026-12-09).
         (
             "rules/E316/an-incomplete-marker-inside-an-annotated-group.cha",
             "ash",
             "&",
-            AbsorbsNext,
         ),
     ] {
         let candidate = Candidate::word(&control, word, replacement);
         let path = candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
             example,
         ));
-        observe(&candidate, Verdict::Parse("E316"), neighbors, &mut failures);
+        observe(&candidate, Verdict::Parse("E316"), &mut failures);
         let parser = TreeSitterParser::new().expect("parser");
         let input = candidate
             .source
@@ -730,12 +688,7 @@ fn marker_only_words_are_rejected_without_erasing_their_native_tier() {
         let path = candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
             index,
         ));
-        let file = observe(
-            &candidate,
-            Verdict::Parse("E245"),
-            NativeNeighbors::Isolated,
-            &mut failures,
-        );
+        let file = observe(&candidate, Verdict::Parse("E245"), &mut failures);
         let retained = file
             .utterances()
             .find(|utterance| {
@@ -752,7 +705,7 @@ fn marker_only_words_are_rejected_without_erasing_their_native_tier() {
                 WordItem::Separator(_) => {}
             },
         );
-        if !words.is_empty() || retained.main.content.terminator.is_none() {
+        if !words.is_empty() || retained.main.content.ending.is_unterminated() {
             failures.push(format!(
                 "{index}: invented spoken word or lost native terminator"
             ));
@@ -806,12 +759,7 @@ fn stacked_pause_specs_preserve_the_word_and_the_validation_boundary() {
         let path = candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
             index,
         ));
-        let file = observe(
-            &candidate,
-            Verdict::Validation("E252"),
-            NativeNeighbors::Isolated,
-            &mut failures,
-        );
+        let file = observe(&candidate, Verdict::Validation("E252"), &mut failures);
         if file.unvalidated_text().into_unvalidated_string() != candidate.source {
             failures.push(format!(
                 "pause {index}: structured word source spelling lost"

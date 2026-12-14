@@ -39,7 +39,7 @@ fn reference_decoration_edits_shift_locations_without_changing_content() {
                 );
                 witnessed[0] += 1;
             }
-            for postcode in &mut edited.postcodes {
+            for postcode in edited.ending.postcodes_mut().into_iter().flatten() {
                 let before = postcode.location;
                 assert_ne!(
                     before,
@@ -62,7 +62,7 @@ fn reference_decoration_edits_shift_locations_without_changing_content() {
             for linker in &mut edited.linkers {
                 *linker = talkbank_parser_tests::span_offset::shifted(*linker, 0, -1);
             }
-            for postcode in &mut edited.postcodes {
+            for postcode in edited.ending.postcodes_mut().into_iter().flatten() {
                 *postcode = talkbank_parser_tests::span_offset::shifted(postcode.clone(), 0, -1);
             }
             assert_eq!(

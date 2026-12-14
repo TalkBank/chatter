@@ -42,7 +42,7 @@ mod tests;
 mod wor;
 
 use super::{
-    LanguagePrecode, Linker, Postcode, SpeakerCode, Terminator, TierContent, TierContentItems,
+    LanguagePrecode, Linker, SpeakerCode, TierContent, TierContentItems, TierEnding,
     UtteranceContent, WriteChat,
 };
 use crate::alignment::helpers::{WordItem, walk_words};
@@ -163,8 +163,9 @@ impl MainTier {
         locations: MainTierLocations,
         speaker: impl Into<SpeakerCode>,
         content: Vec<UtteranceContent>,
-        terminator: impl Into<Option<Terminator>>,
+        ending: impl Into<TierEnding>,
     ) -> Self {
+        let ending = ending.into();
         Self {
             speaker: speaker.into(),
             content: TierContent::with_all(
@@ -172,8 +173,7 @@ impl MainTier {
                 Vec::new(),
                 None,
                 content,
-                terminator.into(),
-                Vec::new(),
+                ending,
                 None,
             ),
             unreadable_ending: None,
@@ -197,8 +197,7 @@ impl MainTier {
                 linkers: self.content.linkers.clone(),
                 language_code: self.content.language_code.clone(),
                 content,
-                terminator: self.content.terminator.clone(),
-                postcodes: self.content.postcodes.clone(),
+                ending: self.content.ending.clone(),
                 bullet: self.content.bullet.clone(),
                 location: self.content.location,
             },
@@ -283,20 +282,6 @@ impl MainTier {
     #[must_use]
     pub fn with_language_code(mut self, precode: LanguagePrecode) -> Self {
         self.content = self.content.with_language_code(precode);
-        self
-    }
-
-    /// Replaces postcode list.
-    #[must_use]
-    pub fn with_postcodes(mut self, postcodes: Vec<Postcode>) -> Self {
-        self.content = self.content.with_postcodes(postcodes);
-        self
-    }
-
-    /// Appends one postcode.
-    #[must_use]
-    pub fn with_postcode(mut self, postcode: Postcode) -> Self {
-        self.content.postcodes.push(postcode);
         self
     }
 
@@ -432,7 +417,7 @@ impl crate::validation::Validate for MainTier {
         };
         use crate::validation::retrace::check_retraces;
 
-        self.content.postcodes.validate(context, errors);
+        self.content.ending.validate(context, errors);
 
         // Validate speaker: the character rule, then the main-tier length
         // limit, both steps of `MainTierSpeaker::admit`.
@@ -475,10 +460,7 @@ impl crate::validation::Validate for MainTier {
         // after the colon) for precise highlighting; programmatic content
         // falls back to the tier's location.
         let content_location = tier_content.location.or(self.location);
-        let content_context = context
-            .clone()
-            .with_field_location(content_location)
-            .with_field_text(""); // the location, not text, is the context
+        let content_context = context.clone().with_field_location(content_location); // the location, not text, is the context
         tier_content.content.validate(&content_context, errors);
 
         // The utterance's baseline language, decided once: its `[- code]`
@@ -558,7 +540,6 @@ impl crate::validation::Validate for MainTier {
                 ParseError::new(
                     ErrorCode::WholeUtteranceLanguageSwitchShouldUsePrecode,
                     DiagnosticLocation::from(content_location),
-                    None,
                     format!(
                         "Whole-utterance language switch to '{}' should use utterance precode [- {}] instead of tagging every lexical word with @s",
                         target_lang.language().as_str(),
@@ -590,7 +571,7 @@ impl MainTier {
         // parse-recovered tier: the terminator may sit inside the unparsed
         // region, so its absence from the model is unknowable, not a finding
         // (the E316 recovery diagnostic already marks the utterance invalid).
-        if self.content.terminator.is_none()
+        if self.content.ending.is_unterminated()
             && matches!(
                 context.main_tier_parse,
                 crate::validation::MainTierParse::Read
@@ -600,30 +581,22 @@ impl MainTier {
                 .shared()
                 .conversation_mode()
                 .has_effect(crate::model::CaOptionEffect::TerminatorRequirementWaived);
-            // The CA waiver covers an utterance that simply stops. A postcode
-            // is defined as following the terminator, so a tier with a
-            // postcode needs one even in CA (CLAN CHECK error 75); the
-            // waiver never reaches it. Matched on both facts, so each of the
-            // four combinations states its outcome.
-            let missing = match (waived, self.content.postcodes.first()) {
-                (false, _) => Some((
-                    "Expected terminator not found",
-                    "Add a terminator at the end, such as . ? ! or +... or +/.; a final CA arrow (\u{2197} \u{2192} \u{2198}) or \u{2248} \u{224B} is a separator and does not end the utterance",
-                )),
-                (true, Some(_)) => Some((
-                    "A postcode follows the utterance's terminator, and this utterance has none; Conversation Analysis waives the terminator only for an utterance without postcodes",
-                    "Add the terminator before the first postcode, such as `hello . [+ bch]`",
-                )),
-                (true, None) => None,
-            };
-            if let Some((message, suggestion)) = missing {
+            // The CA waiver covers an utterance that simply stops, with no
+            // postcodes: a postcode cannot exist without a terminator (the
+            // ending type holds them together), so there is no postcode case
+            // left to weigh here. CLAN CHECK error 75 is the same rule.
+            if !waived {
                 // The suggestion names examples rather than copying the
                 // terminator list: a hand copy drifted (it named a `+/??`
                 // that does not exist, omitted `+!?`, and listed CA arrows,
                 // which the model keeps as separators or linkers).
                 errors.report(
-                    ParseError::at_location(ErrorCode::MissingTerminator, self.location, message)
-                        .with_suggestion(suggestion),
+                    ParseError::at_location(
+                        ErrorCode::MissingTerminator,
+                        self.location,
+                        "Expected terminator not found",
+                    )
+                    .with_suggestion("Add a terminator at the end, such as . ? ! or +... or +/.; a final CA arrow (\u{2197} \u{2192} \u{2198}) or \u{2248} \u{224B} is a separator and does not end the utterance"),
                 );
             }
         }

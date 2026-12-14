@@ -21,11 +21,6 @@ fn check(parser: &impl ChatParser, source: &str, offset: usize) -> (String, Vec<
         let text = &source[span.start() - offset..span.end() - offset];
         assert!(text.ends_with('\n'));
         assert!(!text.starts_with(['@', '*', '%', '\t']));
-        let context = error.context.as_ref().unwrap();
-        assert_eq!(
-            &context.source_text[context.span.start()..context.span.end()],
-            text,
-        );
     }
     (
         file.unvalidated_text().into_unvalidated_string(),

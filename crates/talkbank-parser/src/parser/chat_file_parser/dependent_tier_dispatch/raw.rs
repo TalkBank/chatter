@@ -23,6 +23,7 @@ use talkbank_model::model::dependent_tier::{PhonLineSyntax, PlainTextTierKind, S
 use talkbank_model::{ParseOutcome, TierFindings};
 
 use super::helpers::{read_optional_tier_body, read_optional_tier_body_text};
+use tree_sitter::TreeCursor;
 
 /// Lower ten plain-text tiers with their original geometry. Optional
 /// absence still yields a complete tier so E756 can judge the declaration.
@@ -45,8 +46,9 @@ macro_rules! plain_text_tiers {
             pub(super) fn $name<'tree, S: ErrorSink + ?Sized>(
                 node: SourceBound<'tree, '_, $node<'tree>>,
                 errors: &TierFindings<'_, S>,
+                cursor: &mut TreeCursor<'tree>,
             ) -> Result<TierLowered, CstFailure> {
-                let tier = locate_flat_tier(node)?;
+                let tier = locate_flat_tier(node, cursor)?;
                 if let Some(marker) = tier.unreadable_text(errors) {
                     return Ok(Ok(tier.into_entry(marker)));
                 }
@@ -103,8 +105,9 @@ macro_rules! phon_companion_tiers {
             pub(super) fn $name<'tree, S: ErrorSink + ?Sized>(
                 node: SourceBound<'tree, '_, $node<'tree>>,
                 errors: &TierFindings<'_, S>,
+                cursor: &mut TreeCursor<'tree>,
             ) -> Result<TierLowered, CstFailure> {
-                let tier = locate_flat_tier(node)?;
+                let tier = locate_flat_tier(node, cursor)?;
                 tier.report_displaced($node::KIND.name, errors);
                 let owner = tier.parent();
                 // Body admission reports CHAT-level damage. The Phon model
@@ -149,8 +152,9 @@ located_envelope!(
 pub(super) fn lower_tim<'tree, S: ErrorSink + ?Sized>(
     node: SourceBound<'tree, '_, TimDependentTierNode<'tree>>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<TierLowered, CstFailure> {
-    let tier = locate_flat_tier(node)?;
+    let tier = locate_flat_tier(node, cursor)?;
     tier.report_displaced(TimDependentTierNode::KIND.name, errors);
     let content = read_optional_tier_body(&tier, errors);
     Ok(admit_body(content, tier.span(), errors).map(|content| {

@@ -5,7 +5,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Comment_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Warning_Header>
 
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 
 /// Reports unknown or malformed header labels.
 ///
@@ -29,7 +29,6 @@ pub(super) fn check_unknown_header(
     let mut error = ParseError::new(
         ErrorCode::UnknownHeader,
         DiagnosticLocation::from(location),
-        ErrorContext::new(text, crate::Span::new(0, text.len()), "unknown_header"),
         message,
     );
 

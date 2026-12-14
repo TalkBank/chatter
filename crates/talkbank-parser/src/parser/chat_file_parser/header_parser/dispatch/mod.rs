@@ -24,25 +24,25 @@ mod structured;
 
 pub(super) use simple::content_header;
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, HeaderChoice, SourceBound, SourceSlice, ThumbnailHeaderNode,
 };
 use crate::model::Header;
-use crate::node_types::THUMBNAIL_HEADER;
 use crate::parser::node_span::span_of;
 use talkbank_model::ParseOutcome;
 
 /// Refine the line's selected source directly to a concrete header kind.
 /// Header is a grammar supertype, so it has no native body of its own to walk.
-pub fn parse_header_node(
-    header_node: SourceSlice<'_, '_>,
+pub fn parse_header_node<'tree>(
+    header_node: SourceSlice<'tree, '_>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
     let Some(choice) = header_node.typed::<HeaderChoice>() else {
         return ParseOutcome::rejected();
     };
-    dispatch_header_choice(choice, errors)
+    dispatch_header_choice(choice, errors, cursor)
 }
 
 /// Route a classified header to its per-kind LEVEL-1 logic.
@@ -60,6 +60,7 @@ pub fn parse_header_node(
 fn dispatch_header_choice<'tree>(
     choice: HeaderChoice<'tree, crate::generated_views::Bound<'_>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
     match choice {
         // Marker-only headers (no node content used).
@@ -67,42 +68,42 @@ fn dispatch_header_choice<'tree>(
         HeaderChoice::BlankHeader(_) => ParseOutcome::parsed(Header::Blank),
 
         // Structured headers (dedicated sub-parsers in tree_parsing/header/).
-        HeaderChoice::LanguagesHeader(n) => structured::languages(n, errors),
-        HeaderChoice::ParticipantsHeader(n) => structured::participants(n, errors),
-        HeaderChoice::IdHeader(n) => structured::id(n, errors),
-        HeaderChoice::MediaHeader(n) => structured::media(n, errors),
-        HeaderChoice::TypesHeader(n) => structured::types(n, errors),
+        HeaderChoice::LanguagesHeader(n) => structured::languages(n, errors, cursor),
+        HeaderChoice::ParticipantsHeader(n) => structured::participants(n, errors, cursor),
+        HeaderChoice::IdHeader(n) => structured::id(n, errors, cursor),
+        HeaderChoice::MediaHeader(n) => structured::media(n, errors, cursor),
+        HeaderChoice::TypesHeader(n) => structured::types(n, errors, cursor),
 
         // Special (mixed-shape) headers.
-        HeaderChoice::CommentHeader(n) => special::comment(n, errors),
-        HeaderChoice::NumberHeader(n) => special::number(n, errors),
-        HeaderChoice::RecordingQualityHeader(n) => special::recording_quality(n, errors),
-        HeaderChoice::TranscriptionHeader(n) => special::transcription(n, errors),
-        HeaderChoice::BirthOfHeader(n) => special::birth_of(n, errors),
-        HeaderChoice::BirthplaceOfHeader(n) => special::birthplace_of(n, errors),
-        HeaderChoice::L1OfHeader(n) => special::l1_of(n, errors),
-        HeaderChoice::OptionsHeader(n) => special::options(n, errors),
+        HeaderChoice::CommentHeader(n) => special::comment(n, errors, cursor),
+        HeaderChoice::NumberHeader(n) => special::number(n, errors, cursor),
+        HeaderChoice::RecordingQualityHeader(n) => special::recording_quality(n, errors, cursor),
+        HeaderChoice::TranscriptionHeader(n) => special::transcription(n, errors, cursor),
+        HeaderChoice::BirthOfHeader(n) => special::birth_of(n, errors, cursor),
+        HeaderChoice::BirthplaceOfHeader(n) => special::birthplace_of(n, errors, cursor),
+        HeaderChoice::L1OfHeader(n) => special::l1_of(n, errors, cursor),
+        HeaderChoice::OptionsHeader(n) => special::options(n, errors, cursor),
 
         // GEM headers.
-        HeaderChoice::BgHeader(n) => gem::bg(n, errors),
-        HeaderChoice::EgHeader(n) => gem::eg(n, errors),
-        HeaderChoice::GHeader(n) => gem::g(n, errors),
+        HeaderChoice::BgHeader(n) => gem::bg(n, errors, cursor),
+        HeaderChoice::EgHeader(n) => gem::eg(n, errors, cursor),
+        HeaderChoice::GHeader(n) => gem::g(n, errors, cursor),
 
         // Simple scalar headers.
-        HeaderChoice::DateHeader(n) => simple::date(n, errors),
-        HeaderChoice::SituationHeader(n) => simple::situation(n, errors),
-        HeaderChoice::TapeLocationHeader(n) => simple::tape_location(n, errors),
-        HeaderChoice::TimeDurationHeader(n) => simple::time_duration(n, errors),
-        HeaderChoice::TimeStartHeader(n) => simple::time_start(n, errors),
-        HeaderChoice::LocationHeader(n) => simple::location(n, errors),
-        HeaderChoice::RoomLayoutHeader(n) => simple::room_layout(n, errors),
-        HeaderChoice::TranscriberHeader(n) => simple::transcriber(n, errors),
-        HeaderChoice::WarningHeader(n) => simple::warning(n, errors),
-        HeaderChoice::ActivitiesHeader(n) => simple::activities(n, errors),
-        HeaderChoice::BckHeader(n) => simple::bck(n, errors),
-        HeaderChoice::PageHeader(n) => simple::page(n, errors),
-        HeaderChoice::VideosHeader(n) => simple::videos(n, errors),
-        HeaderChoice::THeader(n) => simple::t(n, errors),
+        HeaderChoice::DateHeader(n) => simple::date(n, errors, cursor),
+        HeaderChoice::SituationHeader(n) => simple::situation(n, errors, cursor),
+        HeaderChoice::TapeLocationHeader(n) => simple::tape_location(n, errors, cursor),
+        HeaderChoice::TimeDurationHeader(n) => simple::time_duration(n, errors, cursor),
+        HeaderChoice::TimeStartHeader(n) => simple::time_start(n, errors, cursor),
+        HeaderChoice::LocationHeader(n) => simple::location(n, errors, cursor),
+        HeaderChoice::RoomLayoutHeader(n) => simple::room_layout(n, errors, cursor),
+        HeaderChoice::TranscriberHeader(n) => simple::transcriber(n, errors, cursor),
+        HeaderChoice::WarningHeader(n) => simple::warning(n, errors, cursor),
+        HeaderChoice::ActivitiesHeader(n) => simple::activities(n, errors, cursor),
+        HeaderChoice::BckHeader(n) => simple::bck(n, errors, cursor),
+        HeaderChoice::PageHeader(n) => simple::page(n, errors, cursor),
+        HeaderChoice::VideosHeader(n) => simple::videos(n, errors, cursor),
+        HeaderChoice::THeader(n) => simple::t(n, errors, cursor),
         HeaderChoice::UnsupportedHeader(n) => simple::unsupported(n.raw_node(), n.source(), errors),
 
         // Grammar recognition does not imply supported model semantics.
@@ -119,11 +120,9 @@ fn thumbnail<'tree>(
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Header> {
     let node = typed.raw_node();
-    let input = typed.source();
     errors.report(ParseError::new(
         ErrorCode::UnknownHeader,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(input, span_of(node), THUMBNAIL_HEADER),
         "Unsupported @Thumbnail header",
     ));
     ParseOutcome::rejected()

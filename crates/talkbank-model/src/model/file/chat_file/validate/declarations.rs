@@ -47,14 +47,13 @@ impl<'declaration, 'file> TierLanguageScan<'declaration, 'file> {
     }
 
     pub(super) fn report(self, errors: &impl crate::ErrorSink) {
-        use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+        use crate::{DiagnosticLocation, ErrorCode, ParseError};
         for UndeclaredTierLanguage { code, source } in self.findings {
             let code = code.as_str();
             errors.report(
                 ParseError::new(
                     ErrorCode::UndeclaredUtteranceLanguage,
                     DiagnosticLocation::from(source.start_point()),
-                    ErrorContext::new("", crate::Span::new(0, 0), "utterance_language"),
                     format!(
                         "utterance language '{code}' is not declared in @Languages; an utterance-level switch is substantial language presence and belongs in the header"
                     ),
@@ -106,7 +105,7 @@ pub(super) fn check_id_consistency(
     membership: Option<&LanguageMembership<'_>>,
     findings: &mut crate::ErrorVec,
 ) {
-    use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+    use crate::{DiagnosticLocation, ErrorCode, ParseError};
 
     let id = reference.id();
     let location = DiagnosticLocation::from(reference.location());
@@ -118,7 +117,6 @@ pub(super) fn check_id_consistency(
                     ParseError::new(
                         ErrorCode::InvalidLanguageCode,
                         location,
-                        ErrorContext::new(text, crate::Span::new(0, text.len()), "id_language"),
                         format!(
                             "Language '{text}' on @ID tier is not defined on @Languages header"
                         ),
@@ -145,7 +143,6 @@ pub(super) fn check_id_consistency(
             ParseError::new(
                 ErrorCode::InvalidParticipantRole,
                 location,
-                ErrorContext::new(id_role, crate::Span::new(0, id_role.len()), "id_role"),
                 format!("Speaker '{speaker}' has role '{id_role}' on @ID but '{participant_role}' on @Participants"),
             )
             .with_suggestion("Ensure @ID role matches @Participants role for each speaker"),

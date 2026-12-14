@@ -152,7 +152,6 @@ impl<'a> UnreadableStretch<'a> {
         crate::ParseError::new(
             crate::ErrorCode::UnparsableContent,
             crate::DiagnosticLocation::from(self.location),
-            crate::ErrorContext::new(self.text, crate::Span::new(0, self.text.len()), self.text),
             message,
         )
         .with_suggestion(suggestion)

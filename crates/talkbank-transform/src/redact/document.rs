@@ -74,7 +74,8 @@ fn redact(input: &mut ChatFile, _policy: &SanitizationPolicy) -> Result<(), Reda
                 if utt
                     .main
                     .content
-                    .postcodes
+                    .ending
+                    .postcodes()
                     .iter()
                     .any(|code| code.text().is_none())
                 {

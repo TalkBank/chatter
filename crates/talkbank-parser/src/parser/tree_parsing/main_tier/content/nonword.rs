@@ -1,7 +1,8 @@
 //! Nonword content parsing over source-bound generated traversal.
 //!
 //! Handles events (`&=action`) and the standalone zero/action (`0`). Other
-//! spoken events (`&*SPEAKER`) belong to `base/other_spoken.rs`.
+//! spoken events (`&*SPEAKER`) belong to `base/other_spoken.rs`. A nonword's
+//! annotations are separate items of `contents`; the typed pass attaches them.
 //!
 //! CHAT reference anchors:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
@@ -10,87 +11,56 @@
 
 use crate::error::ErrorSink;
 use crate::generated_views::{
-    AsRawNode, BaseAnnotationsNode, EventNode, NonwordNode, NonwordWithOptionalAnnotationsNode,
-    SourceBound, SourceMember, SourceSelectedMember, nonword,
+    AsRawNode, EventNode, NonwordNode, SourceBound, SourceMember, SourceSelectedMember, nonword,
 };
-use crate::model::{Action, Event, EventType, UtteranceContent};
+use crate::model::{Action, Event, EventType};
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::parser_helpers::{check_not_missing, surface_view_displaced};
-use crate::parser::typed_cst::{
-    optional_view_member, report_admission, required_view_member, selected_view_member,
-};
+use crate::parser::typed_cst::{report_admission, selected_view_member};
 use talkbank_model::ParseOutcome;
 
-use super::super::annotations::parse_scoped_annotations;
-use super::marker_chain::{MarkerSeed, fold_marker_chain};
+use super::Lowered;
+use super::marker_chain::MarkerSeed;
 use super::report_tree_shape;
+use tree_sitter::TreeCursor;
 
-pub(crate) fn parse_nonword_content<'tree>(
-    typed: SourceBound<'tree, '_, NonwordWithOptionalAnnotationsNode<'tree>>,
+/// Lower one `nonword` to the pass's host item.
+pub(crate) fn parse_nonword<'tree>(
+    typed: SourceBound<'tree, '_, NonwordNode<'tree>>,
     errors: &impl ErrorSink,
-) -> ParseOutcome<UtteranceContent> {
-    const RULE: &str = "nonword_with_optional_annotations";
-    let view = crate::generated_views::nonword_with_optional_annotations::SourceView::of(typed)
-        .map_err(crate::CstFailure::from);
-    let node = typed.raw_node();
-    let source = typed.source();
-    let Ok(view) = report_admission(view, node, source, errors) else {
-        return ParseOutcome::Rejected;
-    };
-    let fields = view.body();
-    let core = report_admission(
-        required_view_member::<NonwordNode>(fields.nonword(), RULE, "nonword"),
-        node,
-        source,
-        errors,
-    )
-    .ok()
-    .and_then(|nonword| nonword_core(nonword, errors));
-    let markers = report_admission(
-        optional_view_member::<BaseAnnotationsNode>(fields.annotations(), RULE, "annotations"),
-        node,
-        source,
-        errors,
-    );
-    surface_view_displaced(view.walk(), RULE, errors);
-    let Ok(markers) = markers else {
-        return ParseOutcome::Rejected;
-    };
-    let markers = match markers
-        .map(|node| parse_scoped_annotations(node, errors))
-        .transpose()
-    {
-        Ok(markers) => markers.unwrap_or_default(),
-        Err(_) => return ParseOutcome::Rejected,
-    };
-    ParseOutcome::from(core.map(|core| fold_marker_chain(core, markers, span_of(node))))
+    cursor: &mut TreeCursor<'tree>,
+) -> ParseOutcome<Lowered> {
+    match nonword_core(typed, errors, cursor) {
+        Some(seed) => ParseOutcome::parsed(Lowered::Host(seed)),
+        None => ParseOutcome::Rejected,
+    }
 }
 
 fn nonword_core<'tree>(
     typed: SourceBound<'tree, '_, NonwordNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Option<MarkerSeed> {
     const RULE: &str = "nonword";
-    let view =
-        crate::generated_views::nonword::SourceView::of(typed).map_err(crate::CstFailure::from);
-    let view = report_admission(view, typed.raw_node(), typed.source(), errors).ok()?;
+    let view = crate::generated_views::nonword::SourceView::of(typed, cursor)
+        .map_err(crate::CstFailure::from);
+    let view = report_admission(view, typed.raw_node(), errors).ok()?;
     surface_view_displaced(view.walk(), RULE, errors);
     use nonword::Choice0 as C;
     match view.body() {
         C::Alternative0(member @ SourceSelectedMember::Present(_)) => report_admission(
             selected_view_member::<EventNode>(member, RULE),
             typed.raw_node(),
-            typed.source(),
             errors,
         )
         .ok()
-        .and_then(|event| event_of(event, errors)),
+        .and_then(|event| event_of(event, errors, cursor)),
         C::Alternative1(SourceSelectedMember::Present(zero)) => {
             Some(MarkerSeed::Action(Action::new(span_of(zero.raw_node()))))
         }
         C::Alternative0(SourceSelectedMember::Missing(node))
         | C::Alternative1(SourceSelectedMember::Missing(node)) => {
-            check_not_missing(node.raw_node(), node.source(), errors, RULE);
+            check_not_missing(node.raw_node(), errors, RULE);
             None
         }
         C::Absent => None,
@@ -100,16 +70,17 @@ fn nonword_core<'tree>(
 fn event_of<'tree>(
     event: SourceBound<'tree, '_, EventNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Option<MarkerSeed> {
     const RULE: &str = "event";
-    let view =
-        crate::generated_views::event::SourceView::of(event).map_err(crate::CstFailure::from);
-    let view = report_admission(view, event.raw_node(), event.source(), errors).ok()?;
+    let view = crate::generated_views::event::SourceView::of(event, cursor)
+        .map_err(crate::CstFailure::from);
+    let view = report_admission(view, event.raw_node(), errors).ok()?;
     surface_view_displaced(view.walk(), RULE, errors);
     let description = match view.body().description() {
         SourceMember::Present(description) => description,
         SourceMember::Missing(node) => {
-            check_not_missing(node.raw_node(), node.source(), errors, RULE);
+            check_not_missing(node.raw_node(), errors, RULE);
             return None;
         }
         SourceMember::Absent => return None,
@@ -118,7 +89,7 @@ fn event_of<'tree>(
     let event_type = match EventType::new(description.text()) {
         Ok(event_type) => event_type,
         Err(error) => {
-            report_tree_shape(raw, error.to_string(), event.source(), errors);
+            report_tree_shape(raw, error.to_string(), errors);
             return None;
         }
     };

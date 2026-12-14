@@ -146,6 +146,7 @@ impl TierRouting for TierRemoval {
     fn route<'tree>(
         &mut self,
         choice: Choice<'tree, crate::generated_views::Bound<'_>>,
+        _cursor: &mut tree_sitter::TreeCursor<'tree>,
     ) -> TierRoute<Self::Deferred> {
         match self {
             Self::Nothing => TierRoute::Lower,
@@ -195,10 +196,11 @@ pub(in super::super) enum SelectedWordTimingPlan<D> {
 impl PlanDecision for WordTimingPlan {
     type Direct = std::convert::Infallible;
     type Lowered = SelectedWordTimingPlan<DeferredWordTiming>;
-    fn lower_direct<S: talkbank_model::FunnelSink>(
-        _root: crate::parser::document_root::DocumentRoot<'_>,
+    fn lower_direct<'tree, S: talkbank_model::FunnelSink>(
+        _root: crate::parser::document_root::DocumentRoot<'tree>,
         _errors: &S,
         never: Self::Direct,
+        _cursor: &mut tree_sitter::TreeCursor<'tree>,
     ) -> (talkbank_model::DocumentLines, Self::Lowered) {
         match never {}
     }
@@ -206,14 +208,15 @@ impl PlanDecision for WordTimingPlan {
         self,
         held: super::super::lowering_lines::HeldLines<'a>,
         errors: &impl talkbank_model::FunnelSink,
+        cursor: &mut tree_sitter::TreeCursor<'a>,
     ) -> (talkbank_model::DocumentLines, Self::Lowered) {
         match self {
             Self::Preserve => {
-                let (lines, RetainAll) = held.lower_routed(errors, RetainAll);
+                let (lines, RetainAll) = held.lower_routed(errors, RetainAll, cursor);
                 (lines, SelectedWordTimingPlan::Preserved)
             }
             Self::PreferRetained => {
-                let (lines, plan) = held.lower_routed(errors, DeferredWordTiming::new());
+                let (lines, plan) = held.lower_routed(errors, DeferredWordTiming::new(), cursor);
                 (lines, SelectedWordTimingPlan::Deferred(plan))
             }
         }
@@ -225,10 +228,11 @@ impl TierRouting for DeferredWordTiming {
     fn route<'tree>(
         &mut self,
         choice: Choice<'tree, crate::generated_views::Bound<'_>>,
+        cursor: &mut tree_sitter::TreeCursor<'tree>,
     ) -> TierRoute<Self::Deferred> {
         match RemovableTier::of(choice) {
             Some(RemovableTier::WordTiming(node)) => {
-                TierRoute::Deferred(DeferredWordTier::lower(node))
+                TierRoute::Deferred(DeferredWordTier::lower(node, cursor))
             }
             Some(RemovableTier::Morphology | RemovableTier::GrammaticalRelations) | None => {
                 TierRoute::Lower

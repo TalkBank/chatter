@@ -20,12 +20,6 @@ impl ChildCapacity {
         Self(node.child_count())
     }
 
-    /// Use half a node's child count as the upper bound, for a node whose
-    /// children come in pairs that each yield at most one value.
-    pub(crate) fn for_pairs_of(node: Node<'_>) -> Self {
-        Self(node.child_count() / 2)
-    }
-
     /// Convert an estimate to a collection hint, if the platform can hold it.
     pub(crate) fn estimate(self) -> usize {
         usize::try_from(self.0).unwrap_or_default()

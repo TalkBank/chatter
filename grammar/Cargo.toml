@@ -29,7 +29,7 @@ path = "bindings/rust/lib.rs"
 tree-sitter-language = "0.1.9"
 
 [build-dependencies]
-cc = "1.13"
+cc = "1.14"
 
 [dev-dependencies]
 tree-sitter.workspace = true

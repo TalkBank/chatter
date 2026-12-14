@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::model::{MainTier, ReplacedWord, Replacement, Terminator, UtteranceContent, Word};
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+use crate::{DiagnosticLocation, ErrorCode, ParseError};
 
 /// Utterance JSON serialization includes speaker and replacement payload fields.
 ///
@@ -64,7 +64,6 @@ fn demo_error_json_serialization() -> Result<(), String> {
     let error = ParseError::new(
         ErrorCode::MediaFilenameCaseDiffers,
         DiagnosticLocation::from_offsets(1, 3),
-        ErrorContext::new("*MO: how are you ?", crate::Span::new(1, 3), "MO"),
         "Speaker 'MO' not found in @Participants header",
     )
     .with_suggestion("Did you mean 'MOT' (Mother)?");

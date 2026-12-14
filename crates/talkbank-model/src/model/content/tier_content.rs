@@ -7,8 +7,7 @@
 //! - Optional linkers (discourse markers)
 //! - Optional language code
 //! - Content (words, events, pauses, groups, etc.)
-//! - Optional terminator
-//! - Optional postcodes
+//! - The ending: no terminator, or a terminator with its postcodes
 //! - Optional bullet (media timestamp)
 //!
 //! CHAT reference anchors:
@@ -64,6 +63,7 @@ impl<'a> MainTierBullet<'a> {
 /// - [Words](https://talkbank.org/0info/manuals/CHAT.html#Words)
 /// - [Word tier](https://talkbank.org/0info/manuals/CHAT.html#Word_Tier)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+#[serde(deny_unknown_fields)]
 pub struct TierContent {
     /// Discourse linkers at the start of the tier (for example `++`, `+<`, `+^`).
     #[serde(skip_serializing_if = "TierLinkers::is_empty", default)]
@@ -77,13 +77,11 @@ pub struct TierContent {
     /// Ordered tier content items (words, groups, events, pauses, etc.).
     pub content: TierContentItems,
 
-    /// Optional utterance terminator (`.`, `?`, `!`, `+...`, etc.).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub terminator: Option<Terminator>,
-
-    /// Tier-level postcodes that appear after the terminator.
-    #[serde(skip_serializing_if = "TierPostcodes::is_empty", default)]
-    pub postcodes: TierPostcodes,
+    /// The utterance ending: no terminator, or a terminator with the
+    /// postcodes written after it. A postcode cannot exist without one, so
+    /// the two are one value rather than independent fields.
+    #[serde(skip_serializing_if = "TierEnding::is_unterminated", default)]
+    pub ending: TierEnding,
 
     /// Optional terminal media bullet (`start_end`) after postcodes.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -95,6 +93,195 @@ pub struct TierContent {
     #[schemars(skip)]
     #[semantic_eq(skip)]
     pub location: crate::Location,
+}
+
+/// The ending of an utterance-like tier.
+///
+/// A postcode is defined as following the terminator (CLAN CHECK error 75),
+/// so the two are one value: either nothing was written, or a terminator was,
+/// with the postcodes after it. A postcode with no terminator has no
+/// representation here, and every route into the model (both parsers, the
+/// builders, JSON read) goes through this type.
+///
+/// The terminal media bullet is not part of the ending: it is a separate slot
+/// on [`TierContent`], and an unterminated tier may still carry one.
+///
+/// # Reference
+///
+/// - [Terminators](https://talkbank.org/0info/manuals/CHAT.html#Terminators)
+/// - [Postcodes](https://talkbank.org/0info/manuals/CHAT.html#Postcodes)
+#[derive(
+    Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TierEnding {
+    /// No terminator was written.
+    #[default]
+    Unterminated,
+    /// A terminator, with the postcodes that follow it.
+    Terminated(TerminatedEnding),
+}
+
+/// A written terminator and the postcodes after it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, SemanticEq, SpanShift)]
+pub struct TerminatedEnding {
+    terminator: Terminator,
+    #[serde(skip_serializing_if = "TierPostcodes::is_empty", default)]
+    postcodes: TierPostcodes,
+}
+
+impl TierEnding {
+    /// No terminator.
+    #[must_use]
+    pub const fn unterminated() -> Self {
+        Self::Unterminated
+    }
+
+    /// A terminator with no postcodes yet.
+    #[must_use]
+    pub fn terminated(terminator: Terminator) -> Self {
+        Self::Terminated(TerminatedEnding {
+            terminator,
+            postcodes: TierPostcodes::new(Vec::new()),
+        })
+    }
+
+    /// A terminator with the postcodes written after it.
+    ///
+    /// Takes the terminator by value, so it cannot build the invalid
+    /// postcode-only ending.
+    #[must_use]
+    pub fn terminated_with(terminator: Terminator, postcodes: Vec<Postcode>) -> Self {
+        Self::Terminated(TerminatedEnding {
+            terminator,
+            postcodes: postcodes.into(),
+        })
+    }
+
+    /// Whether no terminator was written.
+    #[must_use]
+    pub const fn is_unterminated(&self) -> bool {
+        matches!(self, Self::Unterminated)
+    }
+
+    /// The terminator, if one was written.
+    #[must_use]
+    pub const fn terminator(&self) -> Option<&Terminator> {
+        match self {
+            Self::Unterminated => None,
+            Self::Terminated(ending) => Some(&ending.terminator),
+        }
+    }
+
+    /// The postcodes, in written order (empty when unterminated).
+    #[must_use]
+    pub fn postcodes(&self) -> &[Postcode] {
+        match self {
+            Self::Unterminated => &[],
+            Self::Terminated(ending) => ending.postcodes.as_slice(),
+        }
+    }
+
+    /// The postcodes for element mutation, when a terminator was written.
+    pub fn postcodes_mut(&mut self) -> Option<&mut TierPostcodes> {
+        match self {
+            Self::Unterminated => None,
+            Self::Terminated(ending) => Some(ending.postcodes_mut()),
+        }
+    }
+
+    /// End this tier as `later` ends: `later`'s terminator, then this
+    /// ending's postcodes, then `later`'s. For a tier whose content continues
+    /// into another's (a retrace joined to its successor). Taking a
+    /// terminated `later` makes it total: every postcode on either side is
+    /// kept, under a terminator.
+    pub fn conclude_with(&mut self, later: TerminatedEnding) {
+        let (terminator, later_postcodes) = later.into_parts();
+        match self {
+            Self::Unterminated => {
+                *self = Self::Terminated(TerminatedEnding {
+                    terminator,
+                    postcodes: later_postcodes,
+                });
+            }
+            Self::Terminated(ending) => {
+                ending.terminator = terminator;
+                for postcode in later_postcodes {
+                    ending.postcodes.push(postcode);
+                }
+            }
+        }
+    }
+
+    /// Replace the terminator, keeping any postcodes already gathered.
+    #[must_use]
+    pub fn with_terminator(self, terminator: Terminator) -> Self {
+        match self {
+            Self::Unterminated => Self::terminated(terminator),
+            Self::Terminated(mut ending) => {
+                ending.terminator = terminator;
+                Self::Terminated(ending)
+            }
+        }
+    }
+}
+
+impl TerminatedEnding {
+    /// The written terminator.
+    #[must_use]
+    pub const fn terminator(&self) -> &Terminator {
+        &self.terminator
+    }
+
+    /// The postcodes after it.
+    #[must_use]
+    pub const fn postcodes(&self) -> &TierPostcodes {
+        &self.postcodes
+    }
+
+    /// The postcodes for element mutation.
+    pub fn postcodes_mut(&mut self) -> &mut TierPostcodes {
+        &mut self.postcodes
+    }
+
+    /// Split into the terminator and its postcodes.
+    #[must_use]
+    pub fn into_parts(self) -> (Terminator, TierPostcodes) {
+        (self.terminator, self.postcodes)
+    }
+}
+
+impl From<TerminatedEnding> for TierEnding {
+    fn from(ending: TerminatedEnding) -> Self {
+        Self::Terminated(ending)
+    }
+}
+
+impl From<Terminator> for TierEnding {
+    fn from(terminator: Terminator) -> Self {
+        Self::terminated(terminator)
+    }
+}
+
+impl From<Option<Terminator>> for TierEnding {
+    /// The absent case is an unterminated ending, so a caller holding the old
+    /// optional terminator keeps its meaning and can have no postcodes.
+    fn from(terminator: Option<Terminator>) -> Self {
+        terminator.map_or(Self::Unterminated, Self::terminated)
+    }
+}
+
+impl crate::validation::Validate for TierEnding {
+    /// The postcodes' own recovery is invalid independently of the terminator.
+    fn validate(
+        &self,
+        context: &crate::validation::ValidationContext,
+        errors: &impl crate::ErrorSink,
+    ) {
+        if let Self::Terminated(ending) = self {
+            ending.postcodes.validate(context, errors);
+        }
+    }
 }
 
 /// The `[- code]` utterance-language precode: a real leading source token
@@ -159,29 +346,30 @@ impl TierContent {
             linkers: TierLinkers::new(Vec::new()),
             language_code: None,
             content: content.into(),
-            terminator: None,
-            postcodes: TierPostcodes::new(Vec::new()),
+            ending: TierEnding::Unterminated,
             bullet: None,
             location: location.into(),
         }
     }
 
     /// Builds tier content with all fields explicitly provided.
+    ///
+    /// The ending is already an admitted value, so the caller cannot hand
+    /// over a postcode with no terminator: it was built by one of
+    /// [`TierEnding`]'s transitions, each of which keeps them together.
     pub fn with_all(
         location: impl Into<crate::Location>,
         linkers: Vec<Linker>,
         language_code: Option<LanguagePrecode>,
         content: Vec<UtteranceContent>,
-        terminator: Option<Terminator>,
-        postcodes: Vec<Postcode>,
+        ending: TierEnding,
         bullet: Option<BulletState>,
     ) -> Self {
         Self {
             linkers: linkers.into(),
             language_code,
             content: content.into(),
-            terminator,
-            postcodes: postcodes.into(),
+            ending,
             bullet,
             location: location.into(),
         }
@@ -265,17 +453,10 @@ impl TierContent {
         }
     }
 
-    /// Sets terminator token.
+    /// Sets terminator token, keeping any postcodes already gathered.
     #[must_use]
-    pub const fn with_terminator(mut self, terminator: Terminator) -> Self {
-        self.terminator = Some(terminator);
-        self
-    }
-
-    /// Replaces postcode list.
-    #[must_use]
-    pub fn with_postcodes(mut self, postcodes: Vec<Postcode>) -> Self {
-        self.postcodes = postcodes.into();
+    pub fn with_terminator(mut self, terminator: Terminator) -> Self {
+        self.ending = self.ending.with_terminator(terminator);
         self
     }
 
@@ -381,7 +562,7 @@ impl TierContent {
     /// Call after installing any grammar-routed terminal bullet; an occupied
     /// slot is never replaced and no content is removed in that case.
     pub fn extract_terminal_bullet(&mut self) {
-        if self.terminator.is_some() || self.bullet.is_some() {
+        if !self.ending.is_unterminated() || self.bullet.is_some() {
             return;
         }
         self.bullet = self.content.take_trailing_bullet();
@@ -430,20 +611,18 @@ impl TierContent {
             item.write_chat(w)?;
         }
 
-        // Write terminator if present
-        if let Some(ref term) = self.terminator {
+        // Write the terminator and its postcodes, if any
+        if let TierEnding::Terminated(ending) = &self.ending {
             // Add space before terminator if there's content, linkers, or language code
             if !self.content.is_empty() || !self.linkers.is_empty() || self.language_code.is_some()
             {
                 w.write_char(' ')?;
             }
-            term.write_chat(w)?;
-        }
-
-        // Write postcodes after terminator
-        for postcode in &self.postcodes {
-            w.write_char(' ')?;
-            postcode.write_chat(w)?;
+            ending.terminator.write_chat(w)?;
+            for postcode in &ending.postcodes {
+                w.write_char(' ')?;
+                postcode.write_chat(w)?;
+            }
         }
 
         // Write bullet if present (terminal timing marker)
@@ -751,14 +930,6 @@ pub struct TierPostcodes(Vec<Postcode>);
 crate::collection_newtype_ops!(TierPostcodes, Postcode);
 
 impl TierPostcodes {
-    /// Moves every postcode of `other` onto the end of this list.
-    ///
-    /// Takes `Self` rather than an iterator so the operation stays in domain
-    /// types, and is NAMED because it changes the length.
-    pub fn append(&mut self, other: Self) {
-        self.0.extend(other.0);
-    }
-
     /// Appends one item.
     pub fn push(&mut self, item: Postcode) {
         self.0.push(item);

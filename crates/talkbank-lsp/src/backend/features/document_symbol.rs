@@ -215,7 +215,7 @@ fn utterance_block_end(utterance: &talkbank_model::model::Utterance, main_span: 
 /// `byte_offset` in `document`, stripping any leading tab characters.
 fn first_line_at_offset(document: &str, byte_offset: usize, max_chars: usize) -> String {
     let text = &document[byte_offset.min(document.len())..];
-    let line = crate::backend::utils::protocol_lines(text)
+    let line = talkbank_model::PhysicalLines::new(text)
         .map(|line| line.text())
         .next()
         .unwrap_or("");

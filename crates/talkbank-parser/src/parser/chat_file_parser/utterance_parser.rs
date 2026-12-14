@@ -18,7 +18,7 @@
 use super::chat_file::tier_plan::{TierRoute, TierRouting};
 use super::chat_file::word_timing_plan::{LoweredUtterance, PlacedTier};
 use super::dependent_tier_dispatch::lower_dependent_tier;
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, DependentTierChoice, MainTierNode, Placement, Recovery, SourceBound, SourceMember,
     UtteranceNode, Verdict,
@@ -38,6 +38,7 @@ use talkbank_model::model::DependentLowering;
 use talkbank_model::{
     FunnelSink, ParseOutcome, RecoveryFinding, TierFindings, UnheldRecovery, UnreadableLastLine,
 };
+use tree_sitter::TreeCursor;
 
 /// Builds one `Utterance` from a CST utterance subtree and attaches dependent tiers.
 ///
@@ -52,11 +53,12 @@ pub fn parse_utterance_node<'tree, P: TierRouting>(
     typed: SourceBound<'tree, '_, UtteranceNode<'tree>>,
     errors: &impl FunnelSink,
     routing: &mut P,
+    cursor: &mut TreeCursor<'tree>,
 ) -> ParseOutcome<LoweredUtterance<P::Deferred>> {
-    match lower_utterance_view(typed, errors, routing) {
+    match lower_utterance_view(typed, errors, routing, cursor) {
         Ok(outcome) => outcome,
         Err(fault) => {
-            report_cst_failure(typed.raw_node(), typed.source(), fault, errors);
+            report_cst_failure(typed.raw_node(), fault, errors);
             ParseOutcome::Rejected
         }
     }
@@ -68,8 +70,9 @@ fn lower_utterance_view<'tree, P: TierRouting>(
     typed: SourceBound<'tree, '_, UtteranceNode<'tree>>,
     errors: &impl FunnelSink,
     routing: &mut P,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<LoweredUtterance<P::Deferred>>, CstFailure> {
-    let view = crate::generated_views::utterance::SourceView::of(typed)
+    let view = crate::generated_views::utterance::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from)?;
     if view.walk().verdict() == Verdict::Disagrees && !typed.raw_node().has_error() {
         return Err(CstFailure::DeterministicRuleMismatch { rule: UTTERANCE });
@@ -92,12 +95,12 @@ fn lower_utterance_view<'tree, P: TierRouting>(
                     .typed::<MainTierNode>()
                     .ok_or(CstFailure::DeterministicRuleMismatch { rule: UTTERANCE })?;
                 let refused = refused_last_line(main.raw_node(), main.source());
-                utterance = build_main_tier_from_node(main, errors, refused);
+                utterance = build_main_tier_from_node(main, errors, refused, cursor);
             }
             Placement::Placed { .. } if !child.raw_node().is_missing() => {
                 let tier = Classified::<DependentTierChoice>::of(child)
                     .ok_or(CstFailure::DeterministicRuleMismatch { rule: UTTERANCE })?;
-                utterance = attach_bound_tier(utterance, tier, errors, routing);
+                utterance = attach_bound_tier(utterance, tier, errors, routing, cursor);
             }
             Placement::Listed(Recovery::Error) => {
                 let reported =
@@ -134,18 +137,22 @@ pub(super) fn recover_wrapped_main_tier<'tree>(
     main: SourceBound<'tree, '_, MainTierNode<'tree>>,
     errors: &impl FunnelSink,
     refused: Option<UnreadableLastLine>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> ParseOutcome<Utterance> {
-    recover_terminal_main_tier(errors, refused, |sink| convert_main_tier_node(main, sink))
+    recover_terminal_main_tier(errors, refused, |sink| {
+        convert_main_tier_node(main, sink, cursor)
+    })
 }
 
 /// Recover a main tier left at the end of the input as sibling nodes.
 /// `refused` is its line when E321's rule refuses it.
-pub(super) fn recover_flattened_main_tier(
-    main: FlattenedMainTier<'_, '_>,
+pub(super) fn recover_flattened_main_tier<'tree>(
+    main: FlattenedMainTier<'tree, '_>,
     errors: &impl FunnelSink,
     refused: Option<UnreadableLastLine>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> ParseOutcome<Utterance> {
-    recover_terminal_main_tier(errors, refused, |sink| main.lower(sink))
+    recover_terminal_main_tier(errors, refused, |sink| main.lower(sink, cursor))
 }
 
 /// Recover a main tier at document EOF through the ordinary utterance
@@ -171,8 +178,11 @@ fn build_main_tier_from_node<'tree, D>(
     typed: SourceBound<'tree, '_, MainTierNode<'tree>>,
     errors: &impl ErrorSink,
     refused: Option<UnreadableLastLine>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Option<UtteranceUnderConstruction<D>> {
-    build_main_tier(errors, refused, |sink| convert_main_tier_node(typed, sink))
+    build_main_tier(errors, refused, |sink| {
+        convert_main_tier_node(typed, sink, cursor)
+    })
 }
 
 /// Lower a main tier and record its findings. When E321's rule refuses its line
@@ -239,12 +249,13 @@ fn attach_bound_tier<'tree, P: TierRouting>(
     tier: Classified<'tree, '_, DependentTierChoice<'tree>>,
     errors: &impl FunnelSink,
     routing: &mut P,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Option<UtteranceUnderConstruction<P::Deferred>> {
     // Removed and deferred content never enters the retained model or its
     // parse health. Unclassified recovery never reaches this concrete
     // source-bound choice.
     let choice = tier.kind();
-    match routing.route(choice) {
+    match routing.route(choice, cursor) {
         TierRoute::Removed => return utterance,
         TierRoute::Deferred(tier) => {
             // With no main tier the utterance is rejected, and every tier it
@@ -272,7 +283,7 @@ fn attach_bound_tier<'tree, P: TierRouting>(
     let UtteranceUnderConstruction { mut tiers, words } = utterance?;
     let standard_tier = standard_tier(choice);
     let findings = TierFindings::new(errors);
-    let lowered = lower_dependent_tier(tier, &findings);
+    let lowered = lower_dependent_tier(tier, &findings, cursor);
     let region = span_of(choice.raw_node());
     // A refused line carries the finding of the error its lowering reported
     // for it (a tool failure when it had nothing to report), so the drop
@@ -304,7 +315,6 @@ fn handle_readable_utterance_error(
     errors: &impl ErrorSink,
 ) -> Option<(UnheldRecovery, RecoveryFinding)> {
     let error_node = recovery.node();
-    let input = recovery.source();
     let error_start = error_node.start_byte();
     let error_end = error_node.end_byte();
     let error_text = recovery.text();
@@ -315,7 +325,6 @@ fn handle_readable_utterance_error(
         ParseError::new(
             ErrorCode::UnrecognizedUtteranceError,
             DiagnosticLocation::from_offsets(error_start, error_end),
-            ErrorContext::new(input, stretch, error_text),
             format!(
                 "Unrecognized ERROR node in utterance: {}",
                 match error_text.lines().next() {
@@ -388,7 +397,7 @@ mod tests {
 
     /// Direct recovery-boundary test using real ERROR nodes; this does not
     /// claim that the fixture routes through an utterance slot in production.
-    /// Guards: Bound lone-bracket recovery reports once, as an error, and gives the unheld record
+    /// Guards: Bound unclosed-bracket recovery reports once, as an error, and gives the unheld record
     ///   of exactly the stretch's bytes, which on an utterance withdraws every trust domain.
     /// Kind: contract
     /// Not a type: SourceBound and ReadableRecovery retain the exact producing tree and admitted
@@ -411,7 +420,7 @@ mod tests {
         for region in parsed.root().expect("root").descendants() {
             let region = region.expect("readable descendant");
             let node = region.raw_node();
-            if !node.is_error() || source.get(node.byte_range()) != Some("[") {
+            if !node.is_error() {
                 continue;
             }
             // The readable side of this same recovery boundary preserves its
@@ -477,9 +486,14 @@ mod tests {
             };
             let errors = ErrorCollector::new();
             let (expected_speaker, _) = bound.text()[1..].split_once(':').expect("authored prefix");
-            let utterance =
-                build_main_tier_from_node::<std::convert::Infallible>(bound, &errors, None)
-                    .expect("admitted main tier");
+            let mut cursor = region.raw_node().walk();
+            let utterance = build_main_tier_from_node::<std::convert::Infallible>(
+                bound,
+                &errors,
+                None,
+                &mut cursor,
+            )
+            .expect("admitted main tier");
             let main = &utterance.tiers.main;
             let speaker = main.speaker_location.span().expect("source speaker");
             let content = main.content.location.span().expect("source content");

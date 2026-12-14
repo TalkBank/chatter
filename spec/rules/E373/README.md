@@ -21,10 +21,8 @@ CHAT manual:
 | File | What it shows | Must report |
 | --- | --- | --- |
 | `an-overlap-index-of-one.cha` | A CA overlap point with index 1 | E373 line 6; E348 line 6 |
-| `a-zero-overlap-index-is-not-an-index.cha` | A scoped overlap with index 0 is not an index | E316 line 7; E316 line 8 |
 | `scoped-overlap-indices-include-the-lower-and-upper-boundary.cha` | Scoped overlap indices include the lower and upper boundary | nothing |
 | `unindexed-scoped-overlaps-remain-distinct-from-numeric-indic.cha` | Unindexed scoped overlaps remain distinct from numeric indices | nothing |
-| `changing-scoped-indices-to-two-digits-is-rejected-before-mod.cha` | Changing scoped indices to two digits is rejected before model admission | E316 line 7; E316 line 8 |
 | `ascii-spaces-may-surround-a-valid-scoped-overlap-index.cha` | ASCII spaces may surround a valid scoped overlap index | nothing |
 | `paired-standalone-ca-points-are-each-flagged.cha` | Paired standalone CA points are each flagged | E373 line 7; E373 line 7 |
 | `paired-grouped-ca-points-are-each-flagged.cha` | Paired grouped CA points are each flagged | E373 line 7; E373 line 7; E370 line 7 |

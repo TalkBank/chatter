@@ -40,11 +40,12 @@ pub(crate) fn content_header<'tree, 'source, T>(
     words: &ContentSlot<'_>,
     errors: &impl ErrorSink,
     kind: TextKind,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header>
 where
     T: BoundKind<'tree>,
 {
-    let header = match read_view_body::<T>(site, content, words, errors) {
+    let header = match read_view_body::<T>(site, content, words, errors, cursor) {
         Ok(Body::Empty(separator)) => ParseOutcome::parsed(PlainKind::Text(kind).empty(separator)),
         Ok(Body::Written { text, .. }) => ParseOutcome::parsed(kind.header(text)),
         Err(failure) => failure.into_outcome(site, errors),
@@ -61,9 +62,11 @@ macro_rules! text_header {
         pub(super) fn $name<'tree>(
             typed: SourceBound<'tree, '_, $node<'tree>>,
             errors: &impl ErrorSink,
+            cursor: &mut tree_sitter::TreeCursor<'tree>,
         ) -> ParseOutcome<Header> {
-            let view = crate::generated_views::$view::SourceView::of(typed).map_err(crate::CstFailure::from);
-            let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+            let view = crate::generated_views::$view::SourceView::of(typed, cursor)
+                .map_err(crate::CstFailure::from);
+            let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
                 return ParseOutcome::Rejected;
             };
             let site = HeaderSite::from_walk(view.walk());
@@ -76,6 +79,7 @@ macro_rules! text_header {
                 },
                 errors,
                 $kind,
+                cursor,
             )
         }
     };
@@ -206,10 +210,11 @@ text_header!(
 pub(super) fn page<'tree>(
     typed: SourceBound<'tree, '_, PageHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
-    let view =
-        crate::generated_views::page_header::SourceView::of(typed).map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let view = crate::generated_views::page_header::SourceView::of(typed, cursor)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     let site = HeaderSite::from_walk(view.walk());
@@ -217,8 +222,13 @@ pub(super) fn page<'tree>(
         missing: "Missing @Page number",
         suggested_fix: None,
     };
-    let header = match read_view_body::<PageNumberNode>(&site, view.body().part2(), &words, errors)
-    {
+    let header = match read_view_body::<PageNumberNode>(
+        &site,
+        view.body().part2(),
+        &words,
+        errors,
+        cursor,
+    ) {
         Ok(Body::Empty(separator)) => {
             ParseOutcome::parsed(PlainKind::Structured(StructuredKind::Page).empty(separator))
         }
@@ -242,7 +252,7 @@ pub(super) fn unsupported(
     match unsupported_header_from_node(header_actual, input) {
         Ok(header) => ParseOutcome::parsed(header),
         Err(error) => {
-            crate::parser::typed_cst::report_cst_failure(header_actual, input, error, errors);
+            crate::parser::typed_cst::report_cst_failure(header_actual, error, errors);
             ParseOutcome::Rejected
         }
     }

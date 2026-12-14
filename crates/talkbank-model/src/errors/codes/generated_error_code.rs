@@ -81,7 +81,12 @@ pub enum ErrorCode {
     /// Invalid form type value.
     #[code("E203")]
     InvalidFormType,
-    /// Unknown annotation type in word.
+    /// A bracketed code in a main tier that no CHAT code's rule reads where it
+    /// stands: an unknown marker (`[" zho]`, `[@ xyz]`, the retired `[x 2]`), a
+    /// code that may stand only elsewhere (`[- spa]` after a word), or a malformed
+    /// known code (`[<0]`). The grammar recognizes any bracketed code closed on its
+    /// line, so the fault is reported at the code itself; an unclosed bracket is
+    /// unparsable content (E316).
     #[code("E207")]
     UnknownAnnotation,
     /// Spoken content portion of word is empty.
@@ -564,6 +569,12 @@ pub enum ErrorCode {
     /// An opening gem marker occurs while at least two gem ranges are already open.
     #[code("E555")]
     TooManyOpenGems,
+    /// A free-text header (`@Situation`, `@Location`, `@Activities`, `@Bck`,
+    /// `@Room Layout`, `@Tape Location`, `@Transcriber`) contains a square or
+    /// curly bracket. In CHAT a bracket begins a code, and only `@Comment` and
+    /// `@Warning` take arbitrary bracketed text; move the note there.
+    #[code("E556")]
+    BracketInFreeTextHeader,
     /// A header fragment the fragment API cannot parse (a library caller's input,
     /// never a whole file). The note that a tier's alignment was not checked,
     /// which shared this code until 2026-11-25, is W600.
@@ -853,15 +864,20 @@ pub enum ErrorCode {
     /// 2026-07-16, rejection unchanged.
     #[code("E756")]
     EmptyDependentTier,
-    /// Bracketed code's closing `]` glued to the following content with
-    /// no space (`hello [/]x`), or a freecode glued to the word before it
-    /// (`we[^ c] ll`). Codes are free-standing space-delimited items, as commas
+    /// Bracketed code glued to a neighbour with no space: its closing `]` to
+    /// the content after it (`hello [/]x`), or its opening `[` to the item before
+    /// it (`hello[?]`, `hello[: hi]`, `[?][!]`, `.[+ bch]`, `we[^ c] ll`). Codes are free-standing space-delimited items, as commas
     /// (E749) and pauses (E751) are. Matches CLAN CHECK errors 19 and 161.
     #[code("E757")]
-    CodeGluedToFollowingContent,
-    /// Postfix annotation without preceding material. The experimental re2c backend emits this dedicated diagnostic; tree-sitter rejects the construct through structural recovery (E375 or E316).
+    CodeGluedToNeighbour,
+    /// A postfix annotation, retrace marker or replacement with nothing before it
+    /// to scope over: at the start of an utterance or group, or after an item that
+    /// cannot host one (a separator, pause, linker, freecode, interposed word,
+    /// long-feature or nonvocal mark, overlap point, phonological or sign group,
+    /// or bullet). The hosts are a word, a nonword event or action, a quotation
+    /// and a group (maintainer ruling, 2026-12-09).
     #[code("E759")]
-    AnnotationAtUtteranceStart,
+    AnnotationWithoutHost,
     /// `%gra` relation label whose HEAD is not one of Universal
     /// Dependencies' 37 universal relations (`13|3|PUNCTT`, `4|2|IOB`).
     ///
@@ -916,7 +932,7 @@ pub enum ErrorCode {
     /// `&` cannot continue a word, so the shape parses as TWO words: the
     /// missing space silently manufactures a word boundary that the
     /// transcriber did not write and no other diagnostic reports. An
-    /// invalidity in the [`PauseGluedToWord`] / [`CodeGluedToFollowingContent`]
+    /// invalidity in the [`PauseGluedToWord`] / [`CodeGluedToNeighbour`]
     /// family: the parse is unambiguous, which is exactly why the source
     /// must be canonically spaced.
     ///
@@ -928,7 +944,7 @@ pub enum ErrorCode {
     /// main-tier attestations in the kept corpus at adoption.
     ///
     /// [`PauseGluedToWord`]: Self::PauseGluedToWord
-    /// [`CodeGluedToFollowingContent`]: Self::CodeGluedToFollowingContent
+    /// [`CodeGluedToNeighbour`]: Self::CodeGluedToNeighbour
     #[code("E764")]
     PrefixedFormGluedToPrecedingWord,
     /// A separator, pause, or overlap marker runs directly into the item
@@ -1061,6 +1077,34 @@ pub enum ErrorCode {
     /// on `%flo`.
     #[code("E779")]
     FlowTierTerminatorNotAtEnd,
+    /// A replacement `[: text]` that does not stand directly after a bare word:
+    /// after an annotation (`hello [?] [: hi]`), after a group, event, action or
+    /// quotation, or after another replacement (`hello [: hi] [: ho]`). A
+    /// replacement gives the standard form of the word it follows, so it follows
+    /// a word, once, before any annotation. Matches CLAN CHECK error 141.
+    #[code("E781")]
+    ReplacementNotAfterWord,
+    /// Something written after the utterance's ending: content, an annotation or
+    /// replacement after the terminator (`hello . there`), a second terminator, a
+    /// second bullet, or a postcode after the final bullet. A main tier ends with
+    /// one terminator, then its postcodes, then at most one bullet, and nothing
+    /// after. CLAN CHECK rejects these forms with errors 36, 72, 73, 108, 112 or
+    /// 149, by what follows the ending.
+    #[code("E782")]
+    ItemAfterUtteranceEnding,
+    /// A postcode `[+ code]` with no terminator before it: written before the
+    /// terminator (`hello [+ bch] .`) or on an utterance with none
+    /// (`hello [+ bch]`), in a CA transcript too. A postcode codes the whole
+    /// utterance and follows its terminator (maintainer ruling, 2026-12-08).
+    /// Matches CLAN CHECK error 75.
+    #[code("E783")]
+    PostcodeWithoutTerminator,
+    /// A terminator or postcode inside a group, quotation, phonological group
+    /// or sign group (`<hello .> [/]`, `<hello [+ bch]> [/]`). Both belong to
+    /// the utterance's ending, outside every enclosed scope. Matches CLAN CHECK
+    /// errors 72 and 75.
+    #[code("E784")]
+    EndingItemInsideScope,
     /// Unknown or unrecognized error code: the fallback the model gives a
     /// diagnostic built without a specific code. A fault in Chatter, never a
     /// finding about a transcript; no production site reports it.

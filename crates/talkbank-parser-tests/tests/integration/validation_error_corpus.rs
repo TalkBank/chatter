@@ -155,8 +155,10 @@ fn code_switch_annotation_recovery_specs_preserve_native_refusal_and_source() {
             let Some(annotation) = source_node.typed::<CodeSwitchAnnotationNode>() else {
                 continue;
             };
+            let mut cursor = annotation.raw_node().walk();
             let view = talkbank_parser::generated_views::code_switch_annotation::SourceView::of(
                 annotation,
+                &mut cursor,
             )
             .expect("annotation placement");
             let observed = match view.body().part1() {

@@ -3,7 +3,7 @@
 //! CHAT reference anchors:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, SourceBound, SourceSlice, TextWithBulletsNode};
 use crate::model::{NonEmptyStr, NonEmptyString, TextTier};
 use crate::parser::node_span::span_of;
@@ -18,7 +18,6 @@ fn report_missing_content_node(tier: SourceSlice<'_, '_>, errors: &impl ErrorSin
     errors.report(ParseError::new(
         ErrorCode::TreeParsingError,
         DiagnosticLocation::new(span_of(tier_node)),
-        ErrorContext::new(tier.source(), span_of(tier_node), "tier"),
         "Tier is missing content node",
     ));
 }
@@ -105,7 +104,6 @@ fn decode_body_text<'tree, 'source>(
             errors.report(ParseError::new(
                 ErrorCode::TreeParsingError,
                 DiagnosticLocation::new(span_of(tier_node)),
-                ErrorContext::new(tier.source(), span_of(tier_node), "tier"),
                 "Tier has empty content",
             ));
             ParseOutcome::rejected()

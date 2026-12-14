@@ -78,13 +78,12 @@ tiers: an undefined tier label forms an unsupported tier
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (unsupported_dependent_tier
           (unsupported_tier_prefix)

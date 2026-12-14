@@ -1073,7 +1073,7 @@ fn invalid(errors: usize) -> super::InvalidDiagnostics {
         .collect();
     super::InvalidDiagnostics::parser_rejected(
         talkbank_model::CompletedDiagnostics::admit(shown).expect("input findings"),
-        "x".to_owned(),
+        talkbank_model::NamedSource::new(talkbank_model::SourceName::new("x.cha"), "x".to_owned()),
     )
 }
 
@@ -1098,7 +1098,10 @@ fn only_a_failure_on_the_files_own_text_shows_against_it() {
     let on_source = FileStatus::InternalFailure {
         failure: failure(),
         attempt: super::FailedAttempt::Validation {
-            source: "text".to_owned(),
+            source: talkbank_model::NamedSource::new(
+                talkbank_model::SourceName::new("text.cha"),
+                "text".to_owned(),
+            ),
         },
     };
     assert!(

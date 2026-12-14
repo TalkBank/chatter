@@ -82,14 +82,14 @@ fn authored_split_metadata_keeps_scope_and_source_bound_tier_policies() {
         source.main.content.linkers
     );
     assert!(children[1].main.content.linkers.is_empty());
-    assert!(children[0].main.content.postcodes.is_empty());
+    assert!(children[0].main.content.ending.postcodes().is_empty());
     assert_eq!(
-        children[1].main.content.postcodes,
-        source.main.content.postcodes
+        children[1].main.content.ending.postcodes(),
+        source.main.content.ending.postcodes()
     );
     assert_eq!(
-        children[1].main.content.terminator,
-        source.main.content.terminator
+        children[1].main.content.ending.terminator(),
+        source.main.content.ending.terminator()
     );
     for child in children {
         assert_eq!(

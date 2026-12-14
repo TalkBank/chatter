@@ -42,7 +42,7 @@ impl OrphanAnnotation {
     /// Report retained invalidity without depending on source coordinates.
     pub(crate) fn validate_recovery(&self, errors: &impl crate::ErrorSink) {
         errors.report(crate::ParseError::at_location(
-            crate::ErrorCode::AnnotationAtUtteranceStart,
+            crate::ErrorCode::AnnotationWithoutHost,
             self.location,
             "Annotation has no preceding content to scope over",
         ));

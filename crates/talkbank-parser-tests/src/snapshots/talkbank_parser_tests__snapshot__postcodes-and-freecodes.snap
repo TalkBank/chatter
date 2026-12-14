@@ -100,7 +100,7 @@ expression: snapshot
         "content": {
           "segments": [
             {
-              "text": "Constructs: postcode, freecode, final_codes",
+              "text": "Constructs: postcode, freecode",
               "type": "text"
             }
           ]
@@ -126,16 +126,20 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "postcodes": [
-            {
-              "text": "bch"
-            },
-            {
-              "text": "foo"
+          "ending": {
+            "terminated": {
+              "postcodes": [
+                {
+                  "text": "bch"
+                },
+                {
+                  "text": "foo"
+                }
+              ],
+              "terminator": {
+                "type": "period"
+              }
             }
-          ],
-          "terminator": {
-            "type": "period"
           }
         },
         "speaker": "CHI"
@@ -195,8 +199,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -260,8 +268,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -325,8 +337,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -383,16 +399,20 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "postcodes": [
-            {
-              "text": "post1 arg"
-            },
-            {
-              "text": "post2 arg"
+          "ending": {
+            "terminated": {
+              "postcodes": [
+                {
+                  "text": "post1 arg"
+                },
+                {
+                  "text": "post2 arg"
+                }
+              ],
+              "terminator": {
+                "type": "period"
+              }
             }
-          ],
-          "terminator": {
-            "type": "period"
           }
         },
         "speaker": "CHI"
@@ -474,8 +494,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -524,8 +548,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "question"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "question"
+              }
+            }
           }
         },
         "speaker": "CHI"

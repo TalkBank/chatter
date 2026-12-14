@@ -89,13 +89,12 @@ media_header: bare filename with a dot (attested: BA3 writes media stems verbati
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -191,13 +190,12 @@ media_header: bare filename with CJK (attested: HK Cantonese corpus)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -293,13 +291,12 @@ media_header: bare filename with an interior space (attested: STD14_MAIN_Cat Ret
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -395,13 +392,12 @@ media_header: bare filename with a close paren (attested: SD11__Srep_Mixed_Cloe_
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -498,13 +494,12 @@ media_header: space before the comma is not part of the filename
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -602,13 +597,12 @@ media_header: quoted URL keeps working
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))

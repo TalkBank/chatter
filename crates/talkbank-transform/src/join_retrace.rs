@@ -55,7 +55,7 @@ use std::ops::ControlFlow;
 use talkbank_model::alignment::helpers::{WordItem, try_walk_words};
 use talkbank_model::model::{
     BracketedItem, Bullet, Line, MainTier, NonPositiveTiming, RetraceContent, RetraceKind,
-    TierContent, Utterance, UtteranceContent,
+    TierContent, TierEnding, Utterance, UtteranceContent,
 };
 
 /// Controls which dangling-retrace kinds the join transform handles.
@@ -305,6 +305,14 @@ impl<'a> EligibleJoin<'a> {
         if !join_policy_allows(previous, &successor, scope) {
             return Err(successor);
         }
+        // The previous tier's postcodes are kept before the successor's, so
+        // they need its terminator: with none, the join would leave postcodes
+        // without a terminator, which the model cannot hold.
+        if successor.main.content.ending.is_unterminated()
+            && !previous.main.content.ending.postcodes().is_empty()
+        {
+            return Err(successor);
+        }
         let unioned_bullet = union_bullets(
             previous
                 .main
@@ -355,17 +363,21 @@ impl<'a> EligibleJoin<'a> {
             linkers: _,
             language_code: _,
             content: v_items,
-            terminator: v_terminator,
-            postcodes: v_postcodes,
+            ending: successor_ending,
             bullet: _,
             location: _,
         } = v.main.content;
 
         let u = u.edit_tiers();
-        // U retains its retrace marker; V supplies the final terminator.
+        // U retains its retrace marker; V supplies the terminator, and U's
+        // postcodes come before V's.
         u.main.content.content.append(v_items);
-        u.main.content.terminator = v_terminator;
-        u.main.content.postcodes.append(v_postcodes);
+        match successor_ending {
+            TierEnding::Terminated(later) => u.main.content.ending.conclude_with(later),
+            // Admission refused this when the previous tier had postcodes,
+            // so only its terminator is replaced, by V's absence of one.
+            TierEnding::Unterminated => u.main.content.ending = TierEnding::Unterminated,
+        }
         u.main.content.bullet = unioned_bullet.map(Into::into);
 
         if dropped > 0 {

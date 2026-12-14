@@ -88,3 +88,66 @@ pub const LEFT_GUILLEMET: char = '\u{00AB}';
 ///
 /// CHAT role: paired with [`LEFT_GUILLEMET`]. Same disposition.
 pub const RIGHT_GUILLEMET: char = '\u{00BB}';
+
+/// A character's broad Unicode general category, the one classification
+/// every lexical check in Chatter shares (word validity in the validator,
+/// token eligibility in speaker identification). Each caller keeps its own
+/// policy over these classes; only the category lists live here.
+///
+/// General categories are listed rather than tested by
+/// `char::is_alphabetic`, whose Alphabetic property also admits some symbols
+/// (circled letters).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharacterClass {
+    /// Any Letter category (`Lu`, `Ll`, `Lt`, `Lm`, `Lo`), in any script.
+    Letter,
+    /// Any Number category (`Nd`, `Nl`, `No`).
+    Number,
+    /// Any Mark category (`Mn`, `Mc`, `Me`): an accent or vowel sign.
+    Mark,
+    /// Everything else: punctuation, symbols, separators, controls.
+    Other,
+}
+
+impl CharacterClass {
+    /// The class of `character`.
+    #[must_use]
+    pub fn of(character: char) -> Self {
+        use unicode_general_category::GeneralCategory as Category;
+        match unicode_general_category::get_general_category(character) {
+            Category::UppercaseLetter
+            | Category::LowercaseLetter
+            | Category::TitlecaseLetter
+            | Category::ModifierLetter
+            | Category::OtherLetter => Self::Letter,
+            Category::DecimalNumber | Category::LetterNumber | Category::OtherNumber => {
+                Self::Number
+            }
+            Category::NonspacingMark | Category::SpacingMark | Category::EnclosingMark => {
+                Self::Mark
+            }
+            Category::ClosePunctuation
+            | Category::ConnectorPunctuation
+            | Category::Control
+            | Category::CurrencySymbol
+            | Category::DashPunctuation
+            | Category::FinalPunctuation
+            | Category::Format
+            | Category::InitialPunctuation
+            | Category::LineSeparator
+            | Category::MathSymbol
+            | Category::ModifierSymbol
+            | Category::OpenPunctuation
+            | Category::OtherPunctuation
+            | Category::OtherSymbol
+            | Category::ParagraphSeparator
+            | Category::PrivateUse
+            | Category::SpaceSeparator
+            | Category::Surrogate
+            | Category::Unassigned => Self::Other,
+            // The crate's enum is `#[non_exhaustive]`: a category it adds
+            // later is non-lexical until someone decides otherwise here.
+            _ => Self::Other,
+        }
+    }
+}

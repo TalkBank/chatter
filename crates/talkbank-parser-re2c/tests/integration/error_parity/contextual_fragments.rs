@@ -148,7 +148,6 @@ fn diagnostic_rebasing(base: &BackendReport, placed: &BackendReport) -> bool {
                 && base.severity() == placed.severity()
                 && move_span(base.location.span().expect("located diagnostic"))
                     == placed.location.span().expect("located diagnostic")
-                && base.context == placed.context
                 && base.labels.len() == placed.labels.len()
                 && base
                     .labels
@@ -297,7 +296,6 @@ fn parse_pair<'source>(
 }
 
 fn source_findings(label: &str, sample: &Sample<'_>, failures: &mut Vec<String>) {
-    let input = sample.source.input();
     let extent = sample.source.whole_span();
     for (backend, report) in ["tree-sitter", "re2c"].into_iter().zip(&sample.reports) {
         for finding in report.diagnostics() {
@@ -309,16 +307,6 @@ fn source_findings(label: &str, sample: &Sample<'_>, failures: &mut Vec<String>)
             {
                 failures.push(format!(
                     "{label} at {}: {backend} diagnostic/label outside caller: {finding:?}",
-                    sample.origin()
-                ));
-            }
-            if let Some(context) = &finding.context
-                && (!input.contains(context.source_text.as_str())
-                    || !context.source_text.is_char_boundary(context.span.start())
-                    || !context.source_text.is_char_boundary(context.span.end()))
-            {
-                failures.push(format!(
-                    "{label} at {}: {backend} diagnostic context is not caller-owned: {finding:?}",
                     sample.origin()
                 ));
             }

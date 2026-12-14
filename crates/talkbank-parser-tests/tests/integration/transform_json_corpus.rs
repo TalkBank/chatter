@@ -38,19 +38,21 @@ fn detached_json_reports_all_written_control_characters() {
     let JsonRefusal::Invalid(diagnostics) = JsonRefusal::of_validation_failure(*refused) else {
         panic!("the conversion adapter should retain the invalidity verdict");
     };
-    let contexts: Vec<_> = diagnostics
+    // An imported model has no document to point into, so each finding is
+    // unlocated and its message names the exact forbidden scalar.
+    let named: Vec<_> = diagnostics
         .iter()
         .filter(|finding| finding.code == ErrorCode::InvalidControlCharacter)
         .map(|finding| {
             assert_eq!(finding.location, DiagnosticLocation::Unlocated);
-            let context = finding.context.as_ref().expect("written diagnostic text");
-            context
-                .source_text
-                .get(context.span.start()..context.span.end())
-                .expect("the exact forbidden scalar")
+            finding
+                .message
+                .split_whitespace()
+                .find(|word| word.starts_with("U+"))
+                .expect("the message names the scalar")
         })
         .collect();
-    assert_eq!(contexts, ["\u{2}", "\u{3}", "\u{2}", "\u{7f}"]);
+    assert_eq!(named, ["U+0002", "U+0003", "U+0002", "U+007F"]);
 }
 
 /// Unknown imported annotations retain their payload and owning source span;
@@ -500,7 +502,6 @@ fn reference_lexical_text_imports_require_nonempty_validation() {
         (
             ValidationContext::default()
                 .with_field_location(word.location)
-                .with_field_text(word.raw_text())
                 .with_field_label("word content"),
             DiagnosticLocation::from(word.location),
         ),
@@ -540,7 +541,6 @@ fn reference_lexical_text_imports_require_nonempty_validation() {
         (
             ValidationContext::default()
                 .with_field_location(word.location)
-                .with_field_text(word.raw_text())
                 .with_field_label("word text")
                 .with_field_error_code(ErrorCode::EmptyString),
             DiagnosticLocation::from(word.location),

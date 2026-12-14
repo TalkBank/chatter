@@ -71,7 +71,7 @@ pub(super) fn report_body_recovery(
         BodyRecovery::OrphanAnnotation | BodyRecovery::Both
     ) {
         region.report_error(
-            ErrorCode::AnnotationAtUtteranceStart,
+            ErrorCode::AnnotationWithoutHost,
             "Scoped annotation has no preceding host",
             errors,
         );

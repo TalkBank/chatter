@@ -141,19 +141,19 @@ Making `Retrace` a top-level `UtteranceContent` variant means:
 
 ### Parser Conversion
 
-The tree-sitter grammar parses retrace markers (`[/]`, `[//]`, etc.) as
-annotations on `word_with_optional_annotations`. The Rust parser converts
-them to structural `Retrace` nodes in `parse_word_content()`:
+The tree-sitter grammar keeps retrace markers (`[/]`, `[//]`, etc.) as
+ordinary items of `contents`, beside words and other annotations. The typed
+pass converts them to structural `Retrace` nodes:
 
 ```mermaid
 flowchart LR
     subgraph "Tree-sitter CST"
-        WOA["word_with_optional_annotations"]
+        CT["contents"]
         SW["standalone_word"]
-        BA["base_annotations"]
+        BA["base_annotation"]
         RP["retrace_partial / retrace_complete / ..."]
-        WOA --> SW
-        WOA --> BA
+        CT --> SW
+        CT --> BA
         BA --> RP
     end
 
@@ -165,13 +165,13 @@ flowchart LR
         BC2 --> W2
     end
 
-    WOA -->|"parse_word_content()<br/>(word.rs)"| RET
+    CT -->|"Pass::tier()<br/>(attach.rs)"| RET
 ```
 
-`parse_word_content()` first builds the word or replaced-word core, then calls
-`fold_marker_chain` on the ordered markers. That fold preserves the distinction
+The pass first builds the host core, then calls `fold_marker_chain` on the
+ordered markers when the host closes. That fold preserves the distinction
 between annotations before and after a retrace, including adjacent retraces.
-`parse_group_content()` in `group/parser.rs` uses the same fold with a group
+The enclosed pass (`Pass<Enclosed>`) does the same with a group or quotation
 core. These are the primary parser's conversion owners, not a claim about
 every backend's implementation.
 

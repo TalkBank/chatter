@@ -5,9 +5,16 @@
 # `tests/integration/common/closed_stdout.rs` builds the pipe inside the child
 # instead; it is the one sanctioned route.
 #
+# The test pseudo-terminal has the same leak: `openpty(3)` opens both ends
+# inheritable. `tests/integration/common/terminal.rs` opens them
+# close-on-exec through rustix; it is the one sanctioned route.
+#
 # This file replaces the root clippy.toml for this crate (Clippy reads the
 # nearest one), so the root's path-key rule is repeated here.
 disallowed-methods = [
     { path = "std::io::pipe", reason = "use tests/integration/common/closed_stdout.rs::attach; a reader made here can leak into a concurrent child" },
+    # `allow-invalid`: libc is a Unix-only dev-dependency, so on Windows this
+    # path does not exist and Clippy would warn that the ban names nothing.
+    { path = "libc::openpty", reason = "use tests/integration/common/terminal.rs::Pty::open; openpty's descriptors are inheritable and leak into a concurrent child", allow-invalid = true },
     { path = "std::path::Path::to_string_lossy", reason = "a path key must be typed (RelPath or ResolvedPath); lossy host text differs by platform. For a message, use display, or allow with a reason" },
 ]

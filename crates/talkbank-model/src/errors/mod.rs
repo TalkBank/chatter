@@ -41,8 +41,6 @@ pub mod collectors;
 mod completed_diagnostics;
 /// Which validation rules run: the input the cache key is derived from.
 pub mod config;
-/// Rich error context for helpful error messages.
-pub mod context;
 /// Diagnostic KIND (Axis 1) and validation PROFILE (Axis 2): the exhaustive
 /// per-code registry that severity is derived from, never stored.
 ///
@@ -58,21 +56,18 @@ mod fragment_source;
 mod generated_diagnostic_kind;
 /// Byte-offset line index for O(log n) line/column lookups.
 pub mod line_map;
-/// Offset-adjusting error sink for wrapper technique offset adjustment.
-///
-/// Core diagnostic type: `ParseError` with source-backed context.
+/// Core diagnostic type: `ParseError`, a code, a location and labels.
 pub mod parse_error;
 /// Collection type: `ParseErrors` and `ParseResult` type alias.
 pub mod parse_errors;
 mod physical_lines;
 mod positioned;
-pub use positioned::{
-    DisplayDiagnostics, OwnedDisplayDiagnostics, PositionedDiagnostics, SourceDiagnostics,
-};
-mod rebased_sink;
 pub use fragment_source::{
     FragmentCoordinateError, FragmentCoordinates, FragmentLine, FragmentRangeError,
     FragmentRebaseError, FragmentSource, MAX_PARSER_INPUT_BYTES,
+};
+pub use positioned::{
+    DisplayDiagnostics, OwnedDisplayDiagnostics, PositionedDiagnostics, SourceDiagnostics,
 };
 /// Source location types: `DiagnosticLocation`, `ErrorLabel`, `Severity`, `ErrorVec`.
 pub mod location;
@@ -94,25 +89,23 @@ pub use codes::{CheckStatus, ErrorCode, validation_rules_fingerprint};
 pub use collectors::{ErrorCollector, ParseTracker};
 pub use completed_diagnostics::{CompletedDiagnostics, InternalFailure};
 pub use config::{LinkerChecks, RuleSelection};
-pub use context::{ErrorContext, SourceExcerptError};
 pub use diagnostic_kind::{DiagnosticKind, kind_of};
-pub use enhance::{enhance_errors_with_index, enhance_errors_with_source};
+pub use enhance::enhance_errors_with_source;
 mod source_diagnostic;
 #[cfg(feature = "channels")]
 pub use error_sink::ChannelErrorSink;
 pub use error_sink::{ErrorSink, NullErrorSink};
-pub use line_map::{LineMap, SourceIndex};
+pub use line_map::{IndexedSource, LineMap, SourceIndex};
 pub use location::Location;
 pub use parse_error::ParseError;
 pub use parse_errors::{ParseErrors, ParseResult};
-pub use rebased_sink::RebasedErrorSink;
+pub use physical_lines::{PhysicalLine, PhysicalLines};
 pub use source_diagnostic::{
-    DiagnosticContext, DiagnosticLabel, DiagnosticPresentation, DiagnosticSourceError, DisplaySpan,
-    SourceDiagnostic,
+    ContextLine, DiagnosticContext, DiagnosticLabel, DiagnosticPresentation, DiagnosticSourceError,
+    DisplaySpan, NamedDiagnostic, NamedSource, SourceDiagnostic, SourceName,
 };
 pub use source_location::{
     DiagnosticLocation, DiagnosticLocationWireError, ErrorLabel, ErrorVec, LineColumn, Severity,
-    SourceLocationError,
 };
 pub(crate) use span_shift::span_free;
 pub use span_shift::{SpanShift, SpanShiftPass};

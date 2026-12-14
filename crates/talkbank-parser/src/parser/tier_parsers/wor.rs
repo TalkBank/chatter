@@ -43,6 +43,7 @@ use crate::parser::typed_cst::{required_view_member, selected_view_member, selec
 use talkbank_model::model::dependent_tier::wor::{WorSeparator, WorTier};
 use talkbank_model::model::{Bullet, Terminator};
 use talkbank_model::{ErrorSink, ParseOutcome};
+use tree_sitter::TreeCursor;
 
 const RULE: &str = "wor_tier_body";
 
@@ -63,10 +64,11 @@ impl From<WorItemRejected> for WorBodyFailure {
     }
 }
 
-fn lower_body(
+fn lower_body<'tree>(
     span: talkbank_model::Span,
-    view: &wor_tier_body::SourceView<'_, '_>,
+    view: &wor_tier_body::SourceView<'tree, '_>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<WorTier, WorBodyFailure> {
     let body = view.body();
     let language_code = match body.language_code() {
@@ -87,9 +89,10 @@ fn lower_body(
                 read_wor_item(list.part0().into())?,
                 errors,
                 WorLowering::new(capacity),
+                cursor,
             )?;
             for pair in list.part1().iter() {
-                items = push_wor_item(read_wor_item(pair.part1().into())?, errors, items)?;
+                items = push_wor_item(read_wor_item(pair.part1().into())?, errors, items, cursor)?;
             }
             let ending = match list.part2().map(|tail| tail.part1()) {
                 Some(member) => wor_terminator(member)?,
@@ -214,15 +217,16 @@ fn read_wor_item<'tree, 'source>(
 /// cannot receive another bullet. A rejected item refuses the whole tier
 /// instead of constructing a partial timing model. The file owner then
 /// retains original source; fragments return explicit rejection.
-fn push_wor_item(
-    item: WorSourceItem<'_, '_>,
+fn push_wor_item<'tree>(
+    item: WorSourceItem<'tree, '_>,
     errors: &impl ErrorSink,
     items: WorLowering,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<WorLowering, WorItemRejected> {
     match item {
-        WorSourceItem::Word(word) => push_wor_word(word, errors, items),
+        WorSourceItem::Word(word) => push_wor_word(word, errors, items, cursor),
         WorSourceItem::Bullet(bullet_node) => {
-            let bullet = parse_inline_bullet(bullet_node, errors).ok_or(WorItemRejected)?;
+            let bullet = parse_inline_bullet(bullet_node, errors, cursor).ok_or(WorItemRejected)?;
             items.attach(bullet).inspect_err(|_| {
                 errors.report(talkbank_model::ParseError::at_span(
                     talkbank_model::ErrorCode::UnparsableContent,
@@ -241,22 +245,18 @@ fn push_wor_word<'tree>(
     word_item: SourceBound<'tree, '_, WorWordItemNode<'tree>>,
     errors: &impl ErrorSink,
     items: WorLowering,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<WorLowering, WorItemRejected> {
     const RULE: &str = "wor_word_item";
-    let projection = crate::generated_views::wor_word_item::SourceView::of(word_item)
+    let projection = crate::generated_views::wor_word_item::SourceView::of(word_item, cursor)
         .map_err(CstFailure::from)
         .and_then(|view| {
             crate::parser::typed_cst::require_clean_view(view.walk(), RULE)?;
             required_view_member(view.body(), RULE, "content")
         });
-    let word = crate::parser::typed_cst::report_admission(
-        projection,
-        word_item.raw_node(),
-        word_item.source(),
-        errors,
-    )
-    .map_err(|_| WorItemRejected)?;
-    let lowered = convert_word_node(word, errors).map_err(|_| WorItemRejected)?;
+    let word = crate::parser::typed_cst::report_admission(projection, word_item.raw_node(), errors)
+        .map_err(|_| WorItemRejected)?;
+    let lowered = convert_word_node(word, errors, cursor).map_err(|_| WorItemRejected)?;
     let ParseOutcome::Parsed(word) = lowered.into_untimed() else {
         return Err(WorItemRejected);
     };
@@ -278,27 +278,22 @@ fn push_wor_word<'tree>(
 fn parse_inline_bullet<'tree>(
     node: SourceBound<'tree, '_, BulletNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Option<Bullet> {
     use crate::parser::tree_parsing::media_bullet::BulletRejection;
     // Alignment cannot diagnose numeric overflow after its value was dropped.
     // Producer faults remain internal failures, separate from source rejection.
     // The bullet carries its own source span, so E362 about it is located
     // inside this `%wor` tier.
-    match crate::parser::tree_parsing::media_bullet::parse_bullet_node(node, errors) {
+    match crate::parser::tree_parsing::media_bullet::parse_bullet_node(node, errors, cursor) {
         Ok(bullet) => Some(bullet),
         Err(BulletRejection::Producer(fault)) => {
-            crate::parser::typed_cst::report_cst_failure(
-                node.raw_node(),
-                node.source(),
-                fault,
-                errors,
-            );
+            crate::parser::typed_cst::report_cst_failure(node.raw_node(), fault, errors);
             None
         }
         Err(why @ BulletRejection::TimeNotRepresentable { .. }) => {
             crate::parser::tree_parsing::media_bullet::report_bullet_rejection(
                 node.raw_node(),
-                node.source(),
                 &why,
                 errors,
             );

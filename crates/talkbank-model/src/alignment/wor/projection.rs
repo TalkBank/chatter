@@ -1,6 +1,5 @@
 //! Typed main-tier projection for the current `%wor` policy.
 
-use super::placement::{PlacedWorSlot, WorPlacement};
 use super::{
     CountMatchedWorTimings, MainWorSlotCount, MissingWorTimings, WorTimingBinding, WorTimingDrift,
 };
@@ -429,7 +428,7 @@ impl<'main> WorMainTierProjection<'main> {
             .collect();
 
         WorTier::new(crate::Location::Unlocated, items)
-            .with_terminator(self.main.content.terminator.clone())
+            .with_terminator(self.main.content.ending.terminator().cloned())
     }
 
     /// Bind a parsed `%wor` timing sidecar to this exact main-tier projection.
@@ -459,25 +458,24 @@ impl<'main> WorMainTierProjection<'main> {
         self,
         wor: &'main WorTier,
     ) -> Result<CountMatchedWorTimings<'main>, WorTimingDrift> {
-        let main_count = self.slot_count();
         let policy = self.policy;
-        let mut placement = WorPlacement::new(wor.recorded_slots());
-        let mut slots = Vec::with_capacity(main_count.get().min(wor.items.len()));
+        let mut placement = super::placement::WorPlacement::new(wor);
         let mut stretches = Vec::new();
-        let mut collect = |placed| match placed {
-            PlacedWorSlot::Word(slot) => slots.push(slot),
-            PlacedWorSlot::Stretch(stretch) => stretches.push(stretch),
-        };
-        for item in self.items {
-            match item {
-                WorMainTierProjectionItem::Slot(word) => placement.observe_word(word, &mut collect),
-                WorMainTierProjectionItem::Stretch(stretch) => {
-                    placement.observe_stretch(stretch, &mut collect);
-                }
-                WorMainTierProjectionItem::Separator(..) => {}
-            }
+        for item in &self.items {
+            placement.observe(*item, |placed| stretches.push(placed));
         }
-        let counts = placement.finish(policy, main_count)?;
+        let counts = placement.finish(policy)?;
+        // The word counts agree, so the n-th main-tier word and the n-th
+        // `%wor` word are each other's: pairing is by position.
+        let mut slots = Vec::with_capacity(counts.words.get());
+        slots.extend(
+            self.source_slots()
+                .zip(wor.words())
+                .map(|(main, recorded)| super::CountMatchedWorSlot {
+                    main: main.projected,
+                    recorded,
+                }),
+        );
 
         Ok(CountMatchedWorTimings {
             policy,

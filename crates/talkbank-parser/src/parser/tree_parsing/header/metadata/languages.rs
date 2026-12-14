@@ -14,12 +14,13 @@ use crate::generated_views::{
 use crate::node_types::{LANGUAGES_CONTENTS, LANGUAGES_HEADER};
 use tree_sitter::Node;
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::parser_helpers::{check_not_missing, surface_view_displaced};
 use crate::parser::typed_cst::required_view_member;
 use talkbank_model::ParseOutcome;
 use talkbank_model::model::{Header, LanguageCode};
+use tree_sitter::TreeCursor;
 
 /// Admit one typed language-code node to the model. Text cannot be supplied
 /// independently of the node used for its diagnostic; recovery slots never
@@ -28,13 +29,12 @@ pub(super) fn parse_language_code<'tree>(
     typed: SourceBound<'tree, '_, LanguageCodeNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<LanguageCode> {
-    admit_language_code(typed.raw_node(), typed.text(), typed.source(), errors)
+    admit_language_code(typed.raw_node(), typed.text(), errors)
 }
 
 fn admit_language_code(
     node: Node<'_>,
     text: &str,
-    source: &str,
     errors: &impl ErrorSink,
 ) -> ParseOutcome<LanguageCode> {
     match LanguageCode::new(text) {
@@ -44,7 +44,6 @@ fn admit_language_code(
             errors.report(ParseError::new(
                 ErrorCode::EmptyLanguagesHeader,
                 DiagnosticLocation::new(span),
-                ErrorContext::new(source, span, "language_code"),
                 format!("Invalid @Languages code: {error}"),
             ));
             ParseOutcome::rejected()
@@ -75,9 +74,10 @@ fn admit_language_code(
 pub fn parse_languages_header<'tree>(
     typed: SourceBound<'tree, '_, LanguagesHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<Header, CstFailure> {
     let findings = talkbank_model::ErrorCollector::new();
-    let result = parse_languages_list(typed, &findings);
+    let result = parse_languages_list(typed, &findings, cursor);
     let findings = findings.into_vec();
     let rejected = findings.iter().any(talkbank_model::ParseError::is_error);
     errors.report_all(findings);
@@ -96,16 +96,12 @@ pub fn parse_languages_header<'tree>(
 fn parse_languages_list<'tree>(
     typed: SourceBound<'tree, '_, LanguagesHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<Header, CstFailure> {
-    let header = crate::generated_views::languages_header::SourceView::of(typed)
+    let header = crate::generated_views::languages_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from)?;
     if typed.raw_node().has_error() {
-        super::super::report_header_structural_errors(
-            typed.raw_node(),
-            LANGUAGES_HEADER,
-            typed.source(),
-            errors,
-        );
+        super::super::report_header_structural_errors(typed.raw_node(), LANGUAGES_HEADER, errors);
     }
     surface_view_displaced(header.walk(), LANGUAGES_HEADER, errors);
     let selected = crate::parser::typed_cst::required_present_member::<
@@ -115,7 +111,7 @@ fn parse_languages_list<'tree>(
         LANGUAGES_HEADER,
         LANGUAGES_CONTENTS,
     )?;
-    let contents = crate::generated_views::languages_contents::SourceView::of(selected)?;
+    let contents = crate::generated_views::languages_contents::SourceView::of(selected, cursor)?;
     let body = contents.body();
     let mut codes = Vec::new();
     for code in std::iter::once(body.language_code())
@@ -123,7 +119,7 @@ fn parse_languages_list<'tree>(
     {
         match code {
             SourceMember::Missing(node) => {
-                check_not_missing(node.raw_node(), node.source(), errors, LANGUAGES_CONTENTS);
+                check_not_missing(node.raw_node(), errors, LANGUAGES_CONTENTS);
             }
             SourceMember::Present(_) | SourceMember::Absent => {
                 let code = required_view_member::<LanguageCodeNode>(
@@ -141,7 +137,6 @@ fn parse_languages_list<'tree>(
             errors.report(ParseError::new(
                 ErrorCode::EmptyLanguagesHeader,
                 DiagnosticLocation::new(span),
-                ErrorContext::new(child.source(), span, LANGUAGES_CONTENTS),
                 "Unparsable content in @Languages code list",
             ));
         }

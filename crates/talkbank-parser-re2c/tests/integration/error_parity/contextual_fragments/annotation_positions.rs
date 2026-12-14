@@ -41,77 +41,105 @@ fn check(label: &str, sample: super::Sample<'_>, expected: Expected, failures: &
 /// Concurrency: [spec-examples-once]
 #[test]
 fn annotation_positions_are_not_silently_dropped_by_fragment_apis() -> Result<(), String> {
-    // Each authored example isolates one fault on one main tier. The first
+    // Each authored example (its page and file under `spec/rules`) isolates
+    // one fault on one main tier. The first
     // is also the word control below.
     let examples = [
         (
-            "word-replacement-precedes-its-scoped-annotation.cha",
+            "E781/word-replacement-precedes-its-scoped-annotation.cha",
             Expected::Clean,
         ),
-        ("event-accepts-a-scoped-annotation.cha", Expected::Clean),
-        ("action-accepts-a-scoped-annotation.cha", Expected::Clean),
-        ("group-accepts-a-scoped-annotation.cha", Expected::Clean),
-        ("quotation-accepts-a-scoped-annotation.cha", Expected::Clean),
-        ("language-precode-precedes-content.cha", Expected::Clean),
-        ("postcode-follows-the-terminator.cha", Expected::Clean),
-        ("language-precode-after-word.cha", Expected::Error),
-        ("postcode-before-terminator-after-word.cha", Expected::Error),
-        ("language-precode-after-event.cha", Expected::Error),
         (
-            "postcode-before-terminator-after-event.cha",
-            Expected::Error,
-        ),
-        ("language-precode-after-action.cha", Expected::Error),
-        (
-            "postcode-before-terminator-after-action.cha",
-            Expected::Error,
+            "E759/event-accepts-a-scoped-annotation.cha",
+            Expected::Clean,
         ),
         (
-            "language-precode-after-annotated-group.cha",
-            Expected::Error,
+            "E759/action-accepts-a-scoped-annotation.cha",
+            Expected::Clean,
         ),
         (
-            "postcode-before-terminator-after-annotated-group.cha",
-            Expected::Error,
-        ),
-        ("language-precode-after-quotation.cha", Expected::Error),
-        (
-            "postcode-before-terminator-after-quotation.cha",
-            Expected::Error,
-        ),
-        ("replacement-cannot-attach-to-event.cha", Expected::Error),
-        ("replacement-cannot-attach-to-action.cha", Expected::Error),
-        (
-            "replacement-cannot-attach-to-annotated-group.cha",
-            Expected::Error,
+            "E759/group-accepts-a-scoped-annotation.cha",
+            Expected::Clean,
         ),
         (
-            "replacement-cannot-attach-to-quotation.cha",
+            "E759/quotation-accepts-a-scoped-annotation.cha",
+            Expected::Clean,
+        ),
+        (
+            "E316/language-precode-precedes-content.cha",
+            Expected::Clean,
+        ),
+        ("E783/postcode-follows-the-terminator.cha", Expected::Clean),
+        ("E207/language-precode-after-word.cha", Expected::Error),
+        (
+            "E783/postcode-before-terminator-after-word.cha",
+            Expected::Error,
+        ),
+        ("E207/language-precode-after-event.cha", Expected::Error),
+        (
+            "E783/postcode-before-terminator-after-event.cha",
+            Expected::Error,
+        ),
+        ("E207/language-precode-after-action.cha", Expected::Error),
+        (
+            "E783/postcode-before-terminator-after-action.cha",
             Expected::Error,
         ),
         (
-            "replacement-cannot-follow-a-scoped-word-annotation.cha",
-            Expected::Error,
-        ),
-        ("a-word-cannot-carry-two-replacements.cha", Expected::Error),
-        (
-            "a-glued-word-annotation-lacks-required-whitespace.cha",
+            "E207/language-precode-after-annotated-group.cha",
             Expected::Error,
         ),
         (
-            "a-glued-replacement-lacks-required-whitespace.cha",
+            "E783/postcode-before-terminator-after-annotated-group.cha",
+            Expected::Error,
+        ),
+        ("E207/language-precode-after-quotation.cha", Expected::Error),
+        (
+            "E783/postcode-before-terminator-after-quotation.cha",
             Expected::Error,
         ),
         (
-            "a-glued-event-annotation-lacks-required-whitespace.cha",
+            "E781/replacement-cannot-attach-to-event.cha",
             Expected::Error,
         ),
         (
-            "a-glued-action-annotation-lacks-required-whitespace.cha",
+            "E781/replacement-cannot-attach-to-action.cha",
             Expected::Error,
         ),
         (
-            "a-glued-group-annotation-lacks-required-whitespace.cha",
+            "E781/replacement-cannot-attach-to-annotated-group.cha",
+            Expected::Error,
+        ),
+        (
+            "E781/replacement-cannot-attach-to-quotation.cha",
+            Expected::Error,
+        ),
+        (
+            "E781/replacement-cannot-follow-a-scoped-word-annotation.cha",
+            Expected::Error,
+        ),
+        (
+            "E781/a-word-cannot-carry-two-replacements.cha",
+            Expected::Error,
+        ),
+        (
+            "E757/a-glued-word-annotation-lacks-required-whitespace.cha",
+            Expected::Error,
+        ),
+        (
+            "E757/a-glued-replacement-lacks-required-whitespace.cha",
+            Expected::Error,
+        ),
+        (
+            "E757/a-glued-event-annotation-lacks-required-whitespace.cha",
+            Expected::Error,
+        ),
+        (
+            "E757/a-glued-action-annotation-lacks-required-whitespace.cha",
+            Expected::Error,
+        ),
+        (
+            "E757/a-glued-group-annotation-lacks-required-whitespace.cha",
             Expected::Error,
         ),
     ];
@@ -120,7 +148,7 @@ fn annotation_positions_are_not_silently_dropped_by_fragment_apis() -> Result<()
     let mut failures = Vec::new();
     let mut observed = 0;
     for (name, expected) in examples {
-        let source = talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E316/{name}"));
+        let source = talkbank_parser_tests::repo_paths::spec_example(&format!("rules/{name}"));
         // This specification deliberately gives each isolated fault one main
         // tier. Select those exact source bytes, retaining the authored newline.
         let mut mains = source
@@ -144,7 +172,7 @@ fn annotation_positions_are_not_silently_dropped_by_fragment_apis() -> Result<()
     // A legal word WITH attached syntax is still not a standalone lexical word.
     // Select both controls from the first authored example, not a new transcript.
     let source =
-        talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E316/{}", examples[0].0));
+        talkbank_parser_tests::repo_paths::spec_example(&format!("rules/{}", examples[0].0));
     let line = source
         .split_inclusive('\n')
         .find(|line| line.starts_with("*CHI:\t"))

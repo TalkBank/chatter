@@ -9,16 +9,92 @@ version and are listed under "Changed" / "Removed".
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-14
+
+This release gives misplaced CHAT annotations more precise diagnostics and
+changes how Rust and JSON represent main-tier endings. Consumers should
+read the [migration guide](https://github.com/TalkBank/chatter/blob/v0.40.0/book/src/contributing/migration-next.md).
+General validation still permits a readable `%wor` tier whose timings cannot
+be bound uniquely. Check the binding result before using word times.
+
+### Added
+
+- E556: a square or curly bracket in a free-text header (`@Situation`,
+  `@Location`, `@Activities`, `@Bck`, `@Room Layout`, `@Tape Location`,
+  `@Transcriber`) is now an error, as in CLAN CHECK (its error 11); only
+  `@Comment` and `@Warning` take bracketed text.
+  Chatter also refuses the two codes CHECK allows in `@Situation`, `["]`
+  and `[?]`.
+  `chatter sanitize` now writes the plain word `redacted` in those seven
+  headers instead of `[redacted]`, so its output stays valid; `@Comment`,
+  `@Warning` and `@Birthplace` keep `[redacted]`.
+- The default parser reports misplaced main-tier items under their own codes
+  instead of the generic E316: E781, a replacement not directly after its
+  word; E782, anything after the utterance's ending; E783, a postcode with no
+  terminator before it; E784, a terminator or postcode inside a group. E759
+  covers any mark with nothing to scope over, E757 also a bracketed code
+  glued to the item before it (`hello[?]`, `.[+ bch]`), and E207 a closed
+  bracketed code no rule reads where it stands (`[STUFF ]`, `[x 2]`). The
+  re2c parser's codes for these forms are unchanged.
+
 ### Fixed
 
-- In a Conversation Analysis transcript, an utterance with a postcode and
-  no terminator before it (`hello [+ bch]`) was valid to the default
-  parser. It now reports E305: the CA waiver covers an utterance that
-  simply stops, and a postcode follows the terminator. The re2c parser
-  already flagged it, and CLAN CHECK rejects it (its error 75).
+- Memory no longer grows with the square of a file's findings (10,000 E342
+  lines: 2,419 MB, now 101 MB); snippets name their file and align tiers.
+- `chatter watch` revalidates everything it covers when the system reports
+  missed file events; edits made during the lapse were never revalidated.
+- Speaker identification (`chatter experimental speakers match`) counted
+  only ASCII letters, so an accented or non-Latin transcript yielded no
+  lexical evidence. Words in any script now count, compared by the model's
+  lexical key; untranscribed `xxx`, `yyy` and `www` no longer count as
+  words. The default 2.0 margin is documented as hand-set and unmeasured.
+- The LLM speaker judgment prompt (v3) no longer maps the first donor code
+  to the child in its worked example.
+- An utterance with a postcode and no terminator before it (`hello [+ bch]`,
+  in a Conversation Analysis transcript too) is no longer accepted: a
+  postcode follows the terminator, so it is kept as unreadable content and
+  the default parser reports E783, with the tier's ending left unterminated.
+  The CA waiver covers an utterance that simply stops, never a postcode.
+  CLAN CHECK rejects the form (its error 75).
 
 ### Changed
 
+- Updated the CLI, parser runtime and highlighter to Tree-sitter 0.27.3.
+- **Breaking Rust API and JSON:** a diagnostic holds no source text, its
+  source carries its name (`NamedSource`), and the LSP uses the model's line
+  index; see `book/src/architecture/errors-and-validation/diagnostics-hold-no-source.md`.
+- **Breaking JSON:** a main tier's ending is one `ending` value instead of
+  the separate `terminator` and `postcodes` fields, written as
+  `{"terminated": {"terminator": ..., "postcodes": [...]}}` and omitted when
+  nothing terminated the tier (reading also takes `"unterminated"`). A postcode with no
+  terminator can no longer be read, and `TierContent` is closed
+  (`additionalProperties: false`), so a document carrying the old keys is
+  refused rather than read as an unterminated tier. The published schema id is
+  now `https://talkbank.org/schemas/v0.3/chat-file.json` (see
+  `book/src/chatter/integrating/json-schema.md`).
+- The Rust model's ending is one value: `TierContent::terminator` and
+  `postcodes` are replaced by `TierContent::ending: TierEnding` (no terminator,
+  or a `TerminatedEnding` with a terminator and its postcodes).
+  `MainTier::with_postcodes` and `with_postcode`, and
+  `TierContent::with_postcodes`, are removed: build the ending whole with
+  `TierEnding::terminated_with(terminator, postcodes)`, which cannot state a
+  postcode without a terminator, and assign it to `ending`.
+  `TierEnding::conclude_with` ends one tier as another (terminated) one ends,
+  keeping the first tier's postcodes before the second's. `TypedMainTier`
+  holds an `ending` instead of separate fields and takes it in `new`.
+- The main-tier Tree-sitter grammar takes content as one flat sequence: a
+  word, group, quotation or nonword and the replacement and annotations after
+  it are separate items of `contents`, as are the terminator, postcodes and
+  the media bullet, and `utterance_end` is only the newline. A typed Rust pass
+  attaches each mark to its host and orders the ending.
+  The typed pass now reports a bare group as E342, a mark without a host
+  as E759 and an unclosed quotation as E242. A clean Tree-sitter tree alone
+  no longer establishes validity.
+- **Breaking Rust API:** `ErrorCode::AnnotationAtUtteranceStart` (E759) is
+  renamed `AnnotationWithoutHost`, and `ErrorCode::CodeGluedToFollowingContent`
+  (E757) is renamed `CodeGluedToNeighbour`, now that each covers more than
+  its old name said; `DiagnosticKind` follows. The code strings are
+  unchanged.
 - Parsing a whole file no longer rebuilds the finished model to shift its
   spans by zero: `SpanShift` now translates spans in place, through the new
   required method `shift_spans` and its `SpanShiftPass` token, and
@@ -40,6 +116,14 @@ version and are listed under "Changed" / "Removed".
   small value, so the parser's combinators copy a token instead of cloning
   it field by field. The re2c parse is about 10% faster; allocations and
   memory are unchanged.
+- `ValidationContext::field_text` and `with_field_text` are removed: no
+  validation rule read the text, and the main-tier word path wrote every
+  word back to CHAT as a `String` only to drop it unread. That per-word
+  allocation (and the clone and drop of it on every context narrowing) is
+  gone.
+- `chatter watch` validates a batch of changed files in one parallel run
+  instead of one file at a time. Each file's header, diagnostics or failure
+  and passed line are still printed as it completes, in completion order.
 
 ## [0.39.0] - 2026-12-06
 
@@ -6729,7 +6813,8 @@ release because the book did not record one; dates are those the book gave.
   once file and fragment participant recovery agreed and both lexers preserved
   single logical line breaks.
 
-[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/TalkBank/chatter/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/TalkBank/chatter/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/TalkBank/chatter/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/TalkBank/chatter/compare/v0.36.1...v0.37.0

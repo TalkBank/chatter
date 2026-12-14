@@ -52,9 +52,12 @@ pub(crate) struct DeferredWordTier<Diagnostics = Vec<ParseError>> {
 type CompletedWordTier = DeferredWordTier<CompletedDiagnostics>;
 
 impl DeferredWordTier {
-    pub(crate) fn lower<'tree>(node: SourceBound<'tree, '_, WorDependentTierNode<'tree>>) -> Self {
+    pub(crate) fn lower<'tree>(
+        node: SourceBound<'tree, '_, WorDependentTierNode<'tree>>,
+        cursor: &mut tree_sitter::TreeCursor<'tree>,
+    ) -> Self {
         let errors = ErrorCollector::new();
-        let lowered = parse_wor_entry(node, &errors);
+        let lowered = parse_wor_entry(node, &errors, cursor);
         let timing = TierTiming::of(lowered.as_ref().ok().map(|lowered| lowered.tier()));
         Self {
             entry: lowered.map(|lowered| lowered.into_entry()),

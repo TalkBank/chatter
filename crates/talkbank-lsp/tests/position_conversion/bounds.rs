@@ -7,8 +7,7 @@ use crate::position_conversion::{assert_offset_to_position, assert_position_to_o
 /// Not a type: LineIndex borrows its exact source and protocol conversion resolves raw UTF-16
 ///   positions at the admission edge. Wire offsets and surrogate interiors remain external numeric
 ///   inputs with explicit rounding and clamping policy. The a-emoji/b/c byte deck including
-///   interior scalar CRLF EOF and beyond-EOF values must match explicit coordinates for indexed and
-///   streaming conversion.
+///   interior scalar CRLF EOF and beyond-EOF values must match explicit coordinates.
 /// State: none
 /// Concurrency: none
 #[test]
@@ -28,7 +27,6 @@ fn protocol_line_endings_preserve_utf16_and_atomic_crlf() {
         (11, 3, 0),
         (99, 3, 0),
     ] {
-        assert_offset_to_position(text, offset, line, character);
         assert_eq!(
             index.offset_to_position(offset),
             tower_lsp::lsp_types::Position::new(line, character)

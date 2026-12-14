@@ -18,10 +18,11 @@ macro_rules! gem_header {
         pub(super) fn $name<'tree>(
             typed: SourceBound<'tree, '_, $node<'tree>>,
             errors: &impl ErrorSink,
+            cursor: &mut tree_sitter::TreeCursor<'tree>,
         ) -> ParseOutcome<Header> {
-            let view = crate::generated_views::$view::SourceView::of(typed)
+            let view = crate::generated_views::$view::SourceView::of(typed, cursor)
                 .map_err(crate::CstFailure::from);
-            let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+            let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
                 return ParseOutcome::Rejected;
             };
             let site = HeaderSite::from_walk(view.walk());
@@ -35,7 +36,13 @@ macro_rules! gem_header {
                     Err(failure) => failure.into_outcome(&site, errors),
                 },
                 Some(group) => {
-                    match read_view_body::<FreeTextNode>(&site, group.part1(), &words, errors) {
+                    match read_view_body::<FreeTextNode>(
+                        &site,
+                        group.part1(),
+                        &words,
+                        errors,
+                        cursor,
+                    ) {
                         Ok(Body::Empty(separator)) => {
                             ParseOutcome::Parsed(PlainKind::Gem($kind).empty(separator))
                         }

@@ -69,12 +69,10 @@ because:
 ### Conflict declarations
 
 The `conflicts` array lists the rule sets where the GLR parser must keep more
-than one interpretation alive until a later token decides. Most concern
-whitespace after a content item: it may separate the next item or begin that
-item's bracket annotations (`contents`, the three `*_with_optional_annotations`
-rules, `base_annotations`, `final_codes`). Others concern markers that can be
-standalone content or word-internal structure (`word_body` alongside
-`contents` and `base_content_item`). Each entry carries a comment in
+than one interpretation alive until a later token decides. They concern markers
+that can be standalone content or word-internal structure (`word_body`
+alongside `contents` and `base_content_item`), and the padding after a header's
+last code (`languages_contents`). Each entry carries a comment in
 `grammar.js`; add a conflict only with the same kind of justification.
 
 ## Document Structure
@@ -104,8 +102,9 @@ full_document
 │   │   │   └── tier_body
 │   │   │       ├── linkers?
 │   │   │       ├── language code?   leading "[- lang]"
-│   │   │       ├── contents         words, events, groups, pauses, annotations
-│   │   │       └── utterance_end    terminator?, postcodes?, bullet?, newline
+│   │   │       ├── contents         words, events, groups, pauses, annotations,
+│   │   │       │                    replacements, terminator, postcodes, bullets
+│   │   │       └── utterance_end    newline
 │   │   └── dependent_tier*    "%mor:\tv|want qn|more n|cookie"
 │   ├── blank_line
 │   └── unsupported_line       catch-all for lines not starting with *, @ or %

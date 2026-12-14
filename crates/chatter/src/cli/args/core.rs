@@ -200,12 +200,12 @@ pub enum Commands {
         The schema describes the structure of CHAT transcripts serialized to JSON \
         by `chatter convert to-json`. It is auto-generated from the Rust data model \
         and conforms to JSON Schema 2020-12.\n\n\
-        Canonical URL: https://talkbank.org/schemas/v0.2/chat-file.json")]
+        Canonical URL: https://talkbank.org/schemas/v0.3/chat-file.json")]
     Schema {
         /// Print only the canonical schema URL instead of the full schema
         #[arg(
             long,
-            help = "Print only the canonical URL (https://talkbank.org/schemas/v0.2/chat-file.json)"
+            help = "Print only the canonical URL (https://talkbank.org/schemas/v0.3/chat-file.json)"
         )]
         url: bool,
     } => Shape::Leaf(Contract::Schema),
@@ -229,7 +229,7 @@ pub enum ConvertCommands {
     /// Convert CHAT file to JSON
     #[command(long_about = "Convert CHAT transcript(s) to JSON.\n\n\
         Output conforms to the TalkBank CHAT JSON Schema:\n\
-        https://talkbank.org/schemas/v0.2/chat-file.json\n\n\
+        https://talkbank.org/schemas/v0.3/chat-file.json\n\n\
         Valid files only: each transcript is parsed, aligned and validated under\n\
         every rule first. A file that is not valid writes no JSON; its diagnostics\n\
         record (as `chatter validate --format json` writes it) goes to stdout.\n\n\
@@ -272,7 +272,7 @@ pub enum ConvertCommands {
     /// Convert JSON file to CHAT
     #[command(long_about = "Convert a JSON file back to CHAT format.\n\n\
         The input should conform to the TalkBank CHAT JSON Schema:\n\
-        https://talkbank.org/schemas/v0.2/chat-file.json\n\n\
+        https://talkbank.org/schemas/v0.3/chat-file.json\n\n\
         Use `chatter schema` to print the full schema.")]
     FromJson {
         /// Input JSON file path

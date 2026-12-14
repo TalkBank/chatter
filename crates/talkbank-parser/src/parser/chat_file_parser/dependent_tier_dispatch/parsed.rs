@@ -28,18 +28,21 @@ use crate::parser::tier_parsers::pho::{parse_healthy_mod_envelope, parse_healthy
 use crate::parser::tier_parsers::sin::parse_healthy_sin_envelope;
 use crate::parser::tier_parsers::wor::{LoweredWorTier, WorDisposition, parse_wor_tier};
 use talkbank_model::{RecoveryFinding, TierFindings, TierParse};
+use tree_sitter::TreeCursor;
 
 /// Lower morphology or retain the original rejected source.
 pub(super) fn lower_mor<'tree, S: ErrorSink + ?Sized>(
     node: SourceBound<'tree, '_, MorDependentTierNode<'tree>>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<TierLowered, crate::CstFailure> {
     lower_structured(
         node,
-        |selection, errors| Ok(parse_healthy_mor_envelope(selection, errors)),
+        |selection, errors, cursor| Ok(parse_healthy_mor_envelope(selection, errors, cursor)),
         DependentTier::Mor,
         DependentTier::UnparsedMor,
         errors,
+        cursor,
     )
 }
 
@@ -47,6 +50,7 @@ pub(super) fn lower_mor<'tree, S: ErrorSink + ?Sized>(
 pub(super) fn lower_gra<'tree, S: ErrorSink + ?Sized>(
     node: SourceBound<'tree, '_, GraDependentTierNode<'tree>>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<TierLowered, crate::CstFailure> {
     lower_structured(
         node,
@@ -54,6 +58,7 @@ pub(super) fn lower_gra<'tree, S: ErrorSink + ?Sized>(
         DependentTier::Gra,
         DependentTier::UnparsedGra,
         errors,
+        cursor,
     )
 }
 
@@ -61,13 +66,15 @@ pub(super) fn lower_gra<'tree, S: ErrorSink + ?Sized>(
 pub(super) fn lower_pho<'tree, S: ErrorSink + ?Sized>(
     node: SourceBound<'tree, '_, PhoDependentTierNode<'tree>>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<TierLowered, crate::CstFailure> {
     lower_structured(
         node,
-        |selection, errors| Ok(parse_healthy_pho_envelope(selection, errors)),
+        |selection, errors, cursor| Ok(parse_healthy_pho_envelope(selection, errors, cursor)),
         DependentTier::Pho,
         DependentTier::UnparsedPho,
         errors,
+        cursor,
     )
 }
 
@@ -75,13 +82,15 @@ pub(super) fn lower_pho<'tree, S: ErrorSink + ?Sized>(
 pub(super) fn lower_mod<'tree, S: ErrorSink + ?Sized>(
     node: SourceBound<'tree, '_, ModDependentTierNode<'tree>>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<TierLowered, crate::CstFailure> {
     lower_structured(
         node,
-        |selection, errors| Ok(parse_healthy_mod_envelope(selection, errors)),
+        |selection, errors, cursor| Ok(parse_healthy_mod_envelope(selection, errors, cursor)),
         DependentTier::Mod,
         DependentTier::UnparsedMod,
         errors,
+        cursor,
     )
 }
 
@@ -89,13 +98,15 @@ pub(super) fn lower_mod<'tree, S: ErrorSink + ?Sized>(
 pub(super) fn lower_sin<'tree, S: ErrorSink + ?Sized>(
     node: SourceBound<'tree, '_, SinDependentTierNode<'tree>>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<TierLowered, crate::CstFailure> {
     lower_structured(
         node,
-        |selection, errors| Ok(parse_healthy_sin_envelope(selection, errors)),
+        |selection, errors, cursor| Ok(parse_healthy_sin_envelope(selection, errors, cursor)),
         DependentTier::Sin,
         DependentTier::UnparsedSin,
         errors,
+        cursor,
     )
 }
 
@@ -103,8 +114,9 @@ pub(super) fn lower_sin<'tree, S: ErrorSink + ?Sized>(
 pub(super) fn lower_wor_entry<'tree, S: ErrorSink + ?Sized>(
     node: SourceBound<'tree, '_, WorDependentTierNode<'tree>>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> TierLowered {
-    match lower_wor(node, errors)? {
+    match lower_wor(node, errors, cursor)? {
         WorDisposition::Lowered(tier) => Ok(tier.into_entry()),
         WorDisposition::Rejected(source) => source.into_entry(errors),
     }
@@ -119,9 +131,10 @@ pub(super) fn lower_wor_entry<'tree, S: ErrorSink + ?Sized>(
 pub(crate) fn parse_wor_entry<'tree>(
     n: SourceBound<'tree, '_, WorDependentTierNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<LoweredWorTier, RecoveryFinding> {
     let recorder = TierFindings::new(errors);
-    let lowered = lower_wor(n, &recorder)?;
+    let lowered = lower_wor(n, &recorder, cursor)?;
     match (lowered, recorder.finish()) {
         (WorDisposition::Lowered(tier), TierParse::Clean) => Ok(tier),
         (WorDisposition::Lowered(_) | WorDisposition::Rejected(_), TierParse::Damaged(found)) => {
@@ -141,11 +154,11 @@ pub(crate) fn parse_wor_entry<'tree>(
 fn lower_wor<'tree, 'source>(
     node: SourceBound<'tree, 'source, WorDependentTierNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<WorDisposition<'tree, 'source>, RecoveryFinding> {
     crate::parser::typed_cst::report_admission(
-        parse_wor_tier(node, errors),
+        parse_wor_tier(node, errors, cursor),
         node.raw_node(),
-        node.source(),
         errors,
     )
     .map_err(crate::parser::typed_cst::ReportedCstFailure::finding)

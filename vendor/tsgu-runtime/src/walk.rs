@@ -25,7 +25,7 @@ use std::marker::PhantomData;
 use std::convert::Infallible;
 
 use smallvec::SmallVec;
-use tree_sitter::Node;
+use tree_sitter::{Node, TreeCursor};
 use tsgu_kernel::{Child, Placement, Reconstruction, Table, Verdict};
 
 /// How many observed children a walk holds without allocating. Most nodes
@@ -155,6 +155,11 @@ impl<T: Copy, O> PlacedWalk<T, O> {
 /// [`LanguageNode`], whose children are language nodes and cannot be
 /// refused, and a [`SourceSlice`], whose children keep their source and
 /// checked text. Not exported: no other type can be walked.
+///
+/// Children are read through a [`TreeCursor`] the caller owns: one cursor
+/// serves a whole lowering, because [`Node::children`] resets it to the
+/// parent it is given. The cursor is borrowed only while a node's children
+/// are visited, never held by the walk's result.
 pub trait Children<'t, G: GeneratedGrammar>: Copy {
     /// Why a child could not be read; uninhabited for a [`LanguageNode`].
     type Refusal;
@@ -164,18 +169,26 @@ pub trait Children<'t, G: GeneratedGrammar>: Copy {
     /// The admitted grammar whose language made this node. Both inputs
     /// carry it, so a walk never chooses between bindings.
     fn grammar(self) -> &'t Grammar<G>;
-    /// Visit every child, in order, as the same kind of input.
-    fn visit_children(self, visit: impl FnMut(Self)) -> Result<(), Self::Refusal>;
+    /// Visit every child, in order, as the same kind of input, reading them
+    /// through `cursor`, which is reset to this input's node.
+    fn visit_children(
+        self,
+        cursor: &mut TreeCursor<'t>,
+        visit: impl FnMut(Self),
+    ) -> Result<(), Self::Refusal>;
 }
 
 /// Place the children of `source` against `table`, classifying each child
-/// through the bindings of the grammar `source` carries.
+/// through the bindings of the grammar `source` carries, reading them through
+/// `cursor`.
 ///
 /// The caller has established what the node is: of the table's rule's
-/// kind, or a native ERROR read in that rule's positions.
+/// kind, or a native ERROR read in that rule's positions. The cursor is the
+/// caller's, so a lowering walks a whole document with one allocation.
 pub fn place<'t, G: GeneratedGrammar, T: Children<'t, G>>(
     source: T,
     table: &Table<'_>,
+    cursor: &mut TreeCursor<'t>,
 ) -> Result<(T, Reconstruction<T>), T::Refusal> {
     let grammar = source.grammar();
     // The observed children are scratch: the kernel copies each into the
@@ -183,7 +196,7 @@ pub fn place<'t, G: GeneratedGrammar, T: Children<'t, G>>(
     // and observing them allocates nothing; a longer list spills to the
     // heap once.
     let mut items: SmallVec<[(T, Child); INLINE_CHILDREN]> = SmallVec::new();
-    source.visit_children(|child| {
+    source.visit_children(cursor, |child| {
         items.push((child, grammar.observe(child.node())));
     })?;
     Ok((source, table.reconstruct(&items)))
@@ -200,11 +213,14 @@ impl<'t, G: GeneratedGrammar> Children<'t, G> for LanguageNode<'t, G> {
         Self::grammar(self)
     }
 
-    fn visit_children(self, visit: impl FnMut(Self)) -> Result<(), Infallible> {
+    fn visit_children(
+        self,
+        cursor: &mut TreeCursor<'t>,
+        visit: impl FnMut(Self),
+    ) -> Result<(), Infallible> {
         let (node, grammar) = (Self::node(self), Self::grammar(self));
-        let mut cursor = node.walk();
         // A child is of its parent's tree, so of its parent's language.
-        node.children(&mut cursor)
+        node.children(cursor)
             .map(|child| Self::admitted(child, grammar))
             .for_each(visit);
         Ok(())
@@ -222,9 +238,12 @@ impl<'t, G: GeneratedGrammar> Children<'t, G> for SourceSlice<'t, '_, G> {
         Self::grammar(self)
     }
 
-    fn visit_children(self, mut visit: impl FnMut(Self)) -> Result<(), SourceBindingError> {
-        let mut cursor = self.raw().walk();
-        for child in self.children(&mut cursor) {
+    fn visit_children(
+        self,
+        cursor: &mut TreeCursor<'t>,
+        mut visit: impl FnMut(Self),
+    ) -> Result<(), SourceBindingError> {
+        for child in self.children(cursor) {
             visit(child?);
         }
         Ok(())

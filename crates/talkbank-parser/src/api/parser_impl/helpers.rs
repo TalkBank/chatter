@@ -235,7 +235,6 @@ impl<'fragment, 'input> CompleteTierFragment<'fragment, 'input> {
                     };
                     errors.report(self.fragment.whole_input_error(
                         code,
-                        self.fragment.input(),
                         message,
                     ));
                 });

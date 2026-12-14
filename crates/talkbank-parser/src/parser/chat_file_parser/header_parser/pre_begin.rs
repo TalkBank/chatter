@@ -10,6 +10,7 @@ use crate::error::ErrorSink;
 use crate::generated_views::{AsRawNode, FreeTextNode, PreBeginHeaderChoice};
 use crate::model::{Header, TextKind};
 use crate::parser::typed_cst::Classified;
+use tree_sitter::TreeCursor;
 
 use talkbank_model::{ParseOutcome, Span};
 
@@ -30,19 +31,19 @@ use crate::parser::tree_parsing::parser_helpers::{ContentSlot, HeaderSite};
 pub fn handle_pre_begin_header<'tree>(
     header: Classified<'tree, '_, PreBeginHeaderChoice<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
     append: impl FnOnce(Span, Header),
 ) {
     let line = header.slice();
-    let input = line.source();
     let span = span_of(line.raw_node());
-    let header = match parse_pre_begin_header(header.kind(), errors) {
+    let header = match parse_pre_begin_header(header.kind(), errors, cursor) {
         Ok(ParseOutcome::Parsed(header)) => header,
         // A source-admission fault, already reported by the reader. (An
         // unparsable body is not a rejection: it is kept as an unknown
         // header with its text.)
         Ok(ParseOutcome::Rejected) => return,
         Err(failure) => {
-            crate::parser::typed_cst::report_cst_failure(line.raw_node(), input, failure, errors);
+            crate::parser::typed_cst::report_cst_failure(line.raw_node(), failure, errors);
             return;
         }
     };
@@ -54,13 +55,14 @@ pub fn handle_pre_begin_header<'tree>(
 pub(crate) fn parse_pre_begin_header<'tree>(
     choice: PreBeginHeaderChoice<'tree, crate::generated_views::Bound<'_>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<Header>, crate::parser::typed_cst::CstFailure> {
     // One pre-`@Begin` text header: admit its envelope, then the shared text
     // reader over its `free_text` slot.
     macro_rules! text_header {
         ($typed:expr, $node:ident, $view:ident, $missing:literal, $kind:expr) => {{
             let typed = $typed;
-            let view = crate::generated_views::$view::SourceView::of(typed)
+            let view = crate::generated_views::$view::SourceView::of(typed, cursor)
                 .map_err(crate::CstFailure::from)?;
             let site = HeaderSite::from_walk(view.walk());
             content_header::<FreeTextNode>(
@@ -72,6 +74,7 @@ pub(crate) fn parse_pre_begin_header<'tree>(
                 },
                 errors,
                 $kind,
+                cursor,
             )
         }};
     }

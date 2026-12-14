@@ -3,7 +3,6 @@
 
 use crate::common::terminal::{Pty, RunningTerminal, TerminalOutput, terminal_flags};
 use std::io::Write;
-use std::os::fd::AsRawFd;
 
 fn launch_tui(harness: &crate::common::CliHarness, output: TerminalOutput) -> RunningTerminal {
     let mut command = harness.streaming_command();
@@ -64,22 +63,12 @@ fn tui_output_failure_restores_raw_mode_before_returning() {
 ///   CliHarness is involved.
 /// Concurrency: the PTY is private to the test and no shared terminal is modified.
 #[test]
-// Reason: POSIX terminal and process FFI (openpty, termios, pre_exec) has no safe std wrapper.
-#[allow(unsafe_code)]
 fn terminal_observation_detects_unrestored_raw_mode() {
     let pty = Pty::open();
-    let mut attributes = std::mem::MaybeUninit::uninit();
-    // SAFETY: both descriptors are live and termios is initialized on success.
-    assert_eq!(
-        unsafe { libc::tcgetattr(pty.slave.as_raw_fd(), attributes.as_mut_ptr()) },
-        0
-    );
-    let mut raw = unsafe { attributes.assume_init() };
-    unsafe { libc::cfmakeraw(&mut raw) };
-    assert_eq!(
-        unsafe { libc::tcsetattr(pty.slave.as_raw_fd(), libc::TCSANOW, &raw) },
-        0
-    );
+    let mut raw = rustix::termios::tcgetattr(&pty.slave).expect("tcgetattr");
+    raw.make_raw();
+    rustix::termios::tcsetattr(&pty.slave, rustix::termios::OptionalActions::Now, &raw)
+        .expect("tcsetattr");
     assert_ne!(
         terminal_flags(&pty.master),
         pty.original_flags,

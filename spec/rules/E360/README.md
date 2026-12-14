@@ -21,7 +21,7 @@ CHAT manual:
 
 | File | What it shows | Must report |
 | --- | --- | --- |
-| `undelimited-skip-like-text-is-not-a-bullet.cha` | Undelimited skip-like text after the terminator is not a bullet | E316 line 6 |
+| `undelimited-skip-like-text-is-not-a-bullet.cha` | Undelimited skip-like text after the terminator is not a bullet | E782 line 6 |
 | `undelimited-zero-pair-text-is-not-a-bullet.cha` | Undelimited `0_0` after the terminator is not a bullet | E316 line 6 |
 | `timestamps-too-large-to-be-timestamps.cha` | Timestamps too large to be timestamps | E360 line 6; E360 line 6 |
 | `an-inline-dependent-tier-bullet-rejects-the-all-zero-pair.cha` | An inline dependent-tier bullet rejects the all-zero pair | E360 line 7; E360 line 7 |

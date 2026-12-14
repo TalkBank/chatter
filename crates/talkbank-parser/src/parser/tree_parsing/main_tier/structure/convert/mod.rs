@@ -5,21 +5,21 @@
 //! `extract_tier_body` then yields the body/end slots (linkers, langcode,
 //! contents, `utterance_end`) in a single pass. This replaces the previous
 //! positional `idx`-cursor + `node.kind()` hand-walk and unifies what were
-//! separate body and end re-walks. The `utterance_end` internals are decoded off
-//! the generated visitor by `ending::parse_utterance_end` (task 3d, via
-//! `extract_utterance_end`); the `contents` internals are still handed to the
-//! existing `parse_main_tier_contents` (task 3c).
+//! separate body and end re-walks. `utterance_end` is now only the newline; the
+//! terminator, postcodes and terminal bullet are items of `contents`, attached
+//! and ordered by the typed pass (`content/attach.rs`) that
+//! `parse_main_tier_contents` runs.
 //!
 //! CHAT reference anchors:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterance_Linkers>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Span};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError, Span};
 use crate::generated_views::{
     AsRawNode, MainTierNode, Placement, Recovery, SourceBound, SourceMember, SourceSlice,
     TierBodyNode,
 };
-use crate::model::{Linker, MainTier, Postcode, SpeakerCode, Terminator, UtteranceContent};
+use crate::model::{Linker, MainTier, SpeakerCode, UtteranceContent};
 
 use super::super::content::{
     DisplacedStretches, Place, classify_main_tier_recovery, unreadable_item,
@@ -28,6 +28,7 @@ use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::parser_helpers::surface_displaced_node;
 
 use crate::parser::typed_cst::{report_admission, required_view_member};
+use tree_sitter::TreeCursor;
 
 mod body;
 mod ending;
@@ -35,7 +36,6 @@ mod linkers;
 mod prefix;
 
 pub(in crate::parser) use body::{decode_language_precode, unreadable_ending};
-pub(in crate::parser) use ending::{UtteranceEndTail, parse_final_codes, parse_tail_bullet};
 pub(in crate::parser) use linkers::parse_linkers;
 
 /// Evidence that conversion already emitted its rejection diagnostic.
@@ -63,11 +63,12 @@ impl From<crate::parser::typed_cst::ReportedCstFailure> for ReportedMainTierErro
 pub fn convert_main_tier_node<'tree>(
     typed: SourceBound<'tree, '_, MainTierNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<MainTier, ReportedMainTierError> {
     const RULE: &str = "main_tier";
-    let view =
-        crate::generated_views::main_tier::SourceView::of(typed).map_err(crate::CstFailure::from);
-    let view = report_admission(view, typed.raw_node(), typed.source(), errors)?;
+    let view = crate::generated_views::main_tier::SourceView::of(typed, cursor)
+        .map_err(crate::CstFailure::from);
+    let view = report_admission(view, typed.raw_node(), errors)?;
     let fields = view.body();
     let prefix = prefix::parse_prefix(
         view.walk().source(),
@@ -101,12 +102,11 @@ pub fn convert_main_tier_node<'tree>(
     let tier = report_admission(
         required_view_member::<TierBodyNode>(fields.tier_body(), RULE, "tier_body"),
         typed.raw_node(),
-        typed.source(),
         errors,
     )
     .map_err(ReportedMainTierError::from)
     .and_then(|tier| {
-        body::parse_tier_body(tier, leading, errors).map_err(ReportedMainTierError::from)
+        body::parse_tier_body(tier, leading, errors, cursor).map_err(ReportedMainTierError::from)
     });
     let prefix = prefix?;
     Ok(finish_main_tier(
@@ -154,9 +154,10 @@ pub(in crate::parser) struct TierBodyData {
     /// The `[- code]` precode with its location, when one parsed.
     pub language_code: Option<talkbank_model::model::LanguagePrecode>,
     pub content: Vec<UtteranceContent>,
-    pub terminator: Option<Terminator>,
-    pub postcodes: Vec<Postcode>,
-    pub bullet: Option<talkbank_model::BulletState>,
+    /// The terminator and its postcodes, as the pass admitted them.
+    pub ending: talkbank_model::model::TierEnding,
+    /// The one terminal bullet, when the ending carried one.
+    pub bullet: Option<talkbank_model::model::BulletState>,
     /// The tier's ending from the first stretch the grammar could not read
     /// in or past it, when there is one.
     pub unreadable_ending: Option<talkbank_model::UnreadableContent>,
@@ -168,9 +169,9 @@ impl TierBodyData {
         locations: talkbank_model::MainTierLocations,
         speaker: SpeakerCode,
     ) -> MainTier {
-        let mut main = MainTier::new(locations, speaker, self.content, self.terminator)
-            .with_linkers(self.linkers)
-            .with_postcodes(self.postcodes);
+        // The pass admitted this ending as one value, postcodes included.
+        let mut main =
+            MainTier::new(locations, speaker, self.content, self.ending).with_linkers(self.linkers);
         if let Some(precode) = self.language_code {
             main = main.with_language_code(precode);
         }
@@ -202,11 +203,6 @@ pub(super) fn report_missing_child(
         ParseError::new(
             code,
             DiagnosticLocation::from_offsets(range.start, range.end),
-            ErrorContext::new(
-                carrier.source(),
-                talkbank_model::Span::new(range.start, range.end),
-                "",
-            ),
             message,
         ),
         errors,
@@ -221,11 +217,11 @@ mod diagnostic_source_tests {
 
     /// Exercise the reporter boundary with real owned carriers, not a claim
     /// that valid reference syntax reaches missing-child recovery.
-    /// Guards: Diagnostic context retains complete document coordinates.
+    /// Guards: A missing-child diagnostic is located at its carrier's complete document range.
     /// Kind: boundary
     /// Not a type: SourceBound and selected range admission retain the exact native tree, readable
     ///   slices and structured choices through lowering. Eight actual main-tier and body carriers
-    ///   must preserve whole-source context and absolute ranges when reporting a missing child.
+    ///   must report absolute ranges when reporting a missing child.
     /// State: [native-parser-embedded-bytes]
     /// Concurrency: [immutable-input-owned-models]
     #[test]
@@ -257,14 +253,11 @@ mod diagnostic_source_tests {
             let error = &diagnostics[0];
             let range = carrier.raw_node().byte_range();
             assert!(range.start > 0);
-            let context = error.context.as_ref().expect("context");
-            assert_eq!(context.source_text, source);
-            assert_eq!(context.span, Span::new(range.start, range.end));
             assert_eq!(
                 error.location.span().expect("located diagnostic"),
-                context.span
+                Span::new(range.start, range.end)
             );
-            assert_eq!(context.source_text.get(range), Some(carrier.text()));
+            assert_eq!(source.get(range), Some(carrier.text()));
             checked += 1;
         }
         assert_eq!(checked, 8, "four main-tier and four body carriers");
@@ -310,10 +303,6 @@ mod diagnostic_source_tests {
         assert!(!errors.is_empty());
         for error in &errors.errors {
             assert!(error.location.span().expect("located diagnostic").end() <= input.len());
-            if let Some(context) = &error.context {
-                assert_eq!(context.source_text, input);
-                assert!(context.span.end() <= input.len());
-            }
         }
     }
 }

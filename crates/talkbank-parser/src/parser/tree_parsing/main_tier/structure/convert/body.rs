@@ -9,11 +9,11 @@
 //! handled explicitly rather than silently dropped, and the recovery diagnostics
 //! ("Malformed language code", "Missing terminator in tier_body", the tier-body
 //! "unexpected child" message) retain their codes and wording while their
-//! contexts use the owning parse source. The `contents`
-//! internals are still parsed by the existing `parse_main_tier_contents` (migrated
-//! in task 3c). The `utterance_end` internals are now decoded off the generated
-//! visitor by [`super::ending::parse_utterance_end`] (task 3d): terminator subtype,
-//! postcodes, and trailing bullet come from `extract_utterance_end`'s typed slots.
+//! contexts use the owning parse source. The `contents` internals are parsed
+//! by `parse_main_tier_contents`, whose typed pass attaches marks and orders the
+//! ending: the terminator, postcodes and terminal bullet are its items now.
+//! `utterance_end` is only the newline, admitted by
+//! [`super::ending::parse_utterance_end`].
 //!
 //! CHAT reference anchors:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
@@ -21,7 +21,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Language_Switching>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Terminators>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, ContentsNode, LangcodeNode, LinkersNode, Placement, Recovery, SourceBound,
     SourceMember, TierBodyNode, UtteranceEndNode,
@@ -30,14 +30,15 @@ use crate::parser::tree_parsing::parser_helpers::surface_displaced_node;
 use crate::parser::typed_cst::{CstFailure, ReportedCstFailure, report_admission};
 
 use super::super::super::content::{
-    ContentsPlace, DisplacedStretches, Past, Place, SlotLayout, keep_displaced,
+    ContentsPlace, DisplacedStretches, Past, Place, SlotLayout, TierContents, keep_displaced,
 };
 use super::super::contents::parse_main_tier_contents;
-use super::ending::{UtteranceEndTail, parse_utterance_end};
+use super::ending::parse_utterance_end;
 use super::linkers::parse_linkers;
 use super::{TierBodyData, report_missing_child};
 use crate::parser::node_span::span_of;
 use talkbank_model::UtteranceContent;
+use tree_sitter::TreeCursor;
 
 /// Lower the placed head, contents and ending. Every direct ERROR shares the
 /// selected positions' source and can be kept at its existing model boundary.
@@ -45,12 +46,13 @@ pub(super) fn parse_tier_body<'tree>(
     typed: SourceBound<'tree, '_, TierBodyNode<'tree>>,
     mut displaced: DisplacedStretches,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<TierBodyData, ReportedCstFailure> {
     const RULE: &str = "tier_body";
     let source = typed.source();
-    let view =
-        crate::generated_views::tier_body::SourceView::of(typed).map_err(crate::CstFailure::from);
-    let view = report_admission(view, typed.raw_node(), source, errors)?;
+    let view = crate::generated_views::tier_body::SourceView::of(typed, cursor)
+        .map_err(crate::CstFailure::from);
+    let view = report_admission(view, typed.raw_node(), errors)?;
     let fields = view.body();
     let project = |member| match member {
         SourceMember::Present(member) => Some(member),
@@ -75,7 +77,7 @@ pub(super) fn parse_tier_body<'tree>(
         Ok::<_, CstFailure>((linkers, langcode, contents, ending))
     };
     let (linked, language, contents, ending_node) =
-        report_admission(bound(), typed.raw_node(), source, errors)?;
+        report_admission(bound(), typed.raw_node(), errors)?;
     let linkers_range = linked.map(|node| node.raw_node().byte_range());
     let precode_range = language.map(|node| node.raw_node().byte_range());
     let head = match (&linkers_range, &precode_range) {
@@ -87,18 +89,23 @@ pub(super) fn parse_tier_body<'tree>(
         ContentsPlace::At(contents.raw_node().byte_range())
     });
     let ending_node = ending_node.map(|ending| (ending, ending.raw_node()));
-    let tail_start = ending_node.map(|(_, node)| node.start_byte());
+    let ending_raw = ending_node.map(|(_, node)| node);
+    // The ending is inside `contents` now, so anything after the contents is
+    // past everything written on the line (only the newline follows).
+    let tail_start = contents
+        .map(|node| node.raw_node().end_byte())
+        .or_else(|| ending_raw.map(|node| node.start_byte()));
     let layout = SlotLayout::new(head, contents_place, tail_start);
 
     let linkers = linked
-        .map(|node| parse_linkers(node, errors))
+        .map(|node| parse_linkers(node, errors, cursor))
         .transpose()
         .map(|linkers| linkers.unwrap_or_default());
     let language_code = language.and_then(|node| decode_language_precode(node, errors));
-    let content = contents
-        .map(|node| parse_main_tier_contents(node, errors))
-        .transpose()
-        .map(|content| content.unwrap_or_default());
+    let contents = match contents {
+        Some(node) => parse_main_tier_contents(node, errors, cursor),
+        None => Ok(TierContents::empty()),
+    };
     let mut direct_error = false;
     for &(child, placement) in view.walk().children() {
         match placement {
@@ -119,8 +126,9 @@ pub(super) fn parse_tier_body<'tree>(
             Placement::Extra | Placement::Placed { .. } => {}
         }
     }
-    let ending = match ending_node {
-        Some((ending, _)) => parse_utterance_end(ending, errors),
+    let mut ending_node = ending_node;
+    let ending = match ending_node.take() {
+        Some((ending, _)) => parse_utterance_end(ending, errors, cursor),
         None => {
             if !direct_error {
                 report_missing_child(
@@ -130,13 +138,12 @@ pub(super) fn parse_tier_body<'tree>(
                     "Missing terminator in tier_body",
                 );
             }
-            Ok(UtteranceEndTail::default())
+            Ok(())
         }
     };
-    let ending_node = ending_node.map(|(_, node)| node);
-    let linkers = report_admission(linkers, typed.raw_node(), source, errors);
-    let content = report_admission(content, typed.raw_node(), source, errors);
-    let ending = report_admission(ending, typed.raw_node(), source, errors);
+    let linkers = report_admission(linkers, typed.raw_node(), errors);
+    let contents = report_admission(contents, typed.raw_node(), errors);
+    let ending = report_admission(ending, typed.raw_node(), errors);
     let mut linkers = linkers?;
     let mut language_code = language_code;
     // A stretch ahead of the linkers or the precode means a slot after it
@@ -177,44 +184,50 @@ pub(super) fn parse_tier_body<'tree>(
             }
         }
     }
-    let (content, past) = displaced.around(content?, UtteranceContent::Unreadable);
-    let mut ending = ending?;
-    let unreadable_ending = unreadable_ending(past, ending_node.as_slice(), source, &mut ending);
-    let UtteranceEndTail {
-        terminator,
-        postcodes,
-        bullet,
-    } = ending;
+    let contents = contents?;
+    ending?;
+    let (content, past) = displaced.around(contents.content, UtteranceContent::Unreadable);
+    let mut ending = contents.ending;
+    let mut bullet = contents.bullet;
+    let unreadable_ending = unreadable_ending(
+        past,
+        contents.trailing,
+        ending_raw.as_slice(),
+        source,
+        &mut ending,
+        &mut bullet,
+    );
 
     Ok(TierBodyData {
         linkers,
         language_code,
         content,
-        terminator,
-        postcodes,
+        ending,
         bullet,
         unreadable_ending,
     })
 }
 
 /// The tier's unreadable ending: the bytes from the first stretch past
-/// the tier body's tail, or the first ERROR inside the nodes of its
-/// `ending` (the tier body's one `utterance_end`, or a flattened last tier's
-/// terminator, postcodes and bullet), to the last byte written on the line,
-/// kept as written. Every ending slot read at or after that start is taken
-/// out of `tail`, since the run holds its bytes; the stretches were each
-/// reported where they were classified.
+/// the tier body's tail, or the first ERROR inside the tier's `utterance_end`
+/// (now only the newline), to the last byte written on the line, kept as
+/// written. `extra` holds stretches the pass refused after the ending. Every
+/// ending slot read at or after that start is taken out of `ending`, since the
+/// run holds its bytes; the stretches were each reported where they were
+/// classified.
 pub(in crate::parser) fn unreadable_ending(
     past: Past,
+    extra: Vec<talkbank_model::UnreadableContent>,
     ending: &[tree_sitter::Node<'_>],
     source: &str,
-    tail: &mut UtteranceEndTail,
+    tail: &mut talkbank_model::model::TierEnding,
+    bullet_slot: &mut Option<talkbank_model::model::BulletState>,
 ) -> Option<talkbank_model::UnreadableContent> {
     let past = past.into_stretches();
-    let spans = || past.iter().filter_map(|stretch| stretch.location.span());
+    let all: Vec<&talkbank_model::UnreadableContent> = past.iter().chain(extra.iter()).collect();
+    let spans = || all.iter().filter_map(|stretch| stretch.location.span());
     // An unparsed bullet already keeps its own bytes, an ERROR in it too.
-    let bullet = tail
-        .bullet
+    let bullet = bullet_slot
         .as_ref()
         .and_then(|bullet| bullet.location().span());
     let outside_bullet = |at: &usize| bullet.is_none_or(|span| !span.to_range().contains(at));
@@ -243,13 +256,24 @@ pub(in crate::parser) fn unreadable_ending(
     // there. Located by its parser; an unlocated slot cannot be in the run.
     let before =
         |location: talkbank_model::Location| location.span().is_none_or(|span| span.end() <= start);
-    tail.terminator = tail
-        .terminator
-        .take()
-        .filter(|terminator| before(terminator.location()));
-    tail.postcodes.retain(|postcode| before(postcode.location));
-    tail.bullet = tail
-        .bullet
+    use talkbank_model::model::TierEnding;
+    *tail = match std::mem::take(tail) {
+        TierEnding::Unterminated => TierEnding::Unterminated,
+        TierEnding::Terminated(ending) => {
+            let (terminator, postcodes) = ending.into_parts();
+            // A terminator inside the run takes its postcodes with it.
+            if !before(terminator.location()) {
+                TierEnding::Unterminated
+            } else {
+                let kept = postcodes
+                    .into_iter()
+                    .filter(|postcode| before(postcode.location))
+                    .collect();
+                TierEnding::terminated_with(terminator, kept)
+            }
+        }
+    };
+    *bullet_slot = bullet_slot
         .take()
         .filter(|bullet| before(bullet.location()));
     Some(run)
@@ -303,7 +327,6 @@ pub(in crate::parser) fn decode_language_precode<'tree>(
     errors.report(ParseError::new(
         ErrorCode::StructuralOrderError,
         DiagnosticLocation::new(span),
-        ErrorContext::new(token.source(), span, ""),
         "Malformed language code".to_string(),
     ));
     None

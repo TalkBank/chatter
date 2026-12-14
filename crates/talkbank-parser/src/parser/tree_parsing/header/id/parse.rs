@@ -1,15 +1,16 @@
 //! Lower the deterministic, source-owned fields of an `@ID` header.
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, IdContentsNode, IdHeaderNode, IdLanguagesNode, SourceBound, SourceMember,
 };
-use crate::node_types::{ID_CONTENTS, ID_HEADER, ID_LANGUAGES};
+use crate::node_types::{ID_CONTENTS, ID_HEADER};
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::parser_helpers::surface_view_displaced;
 use crate::parser::typed_cst::required_view_member;
 use talkbank_model::ParseOutcome;
 use talkbank_model::model::{Header, IdLanguages, LanguageCodes};
+use tree_sitter::TreeCursor;
 
 fn written<'source>(member: SourceMember<'_, 'source>) -> Option<&'source str> {
     match member {
@@ -21,8 +22,9 @@ fn written<'source>(member: SourceMember<'_, 'source>) -> Option<&'source str> {
 pub fn parse_id_header<'tree>(
     typed: SourceBound<'tree, '_, IdHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<Header, crate::CstFailure> {
-    let header = crate::generated_views::id_header::SourceView::of(typed)
+    let header = crate::generated_views::id_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from)?;
     surface_view_displaced(header.walk(), ID_HEADER, errors);
     let contents = required_view_member::<IdContentsNode>(
@@ -30,7 +32,7 @@ pub fn parse_id_header<'tree>(
         ID_HEADER,
         "id_contents",
     )?;
-    let view = crate::generated_views::id_contents::SourceView::of(contents)
+    let view = crate::generated_views::id_contents::SourceView::of(contents, cursor)
         .map_err(crate::CstFailure::from)?;
     surface_view_displaced(view.walk(), ID_CONTENTS, errors);
     let body = view.body();
@@ -43,13 +45,12 @@ pub fn parse_id_header<'tree>(
             let field = field
                 .typed::<IdLanguagesNode>()
                 .ok_or(crate::CstFailure::DeterministicRuleMismatch { rule: ID_CONTENTS })?;
-            super::super::metadata::parse_id_languages(field, errors)?
+            super::super::metadata::parse_id_languages(field, errors, cursor)?
         }
         SourceMember::Missing(_) => {
             errors.report(ParseError::new(
                 ErrorCode::EmptyIDLanguage,
                 DiagnosticLocation::new(span_of(node)),
-                ErrorContext::new(typed.source(), span_of(node), ID_LANGUAGES),
                 "Malformed id_languages field in @ID header",
             ));
             ParseOutcome::Rejected

@@ -18,7 +18,7 @@ use super::plan_decision::{PlanDecision, PlanEntry};
 use super::source_admission::{ObservedFileSource, Produced};
 use super::tier_plan::RetainAll;
 use crate::error::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, ParseErrors, ParseResult,
+    DiagnosticLocation, ErrorCode, ErrorSink, ParseError, ParseErrors, ParseResult,
 };
 use crate::generated_views::ParsedSource;
 use crate::model::LenientChatFile;
@@ -152,7 +152,6 @@ pub(crate) fn no_tree(input: &str) -> ParseError {
     ParseError::new(
         ErrorCode::ParseFailed,
         DiagnosticLocation::from_offsets(0, input.len()),
-        ErrorContext::new(input, talkbank_model::Span::new(0, input.len()), input),
         "Tree-sitter parse failed for chat file",
     )
 }

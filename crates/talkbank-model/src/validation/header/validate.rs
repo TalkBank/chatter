@@ -14,7 +14,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Time_Duration_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Time_Start_Header>
 
-use crate::model::Header;
+use crate::model::{Header, TextKind};
 use crate::{ErrorSink, Location};
 
 use super::checkers::{DateHeader, check_empty_header_content, check_id_header};
@@ -159,6 +159,33 @@ pub(crate) fn check_header(header: &Header, site: HeaderCheckSite, errors: &impl
         Header::Transcription { transcription } => {
             check_unsupported_transcription(transcription, location, errors);
         }
+        // E556: free description takes no bracket, which begins a code.
+        Header::Situation { text } => {
+            report_free_text_bracket(TextKind::Situation, text.as_str(), location, errors);
+        }
+        Header::TapeLocation { location: text } => {
+            report_free_text_bracket(TextKind::TapeLocation, text.as_str(), location, errors);
+        }
+        Header::Location { location: text } => {
+            report_free_text_bracket(TextKind::Location, text.as_str(), location, errors);
+        }
+        Header::RoomLayout { layout } => {
+            report_free_text_bracket(TextKind::RoomLayout, layout.as_str(), location, errors);
+        }
+        Header::Transcriber { transcriber } => {
+            report_free_text_bracket(
+                TextKind::Transcriber,
+                transcriber.as_str(),
+                location,
+                errors,
+            );
+        }
+        Header::Activities { activities } => {
+            report_free_text_bracket(TextKind::Activities, activities.as_str(), location, errors);
+        }
+        Header::Bck { bck } => {
+            report_free_text_bracket(TextKind::Bck, bck.as_str(), location, errors);
+        }
         Header::TimeDuration { duration } => {
             if let Some(invalid) = duration.invalidity() {
                 check_time_duration_format(invalid, location, errors);
@@ -170,7 +197,7 @@ pub(crate) fn check_header(header: &Header, site: HeaderCheckSite, errors: &impl
             }
         }
         // No payload rule: @Types fields have no fixed vocabulary, the
-        // free-text payloads are nonempty by construction, the structural
+        // remaining free-text payloads are nonempty by construction, the structural
         // markers carry nothing, and a page number is admitted when built.
         // Listed rather than caught by `_` so a new header kind has to say
         // whether it has a rule.
@@ -179,7 +206,6 @@ pub(crate) fn check_header(header: &Header, site: HeaderCheckSite, errors: &impl
         | Header::Begin
         | Header::End
         | Header::Pid { .. }
-        | Header::Situation { .. }
         | Header::BeginGem { .. }
         | Header::EndGem { .. }
         | Header::LazyGem { .. }
@@ -187,19 +213,46 @@ pub(crate) fn check_header(header: &Header, site: HeaderCheckSite, errors: &impl
         | Header::Window { .. }
         | Header::ColorWords { .. }
         | Header::NewEpisode
-        | Header::TapeLocation { .. }
-        | Header::Location { .. }
-        | Header::RoomLayout { .. }
         | Header::Birthplace { .. }
         | Header::Blank
-        | Header::Transcriber { .. }
         | Header::Warning { .. }
-        | Header::Activities { .. }
-        | Header::Bck { .. }
         | Header::Page { .. }
         | Header::Videos { .. }
         | Header::T { .. } => {}
     }
+}
+
+/// E556: a square or curly bracket in a free-text header.
+///
+/// In CHAT a bracketed token is annotation syntax (a code), and only the
+/// comment headers (`@Comment`, `@Warning`) take arbitrary bracketed text.
+/// CLAN CHECK holds the same line (error 11, from the header templates in
+/// its depfile); Chatter also refuses the two codes CHECK declares for
+/// `@Situation` (`["]`, `[?]`), by maintainer ruling 2026-12-09. One
+/// diagnostic per header, at its first bracket: the question is whether the
+/// header is flagged, and moving the note to `@Comment` repairs every
+/// bracket in it at once.
+fn report_free_text_bracket(
+    kind: TextKind,
+    text: &str,
+    location: crate::Location,
+    errors: &impl ErrorSink,
+) {
+    let Some(bracket) = text
+        .chars()
+        .find(|character| matches!(character, '[' | ']' | '{' | '}'))
+    else {
+        return;
+    };
+    let label = kind.label();
+    errors.report(
+        crate::ParseError::new(
+            crate::ErrorCode::BracketInFreeTextHeader,
+            crate::DiagnosticLocation::from(location),
+            format!("@{label} does not allow the bracket '{bracket}' in free text"),
+        )
+        .with_suggestion("Move the bracketed note into an @Comment header, which takes any text"),
+    );
 }
 
 // ── Unsupported-value validators (E534-E539, E542) ────────────────────
@@ -215,11 +268,6 @@ fn check_unsupported_options(
             let err = crate::ParseError::new(
                 crate::ErrorCode::UnsupportedOption,
                 crate::DiagnosticLocation::from(location),
-                crate::ErrorContext::new(
-                    value.as_str(),
-                    crate::Span::new(0, value.len()),
-                    "option_name",
-                ),
                 format!("Unsupported @Options value: '{value}'"),
             )
             .with_suggestion("Supported options (per CLAN depfile.cut): CA, NoAlign");
@@ -238,11 +286,6 @@ fn check_unsupported_media(
         let err = crate::ParseError::new(
             crate::ErrorCode::UnsupportedMediaType,
             crate::DiagnosticLocation::from(location),
-            crate::ErrorContext::new(
-                value.as_str(),
-                crate::Span::new(0, value.len()),
-                "media_type",
-            ),
             format!("Unsupported @Media type: '{value}'"),
         )
         .with_suggestion("Supported media types: audio, video, missing");
@@ -253,11 +296,6 @@ fn check_unsupported_media(
         let err = crate::ParseError::new(
             crate::ErrorCode::UnsupportedMediaStatus,
             crate::DiagnosticLocation::from(location),
-            crate::ErrorContext::new(
-                value.as_str(),
-                crate::Span::new(0, value.len()),
-                "media_status",
-            ),
             format!("Unsupported @Media status: '{value}'"),
         )
         .with_suggestion("Supported media status values: unlinked, missing, notrans");
@@ -275,11 +313,6 @@ fn check_unsupported_number(
         let err = crate::ParseError::new(
             crate::ErrorCode::UnsupportedNumber,
             crate::DiagnosticLocation::from(location),
-            crate::ErrorContext::new(
-                value.as_str(),
-                crate::Span::new(0, value.len()),
-                "number_option",
-            ),
             format!("Unsupported @Number value: '{value}'"),
         )
         .with_suggestion("Supported values: 1, 2, 3, 4, 5, more, audience");
@@ -297,11 +330,6 @@ fn check_unsupported_recording_quality(
         let err = crate::ParseError::new(
             crate::ErrorCode::UnsupportedRecordingQuality,
             crate::DiagnosticLocation::from(location),
-            crate::ErrorContext::new(
-                value.as_str(),
-                crate::Span::new(0, value.len()),
-                "recording_quality_option",
-            ),
             format!("Unsupported @Recording Quality value: '{value}'"),
         )
         .with_suggestion("Supported values: 1, 2, 3, 4, 5");
@@ -319,11 +347,6 @@ fn check_unsupported_transcription(
         let err = crate::ParseError::new(
             crate::ErrorCode::UnsupportedTranscription,
             crate::DiagnosticLocation::from(location),
-            crate::ErrorContext::new(
-                value.as_str(),
-                crate::Span::new(0, value.len()),
-                "transcription_option",
-            ),
             format!("Unsupported @Transcription value: '{value}'"),
         )
         .with_suggestion(
@@ -338,7 +361,6 @@ fn report_unsupported_ses(value: &str, location: crate::Location, errors: &impl 
     let err = crate::ParseError::new(
         crate::ErrorCode::UnsupportedSesValue,
         crate::DiagnosticLocation::from(location),
-        crate::ErrorContext::new(value, crate::Span::new(0, value.len()), "id_ses"),
         format!("Unsupported @ID SES value: '{value}'"),
     )
     .with_suggestion(
@@ -352,7 +374,6 @@ fn report_unsupported_sex(value: &str, location: crate::Location, errors: &impl 
     let err = crate::ParseError::new(
         crate::ErrorCode::UnsupportedSex,
         crate::DiagnosticLocation::from(location),
-        crate::ErrorContext::new(value, crate::Span::new(0, value.len()), "id_sex"),
         format!("Unsupported @ID sex value: '{value}'"),
     )
     .with_suggestion("Supported values: male, female");

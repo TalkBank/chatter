@@ -32,7 +32,7 @@
 //! - [CHAT Manual: Word Tier](https://talkbank.org/0info/manuals/CHAT.html#Word_Tier)
 
 use crate::model::content::word::{UntranscribedStretch, Word};
-use crate::model::{Bullet, LanguageCode, Separator, Terminator, UntranscribedStatus};
+use crate::model::{Bullet, LanguageCode, Separator, Terminator};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::ops::Deref;
@@ -324,16 +324,6 @@ impl WorItem {
     }
 }
 
-/// One slot-bearing item of a written `%wor` tier, as placement reads it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum WorRecordedSlot<'tier> {
-    /// A lexical word and its optional bullet.
-    Word(&'tier Word),
-    /// A written marker, which kind it is, and the time recorded for its
-    /// stretch.
-    Untranscribed(UntranscribedStatus, Option<&'tier Bullet>),
-}
-
 /// Flat %wor tier: a list of `WorItem`s (words and separators) with a terminator.
 ///
 /// Words carry `inline_bullet` set to a `Bullet` if an inline bullet followed
@@ -493,18 +483,6 @@ impl WorTier {
         self.items.iter().filter_map(|item| match item {
             WorItem::Untranscribed(stretch) => Some(stretch.bullet()),
             WorItem::Word(_) | WorItem::Separator { .. } => None,
-        })
-    }
-
-    /// Every slot-bearing item in tier order, for positional placement.
-    pub(crate) fn recorded_slots(&self) -> impl Iterator<Item = WorRecordedSlot<'_>> {
-        self.items.iter().filter_map(|item| match item {
-            WorItem::Word(word) => Some(WorRecordedSlot::Word(word)),
-            WorItem::Untranscribed(stretch) => Some(WorRecordedSlot::Untranscribed(
-                stretch.kind(),
-                stretch.bullet(),
-            )),
-            WorItem::Separator { .. } => None,
         })
     }
 

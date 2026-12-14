@@ -39,7 +39,9 @@ tier_body:
               text: whispers
             lexeme: "[=! whispers]"
         raw_text: it
-  terminator:
-    type: period
-  postcodes: []
+  ending:
+    Terminated:
+      terminator:
+        type: period
+      postcodes: []
   media_bullet: ~

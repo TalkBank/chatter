@@ -188,8 +188,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "quoted_new_line"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "quoted_new_line"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -278,14 +282,18 @@ expression: snapshot
               "type": "word"
             }
           ],
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
+          },
           "linkers": [
             {
               "type": "quotation_follows"
             }
-          ],
-          "terminator": {
-            "type": "period"
-          }
+          ]
         },
         "speaker": "CHI"
       }
@@ -340,8 +348,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "quoted_period_simple"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "quoted_period_simple"
+              }
+            }
           }
         },
         "speaker": "CHI"

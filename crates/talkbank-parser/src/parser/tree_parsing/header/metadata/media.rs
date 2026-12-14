@@ -20,6 +20,7 @@ use talkbank_model::ParseOutcome;
 use talkbank_model::model::{
     Header, MediaFilename, MediaHeader, MediaStatus, MediaType, PlainKind, StructuredKind,
 };
+use tree_sitter::TreeCursor;
 
 /// The fix every `@Media` recovery suggests.
 const MEDIA_FIX: &str = "Expected @Media:\tfilename, audio|video[, status]";
@@ -31,8 +32,9 @@ const MEDIA_FIX: &str = "Expected @Media:\tfilename, audio|video[, status]";
 pub fn parse_media_header<'tree>(
     typed: SourceBound<'tree, '_, MediaHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<Header>, CstFailure> {
-    let view = crate::generated_views::media_header::SourceView::of(typed)
+    let view = crate::generated_views::media_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from)?;
     let site = HeaderSite::from_walk(view.walk());
     site.surface_displaced(errors);
@@ -40,18 +42,23 @@ pub fn parse_media_header<'tree>(
         missing: "Missing @Media content",
         suggested_fix: Some(MEDIA_FIX),
     };
-    let contents =
-        match read_view_body::<MediaContentsNode>(&site, view.body().part2(), &words, errors) {
-            Ok(Body::Empty(separator)) => {
-                return Ok(ParseOutcome::Parsed(
-                    PlainKind::Structured(StructuredKind::Media).empty(separator),
-                ));
-            }
-            Ok(Body::Written { body, .. }) => body.into_inner(),
-            Err(failure) => return Ok(failure.into_outcome(&site, errors)),
-        };
+    let contents = match read_view_body::<MediaContentsNode>(
+        &site,
+        view.body().part2(),
+        &words,
+        errors,
+        cursor,
+    ) {
+        Ok(Body::Empty(separator)) => {
+            return Ok(ParseOutcome::Parsed(
+                PlainKind::Structured(StructuredKind::Media).empty(separator),
+            ));
+        }
+        Ok(Body::Written { body, .. }) => body.into_inner(),
+        Err(failure) => return Ok(failure.into_outcome(&site, errors)),
+    };
 
-    let view = crate::generated_views::media_contents::SourceView::of(contents)
+    let view = crate::generated_views::media_contents::SourceView::of(contents, cursor)
         .map_err(crate::CstFailure::from)?;
     let body = view.body();
     let filename_words = ContentSlot {

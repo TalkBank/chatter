@@ -19,7 +19,10 @@
 use std::iter::FusedIterator;
 
 pub use tsgu_kernel::projection::{Member, Scope, SelectedMember, Selection, Span, select};
-use tsgu_kernel::{Pos, RepeatId, projection};
+use tsgu_kernel::{
+    Pos, RepeatId,
+    projection::{self, RepeatCursor},
+};
 
 /// The member at `position`: the last child in the scope placed there.
 #[must_use]
@@ -54,26 +57,22 @@ pub const fn iterations<'c, T>(
     begins: &'c [RepeatId],
 ) -> Iterations<'c, T> {
     Iterations {
-        remaining: Some(*scope),
-        span,
-        begins,
+        remaining: Some(RepeatCursor::new(*scope, span, begins)),
     }
 }
 
 /// The iterations of one repeat, each as the scope of its children.
 pub struct Iterations<'c, T> {
-    remaining: Option<Scope<'c, T>>,
-    span: Span,
-    begins: &'c [RepeatId],
+    remaining: Option<RepeatCursor<'c, T>>,
 }
 
 impl<'c, T> Iterator for Iterations<'c, T> {
     type Item = Scope<'c, T>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let split = projection::split_repeat(self.remaining.take()?, self.span, self.begins)?;
-        self.remaining = Some(split.remaining());
-        Some(split.iteration())
+        let (iteration, next) = self.remaining.take()?.advance()?;
+        self.remaining = Some(next);
+        Some(iteration)
     }
 }
 

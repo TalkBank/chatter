@@ -29,7 +29,7 @@
 //! is a generator change (a `HealthyTier`-narrowed extraction), recorded with
 //! the coverage drive.
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, SourceBound, SourceSlice};
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::helpers::ReadableRecovery;
@@ -59,7 +59,6 @@ impl<'tree, 'source, T: BoundKind<'tree>> TierRecovery<'tree, 'source, T> {
             found.push(ParseError::new(
                 ErrorCode::UnparsableContent,
                 DiagnosticLocation::new(span),
-                ErrorContext::new(tier.source(), span, tier.text()),
                 T::TIER.unreadable_body_message(),
             ));
         }
@@ -80,7 +79,6 @@ fn report_recovery_nodes(
     tier: StandardDependentTierKind,
 ) {
     let node = bound.raw_node();
-    let source = bound.source();
     // Check for ERROR nodes (tree-sitter couldn't parse this content)
     if node.is_error() {
         errors.push(analyze_readable_dependent_error(
@@ -96,7 +94,6 @@ fn report_recovery_nodes(
         errors.push(ParseError::new(
             ErrorCode::MissingRequiredElement,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), ""),
             format!(
                 "Missing required '{}'{} at byte {} (tree-sitter error recovery)",
                 node.kind(),
@@ -115,7 +112,7 @@ fn report_recovery_nodes(
             }
             Ok(_) => {}
             Err(fault) => errors.push(crate::parser::typed_cst::cst_failure_diagnostic(
-                node, source, fault,
+                node, fault,
             )),
         }
     }

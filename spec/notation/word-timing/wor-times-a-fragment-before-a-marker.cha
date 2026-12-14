@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	wor-times-a-fragment-before-a-marker, audio
+*CHI:	one &+t xxx two . 0_3000
+%wor:	one 0_100 t 100_200 xxx 200_300 two 300_400 .
+@End

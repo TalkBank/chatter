@@ -98,9 +98,6 @@ fn header_fragment_diagnostic_keeps_source_and_document_coordinates()
                     .ok_or("expected a located diagnostic")?,
                 Span::new(offset, offset + input.len())
             );
-            let context = error.context.as_ref().unwrap();
-            assert_eq!(context.source_text, input);
-            assert_eq!(context.span, Span::new(0, input.len()));
         }
         Ok(())
     }

@@ -144,9 +144,6 @@ fn unlocated_header_reports_the_callers_source_and_origin() {
                 error.location.span().expect("located diagnostic"),
                 talkbank_model::Span::new(offset, offset + input.len())
             );
-            let context = error.context.expect("diagnostic source");
-            assert_eq!(context.source_text, input);
-            assert_eq!(context.span, talkbank_model::Span::new(0, input.len()));
         }
     }
 }
@@ -178,16 +175,6 @@ fn check_fragment_diagnostics(input: &str, parse: impl Fn(usize, &ErrorCollector
             document.location.span().expect("located diagnostic").end(),
             local.location.span().expect("located diagnostic").end() + 200
         );
-        assert_eq!(document.context, local.context);
-        if let Some(context) = &local.context {
-            assert!(
-                context
-                    .source_text
-                    .get(context.span.start()..context.span.end())
-                    .is_some(),
-                "context must retain readable UTF-8 coordinates: {context:?}"
-            );
-        }
     }
 }
 
@@ -457,10 +444,6 @@ fn mor_word_diagnostics_never_expose_the_companion_terminator() {
                         <= offset + input.len(),
                     "{error:?}"
                 );
-                if let Some(context) = error.context {
-                    assert!(input.contains(context.source_text.as_str()), "{context:?}");
-                    assert!(context.span.end() <= context.source_text.len());
-                }
             }
         }
     }

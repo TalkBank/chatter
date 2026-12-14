@@ -43,7 +43,11 @@ pub(super) trait LineSink<'a> {
     /// Append a header. It separates following recovery from earlier speech.
     fn header(&mut self, span: Span, header: Header);
     /// Lower, or hold, the utterance at this line.
-    fn utterance(&mut self, node: SourceBound<'a, 'a, UtteranceNode<'a>>);
+    fn utterance(
+        &mut self,
+        node: SourceBound<'a, 'a, UtteranceNode<'a>>,
+        cursor: &mut tree_sitter::TreeCursor<'a>,
+    );
     /// Append an utterance recovered at EOF.
     fn terminal(&mut self, utterance: Utterance);
     /// Retain an adjacent tier when its native extent permits it. The recovery
@@ -162,10 +166,14 @@ impl<'a, S: FunnelSink, P: TierRouting> LineSink<'a> for DirectLines<'_, S, P> {
         self.recovery.header();
     }
 
-    fn utterance(&mut self, node: SourceBound<'a, 'a, UtteranceNode<'a>>) {
+    fn utterance(
+        &mut self,
+        node: SourceBound<'a, 'a, UtteranceNode<'a>>,
+        cursor: &mut tree_sitter::TreeCursor<'a>,
+    ) {
         let end = UtteranceEnd::of(&node);
         let rejected = RejectedSource::of(&node);
-        match parse_utterance_node(node, self.errors, &mut self.plan) {
+        match parse_utterance_node(node, self.errors, &mut self.plan, cursor) {
             ParseOutcome::Parsed(utterance) => {
                 let line = self.lines.len();
                 let utterance = self
@@ -236,7 +244,11 @@ impl<'a> LineSink<'a> for HeldLines<'a> {
         self.recovery.header();
     }
 
-    fn utterance(&mut self, node: SourceBound<'a, 'a, UtteranceNode<'a>>) {
+    fn utterance(
+        &mut self,
+        node: SourceBound<'a, 'a, UtteranceNode<'a>>,
+        _cursor: &mut tree_sitter::TreeCursor<'a>,
+    ) {
         self.recovery
             .utterance(self.lines.len(), Some(UtteranceEnd::of(&node)));
         self.lines.push(LoweringLine::Pending {
@@ -294,7 +306,7 @@ impl<'a> LineSink<'a> for HeldLines<'a> {
     }
 }
 
-impl HeldLines<'_> {
+impl<'a> HeldLines<'a> {
     pub(super) fn with_capacity(capacity: crate::parser::ChildCapacity) -> Self {
         Self {
             lines: capacity.into_vec(),
@@ -308,6 +320,7 @@ impl HeldLines<'_> {
         self,
         errors: &impl FunnelSink,
         select: HeaderSelection<'_, P>,
+        cursor: &mut tree_sitter::TreeCursor<'a>,
     ) -> (DocumentLines, P::Lowered) {
         // References into the final header values, not a second header parser
         // or cloned model. Held utterances retain their producer.
@@ -321,7 +334,7 @@ impl HeldLines<'_> {
             })
             .collect();
         let decision = select(&headers);
-        decision.lower_selected(self, errors)
+        decision.lower_selected(self, errors, cursor)
     }
 
     /// Lower under an already selected route, preserving its deferred type.
@@ -329,6 +342,7 @@ impl HeldLines<'_> {
         self,
         errors: &impl FunnelSink,
         mut plan: P,
+        cursor: &mut tree_sitter::TreeCursor<'a>,
     ) -> (DocumentLines, P) {
         let lines = self.lines;
         let mut completed = DocumentLines::with_capacity(lines.len());
@@ -337,7 +351,7 @@ impl HeldLines<'_> {
                 LoweringLine::Ready(line) => completed.push(line),
                 LoweringLine::Pending { node, recovery } => {
                     let rejected = RejectedSource::of(&node);
-                    match parse_utterance_node(node, errors, &mut plan) {
+                    match parse_utterance_node(node, errors, &mut plan, cursor) {
                         ParseOutcome::Parsed(mut utterance) => {
                             if let Some(TaintedDependents { adjacent, unheld }) = recovery {
                                 for (region, reported) in unheld {

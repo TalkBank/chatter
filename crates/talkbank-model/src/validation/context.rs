@@ -129,9 +129,6 @@ pub struct ValidationContext {
     /// the same diagnostic, so nothing distinguishes them.
     pub field_location: Location,
 
-    /// Optional field text for validation context
-    pub field_text: Option<String>,
-
     /// Optional label for field-level errors
     pub field_label: Option<&'static str>,
 
@@ -227,7 +224,6 @@ impl ValidationContext {
             shared: Arc::new(data),
             tier_language,
             field_location: Location::Unlocated,
-            field_text: None,
             field_label: None,
             field_error_code: None,
             enclosing_code_switch: None,
@@ -282,15 +278,6 @@ impl ValidationContext {
     #[must_use]
     pub fn field_diagnostic_location(&self) -> crate::DiagnosticLocation {
         crate::DiagnosticLocation::from(self.field_location)
-    }
-
-    /// Sets the active field text used in diagnostic context blocks.
-    ///
-    /// This allows errors to quote the exact offending token even when nested.
-    #[must_use]
-    pub fn with_field_text(mut self, text: impl Into<String>) -> Self {
-        self.field_text = Some(text.into());
-        self
     }
 
     /// Sets the diagnostic label for field-level errors.

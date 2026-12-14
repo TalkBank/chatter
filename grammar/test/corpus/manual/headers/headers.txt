@@ -245,27 +245,24 @@ headers: hidden, optional and timed headers, trailing spaces
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -376,13 +373,12 @@ headers: a value begun on a continuation line
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))

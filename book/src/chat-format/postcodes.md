@@ -76,8 +76,8 @@ every plus-prefixed form as a postcode.
 
 ## Position in the AST
 
-The utterance's `main.content.postcodes` is a `TierPostcodes` collection of
-`Postcode` values. A postcode owns its text and source span; it is not a
+The utterance's `main.content.ending.postcodes()` is a `TierPostcodes` collection of
+`Postcode` values (a postcode exists only after a terminator: the ending holds both). A postcode owns its text and source span; it is not a
 `ContentAnnotation` on a word. Word walkers therefore are not the interface for
 reading or changing the postcode list.
 
@@ -95,8 +95,8 @@ authored spelling or formatting matters.
 
 ## Tooling Rules
 
-- Add or inspect utterance tags through `main.content.postcodes`, not the
-  word-level annotation list.
+- Add or inspect utterance tags through `main.content.ending.postcodes()` (or
+  `ending.postcodes_mut()`), not the word-level annotation list.
 - Preserve unknown values and their order during unrelated transformations.
   A supported constructor or serializer is not authority to reinterpret a tag.
 - Validate the complete candidate after an intentional edit, and review the

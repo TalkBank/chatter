@@ -16,6 +16,9 @@ check it gives main-tier words, where `&` and `+` begin special forms.
 In a free-text header they begin nothing, so Chatter accepts them; each
 example is a recorded divergence in `spec/check-divergences.toml`.
 
+Brackets are different: `[`, `]`, `{` and `}` begin a code in CHAT, and
+CHECK and Chatter both reject them in these headers (E556).
+
 CHAT manual:
 [Transcriber Header](https://talkbank.org/0info/manuals/CHAT.html#Transcriber_Header),
 [Location Header](https://talkbank.org/0info/manuals/CHAT.html#Location_Header),

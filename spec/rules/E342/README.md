@@ -2,7 +2,7 @@
 
 **Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/rules/E342/README.md)
 
-Chatter reports E342 where the grammar requires an element and the text has none: a group with no annotation after it, a group or scope whose only word was deleted, a suffix with no word body, an empty `%mor` lemma or feature value, an omission marker with no word, or two utterances or headers joined on one line without the line break between them. The parser keeps what it read and does not invent the missing element. Some of these shapes are reported as unparsable content (E316) instead, and they sit here beside their controls.
+Chatter reports E342 where CHAT requires an element and the text has none: a group with no annotation after it (the main-tier pass checks this, since the grammar no longer attaches annotations), a group or scope whose only word was deleted, a suffix with no word body, an empty `%mor` lemma or feature value, an omission marker with no word, or two utterances or headers joined on one line without the line break between them. The parser keeps what it read and does not invent the missing element. Some of these shapes are reported as unparsable content (E316) instead, and they sit here beside their controls.
 
 ## The rule
 
@@ -21,7 +21,6 @@ CHAT manual:
 | --- | --- | --- |
 | `a-joined-utterance-before-a-flattened-final-tier-still-needs.cha` | A joined utterance before a flattened final tier still needs its own line break | E342 line 6; E502 end of file |
 | `a-language-suffix-has-an-actual-base-word.cha` | A language suffix has an actual base word | nothing |
-| `a-language-suffix-with-no-word.cha` | A language suffix with no word | E342 line 6 |
 | `a-media-status-supplies-the-field-introduced-by-its-comma.cha` | A media status supplies the field introduced by its comma | nothing |
 | `a-replacement-of-a-bare-omission-marker.cha` | A replacement of a bare omission marker `0` | E342 line 6; E390 line 6 |
 | `a-written-comment-continuation-remains-content.cha` | A written comment continuation remains content | nothing |
@@ -34,7 +33,7 @@ CHAT manual:
 | `delete-only-the-inner-annotation-inside-a-phonological-group.cha` | Delete only the inner annotation inside a phonological group | E342 line 6; E342 line 6 |
 | `delete-only-the-inner-annotation-inside-a-quotation.cha` | Delete only the inner annotation inside a quotation | E342 line 6; E342 line 6 |
 | `delete-only-the-inner-annotation-inside-a-sign-group.cha` | Delete only the inner annotation inside a sign group | E342 line 6; E342 line 6 |
-| `delete-only-the-inner-scope-annotation.cha` | Delete only the inner scope annotation | E316 line 6 |
+| `delete-only-the-inner-scope-annotation.cha` | Delete only the inner scope annotation | E342 line 6 |
 | `delete-the-only-word-inside-a-retraced-group.cha` | Delete the only word inside a retraced group | E342 line 6 |
 | `delete-the-only-word-inside-an-explained-group.cha` | Delete the only word inside an explained group | E342 line 6 |
 | `deleting-the-media-status-retains-its-introducing-separator.cha` | Deleting the media status retains its introducing separator | E316 line 6; E525 line 6 |

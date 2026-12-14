@@ -54,14 +54,13 @@ impl TierWhitespace {
 
     /// The E370 diagnostic for a misplaced tab, if this run holds one.
     #[must_use]
-    pub fn diagnostic(self, source: &str) -> Option<ParseError> {
+    pub fn diagnostic(self) -> Option<ParseError> {
         match self {
             Self::Separator => None,
             Self::TabWhereSpaceBelongs { tab } => Some(
                 ParseError::new(
                     ErrorCode::StructuralOrderError,
                     crate::DiagnosticLocation::new(tab),
-                    crate::ErrorContext::new(source, tab, "\t"),
                     "Unexpected tab between items: the tab after the speaker code is the tier \
                      delimiter, so a further tab breaks the line's structure"
                         .to_string(),

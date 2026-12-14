@@ -42,7 +42,6 @@ impl TreeSitterParser {
                     fragment
                         .whole_input_error(
                             ErrorCode::TierValidationError,
-                            "header",
                             "Tier validation error: tree-sitter could not parse this header line",
                         )
                         .with_suggestion(

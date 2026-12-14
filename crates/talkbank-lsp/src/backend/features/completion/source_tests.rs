@@ -347,7 +347,8 @@ fn postcode_completion_replaces_only_the_selected_cst_postcode() {
                     .expect("first utterance")
                     .main
                     .content
-                    .postcodes
+                    .ending
+                    .postcodes()
                     .iter()
                     .map(|code| code.text().expect("admitted postcode"))
                     .collect();

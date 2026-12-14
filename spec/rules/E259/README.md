@@ -36,4 +36,3 @@ CHAT manual:
 | `spoken-content-still-licenses-a-comma-before-an-unrelated-st.cha` | Spoken content still licenses a comma before an unrelated stray bracket | E316 line 6 |
 | `spoken-control.cha` | Spoken control | nothing |
 | `spoken-word-before-a-comma-inside-an-annotated-group.cha` | Spoken word before a comma inside an annotated group | nothing |
-| `a-continuation-holding-only-quotation-linkers.cha` | A continuation line holding only quotation terminators and commas | E316 line 6; E259 line 7; E316 line 7 |

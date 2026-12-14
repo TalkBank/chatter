@@ -53,6 +53,7 @@ use vstd::prelude::*;
 mod edit;
 pub use edit::*;
 
+pub mod catalogue;
 pub mod projection;
 mod recovery;
 

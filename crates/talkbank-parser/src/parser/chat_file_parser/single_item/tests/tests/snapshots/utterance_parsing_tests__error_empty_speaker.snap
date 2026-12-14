@@ -14,16 +14,6 @@ Err(
                     },
                     position: None,
                 },
-                context: Some(
-                    ErrorContext {
-                        source_text: "*:\thello .",
-                        span: Span {
-                            start: 0,
-                            end: 10,
-                        },
-                        found: "*:\thello .",
-                    },
-                ),
                 labels: [],
                 message: "Expected source_file root",
                 suggestion: None,

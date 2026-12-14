@@ -31,7 +31,7 @@ mod id;
 mod metadata;
 mod participants;
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::node_types::{COMMA, PARTICIPANTS_HEADER, WHITESPACES};
 use crate::parser::node_span::span_of;
 use tree_sitter::Node;
@@ -80,7 +80,6 @@ fn error_is_only_commas(error_node: Node) -> bool {
 pub(crate) fn report_header_structural_errors(
     header: Node,
     header_kind: &str,
-    source: &str,
     errors: &impl ErrorSink,
 ) {
     let mut cursor = header.walk();
@@ -89,13 +88,11 @@ pub(crate) fn report_header_structural_errors(
             continue;
         }
         let location = DiagnosticLocation::new(span_of(child));
-        let context = ErrorContext::new(source, span_of(child), header_kind);
 
         if child.is_missing() {
             errors.report(ParseError::new(
                 ErrorCode::MissingRequiredElement,
                 location,
-                context,
                 format!(
                     "Missing required '{}' in header (tree-sitter error recovery)",
                     child.kind()
@@ -117,14 +114,13 @@ pub(crate) fn report_header_structural_errors(
                 )
             };
             errors.report(
-                ParseError::new(code, location, context, message)
+                ParseError::new(code, location, message)
                     .with_suggestion("Remove the trailing comma after the last item"),
             );
         } else {
             errors.report(ParseError::new(
                 ErrorCode::UnparsableHeader,
                 location,
-                context,
                 "Malformed content in header",
             ));
         }

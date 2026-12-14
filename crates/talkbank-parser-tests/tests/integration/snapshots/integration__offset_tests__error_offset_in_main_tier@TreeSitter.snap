@@ -9,23 +9,13 @@ expression: "(main, error_vec)"
             code: UnparsableContent,
             location: Known {
                 span: Span {
-                    start: 511,
+                    start: 512,
                     end: 514,
                 },
                 position: None,
             },
-            context: Some(
-                ErrorContext {
-                    source_text: "*CHI:\thello } .",
-                    span: Span {
-                        start: 11,
-                        end: 14,
-                    },
-                    found: " } ",
-                },
-            ),
             labels: [],
-            message: "Unparsable content in parse tree: ' } '",
+            message: "Unparsable content in parse tree: '} '",
             suggestion: Some(
                 "Check CHAT format specification for valid syntax in this context",
             ),

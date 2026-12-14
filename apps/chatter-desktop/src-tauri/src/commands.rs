@@ -306,19 +306,17 @@ pub fn resolve_open_in_clan(request: OpenInClanRequest) -> Result<ResolvedClanTa
     }
 
     // The frontend sends its line and column as signed numbers; only a
-    // one-based pair is a position, otherwise CLAN coordinates are computed
-    // from the byte offset.
-    let span = talkbank_model::Span::at(request.byte_offset);
+    // one-based pair is a position, otherwise the position is computed from
+    // the byte offset in the source just checked against its revision.
     let position = usize::try_from(request.line)
         .ok()
         .zip(usize::try_from(request.col).ok())
-        .and_then(|(line, column)| talkbank_model::LineColumn::one_based(line, column));
-    let location = match position {
-        Some(position) => talkbank_model::DiagnosticLocation::known_at(span, position),
-        None => talkbank_model::DiagnosticLocation::new(span),
-    };
+        .and_then(|(line, column)| talkbank_model::LineColumn::one_based(line, column))
+        .unwrap_or_else(|| {
+            talkbank_model::SourceIndex::new(&source).position_of(request.byte_offset)
+        });
 
-    let clan_loc = talkbank_model::resolve_clan_location(&location, &source)?;
+    let clan_loc = talkbank_model::resolve_clan_location(position, &source)?;
 
     Ok(ResolvedClanTarget {
         file: request.file,

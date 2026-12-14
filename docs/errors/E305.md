@@ -2,12 +2,12 @@
 
 **Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/spec/rules/E305/README.md)
 
-Every utterance ends with a terminator (`.`, `?`, `!` or one of the `+` forms), before any postcodes and its final bullet. Chatter reports E305 on an utterance with none, on a `%mor` tier that lacks the utterance's (an utterance with no terminator carries no `%mor` at all, E707), and on a `%flo` tier that does not end with one, and on a `%wor` tier that lacks the one its main tier has. A CA transcript (`@Options: CA`) needs no terminator on its main tier or `%flo`, and its `%wor` then has none either, except that a main tier with a postcode still needs one.
+Every utterance ends with a terminator (`.`, `?`, `!` or one of the `+` forms), before any postcodes and its final bullet. Chatter reports E305 on an utterance with none, on a `%mor` tier that lacks the utterance's (an utterance with no terminator carries no `%mor` at all, E707), and on a `%flo` tier that does not end with one, and on a `%wor` tier that lacks the one its main tier has. A CA transcript (`@Options: CA`) needs no terminator on its main tier or `%flo`, and its `%wor` then has none either. A postcode is defined as following the terminator, so the ending type holds the two together: a postcode with no terminator before it is E783, never a postcode of an unterminated tier.
 
 ## The rule
 
 - An utterance ends with a terminator, CA transcripts aside.
-- A postcode follows the terminator, so even in a CA transcript an utterance with a postcode needs one: the CA waiver covers an utterance that simply stops, not a postcode with nothing before it to follow (CLAN CHECK error 75; no corpus tier is written this way).
+- A postcode follows the terminator, so even in a CA transcript an utterance with a postcode needs one: the CA waiver covers an utterance that simply stops, not a postcode with nothing before it to follow (CLAN CHECK error 75; no corpus tier is written this way). The ending type (`TierEnding`) makes a postcode without a terminator unrepresentable, so the parser refuses it as E783.
 - Its `%wor` tier mirrors the main tier it is generated from: the utterance's words with their timing, ended as the utterance is. It has a terminator exactly when the main tier has one, so a CA `%wor` may have none (CLAN CHECK error 21 outside CA; in CA, CHECK also accepts a `%wor` with no terminator under a main tier that has one, and Chatter is stricter).
 - So does its flowing version on `%flo`: the CHAT manual's Flow Tier is the utterance rewritten free of transcription conventions, and its example keeps the final period. CLAN CHECK requires it too (its error 21).
 
@@ -28,7 +28,7 @@ CHAT manual:
 | `an-internal-bullet-before-a-terminator-stays-internal.cha` | An internal bullet before a terminator stays internal | nothing |
 | `check-multi-option-with-the-same-two-timing-scopes.cha` | CHECK multi option with the same two timing scopes | E534 line 5; E770 line 8 |
 | `conversation-analysis-mode-waives-the-terminator-requirement.cha` | Conversation Analysis mode waives the terminator requirement | nothing |
-| `conversation-analysis-postcode-still-needs-a-terminator.cha` | `hello [+ bch]` in a CA transcript: the waiver does not cover a postcode with no terminator before it | E305 line 7 |
+| `conversation-analysis-postcode-still-needs-a-terminator.cha` | `hello [+ bch]` in a CA transcript: the waiver does not cover a postcode with no terminator before it, refused as E783 | E783 line 7 |
 | `conversation-analysis-terminated-turn-with-a-postcode.cha` | `hello . [+ bch]` in a CA transcript | nothing |
 | `delete-only-the-first-period.cha` | Delete only the first period | E305 line 11 |
 | `delete-only-the-morphology-terminator.cha` | Delete only the morphology terminator | E305 line 7; E316 line 7 |
@@ -37,11 +37,11 @@ CHAT manual:
 | `delete-only-turn-2-s-terminator.cha` | Delete only turn 2's ? terminator | E305 line 10 |
 | `delete-only-turn-3-s-terminator.cha` | Delete only turn 3's ! terminator | E305 line 11 |
 | `delete-only-turn-4-s-terminator.cha` | Delete only turn 4's . terminator | E305 line 12 |
-| `delete-the-terminator-but-retain-both-final-postcodes.cha` | Delete the terminator but retain both final postcodes | E305 line 6 |
+| `delete-the-terminator-but-retain-both-final-postcodes.cha` | Delete the terminator: both final postcodes are kept as unreadable content | E783 line 6 |
 | `explicit-zero-supplies-content-for-the-second-timing-scope.cha` | Explicit zero supplies content for the second timing scope | nothing |
 | `leading-bullet-has-no-preceding-text-scope.cha` | Leading bullet has no preceding text scope | E770 line 7 |
 | `manual-spelling-multiple-with-the-same-two-timing-scopes.cha` | Manual spelling multiple with the same two timing scopes | E534 line 5; E770 line 8 |
-| `no-terminator-before-postcodes-and-bullet.cha` | Remove only the terminator before ordered postcodes and timing | E305 line 18 |
+| `no-terminator-before-postcodes-and-bullet.cha` | Remove only the terminator before ordered postcodes and timing: the postcodes are kept as unreadable content | E783 line 18 |
 | `no-terminator.cha` | `hello world` with no terminator | E305 line 6 |
 | `stray-bracket-with-terminator.cha` | A terminated tier with an unmatched bracket requires structural recovery | E316 line 6 |
 | `stray-bracket-without-terminator.cha` | Removing the terminator does not make the recovered tier complete evidence | E316 line 6 |

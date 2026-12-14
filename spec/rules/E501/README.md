@@ -1,6 +1,6 @@
 # E501: Duplicate header
 
-**Last modified:** 2026-12-03 05:28 EST
+**Last modified:** 2026-12-14 05:51 EST
 
 Some headers say one thing about the whole transcript and appear once:
 `@Languages`, `@Participants`, `@Media` and the like. Chatter reports
@@ -49,7 +49,7 @@ CHAT manual:
 | `second-pid.cha` | `@PID` twice: a file has one persistent identifier (CHECK accepts it; Chatter is stricter) | E501 line 3 |
 | `second-participants.cha` | `@Participants` twice, the same speaker in each (CHECK error 13) | E501 line 5 |
 | `participants-split-over-two-headers.cha` | Two `@Participants` declaring different speakers: one header declares them all (CHECK accepts it; Chatter is stricter) | E501 line 5 |
-| `second-end.cha` | A second `@End` after the completed file | E316 line 8 |
+| `second-end.cha` | A second `@End` after the completed file | E501 line 8 |
 | `utterance-after-end.cha` | An utterance after `@End` | E316 line 7 |
 | `duplicate-and-stray-bracket.cha` | `@Languages` twice, and an utterance with a stray `]` | E501 line 4; E316 line 7 |
 | `stray-bracket.cha` | One `@Languages`, and an utterance with a stray `]` | E316 line 6 |

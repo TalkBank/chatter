@@ -29,6 +29,6 @@ CHAT manual:
 | `missing-form-suffix-in-a-phonology-group.cha` | A form marker with no form in a phonological group | E316 line 6 |
 | `valid-form-suffix-in-a-sign-group.cha` | A form suffix in a sign group | nothing |
 | `missing-form-suffix-in-a-sign-group.cha` | A form marker with no form in a sign group | E316 line 6 |
-| `an-extra-question-delimiter-does-not-imply-a-missing-form-su.cha` | An extra question delimiter is not a missing form suffix | E316 line 6 |
-| `an-extra-exclamation-delimiter-does-not-imply-a-missing-form.cha` | An extra exclamation delimiter is not a missing form suffix | E316 line 6 |
-| `a-question-delimiter-inside-a-retraced-scope-is-not-a-form-m.cha` | A question delimiter inside a retraced scope is not a form marker | E316 line 6 |
+| `an-extra-question-delimiter-does-not-imply-a-missing-form-su.cha` | An extra question delimiter is not a missing form suffix | E782 line 6 |
+| `an-extra-exclamation-delimiter-does-not-imply-a-missing-form.cha` | An extra exclamation delimiter is not a missing form suffix | E782 line 6 |
+| `a-question-delimiter-inside-a-retraced-scope-is-not-a-form-m.cha` | A question delimiter inside a retraced scope is not a form marker | E784 line 6 |

@@ -1,5 +1,5 @@
 //! Public split admission and execution over reference CHAT.
-use talkbank_model::alignment::WorTimingSequenceIssue;
+use talkbank_model::alignment::{WorTimingMisfit, WorTimingSequenceIssue};
 use talkbank_model::model::{Bullet, DependentTier, Utterance};
 use talkbank_model::{ErrorFreeChatFile, ErrorFreeUtterance, WriteChat};
 use talkbank_transform::rediarize::{DiarizationTimeline, DiarizationTurn, TimeSpanMs};
@@ -258,7 +258,7 @@ fn a_ca_split_preserves_the_authored_unmarked_last_ending() {
     let chat = fixture(CA_INTONATION);
     let source = chat.error_free_utterances().next().expect("rising to high");
     assert!(
-        source.main.content.terminator.is_none(),
+        source.main.content.ending.is_unterminated(),
         "the CA contour is content, not a terminator"
     );
     let outcome = split(
@@ -268,8 +268,8 @@ fn a_ca_split_preserves_the_authored_unmarked_last_ending() {
     );
     assert_eq!(outcome.children().len(), 2);
     assert_eq!(
-        outcome.children()[1].main.content.terminator,
-        source.main.content.terminator
+        outcome.children()[1].main.content.ending,
+        source.main.content.ending
     );
     assert!(
         outcome.children()[1]
@@ -690,7 +690,9 @@ fn word_speaker_source_refuses_empty_drifted_and_lexically_stale_timing() {
     let drifted = drifted.admit().expect("recovery-free edited observation");
     assert!(matches!(
         WordSpeakerSource::admit(witness(&drifted, 0)),
-        Err(WordSpeakerSplitRefusal::WordCount { main: 2, wor: 1 })
+        Err(WordSpeakerSplitRefusal::DoesNotFit(drift))
+            if drift.main_count().get() == 2
+                && matches!(drift.misfit(), WorTimingMisfit::WordCount(wor) if wor.get() == 1)
     ));
 
     let mut stale = chat.edit_copy();

@@ -36,9 +36,8 @@ use without_words::report_if_no_words_retraced;
 /// Uses [`ParseError::at_span`], which the error module documents as "the
 /// preferred constructor when source text is not available (e.g., during
 /// validation passes that only have the AST)" and which ~39 sites already use.
-/// The hand-rolled versions passed `ErrorContext::new("", span, "")`, an empty
-/// context standing in for no context; `at_span` passes no context, which is
-/// what is true.
+/// The hand-rolled versions passed an empty source snippet standing in for
+/// none; since 2026-12-10 no diagnostic holds source text at all.
 ///
 /// An unlocated retrace gets no label: there is no span to underline.
 pub(super) fn retrace_error(

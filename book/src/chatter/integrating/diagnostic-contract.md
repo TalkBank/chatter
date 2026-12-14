@@ -19,20 +19,24 @@ top-level `chatter` CLI.
 ## Source admission and presentation (Rust API)
 
 `ParseError` is original evidence: its location and secondary labels stay in
-absolute source bytes, with its code, message and producer context
-unchanged. Its severity is not stored: `ParseError::severity()` derives it from
+absolute source bytes, with its code and message unchanged. It holds no
+source text (see
+[Diagnostics hold no source](../../architecture/errors-and-validation/diagnostics-hold-no-source.md)).
+Its severity is not stored: `ParseError::severity()` derives it from
 the code's registry kind (an invalidity or an internal failure is an error,
 every other kind a warning), and the JSON `severity` field is always that
-derived value. `enhance_errors_with_source` and `enhance_errors_with_index` now take
-an immutable slice and return an iterator of `SourceDiagnostic`, not a mutation
-of that slice. Collect the iterator when a stored batch is needed.
+derived value.
 
-Raw `ParseError::context` is optional and, when present, uses offsets relative
-to its own text, not the document. AST-only word, punctuation, tier, timing and
-linker checks retain their absolute locations without inventing a source
-snippet. A model-value context can retain auxiliary metadata (such as expected
-speaker codes), but does not establish original-source provenance. Supply the
-producing snapshot to `SourceDiagnostic` for checked display coordinates.
+A snippet is cut at display time from the source the diagnostics were
+reported in, and headed by that source's name. The source and its name are
+paired once, as a `NamedSource`, where the text is read; `SourceDiagnostics`
+and `OwnedDisplayDiagnostics` keep them together, and their display
+iterators yield `NamedDiagnostic`, the only miette `Diagnostic`.
+`enhance_errors_with_source(errors, source, name)` is the borrowed form, for
+a caller that read `source` from the file it names. Collect the iterator
+when a stored batch is needed. `SourceDiagnostic::with_index` projects one
+diagnostic without a name, for its presentation (coordinates and context
+lines) alone; it cannot be rendered by miette.
 
 `SourceDiagnostic::presentation()` returns a checked `DiagnosticPresentation`
 or a `DiagnosticSourceError`. Admission checks the primary and every label
@@ -44,8 +48,8 @@ invent an EOF location, an E001 finding, or valid CHAT.
 Presentation owns `DiagnosticContext`, `DisplaySpan` and `DiagnosticLabel` in a
 separate display coordinate space. It cannot be fed back into an absolute-source
 enhancement API. `render_error_with_miette` takes this checked value and can be
-called repeatedly; the source-taking render helpers admit original diagnostics
-before rendering. No full-source fallback revives a rejected context.
+called repeatedly; the render helpers take the display iterators' named
+diagnostics, so a rendered snippet always names its own file. No full-source fallback revives a rejected context.
 
 The desktop bridge retains the original error alongside `sourceContext`, a
 discriminated union: `available` carries checked file coordinates, `unavailable`
@@ -365,7 +369,7 @@ flowchart LR
 `chatter convert to-json` emits the full JSON model of a valid file rather
 than a diagnostic summary. The authoritative contract for that output is the
 JSON Schema documented in [JSON Schema](json-schema.md), generated from
-`ValidChatFile` (`v0.2`): it omits the recovery-only shapes, which a valid
+`ValidChatFile` (`v0.3`): it omits the recovery-only shapes, which a valid
 file never holds.
 
 Practical notes:

@@ -10,11 +10,13 @@ the retired fork that wrote a grammar contract.
 
 import argparse
 import enum
+import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Never, Protocol, assert_never
@@ -48,12 +50,32 @@ class PinnedRelease:
     def __post_init__(self) -> None:
         if re.fullmatch(r"\d+\.\d+\.\d+", self.version) is None:
             raise ProducerSelectionError(
-                f"{VERSION_FILE} must contain one release number such as 0.27.2"
+                f"{VERSION_FILE} must contain one major.minor.patch release number"
             )
 
     @classmethod
     def read(cls, root: Path) -> "PinnedRelease":
-        return cls((root / VERSION_FILE).read_text(encoding="utf-8").strip())
+        """Admit the local CLI and linked runtime releases before generation."""
+        pin = cls((root / VERSION_FILE).read_text(encoding="utf-8").strip())
+        cargo = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
+        npm_lock = root / "grammar/package-lock.json"
+        npm = json.loads(npm_lock.read_text(encoding="utf-8"))
+        for name in ("tree-sitter", "tree-sitter-highlight"):
+            versions = [
+                pkg["version"] for pkg in cargo["package"] if pkg["name"] == name
+            ]
+            if versions != [pin.version]:
+                raise ProducerSelectionError(
+                    f"Cargo.lock resolves {name} to {versions}, "
+                    f"expected exactly one {pin.version} from {VERSION_FILE}"
+                )
+        cli = npm["packages"]["node_modules/tree-sitter-cli"]["version"]
+        if cli != pin.version:
+            raise ProducerSelectionError(
+                f"{npm_lock} resolves tree-sitter-cli to {cli}, "
+                f"expected {pin.version} from {VERSION_FILE}"
+            )
+        return pin
 
 
 class Mode(enum.Enum):
@@ -245,7 +267,7 @@ def main() -> int:
     except subprocess.CalledProcessError as error:
         print(f"grammar generation failed: {error}", file=sys.stderr)
         return exit_status(error.returncode)
-    except (OSError, ValueError, ProducerSelectionError) as error:
+    except (OSError, ValueError, KeyError, TypeError, ProducerSelectionError) as error:
         print(f"grammar generation failed: {error}", file=sys.stderr)
         return 1
 

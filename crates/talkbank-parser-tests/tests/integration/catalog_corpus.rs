@@ -485,10 +485,13 @@ fn duplicate_header_specs_require_identical_declarations_before_proposing_deleti
 #[test]
 fn missing_terminator_spec_alternatives_preserve_line_endings_and_resolve_the_finding() {
     let parser = TreeSitterParser::new().expect("parser");
+    // A tier with postcodes but no terminator is not here: the ending type
+    // admits no postcode without a terminator, so the parser keeps those
+    // postcodes as unreadable content (E316) and there is no terminator
+    // omission left to repair.
     for name in [
         "rules/E305/delete-only-turn-1-s-terminator.cha",
         "rules/E305/delete-only-the-first-period.cha",
-        "rules/E305/delete-the-terminator-but-retain-both-final-postcodes.cha",
     ] {
         let original = talkbank_parser_tests::repo_paths::spec_example(name);
         let crlf = talkbank_parser_tests::line_ending::re_ended(&original, "\r\n");

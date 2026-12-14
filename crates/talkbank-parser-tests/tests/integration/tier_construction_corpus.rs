@@ -913,14 +913,13 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
                 content, direct,
                 "draft population agrees with direct construction"
             );
-            content = content
-                .with_linkers(payload.linkers.clone().into_iter().collect())
-                .with_postcodes(payload.postcodes.clone().into_iter().collect());
+            content = content.with_linkers(payload.linkers.clone().into_iter().collect());
+            content.ending = payload.ending.clone();
             let mut main = MainTier::new(
                 talkbank_model::MainTierLocations::UNLOCATED,
                 expected.speaker.clone(),
                 payload.content.to_vec(),
-                payload.terminator.clone(),
+                payload.ending.terminator().cloned(),
             );
             assert_eq!(
                 (main.location, main.speaker_location, content.location),
@@ -935,8 +934,9 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
                 main = main.with_linker(*linker);
                 witnessed[0] = true;
             }
-            for postcode in &payload.postcodes {
-                main = main.with_postcode(postcode.clone());
+            if !payload.ending.postcodes().is_empty() {
+                // A postcode cannot be added alone: the ending is set whole.
+                main.content.ending = payload.ending.clone();
                 witnessed[1] = true;
             }
             if let Some(code) = &payload.language_code {
@@ -944,7 +944,7 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
                 main = main.with_language_code(code.clone());
                 witnessed[2] = true;
             }
-            if let Some(terminator) = &payload.terminator {
+            if let Some(terminator) = payload.ending.terminator() {
                 content = content.with_terminator(terminator.clone());
                 witnessed[3] = true;
             }
@@ -973,9 +973,7 @@ fn reference_tiers_preserve_payload_through_public_construction_and_json() {
             assert_eq!(main.to_chat(), expected.to_chat_string());
 
             // Whole-list replacement and incremental construction must agree.
-            let replaced = main
-                .with_linkers(payload.linkers.to_vec())
-                .with_postcodes(payload.postcodes.to_vec());
+            let replaced = main.with_linkers(payload.linkers.to_vec());
             assert_eq!(&replaced, expected, "{}", fixture.path().display());
             let reconstructed: MainTier =
                 serde_json::from_str(&serde_json::to_string(&replaced).expect("serialize model"))

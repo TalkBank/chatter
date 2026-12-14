@@ -73,7 +73,7 @@ fn check(parser: &impl ChatParser) {
                         "{route:?} event source"
                     );
                 }
-                let Some(Terminator::Period { location }) = main.content.terminator else {
+                let Some(Terminator::Period { location }) = main.content.ending.terminator() else {
                     panic!("{route:?}: interposed word consumed the utterance terminator");
                 };
                 let span = location.span().unwrap();

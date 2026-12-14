@@ -5,8 +5,8 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
 use crate::generated_views::{
-    MainTierNode, ParsedSource, Placement, SourceBound, SourceFileNode, SourceSelectedMember,
-    StandaloneWordNode, source_file,
+    AsRawNode, MainTierNode, ParsedSource, Placement, SourceBound, SourceFileNode,
+    SourceSelectedMember, StandaloneWordNode, source_file,
 };
 use crate::parser::typed_cst::CstFailure;
 
@@ -25,7 +25,8 @@ impl<'tree, 'source> FragmentRoot<'tree, 'source> {
         let Some(file) = parsed.root()?.typed::<SourceFileNode>() else {
             return Ok(None);
         };
-        Ok(Some(Self(source_file::SourceView::of(file)?)))
+        let mut cursor = file.raw_node().walk();
+        Ok(Some(Self(source_file::SourceView::of(file, &mut cursor)?)))
     }
 
     pub(super) fn choice(&self) -> Option<FragmentChoice<'tree, 'source>> {

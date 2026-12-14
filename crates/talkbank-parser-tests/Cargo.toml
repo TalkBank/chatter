@@ -51,6 +51,9 @@ insta = { workspace = true, features = ["json"] }
 talkbank-parser-re2c = { workspace = true }
 proptest = { workspace = true }
 rstest = { workspace = true }
+# `VariantArray`: the item, mark and role enums the matrix and differential
+# iterate, listed by the compiler instead of by hand.
+strum = { version = "0.28", features = ["derive"] }
 talkbank-transform = { workspace = true }
 # A real directory on disk, for the one tree question that cannot be asked of
 # the overlay: `files_under` calls `is_dir`, so "absent" and "empty" differ

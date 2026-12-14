@@ -14,7 +14,7 @@ use crate::parser::typed_cst::CstFailure;
 use talkbank_model::model::BulletContent;
 use talkbank_model::model::dependent_tier::BulletTextTierKind;
 use talkbank_model::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, ParseOutcome, TierFindings,
+    DiagnosticLocation, ErrorCode, ErrorSink, ParseError, ParseOutcome, TierFindings,
 };
 
 /// Byte span of an entire tier node.
@@ -70,19 +70,20 @@ mod policies {
 pub(in crate::parser) fn lower_document_bullet_tier<'tree, 'source, W, S>(
     node: SourceBound<'tree, 'source, W>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> Result<TierLowered, CstFailure>
 where
     S: ErrorSink + ?Sized,
     W: TextTierBody + FlatTierRule<'tree>,
     SourceBound<'tree, 'source, W::Body>: Into<BulletTextNode<'tree, 'source>>,
 {
-    let tier = locate_flat_tier(node)?;
+    let tier = locate_flat_tier(node, cursor)?;
     if let Some(marker) = tier.unreadable_text(errors) {
         return Ok(Ok(tier.into_entry(marker)));
     }
     tier.report_displaced(W::KIND.name, errors);
     let body = match tier.body() {
-        FlatBody::Present(body) => parse_bullet_content(body.into(), errors)?,
+        FlatBody::Present(body) => parse_bullet_content(body.into(), errors, cursor)?,
         FlatBody::Absent => ParseOutcome::Parsed(BulletContent::empty()),
         FlatBody::Error(node) | FlatBody::Missing(node) => {
             errors.report(unexpected_node_error(
@@ -118,7 +119,6 @@ fn report_missing_text_content<
     errors.report(ParseError::new(
         ErrorCode::TreeParsingError,
         DiagnosticLocation::new(span_of(tier_node)),
-        ErrorContext::new(tier.source(), span_of(tier_node), Tier::KIND.name),
         // The label is the model's key for the tier this node type is,
         // not a piece of the grammar's rule name.
         format!("Missing content in %{} tier", Tier::TIER.key()),

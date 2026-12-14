@@ -43,8 +43,8 @@
 
 use talkbank_model::alignment::{
     CorroboratedWorTimings, WorSlotMembershipPolicy, WorSlotTiming, WorTimingBinding,
-    WorTimingCorrespondence, WorTimingSequence, WorTimingSequenceIssue, WorTimingSidecar,
-    assess_wor_timing_sequence, bind_wor_timing, corroborate_wor_timing,
+    WorTimingCorrespondence, WorTimingMisfit, WorTimingSequence, WorTimingSequenceIssue,
+    WorTimingSidecar, assess_wor_timing_sequence, bind_wor_timing, corroborate_wor_timing,
 };
 use talkbank_model::model::{Utterance, UtteranceContent};
 use talkbank_parser_tests::from_source::{Media, SingleSpeaker};
@@ -256,8 +256,10 @@ fn issues(issues: &[WorTimingSequenceIssue]) -> Vec<Issue> {
 ///   classifies a word for both tiers, so no assertion here separates them or compares the two
 ///   sides. Only parsing the authored source can establish that both backends build the stretch
 ///   item, which repeated marker a written bullet belongs to, whether placement rejects a
-///   still-unmatched marker after consuming the main tier, whether bound offsets equal the
-///   recorded ones and whether the written bytes survive both writers.
+///   still-unmatched marker after consuming the main tier, whether a shifted word count is
+///   reported as the count rather than as the marker it shifted, whether an unplaced sidecar
+///   survives validation, whether bound offsets equal the recorded ones and
+///   whether the written bytes survive both writers.
 /// State: none. Compiled authored CHAT bytes.
 /// Concurrency: none. Each backend admits its own borrowed fixture.
 #[test]
@@ -284,10 +286,12 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
             display: &'static [&'static str],
             stretches: &'static [Stretch],
         },
-        Refused {
-            main_count: usize,
-            wor_count: usize,
-            reason: Option<WorUntranscribedPlacement>,
+        /// The word counts differ.
+        WordCount { main: usize, wor: usize },
+        /// The word counts agree; a written marker has no place.
+        Unplaced {
+            count: usize,
+            reason: WorUntranscribedPlacement,
         },
     }
 
@@ -300,14 +304,14 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
     fn observe(parser: &impl ChatParser, case: &Case) -> Result<(), TestError> {
         let fail = |stage: &str| TestError::Failure(format!("{}: {stage}", case.name));
         let name = TranscriptName::for_path(std::path::Path::new(case.name));
-        let valid = SourceParseAttempt::parse(parser, case.source)
+        let validation = SourceParseAttempt::parse(parser, case.source)
             .admit()
             .map_err(|_| fail("authored fixture did not parse"))?
             .align()
-            .validated(RuleSelection::new(), &talkbank_model::NullErrorSink, name)
-            .map_err(|_| fail("authored fixture did not validate"))?;
-        let utterance = valid
-            .document()
+            .validated(RuleSelection::new(), &talkbank_model::NullErrorSink, name);
+        let valid = validation.map_err(|_| fail("authored fixture did not validate"))?;
+        let document = valid.document();
+        let utterance = document
             .utterances()
             .next()
             .ok_or_else(|| fail("missing turn"))?;
@@ -402,27 +406,36 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
                 let count = display.len();
                 (WorTimingSidecar::Positional { count }, count, count)
             }
-            Expected::Refused {
-                main_count,
-                wor_count,
-                reason,
-            } => {
+            Expected::WordCount { main, wor: words } => {
                 let Err(refusal) = projection.bind_present_timing(wor) else {
-                    return Err(fail("unplaced sidecar granted timing slots"));
+                    return Err(fail("a drifted sidecar granted timing slots"));
                 };
-                assert_eq!(refusal.untranscribed_placement(), reason, "{}", case.name);
-                let sidecar = match reason {
-                    Some(reason) => WorTimingSidecar::UnplacedUntranscribed {
-                        main_count,
-                        wor_count,
-                        reason,
-                    },
-                    None => WorTimingSidecar::Drifted {
-                        main_count,
-                        wor_count,
-                    },
+                assert!(
+                    matches!(refusal.misfit(), WorTimingMisfit::WordCount(count) if count.get() == words),
+                    "{}",
+                    case.name
+                );
+                let sidecar = WorTimingSidecar::Drifted {
+                    main_count: main,
+                    wor_count: words,
                 };
-                (sidecar, main_count, wor_count)
+                (sidecar, main, words)
+            }
+            Expected::Unplaced { count, reason } => {
+                let Err(refusal) = projection.bind_present_timing(wor) else {
+                    return Err(fail("an unplaced sidecar granted timing slots"));
+                };
+                assert_eq!(
+                    refusal.misfit(),
+                    WorTimingMisfit::Untranscribed(reason),
+                    "{}",
+                    case.name
+                );
+                (
+                    WorTimingSidecar::UnplacedUntranscribed { count, reason },
+                    count,
+                    count,
+                )
             }
         };
         assert_eq!(
@@ -441,31 +454,35 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
     }
 
     macro_rules! case {
-        ($source:literal, $expected:expr) => {
+        ($source:literal, words $main:literal => $wor:literal) => {
             Case {
                 source: include_str!(concat!("../../../../spec/notation/word-timing/", $source)),
                 name: $source,
-                expected: $expected,
+                expected: Expected::WordCount {
+                    main: $main,
+                    wor: $wor,
+                },
+            }
+        };
+        ($source:literal, unplaced $count:literal, $reason:ident) => {
+            Case {
+                source: include_str!(concat!("../../../../spec/notation/word-timing/", $source)),
+                name: $source,
+                expected: Expected::Unplaced {
+                    count: $count,
+                    reason: WorUntranscribedPlacement::$reason,
+                },
             }
         };
         ($source:literal, $display:expr, $stretches:expr) => {
-            case!(
-                $source,
-                Expected::Placed {
+            Case {
+                source: include_str!(concat!("../../../../spec/notation/word-timing/", $source)),
+                name: $source,
+                expected: Expected::Placed {
                     display: $display,
-                    stretches: $stretches
-                }
-            )
-        };
-        ($source:literal, $main:literal, $wor:literal, $reason:expr) => {
-            case!(
-                $source,
-                Expected::Refused {
-                    main_count: $main,
-                    wor_count: $wor,
-                    reason: $reason
-                }
-            )
+                    stretches: $stretches,
+                },
+            }
         };
     }
 
@@ -477,8 +494,11 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
             &["I", "um", "want", "I", "wanna", "go"],
             &[]
         ),
-        case!("word-timing-sidecar-with-fewer-words.cha", 3, 2, None),
-        case!("word-timing-sidecar-with-extra-words.cha", 1, 2, None),
+        case!("word-timing-sidecar-with-fewer-words.cha", words 3 => 2),
+        case!("word-timing-sidecar-with-extra-words.cha", words 1 => 2),
+        // The timed fragment shifts the `xxx` onto a word; the count is the
+        // failure, not the marker.
+        case!("wor-times-a-fragment-before-a-marker.cha", words 2 => 3),
         case!("event-without-a-timed-word.cha", &[], &[]),
         case!(
             "supplied-unintelligible-interval.cha",
@@ -572,9 +592,8 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
         ),
         case!(
             "untranscribed-slot-of-another-kind.cha",
-            2,
-            3,
-            Some(WorUntranscribedPlacement::Unmatched)
+            unplaced 2,
+            Unmatched
         ),
         case!(
             "two-supplied-unintelligible-intervals.cha",
@@ -583,21 +602,18 @@ fn authored_timing_counts_supply_both_metadata_views() -> Result<(), TestError> 
         ),
         case!(
             "ambiguous-unintelligible-slot.cha",
-            2,
-            3,
-            Some(WorUntranscribedPlacement::Ambiguous)
+            unplaced 2,
+            Ambiguous
         ),
         case!(
             "unmatched-unintelligible-slot.cha",
-            2,
-            3,
-            Some(WorUntranscribedPlacement::Unmatched)
+            unplaced 2,
+            Unmatched
         ),
         case!(
             "unmatched-trailing-unintelligible-slot.cha",
-            2,
-            3,
-            Some(WorUntranscribedPlacement::Unmatched)
+            unplaced 2,
+            Unmatched
         ),
     ] {
         observe(&tree, &case)?;
@@ -642,7 +658,12 @@ fn corroborated_timings_represent_an_unaligned_slot_explicitly() -> Result<(), T
 #[test]
 fn drifted_timings_cannot_expose_partially_zipped_slots() -> Result<(), TestError> {
     let wor = format!("ignored {} .", bullet(10, 20));
-    let utterance = utterance("one two .", Some(&wor))?;
+    // Valid CHAT can still refuse positional timing.
+    let utterance = SingleSpeaker {
+        media: Media::Declared,
+        ..SingleSpeaker::english(&format!("*CHI:\tone two .\n%wor:\t{wor}"))
+    }
+    .utterance(&[])?;
     let WorTimingBinding::Drifted(drift) = bind_wor_timing(&utterance.main, utterance.wor_tier())
     else {
         return Err(TestError::Failure(
@@ -650,7 +671,7 @@ fn drifted_timings_cannot_expose_partially_zipped_slots() -> Result<(), TestErro
         ));
     };
     assert_eq!(drift.main_count().get(), 2);
-    assert_eq!(drift.wor_count().get(), 1);
+    assert!(matches!(drift.misfit(), WorTimingMisfit::WordCount(wor) if wor.get() == 1));
     let present = utterance.wor_tier().expect("authored WOR tier");
     assert_eq!(
         utterance.main.wor_projection().bind_present_timing(present),

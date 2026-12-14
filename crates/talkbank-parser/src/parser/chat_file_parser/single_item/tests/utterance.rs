@@ -49,14 +49,14 @@ fn characterization_rich_valid_main_tier() {
 
     // Period terminator.
     assert!(matches!(
-        main_tier.content.terminator,
+        main_tier.content.ending.terminator(),
         Some(Terminator::Period { .. })
     ));
 
     // One postcode `[+ trn]` -> text "trn".
-    assert_eq!(main_tier.content.postcodes.len(), 1);
+    assert_eq!(main_tier.content.ending.postcodes().len(), 1);
     assert_eq!(
-        main_tier.content.postcodes[0]
+        main_tier.content.ending.postcodes()[0]
             .text()
             .expect("admitted postcode"),
         "trn"
@@ -114,8 +114,8 @@ fn all_terminator_subtypes_map_to_expected_variant() {
         .unwrap_or_else(|e| panic!("terminator {token:?} should parse, got: {e:?}"));
         let terminator = main_tier
             .content
-            .terminator
-            .as_ref()
+            .ending
+            .terminator()
             .unwrap_or_else(|| panic!("terminator {token:?} should yield a terminator"));
         assert!(
             is_expected(terminator),
@@ -187,7 +187,7 @@ fn recovered_terminator_absence_preserves_separator() {
     use crate::model::WriteChat;
     for (source, separator) in [("*CHI:\thello", None), ("*CHI:\thello ;", Some(";"))] {
         let tier = parse_main_tier(source).expect("main tier retains recoverable content");
-        assert!(tier.content.terminator.is_none());
+        assert!(tier.content.ending.is_unterminated());
         let [UtteranceContent::Word(word), tail @ ..] = tier.content.content.as_slice() else {
             panic!("expected the original word first");
         };
@@ -298,7 +298,7 @@ fn trailing_ca_arrow_stays_separator() {
     let main_tier = result.expect("expected CA arrow main tier to parse");
 
     assert!(
-        main_tier.content.terminator.is_none(),
+        main_tier.content.ending.is_unterminated(),
         "trailing CA arrow must not be promoted to terminator"
     );
     assert!(matches!(
@@ -321,7 +321,7 @@ fn trailing_ca_no_break_stays_separator() {
     let main_tier = result.expect("expected CA no-break main tier to parse");
 
     assert!(
-        main_tier.content.terminator.is_none(),
+        main_tier.content.ending.is_unterminated(),
         "trailing CA no-break must not be promoted to terminator"
     );
     assert!(matches!(
@@ -344,7 +344,7 @@ fn trailing_ca_technical_break_stays_separator() {
     let main_tier = result.expect("expected CA technical-break main tier to parse");
 
     assert!(
-        main_tier.content.terminator.is_none(),
+        main_tier.content.ending.is_unterminated(),
         "trailing CA technical-break must not be promoted to terminator"
     );
     assert!(matches!(

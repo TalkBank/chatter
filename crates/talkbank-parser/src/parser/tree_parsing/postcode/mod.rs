@@ -6,7 +6,7 @@
 //!   it has no named anchor, `#_Toc208734963` in the 2026-09-03 build)
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, PostcodeNode, SourceBound};
 use crate::model::Postcode;
 use crate::parser::node_span::span_of;
@@ -22,7 +22,6 @@ pub fn parse_postcode_node<'tree>(
     errors: &impl ErrorSink,
 ) -> ParseOutcome<Postcode> {
     let node = typed.raw_node();
-    let source = typed.source();
     let text = typed.text();
 
     // Strip the "[+ " prefix and "]" suffix; padding on either side of the
@@ -40,7 +39,6 @@ pub fn parse_postcode_node<'tree>(
         errors.report(ParseError::new(
             ErrorCode::InvalidPostcode,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), "postcode"),
             "Postcode is missing required content".to_string(),
         ));
     }

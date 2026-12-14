@@ -7,7 +7,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, SourceSlice};
 
 /// Report top-level recovery without inventing header or utterance structure
@@ -17,7 +17,6 @@ pub(crate) fn analyze_error_node(
     errors: &impl ErrorSink,
 ) -> Option<talkbank_model::RecoveryFinding> {
     let node = bound.raw_node();
-    let source = bound.source();
     let error_text = bound.text();
     if error_text.trim_end_matches(['\r', '\n']) == "@End" {
         return None;
@@ -28,7 +27,7 @@ pub(crate) fn analyze_error_node(
     if let super::dedicated::QuotationDelimiterScan::Unbalanced(finding) =
         super::dedicated::scan_quotation_delimiters(node)
     {
-        return talkbank_model::RecoveryFinding::report(errors, finding.into_diagnostic(source));
+        return talkbank_model::RecoveryFinding::report(errors, finding.into_diagnostic());
     }
 
     // Generic file-level error
@@ -37,7 +36,6 @@ pub(crate) fn analyze_error_node(
         ParseError::new(
             ErrorCode::UnparsableContent,
             DiagnosticLocation::from_offsets(start, end),
-            ErrorContext::new(source, talkbank_model::Span::new(start, end), error_text),
             format!(
                 "Unparsable content at file level: '{}'",
                 match error_text.lines().next() {

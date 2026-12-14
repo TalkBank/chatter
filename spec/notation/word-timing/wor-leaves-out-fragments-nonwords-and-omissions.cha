@@ -1,0 +1,9 @@
+@UTF8
+@Begin
+@Languages:	eng
+@Participants:	CHI Target_Child
+@ID:	eng|corpus|CHI|||||Target_Child|||
+@Media:	wor-leaves-out-fragments-nonwords-and-omissions, audio
+*CHI:	&+fr hello &~gaga 0is there . 0_3000
+%wor:	hello 0_500 there 500_900 .
+@End

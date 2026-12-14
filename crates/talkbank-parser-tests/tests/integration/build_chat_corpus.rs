@@ -73,9 +73,8 @@ fn typed_row(utterance: &talkbank_model::Utterance, primary: &LanguageCode) -> B
     let content = &utterance.main.content;
     let items =
         NonEmptyVec::try_from(content.content.to_vec()).expect("a reference main tier has content");
-    let tier = TypedMainTier::new(items, content.terminator.clone())
-        .with_linkers(content.linkers.to_vec())
-        .with_postcodes(content.postcodes.to_vec());
+    let tier =
+        TypedMainTier::new(items, content.ending.clone()).with_linkers(content.linkers.to_vec());
     let mut row = UtteranceDesc::new(
         main_speaker(&utterance.main.speaker),
         MainTierInput::Typed(tier),

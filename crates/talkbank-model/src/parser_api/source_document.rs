@@ -4,8 +4,8 @@ use super::{BuiltParseRefusal, ChatParser, ErrorFreeChatFile, ParseOutcome};
 use crate::model::{ChatFile, LenientChatFile, TranscriptName};
 use crate::validation::ReportCoverage;
 use crate::{
-    CompletedDiagnostics, DiagnosticLocation, ErrorCode, ErrorCollector, ErrorContext, ErrorSink,
-    InternalFailure, NullErrorSink, ParseError, Span, TeeErrorSink,
+    CompletedDiagnostics, DiagnosticLocation, ErrorCode, ErrorCollector, ErrorSink,
+    InternalFailure, NullErrorSink, ParseError, TeeErrorSink,
 };
 
 /// The single whole-file operation needed by validation and its parser adapters.
@@ -64,7 +64,6 @@ impl SourceParseAttempt {
             let diagnostic = ParseError::new(
                 ErrorCode::ParseFailed,
                 DiagnosticLocation::from_offsets(0, end),
-                ErrorContext::new(source, Span::new(0, end), source),
                 "Parser returned no result and emitted no diagnostics",
             );
             sink.report_ref(&diagnostic);

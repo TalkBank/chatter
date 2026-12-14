@@ -59,7 +59,7 @@ fn trailing_ca_no_break_stays_separator_in_model_conversion() {
     assert!(conversion_errors.into_vec().is_empty());
 
     assert!(
-        main_tier.content.terminator.is_none(),
+        main_tier.content.ending.is_unterminated(),
         "trailing CA no-break must not become a terminator"
     );
     assert!(matches!(
@@ -84,7 +84,7 @@ fn trailing_ca_technical_break_stays_separator_in_model_conversion() {
     assert!(conversion_errors.into_vec().is_empty());
 
     assert!(
-        main_tier.content.terminator.is_none(),
+        main_tier.content.ending.is_unterminated(),
         "trailing CA technical-break must not become a terminator"
     );
     assert!(matches!(

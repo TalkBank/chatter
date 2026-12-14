@@ -110,30 +110,27 @@ word_markers: structural markers inside words stay separate children
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment)
-                        (overlap_point)
-                        (word_segment)
-                        (overlap_point))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (overlap_point)
+                      (word_segment)
+                      (overlap_point)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (line
       (utterance
@@ -146,44 +143,40 @@ word_markers: structural markers inside words stay separate children
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (overlap_point)
-                        (word_segment)
-                        (ca_element)
-                        (word_segment)
-                        (overlap_point))))))
+                  (standalone_word
+                    (word_body
+                      (overlap_point)
+                      (word_segment)
+                      (ca_element)
+                      (word_segment)
+                      (overlap_point)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (ca_delimiter)
-                        (ca_element)
-                        (word_segment)
-                        (ca_delimiter))))))
+                  (standalone_word
+                    (word_body
+                      (ca_delimiter)
+                      (ca_element)
+                      (word_segment)
+                      (ca_delimiter)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment)
-                        (lengthening)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (lengthening)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment)
-                        (lengthening))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (lengthening)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))

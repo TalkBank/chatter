@@ -60,15 +60,16 @@ fn claim_cells_admit_only_the_documented_grammar() {
     }
 }
 
-/// Guards: Tree-sitter must report some error, any code, at each place claimed to hold one, and on
-///   a file claimed invalid nothing more is judged; re2c is judged by verdict only: some error
+/// Guards: Tree-sitter must report the claimed code at each place claimed to hold one (another
+///   error there is Miscoded, none is Unflagged), and on a file claimed invalid nothing more is
+///   judged; re2c is judged by verdict only: some error
 ///   anywhere in a file claimed invalid, whatever its place, no error on a file claimed valid, and
 ///   nothing at all on a `nothing` claim. A warning never stands in for an error, and a claimed
 ///   warning must be reported under its own code.
 /// Kind: policy
-/// Not a type: These are the decided judgement rules: which code or message fires at a flagged
-///   place is not part of validity, identical diagnostics across the backends are a non-goal, and
-///   identical verdicts are required.
+/// Not a type: The same malformed bytes can trigger different recovery paths.
+///   Both backends must reject them, but only Tree-sitter must match the
+///   authored code at the claimed location.
 /// State: none
 /// Concurrency: none
 #[test]
@@ -87,12 +88,23 @@ fn judgement_follows_the_decided_rules() {
         reported(ErrorCode::IdHeaderOutOfOrder, line(5)),
     ];
     let warning = [reported(ErrorCode::MediaFilenameCaseDiffers, line(3))];
-    for satisfying in [&exact[..], &other_code, &elsewhere] {
+    for satisfying in [&exact[..], &elsewhere] {
         assert_eq!(
             judge(&claim, ParserKind::TreeSitter, satisfying),
             Vec::new()
         );
     }
+    assert_eq!(
+        judge(&claim, ParserKind::TreeSitter, &other_code),
+        vec![Shortfall::Miscoded {
+            claimed: Decided {
+                code: ErrorCode::HeaderOutOfOrder,
+                place: line(3),
+            },
+            first: ErrorCode::UnparsableHeader,
+            rest: Vec::new(),
+        }]
+    );
     assert_eq!(
         judge(&claim, ParserKind::TreeSitter, &warning),
         vec![Shortfall::Unflagged(line(3))]

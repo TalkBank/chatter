@@ -13,12 +13,14 @@ use crate::parser::typed_cst::{
 };
 use talkbank_model::model::dependent_tier::PhoGroupWords;
 use talkbank_model::model::{NonEmptyVec, PhoItem, PhoWord, SinGroupGestures, SinItem, SinToken};
+use tree_sitter::TreeCursor;
 
 fn pho_group<'tree>(
     group: SourceBound<'tree, '_, PhoGroupNode<'tree>>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<PhoItem, PhoTierFailure> {
     const RULE: &str = "pho_group";
-    let view = pho_group::SourceView::of(group).map_err(CstFailure::from)?;
+    let view = pho_group::SourceView::of(group, cursor).map_err(CstFailure::from)?;
     require_clean_view(view.walk(), RULE)?;
     match view.body() {
         pho_group::Choice0::Alternative0(word) => {
@@ -30,7 +32,7 @@ fn pho_group<'tree>(
                 RULE,
                 "pho_grouped_content",
             )?;
-            Ok(PhoItem::Group(lower_pho_grouped_content(content)?))
+            Ok(PhoItem::Group(lower_pho_grouped_content(content, cursor)?))
         }
         pho_group::Choice0::Absent => {
             Err(CstFailure::DeterministicRuleMismatch { rule: RULE }.into())
@@ -40,9 +42,10 @@ fn pho_group<'tree>(
 
 fn lower_pho_grouped_content<'tree>(
     content: SourceBound<'tree, '_, PhoGroupedContentNode<'tree>>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<PhoGroupWords, PhoTierFailure> {
     const RULE: &str = "pho_grouped_content";
-    let view = pho_grouped_content::SourceView::of(content).map_err(CstFailure::from)?;
+    let view = pho_grouped_content::SourceView::of(content, cursor).map_err(CstFailure::from)?;
     require_clean_view(view.walk(), RULE)?;
     let body = view.body();
     let word = |slot| pho_word(required_view_slice(slot, RULE, "pho_words")?);
@@ -58,9 +61,10 @@ fn pho_word(word: SourceSlice<'_, '_>) -> Result<PhoWord, PhoTierFailure> {
 
 fn sin_group<'tree>(
     group: SourceBound<'tree, '_, SinGroupNode<'tree>>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<SinItem, CstFailure> {
     const RULE: &str = "sin_group";
-    let view = sin_group::SourceView::of(group)?;
+    let view = sin_group::SourceView::of(group, cursor)?;
     require_clean_view(view.walk(), RULE)?;
     match view.body() {
         sin_group::Choice0::Alternative0(word) => Ok(SinItem::Token(sin_token(
@@ -73,7 +77,9 @@ fn sin_group<'tree>(
                 RULE,
                 "sin_grouped_content",
             )?;
-            Ok(SinItem::SinGroup(lower_sin_grouped_content(content)?))
+            Ok(SinItem::SinGroup(lower_sin_grouped_content(
+                content, cursor,
+            )?))
         }
         sin_group::Choice0::Absent => Err(CstFailure::DeterministicRuleMismatch { rule: RULE }),
     }
@@ -81,9 +87,10 @@ fn sin_group<'tree>(
 
 fn lower_sin_grouped_content<'tree>(
     content: SourceBound<'tree, '_, SinGroupedContentNode<'tree>>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<SinGroupGestures, CstFailure> {
     const RULE: &str = "sin_grouped_content";
-    let view = sin_grouped_content::SourceView::of(content)?;
+    let view = sin_grouped_content::SourceView::of(content, cursor)?;
     require_clean_view(view.walk(), RULE)?;
     let body = view.body();
     let word = |slot| sin_token(required_view_slice(slot, RULE, "sin_word")?, RULE);
@@ -99,17 +106,17 @@ fn sin_token(word: SourceSlice<'_, '_>, rule: &'static str) -> Result<SinToken, 
 
 pub(super) fn lower_pho_groups<'tree>(
     groups: SourceBound<'tree, '_, PhoGroupsNode<'tree>>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<Vec<PhoItem>, PhoTierFailure> {
     const RULE: &str = "pho_groups";
-    let view = pho_groups::SourceView::of(groups).map_err(CstFailure::from)?;
+    let view = pho_groups::SourceView::of(groups, cursor).map_err(CstFailure::from)?;
     require_clean_view(view.walk(), RULE)?;
     let body = view.body();
-    let group = |slot| {
-        pho_group(required_view_member::<PhoGroupNode>(
-            slot,
-            RULE,
-            "pho_group",
-        )?)
+    let mut group = |slot| {
+        pho_group(
+            required_view_member::<PhoGroupNode>(slot, RULE, "pho_group")?,
+            cursor,
+        )
     };
     let first = group(body.pho_group())?;
     let repeat = body.part1();
@@ -119,17 +126,17 @@ pub(super) fn lower_pho_groups<'tree>(
 
 pub(super) fn lower_sin_groups<'tree>(
     groups: SourceBound<'tree, '_, SinGroupsNode<'tree>>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<NonEmptyVec<SinItem>, CstFailure> {
     const RULE: &str = "sin_groups";
-    let view = sin_groups::SourceView::of(groups)?;
+    let view = sin_groups::SourceView::of(groups, cursor)?;
     require_clean_view(view.walk(), RULE)?;
     let body = view.body();
-    let group = |slot| {
-        sin_group(required_view_member::<SinGroupNode>(
-            slot,
-            RULE,
-            "sin_group",
-        )?)
+    let mut group = |slot| {
+        sin_group(
+            required_view_member::<SinGroupNode>(slot, RULE, "sin_group")?,
+            cursor,
+        )
     };
     let first = group(body.sin_group())?;
     let repeat = body.part1();

@@ -1174,6 +1174,15 @@ pub enum Shortfall {
     Missing(Decided),
     /// No error was reported at a place claimed to hold one.
     Unflagged(Place),
+    /// The claimed place holds errors, none under the claimed code.
+    Miscoded {
+        /// The claimed invalidity.
+        claimed: Decided,
+        /// The first error code reported at its place instead.
+        first: ErrorCode,
+        /// Any further error codes reported there.
+        rest: Vec<ErrorCode>,
+    },
     /// No error at all was reported anywhere in a file claimed invalid
     /// (re2c's test, which judges the verdict and never the place).
     NoError,
@@ -1186,6 +1195,18 @@ impl fmt::Display for Shortfall {
         match self {
             Self::Missing(decided) => write!(f, "missing {} at {}", decided.code, decided.place),
             Self::Unflagged(place) => write!(f, "no error at {place}"),
+            Self::Miscoded {
+                claimed,
+                first,
+                rest,
+            } => {
+                write!(
+                    f,
+                    "{} at {} reported as {first}",
+                    claimed.code, claimed.place
+                )?;
+                rest.iter().try_for_each(|code| write!(f, " {code}"))
+            }
             Self::NoError => f.write_str("no error anywhere in a file claimed invalid"),
             Self::Unclaimed(reported) => match reported.place {
                 Some(place) => write!(f, "unclaimed {} at {place}", reported.code),
@@ -1198,12 +1219,12 @@ impl fmt::Display for Shortfall {
 /// Judge what `parser` reported for a file against the page's claim; an
 /// empty result means the claim holds.
 ///
-/// Tree-sitter is held to the claim's places. On a file claimed invalid,
-/// each claimed invalidity must be met by some error at its place, whatever
-/// its code: which code or message fires at a flagged place is not part of
-/// validity, and a page names its code as documentation. A claimed warning
-/// or style finding must be reported at its place under its own code, since
-/// on a valid file that finding is the whole claim. A file claimed valid
+/// Tree-sitter is held to the claim's places and codes: each claimed
+/// diagnostic must be reported at its place under its own code.
+/// Editors use the code to select the appropriate response.
+/// An invalidity whose place holds only other errors is
+/// [`Shortfall::Miscoded`]; one whose place holds no error is
+/// [`Shortfall::Unflagged`], the worse failure. A file claimed valid
 /// (no claimed invalidity) must report nothing at an unclaimed place;
 /// further errors in a file claimed invalid are left unjudged, since what a
 /// parser reports after recovery is detail.
@@ -1219,23 +1240,36 @@ pub fn judge(claim: &Claim, parser: ParserKind, reported: &[Reported]) -> Vec<Sh
     }
 }
 
-/// Every claimed place flagged, and, on a file claimed valid, no report at
-/// an unclaimed place.
+/// Every claimed diagnostic reported at its place under its code, and, on a
+/// file claimed valid, no report at an unclaimed place.
 fn judge_places(claim: &Claim, reported: &[Reported]) -> Vec<Shortfall> {
     let mut shortfalls: Vec<Shortfall> = claim
         .decided()
-        .filter(|decided| {
-            let mut here = reported
-                .iter()
-                .filter(|report| report.place == Some(decided.place));
-            match decided.invalidates() {
-                true => !here.any(Reported::is_error),
-                false => !here.any(|report| report.code == decided.code),
+        .filter_map(|decided| {
+            let here = || {
+                reported
+                    .iter()
+                    .filter(|report| report.place == Some(decided.place))
+            };
+            if here().any(|report| report.code == decided.code) {
+                return None;
             }
-        })
-        .map(|decided| match decided.invalidates() {
-            true => Shortfall::Unflagged(decided.place),
-            false => Shortfall::Missing(*decided),
+            Some(match decided.invalidates() {
+                false => Shortfall::Missing(*decided),
+                true => {
+                    let mut errors = here()
+                        .filter(|report| report.is_error())
+                        .map(|report| report.code);
+                    match errors.next() {
+                        None => Shortfall::Unflagged(decided.place),
+                        Some(first) => Shortfall::Miscoded {
+                            claimed: *decided,
+                            first,
+                            rest: errors.collect(),
+                        },
+                    }
+                }
+            })
         })
         .collect();
     if !claim.invalidates() {

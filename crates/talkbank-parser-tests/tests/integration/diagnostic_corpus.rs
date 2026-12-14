@@ -438,7 +438,6 @@ fn retrace_specs_import_without_fabricating_source_labels() {
             assert!(imported.labels.is_empty(), "no byte-zero source label");
             assert_eq!(located.message, imported.message);
             assert_eq!(located.suggestion, imported.suggestion);
-            assert!(located.context.is_none() && imported.context.is_none());
         }
     }
 }
@@ -754,7 +753,7 @@ fn check_spacing_specs(parser: &impl talkbank_model::ChatParser) {
                     assert_eq!(
                         diagnostics,
                         [(
-                            CodeGluedToFollowingContent,
+                            CodeGluedToNeighbour,
                             talkbank_model::Span::new(start, start)
                         )]
                     );
@@ -781,7 +780,7 @@ fn check_spacing_specs(parser: &impl talkbank_model::ChatParser) {
         (CommaAfterNonSpokenContent, "&-um ,", ","),
         (CommaGluedToNextWord, "&-um ,", ","),
         (PauseGluedToWord, "café", "(.)"),
-        (CodeGluedToFollowingContent, "there [!]", ""),
+        (CodeGluedToNeighbour, "there [!]", ""),
         (PrefixedFormGluedToPrecedingWord, "today dog", "&+fr"),
         (SeparatorGluedToFollowingContent, "<(.)", ""),
         (PlusTerminatorGluedToWord, "hill", "+/."),
@@ -1717,13 +1716,14 @@ fn postcode_specs_retain_opaque_labels_and_the_real_terminator() {
         assert!(errors.to_vec().is_empty());
         let utterance = file.utterances().next().expect("source utterance");
         assert!(matches!(
-            utterance.main.content.terminator.as_ref(),
+            utterance.main.content.ending.terminator(),
             Some(Terminator::Period { .. })
         ));
         let actual: Vec<_> = utterance
             .main
             .content
-            .postcodes
+            .ending
+            .postcodes()
             .iter()
             .map(|postcode| postcode.text().expect("admitted postcode"))
             .collect();
@@ -1746,20 +1746,18 @@ fn postcode_specs_retain_opaque_labels_and_the_real_terminator() {
 /// Not a type: Admitted model values retain typed component or explicit refusal states, while
 ///   validation observations retain their source-associated computations. External source bytes and
 ///   independent semantic expectations still determine the correct findings. Actual reference lines
-///   under LF/CRLF/CR must yield the exact visible line number or HiddenLine refusal for both
-///   span-only and admitted cached positions.
+///   under LF/CRLF/CR must yield the exact visible line number or HiddenLine refusal.
 /// State: [diagnostic-corpus-sources]
 /// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn reference_clan_coordinates_skip_and_refuse_hidden_headers() {
-    use talkbank_model::{DiagnosticLocation, Span, resolve_clan_location};
+    use talkbank_model::resolve_clan_location;
     let corpus = ChatCorpus::reference().expect("canonical references");
     let mut hidden_witnesses = [0; 5];
     let mut visible_witnesses = 0;
     for fixture in corpus.fixtures() {
         for ending in ["\n", "\r\n", "\r"] {
             let source = fixture.source().replace("\r\n", "\n").replace('\n', ending);
-            let mut offset = 0;
             let mut visible = 0;
             for (index, line) in source.split_inclusive(ending).enumerate() {
                 let content = line.trim_end_matches(['\r', '\n']);
@@ -1780,35 +1778,28 @@ fn reference_clan_coordinates_skip_and_refuse_hidden_headers() {
                         visible_witnesses += 1;
                     }
                 }
-                let span = Span::new(offset, offset + content.len());
                 let position = talkbank_model::LineColumn::one_based(index + 1, 1)
                     .expect("physical source lines are one-based");
-                for location in [
-                    DiagnosticLocation::new(span),
-                    DiagnosticLocation::known_at(span, position),
-                ] {
-                    let mapped = resolve_clan_location(&location, &source);
-                    if hidden.is_some() {
-                        let error = mapped.expect_err("hidden header has no editor location");
-                        assert_eq!(
-                            error,
-                            talkbank_model::ClanLocationError::HiddenLine {
-                                source_line: index + 1
-                            }
-                        );
-                        assert!(error.to_string().contains("hidden"));
-                    } else {
-                        let mapped = mapped.expect("visible reference line");
-                        assert_eq!(
-                            (mapped.line, mapped.column),
-                            (visible, 1),
-                            "{} source line {}",
-                            fixture.path().display(),
-                            index + 1
-                        );
-                    }
+                let mapped = resolve_clan_location(position, &source);
+                if hidden.is_some() {
+                    let error = mapped.expect_err("hidden header has no editor location");
+                    assert_eq!(
+                        error,
+                        talkbank_model::ClanLocationError::HiddenLine {
+                            source_line: index + 1
+                        }
+                    );
+                    assert!(error.to_string().contains("hidden"));
+                } else {
+                    let mapped = mapped.expect("visible reference line");
+                    assert_eq!(
+                        (mapped.line, mapped.column),
+                        (visible, 1),
+                        "{} source line {}",
+                        fixture.path().display(),
+                        index + 1
+                    );
                 }
-                offset += line.len();
             }
         }
     }
@@ -2475,11 +2466,13 @@ fn malformed_bracket_specs_do_not_invent_a_nesting_limit() {
 ///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
 ///   recovery, unknown imported provenance and contextual validation policy. The three glued
 ///   annotations and their three spaced controls require rejection versus acceptance without reconstructing a space repair from raw
-///   prefix guesses.
+///   prefix guesses. The one report allowed to advise a space is E757, whose evidence is two
+///   typed items whose written spans touch.
 /// State: [diagnostic-corpus-sources]
 /// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn annotation_specs_require_source_evidence_for_spacing_advice() {
+    use talkbank_model::ErrorCode;
     enum Boundary {
         Invalid,
         Valid,
@@ -2519,7 +2512,10 @@ fn annotation_specs_require_source_evidence_for_spacing_advice() {
                     parsed.iter().any(|error| error.is_error()),
                     "{example} must remain rejected"
                 );
-                for error in &parsed {
+                for error in parsed
+                    .iter()
+                    .filter(|error| error.code != ErrorCode::CodeGluedToNeighbour)
+                {
                     assert!(!error.message.contains("Space required"), "{error:?}");
                     assert!(
                         error
@@ -2612,9 +2608,9 @@ fn speaker_specs_reject_non_ascii_at_the_source_boundary() {
 /// Kind: contract
 /// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
 ///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
-///   recovery, unknown imported provenance and contextual validation policy. E375
+///   recovery, unknown imported provenance and contextual validation policy. E207
 ///   complete/fragmented count spellings must reject without suggesting the same obsolete notation,
-///   and the authored explicit control must validate cleanly.
+///   and the authored explicit control (E375's page) must validate cleanly.
 /// State: [diagnostic-corpus-sources]
 /// Concurrency: [diagnostic-corpus-isolation]
 #[test]
@@ -2628,17 +2624,19 @@ fn repetition_specs_reject_legacy_counts_without_guessing_repairs() {
     let parser = TreeSitterParser::new().expect("parser");
     for (example, notation) in [
         (
-            "a-repetition-count-cannot-precede-the-material-it-counts.cha",
+            "rules/E207/a-repetition-count-cannot-precede-the-material-it-counts.cha",
             Notation::LegacyComplete,
         ),
         (
-            "legacy-repetition-counts-remain-unsupported-after-a-word.cha",
+            "rules/E207/legacy-repetition-counts-remain-unsupported-after-a-word.cha",
             Notation::LegacyFragmented,
         ),
-        ("a-space-admits-the-word-retrace.cha", Notation::Explicit),
+        (
+            "rules/E375/a-space-admits-the-word-retrace.cha",
+            Notation::Explicit,
+        ),
     ] {
-        let source =
-            talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E375/{example}"));
+        let source = talkbank_parser_tests::repo_paths::spec_example(example);
         let errors = ErrorCollector::new();
         let mut file = parser.parse_chat_file_streaming(&source, &errors);
         let parsed = CompletedFindings::observe(errors);
@@ -2647,7 +2645,7 @@ fn repetition_specs_reject_legacy_counts_without_guessing_repairs() {
                 assert!(
                     parsed
                         .iter()
-                        .any(|error| error.code == ErrorCode::UnparsableContent)
+                        .any(|error| error.code == ErrorCode::UnknownAnnotation)
                 );
                 assert!(parsed.iter().all(|error| {
                     error
@@ -3030,10 +3028,22 @@ fn tab_specs_distinguish_continuations_from_mid_tier_recovery() {
 fn delimiter_specs_reject_syntax_without_inventing_form_markers() {
     use talkbank_model::ErrorCode;
     let parser = TreeSitterParser::new().expect("parser");
-    for example in [
-        "an-extra-question-delimiter-does-not-imply-a-missing-form-su.cha",
-        "an-extra-exclamation-delimiter-does-not-imply-a-missing-form.cha",
-        "a-question-delimiter-inside-a-retraced-scope-is-not-a-form-m.cha",
+    // Each misplaced delimiter is refused by the ending-order rule it breaks:
+    // a second delimiter after the ending (E782), or one inside a retraced
+    // group (E784).
+    for (example, code) in [
+        (
+            "an-extra-question-delimiter-does-not-imply-a-missing-form-su.cha",
+            ErrorCode::ItemAfterUtteranceEnding,
+        ),
+        (
+            "an-extra-exclamation-delimiter-does-not-imply-a-missing-form.cha",
+            ErrorCode::ItemAfterUtteranceEnding,
+        ),
+        (
+            "a-question-delimiter-inside-a-retraced-scope-is-not-a-form-m.cha",
+            ErrorCode::EndingItemInsideScope,
+        ),
     ] {
         let source =
             talkbank_parser_tests::repo_paths::spec_example(&format!("rules/E202/{example}"));
@@ -3045,9 +3055,7 @@ fn delimiter_specs_reject_syntax_without_inventing_form_markers() {
             "misplaced delimiter must remain rejected"
         );
         assert!(
-            parsed
-                .iter()
-                .all(|error| error.code == ErrorCode::UnparsableContent),
+            parsed.iter().all(|error| error.code == code),
             "delimiter example {example}: {parsed:?}"
         );
         let validation = ErrorCollector::new();
@@ -3405,86 +3413,14 @@ fn empty_tier_specs_preserve_namespace_and_content_presence() {
     }
 }
 
-/// Guards: Unicode source excerpts distinguish valid insertions from invalid byte ranges
-/// Kind: boundary
-/// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
-///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
-///   recovery, unknown imported provenance and contextual validation policy. Real multibyte
-///   reference offsets, EOF, reversed/overflowed and split-scalar ranges must produce exact
-///   source-bound locations or InvalidRange refusal.
-/// State: [diagnostic-corpus-sources]
-/// Concurrency: [diagnostic-corpus-isolation]
-#[test]
-fn reference_excerpt_admission_distinguishes_empty_from_invalid_ranges() {
-    use talkbank_model::{DiagnosticLocation, ErrorContext, SourceExcerptError, Span};
-    let source = std::fs::read_to_string(
-        workspace_root().join("corpus/reference/audio/chinese-adult-conversation.cha"),
-    )
-    .expect("Unicode reference source");
-    let (start, character) = source
-        .char_indices()
-        .find(|(_, ch)| ch.len_utf8() > 1)
-        .expect("reference contains a multibyte scalar");
-    let end = start + character.len_utf8();
-    for range in [0..0, start..end, source.len()..source.len()] {
-        let checked = DiagnosticLocation::from_offsets_in_source(range.start, range.end, &source)
-            .expect("reference range");
-        let position = checked.position().expect("checked source position");
-        let explicit = DiagnosticLocation::known_at(Span::new(range.start, range.end), position);
-        assert_eq!(explicit, checked);
-        let relative = DiagnosticLocation::from_range(range);
-        assert_eq!(relative.span(), checked.span());
-        assert_eq!(relative.position(), None);
-        let span = checked.span().expect("checked span");
-        assert_eq!(DiagnosticLocation::known_at(span, position), checked);
-        let from_span: DiagnosticLocation = span.into();
-        assert_eq!(from_span.span(), checked.span());
-        assert_eq!(from_span.position(), None);
-    }
-    let excerpt = ErrorContext::from_source_with_span(&source, start, end, &source[start..end])
-        .expect("whole scalar is a valid source excerpt");
-    assert_eq!(excerpt.source_text, character.to_string());
-    assert_eq!(excerpt.span, Span::new(0, character.len_utf8()));
-    for offset in [0, start, source.len()] {
-        let empty = ErrorContext::from_source_with_span(&source, offset, offset, "")
-            .expect("valid insertion range");
-        assert!(empty.source_text.is_empty());
-        assert_eq!(empty.span, Span::new(0, 0));
-    }
-    for (start, end) in [
-        (1, 0),
-        (0, source.len() + 1),
-        (start + 1, end),
-        (start, end - 1),
-        (usize::MAX, usize::MAX),
-    ] {
-        let error = ErrorContext::from_source_with_span(&source, start, end, "")
-            .expect_err("invalid range cannot produce even an empty context");
-        let SourceExcerptError::InvalidRange {
-            start: actual_start,
-            end: actual_end,
-            source_len,
-        } = error
-        else {
-            panic!("invalid source range must be distinguished from coordinate capacity");
-        };
-        assert_eq!(
-            (actual_start, actual_end, source_len),
-            (start, end, source.len())
-        );
-        assert!(error.to_string().contains("not a UTF-8 slice"));
-    }
-}
-
-/// Each diagnostic is associated with one readable slice of its exact source.
+/// Each diagnostic with its span, admitted once as a readable slice of its
+/// exact source.
 struct LocatedFinding<'a> {
     error: &'a talkbank_model::ParseError,
     span: talkbank_model::Span,
-    fragment: &'a str,
 }
 
 struct LocatedFindings<'a> {
-    source: &'a str,
     findings: Vec<LocatedFinding<'a>>,
 }
 
@@ -3497,71 +3433,15 @@ impl<'a> LocatedFindings<'a> {
                     .location
                     .span()
                     .expect("native source finding is located");
-                let fragment = source
-                    .get(span.to_range())
-                    .expect("native finding selects exact UTF-8 source bytes");
-                LocatedFinding {
-                    error,
-                    span,
-                    fragment,
-                }
+                assert!(
+                    source.get(span.to_range()).is_some(),
+                    "native finding selects exact UTF-8 source bytes"
+                );
+                LocatedFinding { error, span }
             })
             .collect();
-        Self { source, findings }
+        Self { findings }
     }
-}
-
-fn assert_document_rebasing(observation: &LocatedFindings<'_>) -> usize {
-    use talkbank_model::{DiagnosticLocation, ErrorSink, RebasedErrorSink, Span};
-    // Model a CHAT source embedded after a real prefix, without parsing the
-    // envelope as CHAT or changing the diagnostic's independently owned snippet.
-    let prefix = "embedded CHAT:\n";
-    let delta = isize::try_from(prefix.len()).expect("bounded prefix");
-    let mut checked = 0;
-    let source = observation.source;
-    for finding in &observation.findings {
-        let error = finding.error;
-        let span = finding.span;
-        let mut located = error.clone();
-        located.location = DiagnosticLocation::known_at(
-            span,
-            talkbank_model::LineColumn::of_offset(span.start(), source),
-        );
-        let received = ErrorCollector::new();
-        RebasedErrorSink::new(&received, delta).report(located);
-        let mut expected = error.clone();
-        let shift = |span: Span| {
-            Span::new(
-                span.start()
-                    .checked_add(prefix.len())
-                    .expect("source-sized offset"),
-                span.end()
-                    .checked_add(prefix.len())
-                    .expect("source-sized offset"),
-            )
-        };
-        expected.location = DiagnosticLocation::new(shift(span));
-        for label in &mut expected.labels {
-            label.span = shift(label.span);
-        }
-        let translated = received.into_vec();
-        assert_eq!(
-            translated,
-            vec![expected],
-            "moving spans invalidates cached display coordinates"
-        );
-        let restored = ErrorCollector::new();
-        RebasedErrorSink::new(&restored, -delta).report_all(translated);
-        let mut expected = error.clone();
-        expected.location = DiagnosticLocation::new(span);
-        assert_eq!(
-            restored.into_vec(),
-            vec![expected],
-            "inverse translation preserves primary/secondary spans and snippet evidence"
-        );
-        checked += 1;
-    }
-    checked
 }
 
 /// Independent byte oracle: CRLF ends at its LF, while a lone CR ends itself.
@@ -3583,68 +3463,22 @@ fn expected_physical_position(source: &str, offset: usize) -> talkbank_model::Li
     position
 }
 
-/// Project actual diagnostics to the source slice they identify. Snippets have
-/// their own coordinates and must not be guessed from relative text lengths.
-fn assert_fragment_projection(observation: &LocatedFindings<'_>) -> (usize, usize) {
-    use talkbank_model::Span;
-    let mut labeled = 0;
-    let mut large_context = 0;
-    let source = observation.source;
-    for finding in &observation.findings {
-        let error = finding.error;
-        let span = finding.span;
-        let origin = span.start();
-        let fragment = finding.fragment;
-        if let Some(original_context) = error.context.as_ref() {
-            // A confirmed source range permits a fresh, snippet-relative
-            // context. Keep the diagnostic's found/expected evidence verbatim;
-            // do not confuse this excerpt with any reconstructed old context.
-            let excerpt = talkbank_model::ErrorContext::from_source_with_span(
-                source,
-                origin,
-                span.end(),
-                original_context.found.clone(),
-            )
-            .expect("confirmed source range");
-            assert_eq!(excerpt.source_text, fragment);
-            assert_eq!(excerpt.span, Span::new(0, fragment.len()));
-            assert_eq!(excerpt.found, original_context.found);
-            let decoded: talkbank_model::ErrorContext = serde_json::from_value(
-                serde_json::to_value(&excerpt).expect("source excerpt wire"),
-            )
-            .expect("decode source excerpt");
-            assert_eq!(decoded, excerpt);
-        }
-        labeled += error.labels.len();
-        large_context +=
-            usize::from(error.context.as_ref().is_some_and(|context| {
-                context.source_text.len() > fragment.len().saturating_mul(2)
-            }));
-    }
-    (labeled, large_context)
-}
-
 /// Guards: Native diagnostics retain raw meaning through checked presentation rebasing and
 ///   rendering
 /// Kind: contract
 /// Not a type: CompletedFindings admits native diagnostic batches before semantic predicates and
 ///   lends immutable evidence. The source-bound model keeps admitted syntax separate from explicit
 ///   recovery, unknown imported provenance and contextual validation policy. LocatedFindings
-///   retains exact readable source slices once; real snippet labels, LF/CRLF/CR position policy,
-///   JSON contexts and actual plain/ANSI API outputs still require independent byte oracles.
+///   retains exact readable source slices once; real snippet labels, LF/CRLF/CR position policy
+///   and actual plain/ANSI API outputs still require independent byte oracles.
 /// State: [diagnostic-corpus-sources]
 /// Concurrency: [diagnostic-corpus-isolation]
 #[test]
 fn spec_diagnostics_preserve_meaning_and_gain_source_coordinates() {
-    use talkbank_model::DiagnosticLocation;
     let corpus = ChatCorpus::specification().expect("canonical spec corpus");
     let parser = TreeSitterParser::new().expect("parser");
     let mut rendered_count = 0;
     let mut labeled_count = 0;
-    let mut projected_labels = 0;
-    let mut projected_large_contexts = 0;
-    let mut rebased_diagnostics = 0;
-    let mut invalid_contexts = std::collections::BTreeSet::new();
     for fixture in corpus.fixtures() {
         let sink = ErrorCollector::new();
         let _admission = talkbank_transform::parse_validated_with_parser(
@@ -3656,100 +3490,39 @@ fn spec_diagnostics_preserve_meaning_and_gain_source_coordinates() {
         );
         let original = CompletedFindings::observe(sink);
         let located_findings = LocatedFindings::admit(fixture.source(), &original);
-        rebased_diagnostics += assert_document_rebasing(&located_findings);
-        let (labels, contexts) = assert_fragment_projection(&located_findings);
-        projected_labels += labels;
-        projected_large_contexts += contexts;
         let index = SourceIndex::new(fixture.source());
         // Source-aware API admission is separate from display enrichment:
         // it must preserve real diagnostic spans, not clamp malformed input.
         for finding in &located_findings.findings {
             let diagnostic = finding.error;
-            // Raw snippets have their own coordinate space even before a
-            // caller supplies the producing source for display attachment.
-            // Collect the whole inventory so one failure does not hide others.
-            if let Some(context) = &diagnostic.context
-                && context
-                    .source_text
-                    .get(context.span.start()..context.span.end())
-                    .is_none()
-            {
-                invalid_contexts.insert(format!(
-                    "{}: {} context {:?} outside {} UTF-8 bytes",
+            for label in &diagnostic.labels {
+                assert!(
+                    label.span.start() <= label.span.end()
+                        && fixture
+                            .source()
+                            .get(label.span.start()..label.span.end())
+                            .is_some(),
+                    "{}: {} label must select complete UTF-8 source bytes",
                     fixture.path().display(),
                     diagnostic.code,
-                    context.span,
-                    context.source_text.len(),
-                ));
-            }
-            for label in &diagnostic.labels {
-                let located = DiagnosticLocation::from_offsets_in_source(
-                    label.span.start(),
-                    label.span.end(),
-                    fixture.source(),
-                )
-                .unwrap_or_else(|error| {
-                    panic!(
-                        "{}: {} label must belong to its source: {error:?}",
-                        fixture.path().display(),
-                        diagnostic.code,
-                    )
-                });
-                assert_eq!(located.span().expect("located diagnostic"), label.span);
-                assert!(
-                    fixture
-                        .source()
-                        .get(label.span.start()..label.span.end(),)
-                        .is_some(),
-                    "label must select complete UTF-8 source bytes"
                 );
             }
+            // The one line index agrees with an independent byte oracle.
             let span = finding.span;
-            let located = DiagnosticLocation::from_offsets_in_source(
-                span.start(),
-                span.end(),
-                fixture.source(),
-            )
-            .expect("concrete diagnostic range belongs to its source");
-            let point = DiagnosticLocation::from_offset_in_source(span.start(), fixture.source())
-                .expect("diagnostic start belongs to its source");
-            let (line, column) = index.line_col_of(span.start());
-            assert_eq!(located.span().expect("located diagnostic"), span);
             assert_eq!(
-                (
-                    located.position().map(|p| p.line.get()),
-                    located.position().map(|p| p.column.get())
-                ),
-                (Some(line + 1), Some(column + 1))
-            );
-            assert_eq!(
-                (
-                    point.position().map(|p| p.line.get()),
-                    point.position().map(|p| p.column.get())
-                ),
-                (
-                    located.position().map(|p| p.line.get()),
-                    located.position().map(|p| p.column.get())
-                )
-            );
-            assert_eq!(
-                point.span().expect("located diagnostic").start(),
-                point.span().expect("located diagnostic").end()
+                index.position_of(span.start()),
+                expected_physical_position(fixture.source(), span.start()),
+                "{}: {}",
+                fixture.path().display(),
+                diagnostic.code,
             );
         }
-        let end = fixture.source().len();
-        let eof = DiagnosticLocation::from_offset_in_source(end, fixture.source())
-            .expect("zero-width EOF location is legitimate");
-        assert_eq!(eof.span().expect("located diagnostic").start(), end);
-        assert_eq!(
-            eof.span().expect("located diagnostic").start(),
-            eof.span().expect("located diagnostic").end()
-        );
-        assert!(DiagnosticLocation::from_offset_in_source(end + 1, fixture.source()).is_err());
-        assert!(DiagnosticLocation::from_offsets_in_source(1, 0, fixture.source()).is_err());
-        assert!(DiagnosticLocation::from_offsets_in_source(0, end + 1, fixture.source()).is_err());
         let rendered: Vec<_> = talkbank_transform::render_text_and_ansi_diagnostics(
-            talkbank_model::enhance_errors_with_index(&original, &index),
+            talkbank_model::enhance_errors_with_source(
+                &original,
+                fixture.source(),
+                talkbank_model::SourceName::of_path(fixture.path()),
+            ),
         )
         .collect();
         assert_eq!(original.len(), rendered.len());
@@ -3842,20 +3615,7 @@ fn spec_diagnostics_preserve_meaning_and_gain_source_coordinates() {
         }
     }
     assert!(
-        invalid_contexts.is_empty(),
-        "raw diagnostic contexts must be snippet-relative:\n{}",
-        invalid_contexts.into_iter().collect::<Vec<_>>().join("\n"),
-    );
-    assert!(
         rendered_count > 0 && labeled_count > 0,
         "specs must witness both primary and labeled diagnostics"
-    );
-    assert!(
-        projected_labels > 0 && projected_large_contexts > 0,
-        "specs must witness label rebasing and independently indexed long snippets"
-    );
-    assert!(
-        rebased_diagnostics > 0,
-        "specs must exercise document translation"
     );
 }

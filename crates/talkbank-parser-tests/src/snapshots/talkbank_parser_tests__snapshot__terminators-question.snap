@@ -228,8 +228,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "interruptedquestion"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "interruptedquestion"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -285,8 +289,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -375,8 +383,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "self_interrupted_question"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "self_interrupted_question"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -410,8 +422,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -544,8 +560,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "trailing_off_question"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "trailing_off_question"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -601,8 +621,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "exclamation"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "exclamation"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -658,8 +682,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "brokenquestion"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "brokenquestion"
+              }
+            }
           }
         },
         "speaker": "MOT"

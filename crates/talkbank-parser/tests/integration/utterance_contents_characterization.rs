@@ -45,11 +45,10 @@
 //! - A valid CA intonation utterance (`corpus/reference/ca/intonation.cha`)
 //!   carries a trailing standalone `Separator` content item after its words.
 //!   This exercises the `Present(Separator)` arm.
-//! - A malformed utterance with a stray `[` fragment in the middle of the words
-//!   (`one [x foo two .`) produces a parser `ERROR` node directly under
-//!   `contents`; the contents walk routes it through `analyze_word_error`,
-//!   emitting exactly one `E375` "Could not parse bracket annotation" at the
-//!   fragment span. This exercises the `Error(node)` arm.
+//! - A malformed utterance with an unclosed `[x` in the middle of the words
+//!   (`one [x foo two .`) produces a parser `ERROR` node under `contents`,
+//!   reported as exactly one `E316` over the unclosed stretch. This exercises
+//!   the `Error(node)` arm.
 
 use talkbank_model::model::{Utterance, UtteranceContent};
 
@@ -57,9 +56,8 @@ use crate::common::SourceObservation;
 
 /// A `*CHI:` utterance whose `[x` repetition-count annotation is malformed (a
 /// space sits between the word and the bracket, and the count is non-numeric).
-/// Tree-sitter recovers by emitting an `ERROR` node holding the whitespace plus
-/// the `left_bracket` as a DIRECT child of the `contents` node, so it reaches
-/// `parse_main_tier_contents`'s error branch (`analyze_word_error`). Inline
+/// The `[x` lexes as an unknown code's marker that finds no `]` on its line,
+/// so Tree-sitter's recovery leaves an `ERROR` node in the contents. Inline
 /// input (not a new `.cha`), matching the established migration-test shape.
 const MALFORMED_BRACKET: &str = "@UTF8\n@Begin\n*CHI:\tone [x foo two .\n@End\n";
 
@@ -162,11 +160,12 @@ fn valid_intonation_contents_carry_trailing_separator_item() {
     );
 }
 
-/// Guards: Bracket recovery retains surrounding words and the diagnostic extent.
+/// Guards: Unclosed-bracket recovery retains the word before it and the diagnostic extent.
 /// Kind: boundary
 /// Not a type: Source-bound extraction retains tree identity and lexical ranges before closed model
-///   variants represent the decoded alternatives. The raw stray opening bracket must report one
-///   E316 at bytes twenty-two through twenty-four while preserving all four surrounding words.
+///   variants represent the decoded alternatives. The unclosed `[x foo two` must report one E316
+///   from byte twenty-three while the word before it parses. Since 2026-12-10 the grammar lexes
+///   `[x` as an unknown code's marker, so the stretch runs to the terminator, not one byte.
 /// State: [native-parser-embedded-bytes]
 /// Concurrency: [parser-findings-owned]
 #[test]
@@ -180,11 +179,11 @@ fn malformed_bracket_fragment_preserves_the_structural_recovery_span() {
         diags,
         vec![(
             "E316".to_string(),
-            22,
-            24,
-            "Unparsable content: '['".to_string(),
+            23,
+            34,
+            "Unparsable content: '[x foo two'".to_string(),
         )],
-        "malformed bracket fragment must emit exactly one E316 at span (22..24)"
+        "malformed bracket fragment must emit exactly one E316 at span (23..34)"
     );
 
     // The surrounding words still parse into the model: the ERROR fragment does
@@ -196,12 +195,9 @@ fn malformed_bracket_fragment_preserves_the_structural_recovery_span() {
         content_tags(first),
         vec![
             "Word(one)",
-            "other:Unreadable(UnreadableContent { text: \"[\", location: Located(Span { start: 23, end: 24 }) })",
-            "Word(x)",
-            "Word(foo)",
-            "Word(two)"
+            "other:Unreadable(UnreadableContent { text: \"[x foo two\", location: Located(Span { start: 23, end: 33 }) })",
         ],
-        "the four words around the stray bracket fragment must all parse, and the fragment is kept"
+        "the word before the unclosed bracket parses, and the unclosed stretch is kept"
     );
 }
 

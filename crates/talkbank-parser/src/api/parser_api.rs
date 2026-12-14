@@ -24,7 +24,7 @@ use talkbank_model::model::{
     IDHeader, IntTier, MainTier, MorTier, MorWord, ParticipantEntry, PhoTier, PhoWord, SinTier,
     SitTier, SpaTier, Utterance, WorTier, Word,
 };
-use talkbank_model::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use talkbank_model::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use talkbank_model::{FragmentFindings, FragmentSemanticContext, ParseOutcome, ParserBackend};
 
 use super::parser_impl::{
@@ -44,7 +44,6 @@ fn reject_item_shape<T>(
     errors.report(ParseError::new(
         ErrorCode::InvalidWordFormat,
         DiagnosticLocation::from_offsets(0, input.len()),
-        ErrorContext::new(input, talkbank_model::Span::new(0, input.len()), input),
         message,
     ));
     ParseOutcome::rejected()
@@ -54,26 +53,17 @@ fn reject_item_shape<T>(
 /// caller did not supply.
 ///
 /// Runs over the INPUT-relative tier, before the fragment source rebases it,
-/// so the word's location is already a snippet coordinate and the sink does
+/// so the word's location is already an input coordinate and the sink does
 /// the one move into the caller's document. The shorthand's presence rejects
-/// the fragment; the snippet is quoted only for a located word (every
-/// tree-sitter word is).
+/// the fragment.
 fn report_context_dependent_main_tier_error(
     errors: &impl ErrorSink,
-    input: &str,
     location: talkbank_model::Location,
 ) {
-    let context = location.span().and_then(|span| {
-        input
-            .get(span.to_range())
-            .map(|found| ErrorContext::new(input, span, found))
-    });
-
     errors.report(
         ParseError::new(
             ErrorCode::InvalidWordFormat,
             DiagnosticLocation::from(location),
-            context,
             "Main-tier fragment requires file context to interpret CA omission shorthand",
         )
         .with_suggestion(
@@ -201,7 +191,7 @@ impl ParserBackend for TreeSitterParser {
             .and_then(|main| match context.interpret_main_tier(main) {
                 Ok(main) => fragment_source.rebase_reporting(main, errors),
                 Err(location) => {
-                    report_context_dependent_main_tier_error(&adjusting_sink, input, location);
+                    report_context_dependent_main_tier_error(&adjusting_sink, location);
                     ParseOutcome::rejected()
                 }
             })
@@ -240,7 +230,7 @@ impl ParserBackend for TreeSitterParser {
             .and_then(|single| match single.interpret_omissions(context) {
                 Ok(utterance) => fragment_source.rebase_reporting(utterance, errors),
                 Err(location) => {
-                    report_context_dependent_main_tier_error(&adjusting_sink, input, location);
+                    report_context_dependent_main_tier_error(&adjusting_sink, location);
                     ParseOutcome::rejected()
                 }
             })

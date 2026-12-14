@@ -1,12 +1,11 @@
 //! Quotation diagnostics justified by delimiter nodes in a recovery subtree.
 //! Only a producer-issued unbalanced-delimiter finding can emit the diagnostic.
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ParseError};
 use crate::node_types::{
     LEFT_DOUBLE_QUOTE as LEFT_DOUBLE_QUOTE_NODE, RIGHT_DOUBLE_QUOTE as RIGHT_DOUBLE_QUOTE_NODE,
 };
 use crate::parser::node_span::span_of;
-use talkbank_model::chars::{LEFT_DOUBLE_QUOTE, RIGHT_DOUBLE_QUOTE};
 use tree_sitter::Node;
 
 /// Result of scanning the structured quotation delimiters inside one recovery
@@ -46,15 +45,13 @@ enum UnpairedQuotationDelimiter {
 
 impl UnbalancedQuotationDelimiter {
     /// Consume the structural finding into its E242 diagnostic.
-    pub(crate) fn into_diagnostic(self, source: &str) -> ParseError {
-        let (found, message, suggestion) = match self.delimiter {
+    pub(crate) fn into_diagnostic(self) -> ParseError {
+        let (message, suggestion) = match self.delimiter {
             UnpairedQuotationDelimiter::Closing => (
-                RIGHT_DOUBLE_QUOTE,
                 "Quotation end (U+201D) without an earlier quotation begin (U+201C)",
                 "Add the opening curly double quote (U+201C), or remove the unmatched closing quote",
             ),
             UnpairedQuotationDelimiter::Opening => (
-                LEFT_DOUBLE_QUOTE,
                 "Quotation begin (U+201C) without a later quotation end (U+201D)",
                 "Close the quotation with a curly double quote (U+201D)",
             ),
@@ -63,7 +60,6 @@ impl UnbalancedQuotationDelimiter {
         ParseError::new(
             ErrorCode::UnbalancedQuotation,
             DiagnosticLocation::new(span),
-            ErrorContext::new(source, span, found),
             message,
         )
         .with_suggestion(suggestion)

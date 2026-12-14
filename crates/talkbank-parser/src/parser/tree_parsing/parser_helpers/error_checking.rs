@@ -5,7 +5,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ParseError};
 use crate::generated_views::{
     HeaderSepNode, LanguageNode, SourceBindingError, TabNode, ValueHeaderSepNode,
 };
@@ -18,7 +18,7 @@ use crate::parser::tree_parsing::helpers::ReadableRecovery;
 
 /// Admit a header separator's generated MISSING-tab slot before diagnosing it.
 /// Other missing tokens remain the generic recovery backstop's responsibility.
-fn missing_header_tab_error(node: LanguageNode<'_>, source: &str) -> Option<ParseError> {
+fn missing_header_tab_error(node: LanguageNode<'_>) -> Option<ParseError> {
     let parent = same_tree(node, node.node().parent()?)?;
     // Both separator rules have one TAB position. Its actual MISSING
     // native child and declared parent already establish that position.
@@ -34,7 +34,6 @@ fn missing_header_tab_error(node: LanguageNode<'_>, source: &str) -> Option<Pars
         ParseError::new(
             ErrorCode::SyntaxError,
             DiagnosticLocation::new(span_of(missing)),
-            ErrorContext::new(source, span_of(missing), "header separator"),
             "Header colon must be followed by a TAB; tree-sitter inserted the missing separator",
         )
         .with_suggestion("Insert a TAB immediately after the header colon"),
@@ -160,13 +159,12 @@ impl ErrorSite<'_> {
         if let QuotationDelimiterScan::Unbalanced(finding) =
             scan_quotation_delimiters(self.0.node())
         {
-            return finding.into_diagnostic(source);
+            return finding.into_diagnostic();
         }
 
         let Some(readable) = ReadableRecovery::admit(self.0.node(), source) else {
             return crate::parser::typed_cst::cst_failure_diagnostic(
                 self.0.node(),
-                source,
                 SourceBindingError::InvalidRange,
             );
         };
@@ -178,7 +176,6 @@ impl ErrorSite<'_> {
             // producer fault, not a stretch.
             None => crate::parser::typed_cst::cst_failure_diagnostic(
                 self.0.node(),
-                source,
                 SourceBindingError::InvalidRange,
             ),
         }
@@ -194,14 +191,13 @@ fn missing_diagnostic(admitted: LanguageNode<'_>, source: &str) -> Option<ParseE
     {
         return None;
     }
-    if let Some(error) = missing_header_tab_error(admitted, source) {
+    if let Some(error) = missing_header_tab_error(admitted) {
         return Some(error);
     }
     Some(
         ParseError::new(
             ErrorCode::MissingRequiredElement,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), ""),
             format!(
                 "Missing required '{}': the document is incomplete here and was only \
                  parsed via tree-sitter recovery (recovery is not validity)",

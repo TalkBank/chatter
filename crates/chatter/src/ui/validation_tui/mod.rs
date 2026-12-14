@@ -500,7 +500,10 @@ mod tests {
             status: FileStatus::InternalFailure {
                 failure,
                 attempt: talkbank_transform::validation_runner::FailedAttempt::Validation {
-                    source: "é🙂".to_owned(),
+                    source: talkbank_model::NamedSource::new(
+                        talkbank_model::SourceName::new("sample.cha"),
+                        "é🙂".to_owned(),
+                    ),
                 },
             },
             cache: talkbank_transform::CacheUse::NotConsulted,

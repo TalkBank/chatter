@@ -152,7 +152,7 @@ fn schema_url_prints_canonical_url_only() -> Result<(), TestError> {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "https://talkbank.org/schemas/v0.2/chat-file.json",
+            "https://talkbank.org/schemas/v0.3/chat-file.json",
         ))
         .stdout(predicate::str::contains("\"$defs\"").not());
     Ok(())

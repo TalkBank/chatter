@@ -236,6 +236,10 @@ pub(crate) const DIRECT_MAPPINGS: &[(ErrorCode, CheckErrorNumber)] = &[
         CheckErrorNumber::literal(17),
     ), // Unknown dependent tier
     (ErrorCode::UnsupportedOption, CheckErrorNumber::literal(11)), // Symbol not in depfile
+    (
+        ErrorCode::BracketInFreeTextHeader,
+        CheckErrorNumber::literal(11),
+    ), // A bracketed token in a free-text header is an undeclared code
     // -- Temporal errors --
     (ErrorCode::InvalidMediaBullet, CheckErrorNumber::literal(89)), // Wrong chars in bullet
     (ErrorCode::InvalidTimestamp, CheckErrorNumber::literal(90)),   // Illegal time in bullet

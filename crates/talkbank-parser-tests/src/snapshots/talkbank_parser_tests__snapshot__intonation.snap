@@ -427,14 +427,18 @@ expression: snapshot
               "type": "word"
             }
           ],
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
+          },
           "linkers": [
             {
               "type": "no_break_tcu_continuation"
             }
-          ],
-          "terminator": {
-            "type": "period"
-          }
+          ]
         },
         "speaker": "LSN"
       }
@@ -518,14 +522,18 @@ expression: snapshot
               "type": "word"
             }
           ],
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
+          },
           "linkers": [
             {
               "type": "tcu_continuation"
             }
-          ],
-          "terminator": {
-            "type": "period"
-          }
+          ]
         },
         "speaker": "LSN"
       }

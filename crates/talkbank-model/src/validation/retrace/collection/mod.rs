@@ -20,7 +20,7 @@ pub fn collect_retrace_checks(main_tier: &MainTier) -> (Vec<LeafKind>, Vec<Retra
         collect(item.structure(), &mut leaf_kinds, &mut retrace_checks);
     }
 
-    if main_tier.content.terminator.is_some() {
+    if !main_tier.content.ending.is_unterminated() {
         leaf_kinds.push(LeafKind::Terminator);
     }
 

@@ -285,18 +285,12 @@ impl<'tokens, 'source> DiagnosedTextTierTokens<'tokens, 'source> {
     ) -> talkbank_model::ParseOutcome<Self> {
         use talkbank_model::ParseOutcome;
         let mut admitted = ParseOutcome::Parsed(());
-        let source = selected.source();
         for (token, span) in selected.located() {
             if let Some(context) = token.error_context() {
                 admitted = ParseOutcome::Rejected;
                 errors.report(talkbank_model::ParseError::new(
                     talkbank_model::ErrorCode::UnparsableContent,
                     talkbank_model::DiagnosticLocation::from_offsets(span.start, span.end),
-                    talkbank_model::ErrorContext::new(
-                        source,
-                        talkbank_model::Span::new(span.start, span.end),
-                        "dependent_content",
-                    ),
                     context,
                 ));
             } else if let Token::MediaBullet { bullet } = token
@@ -309,11 +303,6 @@ impl<'tokens, 'source> DiagnosedTextTierTokens<'tokens, 'source> {
                 errors.report(talkbank_model::ParseError::new(
                     talkbank_model::ErrorCode::InvalidMediaBullet,
                     talkbank_model::DiagnosticLocation::from_offsets(span.start, span.end),
-                    talkbank_model::ErrorContext::new(
-                        source,
-                        talkbank_model::Span::new(span.start, span.end),
-                        "",
-                    ),
                     message,
                 ));
             }

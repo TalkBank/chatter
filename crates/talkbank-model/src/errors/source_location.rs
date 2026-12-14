@@ -99,30 +99,6 @@ impl LineColumn {
             column: NonZeroUsize::MIN.saturating_add(column),
         }
     }
-
-    /// The line and column of byte `offset` in `source`.
-    ///
-    /// Performs an allocation-free scan of physical lines. There
-    /// is no address-keyed cache: a buffer can be edited or reused between calls.
-    /// For repeated lookups, build one [`crate::SourceIndex`] and use its
-    /// `line_col_of` method (zero-indexed), or enrich a batch of diagnostics.
-    /// An offset past the end of `source` keeps counting columns on the last
-    /// line, so callers with untrusted offsets bound them first.
-    #[must_use]
-    pub fn of_offset(offset: usize, source: &str) -> Self {
-        let mut line = NonZeroUsize::MIN;
-        let mut line_start = 0;
-        for physical in super::physical_lines::PhysicalLines::new(source)
-            .skip(1)
-            .take_while(|physical| physical.start() <= offset)
-        {
-            line = line.saturating_add(1);
-            line_start = physical.start();
-        }
-        // `offset >= line_start` here, and adding one makes it nonzero.
-        let column = NonZeroUsize::MIN.saturating_add(offset.saturating_sub(line_start));
-        Self { line, column }
-    }
 }
 
 /// Where a diagnostic points: a byte span in the source (with its line and
@@ -227,31 +203,6 @@ impl From<DiagnosticLocation> for DiagnosticLocationWire {
     }
 }
 
-/// Errors for source-based location construction.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, thiserror::Error,
-)]
-pub enum SourceLocationError {
-    /// A byte offset exceeds the source text length.
-    #[error("offset {offset} is out of bounds for source length {source_len}")]
-    OffsetOutOfBounds {
-        /// The out-of-bounds byte offset.
-        offset: usize,
-        /// Length of the source text.
-        source_len: usize,
-    },
-    /// A byte span is invalid for the given source text.
-    #[error("span {start}..{end} is invalid for source length {source_len}")]
-    SpanOutOfBounds {
-        /// Start byte offset of the span.
-        start: usize,
-        /// End byte offset of the span.
-        end: usize,
-        /// Length of the source text.
-        source_len: usize,
-    },
-}
-
 impl DiagnosticLocation {
     /// A location at a byte span, without line/column information.
     #[must_use]
@@ -278,42 +229,6 @@ impl DiagnosticLocation {
     #[must_use]
     pub const fn from_offsets(start: usize, end: usize) -> Self {
         Self::new(Span::new(start, end))
-    }
-
-    /// A location at a byte offset of `source`, with its line and column.
-    ///
-    /// Returns an error when `offset` is out of bounds for `source`.
-    pub fn from_offset_in_source(offset: usize, source: &str) -> Result<Self, SourceLocationError> {
-        if offset > source.len() {
-            return Err(SourceLocationError::OffsetOutOfBounds {
-                offset,
-                source_len: source.len(),
-            });
-        }
-        Ok(Self::known_at(
-            Span::at(offset),
-            LineColumn::of_offset(offset, source),
-        ))
-    }
-
-    /// A location at a byte range of `source`, with its start's line and column.
-    ///
-    /// Returns an error when the range is inverted or out of bounds for `source`.
-    pub fn from_offsets_in_source(
-        start: usize,
-        end: usize,
-        source: &str,
-    ) -> Result<Self, SourceLocationError> {
-        match Span::try_new(start, end) {
-            Ok(span) if end <= source.len() => {
-                Ok(Self::known_at(span, LineColumn::of_offset(start, source)))
-            }
-            Ok(_) | Err(_) => Err(SourceLocationError::SpanOutOfBounds {
-                start,
-                end,
-                source_len: source.len(),
-            }),
-        }
     }
 
     /// A zero-width location at a single byte offset (no line/column).
@@ -416,39 +331,6 @@ impl From<Severity> for miette::Severity {
             Severity::Error => Self::Error,
             Severity::Warning => Self::Warning,
         }
-    }
-}
-
-#[cfg(test)]
-mod source_identity_tests {
-    use super::LineColumn;
-    use std::num::NonZeroUsize;
-
-    fn at(line: usize, column: usize) -> Result<LineColumn, Box<dyn std::error::Error>> {
-        Ok(LineColumn {
-            line: NonZeroUsize::new(line).ok_or("test line is nonzero")?,
-            column: NonZeroUsize::new(column).ok_or("test column is nonzero")?,
-        })
-    }
-
-    /// Guards: Editing a reused allocation changes the line position derived from its current
-    ///   bytes.
-    /// Kind: boundary
-    /// Not a type: `LineColumn` pairs nonzero coordinates and `DiagnosticLocation` admits tagged spans
-    ///   through a private wire type. Allocation identity cannot certify immutable source content
-    ///   across separate raw calls.
-    /// State: none
-    /// Concurrency: none
-    #[test]
-    fn edited_source_at_same_address_does_not_reuse_stale_line_positions()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let mut source = String::from("a\nbc");
-        let address = source.as_ptr();
-        assert_eq!(LineColumn::of_offset(3, &source), at(2, 2)?);
-        source.replace_range(.., "ab\nc");
-        assert_eq!(source.as_ptr(), address);
-        assert_eq!(LineColumn::of_offset(3, &source), at(2, 1)?);
-        Ok(())
     }
 }
 

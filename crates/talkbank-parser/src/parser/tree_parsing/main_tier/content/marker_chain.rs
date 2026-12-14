@@ -55,7 +55,7 @@ use super::super::annotations::ParsedAnnotation;
 use super::group::convert_to_group_content;
 
 /// Only these source constructs can start a scoped-marker chain.
-pub(super) enum MarkerSeed {
+pub(crate) enum MarkerSeed {
     Word(Box<Word>),
     ReplacedWord(Box<ReplacedWord>),
     Group(Group),

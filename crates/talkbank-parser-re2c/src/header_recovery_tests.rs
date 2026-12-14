@@ -449,8 +449,10 @@ fn metadata_headers_types_mutations_detect_faults_through_isolated_headers()
             let Some(types) = node.typed::<TypesHeaderNode>() else {
                 continue;
             };
-            let view = talkbank_parser::generated_views::types_header::SourceView::of(types)
-                .map_err(|fault| format!("types placement: {fault:?}"))?;
+            let mut cursor = types.raw_node().walk();
+            let view =
+                talkbank_parser::generated_views::types_header::SourceView::of(types, &mut cursor)
+                    .map_err(|fault| format!("types placement: {fault:?}"))?;
             let fields = view.body().part2().ok_or("expected control types fields")?;
             let SourceMember::Present(design) = fields.types_design() else {
                 return Err("missing control design".into());

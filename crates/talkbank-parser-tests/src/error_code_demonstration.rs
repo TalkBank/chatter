@@ -87,8 +87,10 @@ const RULES: &str = Area::Rules.root();
 // E331 joined on 2026-11-25 and left on 2026-11-28: three files cut off in a
 // last line with no `@End` (spec/rules/E502/) claim it, where Tree-sitter's
 // recovery still names an unexpected node.
+// E207 left on 2026-12-10, when unknown bracketed codes became a grammar
+// node the main-tier pass refuses with it.
 const UNDEMONSTRATED: &[&str] = &[
-    "E202", "E207", "E231", "E301", "E302", "E309", "E319", "E404", "E505", "E602", "E759",
+    "E202", "E231", "E301", "E302", "E309", "E319", "E404", "E505", "E602",
 ];
 
 /// Codes the registry calls `not_implemented` whose variant production code

@@ -19,21 +19,23 @@ use super::{BulletTextNode, inline_bullet::parse_inline_bullet, inline_pic::pars
 /// The generated choices own text/bullet/picture dispatch and each nested
 /// group's trailing spaces. Recovery slots and displaced sinks remain visible;
 /// a typed carrier does not certify that its children are free of recovery.
-pub fn parse_bullet_content(
-    typed: BulletTextNode<'_, '_>,
+pub fn parse_bullet_content<'tree>(
+    typed: BulletTextNode<'tree, '_>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> Result<ParseOutcome<BulletContent>, crate::CstFailure> {
     let mut sink = SegmentSink {
         errors,
         segments: ParseOutcome::Parsed(SmallVec::new()),
     };
     match typed {
-        BulletTextNode::Text(node) => sink.visit_text(node)?,
+        BulletTextNode::Text(node) => sink.visit_text(node, cursor)?,
         BulletTextNode::Pictures(node) => {
             const RULE: &str = "text_with_bullets_and_pics";
-            let view = crate::generated_views::text_with_bullets_and_pics::SourceView::of(node)
-                .map_err(crate::CstFailure::from)?;
-            sink.visit(view.walk(), RULE)?;
+            let view =
+                crate::generated_views::text_with_bullets_and_pics::SourceView::of(node, cursor)
+                    .map_err(crate::CstFailure::from)?;
+            sink.visit(view.walk(), RULE, cursor)?;
         }
     }
     Ok(sink
@@ -45,12 +47,13 @@ pub fn parse_bullet_content(
 pub(crate) fn inspect_bullet_text<'tree>(
     typed: SourceBound<'tree, '_, TextWithBulletsNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> Result<(), crate::CstFailure> {
     SegmentSink {
         errors,
         segments: InspectSegments,
     }
-    .visit_text(typed)
+    .visit_text(typed, cursor)
 }
 
 trait Segments {
@@ -89,17 +92,19 @@ impl<E: ErrorSink, S: Segments> SegmentSink<'_, E, S> {
     fn visit_text<'tree>(
         &mut self,
         node: SourceBound<'tree, '_, TextWithBulletsNode<'tree>>,
+        cursor: &mut tree_sitter::TreeCursor<'tree>,
     ) -> Result<(), crate::CstFailure> {
         const RULE: &str = "text_with_bullets";
-        let view = crate::generated_views::text_with_bullets::SourceView::of(node)
+        let view = crate::generated_views::text_with_bullets::SourceView::of(node, cursor)
             .map_err(crate::CstFailure::from)?;
-        self.visit(view.walk(), RULE)
+        self.visit(view.walk(), RULE, cursor)
     }
 
-    fn visit<R>(
+    fn visit<'tree, R>(
         &mut self,
-        walk: &SourceWalk<'_, '_, R>,
+        walk: &SourceWalk<'tree, '_, R>,
         rule: &'static str,
+        cursor: &mut tree_sitter::TreeCursor<'tree>,
     ) -> Result<(), crate::CstFailure> {
         for &(child, placement) in walk.children() {
             match placement {
@@ -108,11 +113,11 @@ impl<E: ErrorSink, S: Segments> SegmentSink<'_, E, S> {
                         continue;
                     }
                     if child.raw_node().is_missing() {
-                        self.missing(child.raw_node(), child.source());
+                        self.missing(child.raw_node());
                     } else if let Some(text) = child.typed::<TextSegmentNode>() {
                         self.text(text);
                     } else if let Some(bullet) = child.typed::<BulletNode>() {
-                        self.bullet(bullet)?;
+                        self.bullet(bullet, cursor)?;
                     } else if let Some(picture) = child.typed::<InlinePicNode>() {
                         self.picture(picture);
                     } else if child.typed::<ContinuationNode>().is_some() {
@@ -142,8 +147,8 @@ impl<E: ErrorSink, S: Segments> SegmentSink<'_, E, S> {
         Ok(())
     }
 
-    fn missing(&mut self, node: Node<'_>, source: &str) {
-        check_not_missing(node, source, self.errors, "bullet_content");
+    fn missing(&mut self, node: Node<'_>) {
+        check_not_missing(node, self.errors, "bullet_content");
         self.segments.reject();
     }
 
@@ -166,8 +171,9 @@ impl<E: ErrorSink, S: Segments> SegmentSink<'_, E, S> {
     fn bullet<'tree>(
         &mut self,
         typed: SourceBound<'tree, '_, BulletNode<'tree>>,
+        cursor: &mut tree_sitter::TreeCursor<'tree>,
     ) -> Result<(), crate::CstFailure> {
-        let bullet = parse_inline_bullet(typed, self.errors)?;
+        let bullet = parse_inline_bullet(typed, self.errors, cursor)?;
         self.segments.keep(|| match bullet {
             ParseOutcome::Parsed((start, end)) => BulletContentSegment::bullet(start, end),
             ParseOutcome::Rejected => {

@@ -140,7 +140,7 @@ impl<'a> MorAlignmentInput<'a> {
     }
 
     fn terminator_mismatch(&self) -> Option<TerminatorMismatch<'_, 'a>> {
-        let main = self.main.content.terminator.as_ref()?;
+        let main = self.main.content.ending.terminator()?;
         // One canonical spelling per variant. Geometry is not spelling.
         (!main.semantic_eq(&self.mor.terminator))
             .then_some(TerminatorMismatch { input: self, main })

@@ -1,6 +1,6 @@
 //! Admission and internal-failure reporting for source-bound CST views.
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     Bound, ConcreteKind, FromKind, Generated, KindNode, LanguageNode, PlacedWalk, RuleParent,
     SourceBindingError, SourceBound, SourceSelectedMember, SourceSlice,
@@ -145,24 +145,6 @@ pub(in crate::parser) fn required_view_slice<'tree, 'source>(
     }
 }
 
-/// Optional positions keep absence distinct from native recovery.
-pub(in crate::parser) fn optional_view_member<'tree, 'source, T>(
-    member: crate::generated_views::SourceMember<'tree, 'source>,
-    rule: &'static str,
-    position: &'static str,
-) -> Result<Option<SourceBound<'tree, 'source, T>>, CstFailure>
-where
-    T: BoundKind<'tree>,
-{
-    use crate::generated_views::SourceMember;
-    match member {
-        SourceMember::Absent => Ok(None),
-        selected @ (SourceMember::Present(_) | SourceMember::Missing(_)) => {
-            required_view_member(selected, rule, position).map(Some)
-        }
-    }
-}
-
 /// Only walked trees with all required placements and no native errors
 /// enter the clean lowering path. A walk over a native ERROR has another
 /// origin type and cannot be offered here.
@@ -245,13 +227,12 @@ impl ReportedCstFailure {
     /// Report a producer fault before issuing the evidence that stops lowering.
     pub(in crate::parser) fn report(
         node: tree_sitter::Node<'_>,
-        source: &str,
         fault: impl Into<CstFailure>,
         errors: &impl ErrorSink,
     ) -> Self {
         Self(talkbank_model::RecoveryFinding::report_refusal(
             errors,
-            cst_failure_diagnostic(node, source, fault),
+            cst_failure_diagnostic(node, fault),
         ))
     }
 
@@ -265,33 +246,29 @@ impl ReportedCstFailure {
 pub(in crate::parser) fn report_admission<T>(
     result: Result<T, CstFailure>,
     node: tree_sitter::Node<'_>,
-    source: &str,
     errors: &impl ErrorSink,
 ) -> Result<T, ReportedCstFailure> {
-    result.map_err(|fault| ReportedCstFailure::report(node, source, fault, errors))
+    result.map_err(|fault| ReportedCstFailure::report(node, fault, errors))
 }
 
 /// Report producer failure at the boundary that still owns the source node.
 pub(in crate::parser) fn report_cst_failure(
     node: tree_sitter::Node<'_>,
-    source: &str,
     error: impl Into<CstFailure>,
     errors: &impl ErrorSink,
 ) {
-    errors.report(cst_failure_diagnostic(node, source, error));
+    errors.report(cst_failure_diagnostic(node, error));
 }
 
 /// Build producer-failure evidence for non-streaming admission boundaries.
 pub(in crate::parser) fn cst_failure_diagnostic(
     node: tree_sitter::Node<'_>,
-    source: &str,
     error: impl Into<CstFailure>,
 ) -> ParseError {
     let error = error.into();
     ParseError::new(
         ErrorCode::InternalError,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(source, span_of(node), node.kind()),
         error.to_string(),
     )
 }

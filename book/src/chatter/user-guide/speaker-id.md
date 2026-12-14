@@ -43,7 +43,9 @@ These are placeholder paths: establish source correspondence and speaker evidenc
 before using this operation on real inputs. Reference mode's single inserted
 identity is not a safe way to distinguish several non-anchor speakers.
 
-The default confidence threshold is two. No lexical information refuses;
+The default confidence threshold is two. It is hand-set: no session with
+independently known speakers has measured how often an automatic decision at
+that margin is wrong. No lexical information refuses;
 positive winner/zero runner-up is unbounded. Low confidence exits four without
 relabeled CHAT, and writes a pending entry when requested.
 Inspect the support counts and evidence rather than lowering a threshold just
@@ -133,9 +135,12 @@ No removed merge CLI or automatic two-pass orchestrator is implied.
 Both the reference anchor's bag of words and each input speaker's
 bag of words are built by walking the typed CHAT AST. Word leaves supply
 their model-owned `cleaned_text`; the matcher does not independently strip
-CHAT markup or run a parallel text parser. It trims each value, applies ASCII
-lowercasing, and retains only entirely ASCII-alphabetic tokens of at least
-two characters. Non-word items do not enter the bag.
+CHAT markup or run a parallel text parser. Each word's token is its lexical key,
+the model's one comparison rule for words (Unicode case folding, NFC, no key for
+`xxx`, `yyy` or `www`). A token counts only when it is made of letters and
+combining marks in any script, with at least one letter and at least two
+characters. Digits, apostrophes and other punctuation disqualify a word.
+Non-word items do not enter the bag.
 
 Comma, tag-question and vocative separators contribute no tokens. The reference
 separator control checks exact support counts and verifies that a stricter
@@ -148,14 +153,15 @@ eligibility rules apply to these originals as to other words. This policy is
 shared by reference and input speakers; it does not alter either transcript or
 claim that an ASR system necessarily preserves the spoken form.
 
-The ASCII restriction is a limitation of the matcher, not a CHAT validity rule:
-accented and non-Latin words are excluded. For example, the Mandarin reference
-transcript yields no lexical information even when compared with itself, and
-the operation refuses with `low_confidence` / `no_information`; it must not
-promote the first speaker in document order into an accepted identity match.
-Mixed-language speech is scored only on the eligible tokens, so inspect the
-reported token counts rather than treating a high score as multilingual evidence.
-Both sides use the same policy, and identification does not rewrite the input.
+The two-character minimum is hand-set and has not been measured. It drops
+one-letter English words (`a`, `I`) and, equally, one-character words in
+every script: in a Mandarin transcript `这`, `一` and `个` contribute nothing
+while `动物` and `今天` do. A transcript whose speakers use only one-character
+words still yields no lexical information, and the operation refuses with
+`low_confidence` / `no_information`; it must not promote the first speaker in
+document order into an accepted identity match. Mixed-language speech is
+scored on every eligible token, so inspect the reported token counts rather
+than treating a high score as multilingual evidence.
 
 ### Multiset Jaccard
 

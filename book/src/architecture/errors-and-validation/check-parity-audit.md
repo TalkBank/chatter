@@ -157,7 +157,7 @@ Fixture: `CHECK_018_id_speaker_not_in_participants.cha`. Chatter regression code
 
 ### CHECK 19: parity
 
-A token (here the retrace code '[/]') is immediately followed by a non-space, non-delimiter character with no space between (check.cpp:4590/4592); also fires for a time bullet glued to a word. Full CLAN message is two lines: 'Illegal use of delimiter in a word.' + 'Or a SPACE should be added after it.(19)'. Grounded also with a bullet glued to a word (u019d.cha). chatter rejects it with E757 (CodeGluedToFollowingContent), by span-adjacency on the retrace span, which covers the marker brackets. Wild-data impact: zero kept files.
+A token (here the retrace code '[/]') is immediately followed by a non-space, non-delimiter character with no space between (check.cpp:4590/4592); also fires for a time bullet glued to a word. Full CLAN message is two lines: 'Illegal use of delimiter in a word.' + 'Or a SPACE should be added after it.(19)'. Grounded also with a bullet glued to a word (u019d.cha). chatter rejects it with E757 (CodeGluedToNeighbour), by span-adjacency on the retrace span, which covers the marker brackets. Wild-data impact: zero kept files.
 
 Fixture: `CHECK_019_code_glued_to_word.cha`. Chatter regression codes: E757.
 
@@ -259,9 +259,9 @@ Fixture: `CHECK_035_time_duration_out_of_range.cha`. Chatter regression codes: E
 
 ### CHECK 36: parity
 
-Utterance-delimiter followed by more material on the main tier (check.cpp:4394/4396; DelFound set, then a non-bullet, non-[ token appears). E316 (unparsable/misplaced content) rejects the same shape.
+Utterance-delimiter followed by more material on the main tier (check.cpp:4394/4396; DelFound set, then a non-bullet, non-[ token appears). The main-tier pass refuses each item after the ending as E782 (item after the utterance's ending), the rule for this shape since 2026-12-10.
 
-Fixture: `CHECK_036_delimiter_not_at_end.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_036_delimiter_not_at_end.cha`. Chatter regression codes: E782.
 
 ### CHECK 37: parity
 
@@ -343,9 +343,9 @@ Exclusion reason: `CommentedOut`.
 
 ### CHECK 50: parity
 
-A second utterance delimiter after one was already found on a main tier (check.cpp:4351/4354/4554). E316 rejects 'hello . .'.
+A second utterance delimiter after one was already found on a main tier (check.cpp:4351/4354/4554). E782 rejects 'hello . .'.
 
-Fixture: `CHECK_050_redundant_delimiter.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_050_redundant_delimiter.cha`. Chatter regression codes: E782.
 
 ### CHECK 51: parity
 
@@ -355,9 +355,9 @@ Fixture: `CHECK_051_angle_without_square.cha`. Chatter regression codes: E342.
 
 ### CHECK 52: parity
 
-A postfix retrace has no preceding material. The grammar rejects it and source-bound recovery reports E316. Dedicated CHECK-style classification adds no validity enforcement.
+A postfix retrace has no preceding material. The main-tier pass refuses an annotation, retrace or replacement with no host as E759 (2026-12-09 host ruling; its own code since 2026-12-10).
 
-Fixture: `CHECK_052_retrace_without_text.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_052_retrace_without_text.cha`. Chatter regression codes: E759.
 
 ### CHECK 53: parity
 
@@ -465,15 +465,15 @@ Fixture: `CHECK_069_missing_utf8.cha`. Chatter regression codes: E503.
 
 ### CHECK 70: parity
 
-A speaker tier containing no text word (only delimiters/pauses/brackets and not the '0' placeholder) at tier end (check.cpp 4984, isTextFound never set). Fixture '*CHI:\t.'; chatter rejects with E342 for required-content recovery. A MISSING separator is not materialized to trigger E253/E306; authored separator-only turns retain those validation findings. SCOPE (2026-07-24, empirically verified live): CLAN 70 does NOT fire on pause-only ((.) .) or event-only (&=laughs .) utterances; both validators ACCEPT those shapes, so the old 'pause-only utterance' policy-gap framing was wrong.
+A speaker tier containing no text word (only delimiters/pauses/brackets and not the '0' placeholder) at tier end (check.cpp 4984, isTextFound never set). Fixture '*CHI:\t.'; since the lenient main-tier grammar the terminator is an ordinary contents item, so the tier lowers and the model's empty-utterance rule rejects it with E306, as the second parser and CHECK's intent do. SCOPE (2026-07-24, empirically verified live): CLAN 70 does NOT fire on pause-only ((.) .) or event-only (&=laughs .) utterances; both validators ACCEPT those shapes, so the old 'pause-only utterance' policy-gap framing was wrong.
 
-Fixture: `CHECK_070_no_text.cha`. Chatter regression codes: E342.
+Fixture: `CHECK_070_no_text.cha`. Chatter regression codes: E306.
 
 ### CHECK 70: parity
 
-An annotation-only utterance ([=! laughs] .) is rejected by structural recovery, E316 and E342. CHECK grounding emits 73 and 70. Pause-only and event-only utterances were separately accepted by both validators; this case does not establish their invalidity. No missing-terminator or missing-whitespace claim is inferred.
+An annotation-only utterance ([=! laughs] .) has no host for its annotation; the typed pass keeps the annotation as an unreadable stretch and reports E759. CHECK grounding emits 73 and 70. Pause-only and event-only utterances were separately accepted by both validators; this case does not establish their invalidity. No missing-terminator or missing-whitespace claim is inferred.
 
-Fixture: `CHECK_070_annotation_only_utterance.cha`. Chatter regression codes: E316, E342.
+Fixture: `CHECK_070_annotation_only_utterance.cha`. Chatter regression codes: E759.
 
 ### CHECK 71: parity
 
@@ -483,15 +483,15 @@ Fixture: `CHECK_071_retrace_after_pause.cha`. Chatter regression codes: E762.
 
 ### CHECK 72: parity
 
-A pause '(...)' or non-postcode '[...]' item appearing after the utterance delimiter (check.cpp 4740/4744). Fixture 'hey . (.)'; chatter rejects (unparsable content after terminator).
+A pause '(...)' or non-postcode '[...]' item appearing after the utterance delimiter (check.cpp 4740/4744). Fixture 'hey . (.)'; chatter refuses the pause as E782 (item after the utterance's ending).
 
-Fixture: `CHECK_072_pause_after_delim.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_072_pause_after_delim.cha`. Chatter regression codes: E782.
 
 ### CHECK 73: parity
 
-A bracketed code as the first item of a tier with nothing before it (also bullets not preceded by text; multiple sites: check.cpp 4045, 4781, 4861; CA sites 3030/3033 are #ifndef UNX). Fixture '[x 2] hey .'; chatter rejects it via E316 (grammar recovery). CLAN additionally emits (11). (E747 is BlankLineNotAllowed and is not the expectation here.) Additional leading-bullet grounding is owned by spec/rules/E770/README.md: simple, retraced-group, linker-prefixed and repeated leading bullets report E770; explicit-zero, event, pause and preceding-group-material controls do not. CHECK 21-Sep-2026 corroborates these shapes. Parse-recovered main tiers retain their parse diagnostic rather than an E770 absence claim. This row's bracket fixture alone does not prove every CHECK 73 site: empty inter-bullet scope and legacy multi-option behavior are not adjudicated by this fixture. They remain outside this finite baseline, not demonstrated validation defects or queued diagnostic-emulation work. A concrete independently justified CHAT requirement is needed to open a new obligation.
+A bracketed code as the first item of a tier with nothing before it (also bullets not preceded by text; multiple sites: check.cpp 4045, 4781, 4861; CA sites 3030/3033 are #ifndef UNX). Fixture '[x 2] hey .'; chatter rejects the retired count as E207, a bracketed code no rule reads where it stands (2026-12-10; E316 by grammar recovery before). CLAN additionally emits (11). (E747 is BlankLineNotAllowed and is not the expectation here.) Additional leading-bullet grounding is owned by spec/rules/E770/README.md: simple, retraced-group, linker-prefixed and repeated leading bullets report E770; explicit-zero, event, pause and preceding-group-material controls do not. CHECK 21-Sep-2026 corroborates these shapes. Parse-recovered main tiers retain their parse diagnostic rather than an E770 absence claim. This row's bracket fixture alone does not prove every CHECK 73 site: empty inter-bullet scope and legacy multi-option behavior are not adjudicated by this fixture. They remain outside this finite baseline, not demonstrated validation defects or queued diagnostic-emulation work. A concrete independently justified CHAT requirement is needed to open a new obligation.
 
-Fixture: `CHECK_073_bracket_first.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_073_bracket_first.cha`. Chatter regression codes: E207.
 
 ### CHECK 74: no_obligation
 
@@ -501,9 +501,9 @@ Exclusion reason: `CommentedOut`.
 
 ### CHECK 75: parity
 
-A postcode '[+ ...]' occurring before the utterance delimiter (check.cpp 4747). Fixture 'hey [+ exc] .'; chatter rejects (postcode only legal after terminator). The '.' after the postcode is in the stretch the grammar could not read, kept as the tier's unreadable ending, so it is not reported as a missing terminator (E305).
+A postcode '[+ ...]' occurring before the utterance delimiter (check.cpp 4747). Fixture 'hey [+ exc] .'; chatter refuses the postcode as E783 (a postcode with no terminator before it; ruling 2026-12-08). The '.' after it still ends the utterance, so no missing terminator (E305) is reported.
 
-Fixture: `CHECK_075_postcode_before_delim.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_075_postcode_before_delim.cha`. Chatter regression codes: E783.
 
 ### CHECK 76: no_obligation
 
@@ -611,9 +611,9 @@ Fixture: `CHECK_092_comma_no_space.cha`. Chatter regression codes: E749.
 
 ### CHECK 93: parity
 
-'[' immediately preceded by '>' or ']' with no space (check.cpp 4469/4472; CA start-marks site 3179 is #ifndef UNX). Fixture `<hey>[/] hey .`; CLAN also emits (161). chatter rejects via E316. (E747 is BlankLineNotAllowed and is not the expectation here.)
+'[' immediately preceded by '>' or ']' with no space (check.cpp 4469/4472; CA start-marks site 3179 is #ifndef UNX). Fixture `<hey>[/] hey .`; CLAN also emits (161). chatter rejects via E757. (E747 is BlankLineNotAllowed and is not the expectation here.)
 
-Fixture: `CHECK_093_bracket_no_space.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_093_bracket_no_space.cha`. Chatter regression codes: E757.
 
 ### CHECK 94: parity
 
@@ -649,9 +649,9 @@ Fixture: `CHECK_098_space_in_name.cha`. Chatter regression codes: E360.
 
 ### CHECK 99: parity
 
-Media file name ending with an extension: in old-format bullets (check.cpp 3925 via res==5, used here), in new-format path (3869), or on the @Media header (5589). Grounded via old-format bullet '\x15%snd:"test.wav"_100_200\x15'; chatter rejects the %snd bullet (E360). The @Media-header variant of (99) was not separately grounded.
+Media file name ending with an extension: in old-format bullets (check.cpp 3925 via res==5, used here), in new-format path (3869), or on the @Media header (5589). Grounded via old-format bullet '\x15%snd:"test.wav"_100_200\x15'. Since the lenient main-tier grammar the bullet is an item of contents and this malformed one is generic content recovery, reported as E316; the bullet's own E360 no longer names it. The file is still rejected. The @Media-header variant of (99) was not separately grounded.
 
-Fixture: `CHECK_099_extension_in_name.cha`. Chatter regression codes: E360.
+Fixture: `CHECK_099_extension_in_name.cha`. Chatter regression codes: E316.
 
 ### CHECK 100: parity
 
@@ -705,9 +705,9 @@ Fixture: `CHECK_107_triple_comma.cha`. Chatter regression codes: E258.
 
 ### CHECK 108: parity
 
-A postcode `[+ trn]` placed after the final time bullet leaves an ERROR node in the utterance, which the whole-tree recovery-node backstop surfaces as E316. CLAN rejects it (codes 108 and 112). CLAN CHECK 108 (co-emitted with 112).
+A postcode `[+ trn]` placed after the final time bullet. The main-tier pass refuses it as E782 (nothing follows the ending's bullet). CLAN rejects it (codes 108 and 112). CLAN CHECK 108 (co-emitted with 112).
 
-Fixture: `CHECK_108_postcode_after_bullet.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_108_postcode_after_bullet.cha`. Chatter regression codes: E782.
 
 ### CHECK 109: divergence
 
@@ -909,9 +909,9 @@ Fixture: `CHECK_140_mor_size_mismatch.cha`. Chatter regression codes: E705.
 
 ### CHECK 141: parity
 
-A [: text] replacement preceded by a group '>', another ']', nothing, a pause, or an &/+ form instead of exactly one plain word. chatter's grammar does not accept a replacement after a group, so it rejects at parse level (E316 on `<big dog> [: doggy]`); no dedicated code. Expected codes refreshed 2026-07-30 (E316, E747 -> E316): the 2026-07-29/30 stack (parse-taint cascade gate, finer recovery, specific codes) changed which codes fire; the fixture is still rejected.
+A [: text] replacement preceded by a group '>', another ']', nothing, a pause, or an &/+ form instead of exactly one plain word. Expected codes refreshed 2026-07-30 (E316, E747 -> E316) and 2026-12-10 (E316 -> E781): the main-tier pass now refuses a replacement after anything but a bare word as E781 (`<big dog> [: doggy]`). The bare group also draws E342 twice, once from the parser and once from the model, which this entry does not claim.
 
-Fixture: `CHECK_141_replacement_after_group.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_141_replacement_after_group.cha`. Chatter regression codes: E781.
 
 ### CHECK 142: parity
 
@@ -957,9 +957,9 @@ Fixture: `CHECK_148_media_space_before_comma.cha`. Chatter regression codes: non
 
 ### CHECK 149: parity
 
-A skip character other than space/comma/'<'/'>'/newline (e.g. an utterance terminator '.') sitting between a word and a following [...] code. Fixture 'dog . [: doggy] .' also draws CLAN (50) extra-delimiter noise; chatter rejects the same configuration as unparsable (E316 on '[: ...').
+A skip character other than space/comma/'<'/'>'/newline (e.g. an utterance terminator '.') sitting between a word and a following [...] code. Fixture 'dog . [: doggy] .' also draws CLAN (50) extra-delimiter noise; chatter refuses the replacement and the second terminator after the ending as E782.
 
-Fixture: `CHECK_149_char_before_code.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_149_char_before_code.cha`. Chatter regression codes: E782.
 
 ### CHECK 150: parity
 
@@ -1019,9 +1019,9 @@ Fixture: `CHECK_158_replacement_xxx.cha`. Chatter regression codes: E391.
 
 ### CHECK 159: parity
 
-A pause before its retrace marker is rejected by the grammar with E316. Canonical E375 pause-order controls retain valid marker-before-pause forms. No dedicated pause-order diagnostic or inferred missing-space advice is required.
+A retrace marker after a pause has no host, so the main-tier pass refuses it as E759. Canonical E375 pause-order controls retain valid marker-before-pause forms. No dedicated pause-order diagnostic or inferred missing-space advice is required.
 
-Fixture: `CHECK_159_pause_before_retrace.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_159_pause_before_retrace.cha`. Chatter regression codes: E759.
 
 ### CHECK 160: divergence
 
@@ -1031,9 +1031,9 @@ Fixture: `CHECK_160_space_in_angle.cha`. Chatter regression codes: none.
 
 ### CHECK 161: parity
 
-The grammar requires whitespace before a replacement. The glued fixture is rejected by E316; the spaced form remains legal. No replacement parser is reconstructed from recovery text.
+A replacement glued to its word (`word[: foo]`). The main-tier pass reports a bracketed code written against the item before it as E757 (bracketed code glued to its neighbour, since 2026-12-10); the spaced form remains legal.
 
-Fixture: `CHECK_161_no_space_before_replacement.cha`. Chatter regression codes: E316.
+Fixture: `CHECK_161_no_space_before_replacement.cha`. Chatter regression codes: E757.
 
 ## Stricter than CHECK
 

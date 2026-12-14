@@ -5,6 +5,7 @@ use talkbank_model::model::{Line, SemanticEq, TranscriptName};
 use talkbank_model::{ErrorCode, ErrorCollector};
 use talkbank_parser::TreeSitterParser;
 use talkbank_parser_tests::chat_corpus::ChatCorpus;
+use talkbank_parser_tests::from_source::SingleSpeaker;
 use talkbank_parser_tests::repo_paths::workspace_root;
 use talkbank_parser_tests::test_error::strict_parse;
 use talkbank_transform::join_retrace::{RetraceJoinScope, join_dangling_retraces};
@@ -406,4 +407,46 @@ fn rejected_bullets_refuse_retrace_join_without_source_loss() {
             before
         );
     }
+}
+
+/// Guards: a join keeps the previous tier's postcodes, before the
+///   successor's, and is refused when the successor has no terminator for
+///   them; the ending type made the earlier whole-ending replacement drop
+///   them silently.
+/// Kind: policy
+/// Not a type: which postcodes survive a join, and in what order, is the
+///   repair's choice; the ending type already makes the refused outcome
+///   (postcodes with no terminator) unrepresentable, so only the choice and
+///   the refusal are tested.
+/// State: [embedded-authored-chat]
+/// Concurrency: [immutable-input-owned-models]
+#[test]
+fn joins_keep_the_previous_postcodes_or_refuse() {
+    let parser = TreeSitterParser::new().expect("grammar");
+    let terminated =
+        SingleSpeaker::english("*CHI:\t<the dog> [/] . [+ bch]\n*CHI:\tthe dog runs . [+ trn]")
+            .source();
+    let mut file = strict_parse(parser.parse_chat_file(&terminated))
+        .expect("authored join")
+        .edit_copy();
+    let stats = join_dangling_retraces(&mut file, RetraceJoinScope::AllSameSpeakerSuccessor);
+    assert_eq!(stats.joined_utterances, 1);
+    let joined = file.unvalidated_text().into_unvalidated_string();
+    assert!(
+        joined.contains("*CHI:\t<the dog> [/] the dog runs . [+ bch] [+ trn]\n"),
+        "{joined}"
+    );
+
+    let unterminated = SingleSpeaker {
+        options: Some("CA"),
+        ..SingleSpeaker::english("*CHI:\t<the dog> [/] . [+ bch]\n*CHI:\tthe dog runs")
+    }
+    .source();
+    let mut file = strict_parse(parser.parse_chat_file(&unterminated))
+        .expect("authored CA join")
+        .edit_copy();
+    let before = file.unvalidated_text().into_unvalidated_string();
+    let stats = join_dangling_retraces(&mut file, RetraceJoinScope::AllSameSpeakerSuccessor);
+    assert_eq!(stats.joined_utterances, 0);
+    assert_eq!(file.unvalidated_text().into_unvalidated_string(), before);
 }

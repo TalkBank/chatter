@@ -44,13 +44,11 @@
 //! - [`WorTimingCorrespondence`] then compares `%wor` display tokens with the
 //!   canonical tokens derived from the main tier. Only `Corroborated` exposes
 //!   timing. `%wor` text can refuse reuse but never becomes lexical authority.
-//! - No positional indexing is defined when filtered counts differ; this
-//!   is the normal state of any transcript edited without re-running `align`.
-//! - Count drift and unplaced `xxx` are structural sidecar outcomes.
-//!   `%wor` placement is independent of CHAT validity.
-//! - `%wor` is a timing sidecar, not a positional alignment like `%pho`: a
-//!   drifted `%wor` tier is a data state of an edited transcript, not an
-//!   error in it.
+//! - No positional indexing is defined when filtered counts differ, as
+//!   happens when a transcript is edited without re-running `align` or its
+//!   `%wor` was written under an older membership convention.
+//! - Count drift and an unplaced `xxx`, `yyy` or `www` are structural
+//!   sidecar outcomes. They prevent timing reuse without invalidating CHAT.
 //!
 //! ## Main → %sin Alignment
 //! - Each alignable unit in main tier corresponds to exactly one gesture/sign token
@@ -172,7 +170,7 @@ pub use wor::{
     WorLexicalMismatch, WorMainSourceSlot, WorMainStretchDisposition, WorMainTierProjection,
     WorMediaOffsetMs, WorRecordedInterval, WorSlotIndex, WorSlotMembershipPolicy, WorSlotTiming,
     WorSourceContent, WorTierSlotCount, WorTimingBinding, WorTimingCorrespondence, WorTimingDrift,
-    WorTimingHull, WorTimingSequence, WorTimingSequenceIssue, WorTimingSidecar,
+    WorTimingHull, WorTimingMisfit, WorTimingSequence, WorTimingSequenceIssue, WorTimingSidecar,
     WorUntranscribedPlacement, WorUntranscribedStretch, assess_wor_timing_sequence,
     bind_wor_timing, corroborate_wor_timing, resolve_wor_timing_sidecar,
 };

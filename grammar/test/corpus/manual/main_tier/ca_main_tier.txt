@@ -137,19 +137,17 @@ main_tier: CA separators, internal bullets, overlap points
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (overlap_point)
-                        (word_segment)
-                        (overlap_point))))))
+                  (standalone_word
+                    (word_body
+                      (overlap_point)
+                      (word_segment)
+                      (overlap_point)))))
               (whitespaces)
               (separator
                 (non_colon_separator
@@ -169,19 +167,20 @@ main_tier: CA separators, internal bullets, overlap points
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
-            ending: (utterance_end
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
               (period)
-              (bullet_separator)
-              (bullet
-                (bullet_start)
-                start_time: (bullet_timestamp)
-                end_time: (bullet_timestamp)
-                (bullet_end))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (bullet
+                    (bullet_start)
+                    start_time: (bullet_timestamp)
+                    end_time: (bullet_timestamp)
+                    (bullet_end)))))
+            ending: (utterance_end
               (newline))))))
     (line
       (utterance
@@ -194,19 +193,17 @@ main_tier: CA separators, internal bullets, overlap points
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (overlap_point)
-                        (word_segment)
-                        (overlap_point))))))
+                  (standalone_word
+                    (word_body
+                      (overlap_point)
+                      (word_segment)
+                      (overlap_point)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (separator
                 (non_colon_separator
@@ -232,10 +229,9 @@ main_tier: CA separators, internal bullets, overlap points
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (separator
                 (non_colon_separator
@@ -261,13 +257,12 @@ main_tier: CA separators, internal bullets, overlap points
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))

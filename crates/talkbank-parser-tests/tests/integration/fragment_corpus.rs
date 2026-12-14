@@ -136,7 +136,7 @@ fn reference_terminator_tokens_roundtrip_without_claiming_source_provenance() {
         )
         .expect("reference parses");
         for utterance in file.utterances() {
-            if let Some(expected) = utterance.main.content.terminator.as_ref() {
+            if let Some(expected) = utterance.main.content.ending.terminator() {
                 let spelling = expected.to_chat_string();
                 let actual =
                     Terminator::try_from_chat_str(talkbank_model::Location::Unlocated, &spelling)
@@ -1754,7 +1754,7 @@ fn duplicate_end_spec_keeps_its_diagnostic_with_or_without_final_newline() {
 #[test]
 fn reference_single_item_fragments_refuse_extra_input() {
     use talkbank_parser::generated_views::{
-        GraRelationNode, ParticipantNode, PhoGroupNode, PhoWordNode, pho_group,
+        AsRawNode as _, GraRelationNode, ParticipantNode, PhoGroupNode, PhoWordNode, pho_group,
     };
     enum Kind {
         Relation,
@@ -1791,7 +1791,8 @@ fn reference_single_item_fragments_refuse_extra_input() {
             if matches!(kind, Kind::Phone)
                 && let Some(group) = node.typed::<PhoGroupNode>()
             {
-                let view = pho_group::SourceView::of(group).expect("group placement");
+                let mut cursor = group.raw_node().walk();
+                let view = pho_group::SourceView::of(group, &mut cursor).expect("group placement");
                 if let pho_group::Choice0::Alternative1(group) = view.body()
                     && matches!(
                         group.pho_begin_group(),

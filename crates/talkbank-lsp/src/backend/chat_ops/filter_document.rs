@@ -64,12 +64,8 @@ fn filter_by_speakers(
     input: &ErrorFreeRevision,
     selected: &HashSet<&str>,
 ) -> Result<String, crate::backend::LspBackendError> {
-    let text = input.source();
     let chat_file = input.file().document();
     let line_index = input.line_index();
-    let lines: Vec<&str> = crate::backend::utils::protocol_lines(text)
-        .map(|line| line.text())
-        .collect();
     let mut output: Vec<&str> = Vec::new();
     // The first source line not yet owned by a model line.
     let mut next_line = 0;
@@ -79,17 +75,20 @@ fn filter_by_speakers(
             .ok_or(crate::backend::LspBackendError::UnlocatedModelLine { index })?;
         // A span's end is exclusive and usually just past a line ending, so
         // the line holding its last byte is the line it ends on.
-        let last_line = line_index
-            .byte_to_line(end.saturating_sub(1))
-            .min(lines.len().saturating_sub(1));
+        let last_byte = end.saturating_sub(1);
+        let last_line = line_index.byte_to_line(last_byte);
         let keep = match model_line {
             // A refused line has no speaker to filter by; it is kept, so
             // the filtered view still shows what could not be read.
             Line::Header(_) | Line::Unreadable(_) | Line::Record(_) => true,
             Line::Utterance(utterance) => selected.contains(utterance.main.speaker.as_str()),
         };
-        if keep && next_line <= last_line {
-            output.extend(&lines[next_line..=last_line]);
+        if keep {
+            output.extend(
+                line_index
+                    .lines_through(next_line, last_byte)
+                    .map(|line| line.text()),
+            );
         }
         next_line = next_line.max(last_line + 1);
     }

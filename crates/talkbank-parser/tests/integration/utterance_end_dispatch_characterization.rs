@@ -23,15 +23,19 @@
 //! onto the generated `GrammarTraversal::extract_utterance_end` visitor (Task 3d
 //! of the visitor-driven parser migration).
 //!
-//! These tests pin the OBSERVABLE behavior of the utterance-end decode at the real
+//! Since the lenient main-tier grammar (2026-12-09) the terminator, postcodes
+//! and bullet are ordinary items of `contents`, attached and ordered by the
+//! typed pass, and `utterance_end` is only the newline. The observable contract
+//! these tests pin did not change, which is why they still pass unchanged.
+//!
+//! These tests pin the OBSERVABLE behavior of the utterance ending at the real
 //! parser boundary (`parse_chat_file_streaming` -> `ChatFile` + collected
-//! diagnostics). Task 3d replaces the flat positional `node.kind()` loop
-//! (`parse_utterance_end`) with `extract_utterance_end` + an exhaustive typed match
-//! over the four `utterance_end` slots (`terminator` supertype, `final_codes`,
-//! `bullet`, `newline`), but it is behavior-preserving: the terminator, the
-//! postcodes, the trailing media bullet, and the ONE reachable recovery diagnostic
-//! (E360 `InvalidMediaBullet` on a malformed bullet) must not change for any
-//! reachable input.
+//! diagnostics). The ending is now read as ordinary items of `contents` by the
+//! typed pass (`main_tier/content/attach.rs`) and `utterance_end` is only the
+//! newline; the tests are kept unchanged because they pin the model contract,
+//! not the tree slots: the terminator, the postcodes, the trailing media bullet,
+//! and the ONE reachable recovery diagnostic (E360 `InvalidMediaBullet` on a
+//! malformed bullet) must not change for any reachable input.
 //!
 //! Both expectation sets below were captured by RUNNING the pre-migration parser
 //! (HEAD `b0a1735`), not guessed:
@@ -82,7 +86,7 @@ fn valid_terminator_postcode_bullet_unchanged() {
     let content = &observed.single_utterance().main.content;
 
     // Period terminator at the captured span (25..26).
-    match &content.terminator {
+    match content.ending.terminator() {
         Some(Terminator::Period { location: span }) => {
             assert_eq!(
                 (
@@ -97,9 +101,11 @@ fn valid_terminator_postcode_bullet_unchanged() {
     }
 
     // One `[+ trn]` postcode.
-    assert_eq!(content.postcodes.len(), 1, "exactly one postcode");
+    assert_eq!(content.ending.postcodes().len(), 1, "exactly one postcode");
     assert_eq!(
-        content.postcodes[0].text().expect("admitted postcode"),
+        content.ending.postcodes()[0]
+            .text()
+            .expect("admitted postcode"),
         "trn",
         "postcode text must be preserved"
     );
@@ -162,13 +168,16 @@ fn malformed_bullet_emits_exact_e360() {
     // The period terminator is still parsed (terminator decode is independent of
     // the malformed bullet).
     assert!(
-        matches!(content.terminator, Some(Terminator::Period { .. })),
+        matches!(content.ending.terminator(), Some(Terminator::Period { .. })),
         "period terminator must still be parsed, got: {:?}",
-        content.terminator
+        content.ending.terminator()
     );
 
     // The malformed source occupies the terminal slot without numeric timing.
-    assert!(content.postcodes.is_empty(), "no postcodes on this line");
+    assert!(
+        content.ending.postcodes().is_empty(),
+        "no postcodes on this line"
+    );
     assert!(
         matches!(
             content.bullet,

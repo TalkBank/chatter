@@ -8,7 +8,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Language_Switching>
 
 use crate::validation::{Validate, ValidationContext};
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+use crate::{DiagnosticLocation, ErrorCode, ParseError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
@@ -360,11 +360,6 @@ impl<'code> RejectedLanguageCode<'code> {
                 ParseError::new(
                     ErrorCode::InvalidLanguageCode,
                     location,
-                    ErrorContext::new(
-                        code.as_str(),
-                        crate::Span::new(0, code.0.len()),
-                        "language_code",
-                    ),
                     format!(
                         "Language code '{}' should be 3 characters (got {})",
                         code.0,
@@ -381,11 +376,6 @@ impl<'code> RejectedLanguageCode<'code> {
                 ParseError::new(
                     ErrorCode::InvalidLanguageCode,
                     location,
-                    ErrorContext::new(
-                        code.as_str(),
-                        crate::Span::new(0, code.0.len()),
-                        "language_code",
-                    ),
                     format!(
                         "Language code '{}' should be lowercase letters only",
                         code.0
@@ -400,11 +390,6 @@ impl<'code> RejectedLanguageCode<'code> {
                 ParseError::new(
                     ErrorCode::InvalidLanguageCode,
                     location,
-                    ErrorContext::new(
-                        code.as_str(),
-                        crate::Span::new(0, code.0.len()),
-                        "language_code",
-                    ),
                     format!("Language code '{}' is a disallowed placeholder", code.0),
                 )
                 .with_suggestion(
@@ -419,11 +404,6 @@ impl<'code> RejectedLanguageCode<'code> {
                 ParseError::new(
                     ErrorCode::InvalidLanguageCode,
                     location,
-                    ErrorContext::new(
-                        code.as_str(),
-                        crate::Span::new(0, code.0.len()),
-                        "language_code",
-                    ),
                     format!(
                         "Language code '{}' is not in the ISO 639-3 registry",
                         code.0

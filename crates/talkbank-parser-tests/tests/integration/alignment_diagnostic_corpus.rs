@@ -265,7 +265,6 @@ fn morphology_count_specs_preserve_unmatched_positions() {
                 panic!("{} must produce one morphology count finding", spec);
             };
             assert_eq!(finding.code, code);
-            assert!(finding.context.is_none());
             let mut pairs = Vec::new();
             pairing.visit_rows(&mut |row| {
                 pairs.push(match row {

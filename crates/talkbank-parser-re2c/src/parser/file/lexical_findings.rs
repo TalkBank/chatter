@@ -31,7 +31,6 @@ impl<'source> LocatedBullet<'source> {
                 errors.report(ParseError::new(
                     ErrorCode::LeadingZeroBulletTime,
                     self.location,
-                    None,
                     format!(
                         "Bullet {which} time '{component}' has a leading zero; \
                          bullet times are plain millisecond integers"
@@ -46,7 +45,6 @@ impl<'source> LocatedBullet<'source> {
             ParseError::new(
                 ErrorCode::InvalidMediaBullet,
                 self.location,
-                None,
                 format!(
                     "Invalid media bullet: the {which} time '{component}' is \
                          numeric but too large to read as milliseconds"
@@ -103,8 +101,7 @@ fn spacing_finding(
     if let Token::Whitespace(run) = left
         && run.contains('\t')
     {
-        let source = source.whole_slice().text();
-        return talkbank_model::TierWhitespace::judge(run, left_span.start).diagnostic(source);
+        return talkbank_model::TierWhitespace::judge(run, left_span.start).diagnostic();
     }
     // E375: the right token must be an admitted annotation touching a host.
     // Its independent leading/trailing semantic checks belong to the model.
@@ -117,7 +114,6 @@ fn spacing_finding(
         return Some(ParseError::new(
             ErrorCode::ContentAnnotationParseError,
             DiagnosticLocation::from_offsets(span.start, span.end),
-            None,
             "Annotation must be separated from its preceding content by whitespace",
         ));
     }

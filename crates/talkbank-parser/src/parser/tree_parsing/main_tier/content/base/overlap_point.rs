@@ -5,7 +5,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#OverlapMarkers>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, OverlapPointNode, SourceBound};
 use crate::model::{OverlapPoint, OverlapSpelling, UtteranceContent};
 use crate::parser::node_span::span_of;
@@ -43,7 +43,6 @@ pub(crate) fn parse_overlap_point_token<'tree>(
     errors: &impl ErrorSink,
 ) -> ParseOutcome<OverlapPoint> {
     let node = typed.raw_node();
-    let source = typed.source();
     let text = typed.text();
     let span = span_of(node);
 
@@ -59,7 +58,6 @@ pub(crate) fn parse_overlap_point_token<'tree>(
                 ParseError::new(
                     ErrorCode::InvalidOverlapIndex,
                     DiagnosticLocation::new(span),
-                    ErrorContext::new(source, span, text),
                     format!("Overlap index {} is invalid", refused.value()),
                 )
                 .with_suggestion("Overlap indices must be a single digit from 2 to 9"),
@@ -73,13 +71,11 @@ pub(crate) fn parse_overlap_point_token<'tree>(
                 None => ParseError::new(
                     ErrorCode::TreeParsingError,
                     DiagnosticLocation::new(span),
-                    ErrorContext::new(source, span, text),
                     "Empty overlap point token".to_string(),
                 ),
                 Some(other) => ParseError::new(
                     ErrorCode::UnbalancedOverlap,
                     DiagnosticLocation::new(span),
-                    ErrorContext::new(source, span, text),
                     format!(
                         "Unknown overlap point marker '{}' (U+{:04X})",
                         other, other as u32

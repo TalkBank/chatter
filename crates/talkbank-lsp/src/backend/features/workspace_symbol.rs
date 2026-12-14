@@ -4,7 +4,7 @@ use talkbank_model::Line;
 use tower_lsp::lsp_types::*;
 
 use crate::backend::diagnostics::DocumentAnalysis;
-use crate::backend::utils::protocol_lines;
+use talkbank_model::PhysicalLines;
 
 /// Present only model-owned symbols, using their own source for editor ranges.
 /// A recovered analysis can still expose the healthy structures it retained.
@@ -23,7 +23,7 @@ pub(crate) fn workspace_symbols_for_document(
         .filter_map(|entry| {
             let span = entry.location().span()?;
             let source = document.get(span.start()..span.end())?;
-            let first_line = protocol_lines(source).next()?.text();
+            let first_line = PhysicalLines::new(source).next()?.text();
             let (name, kind) = match entry {
                 Line::Header(_) => {
                     // This is a display label for an already-parsed header, not

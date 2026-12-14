@@ -14,7 +14,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Words>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Word_Tier>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, SourceBound, StandaloneWordNode};
 use crate::parser::tree_parsing::parser_helpers::collect_recovery_nodes;
 use crate::parser::typed_cst::ReportedCstFailure;
@@ -23,6 +23,7 @@ use talkbank_model::content::word::{
     WrittenWordBodyBuilder,
 };
 use talkbank_model::model::{EmptyText, NonEmptyStr};
+use tree_sitter::TreeCursor;
 
 mod language;
 mod outcome;
@@ -47,14 +48,13 @@ pub(in crate::parser) use outcome::{LoweredWord, UntimedWord};
 pub(in crate::parser) fn convert_word_node<'tree>(
     typed: SourceBound<'tree, '_, StandaloneWordNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<LoweredWord, ReportedCstFailure> {
-    let source = typed.source();
     let node = typed.node().raw_node();
     if node.is_missing() {
         errors.report(ParseError::new(
             ErrorCode::MalformedWordContent,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), ""),
             format!(
                 "Internal error: attempted to convert MISSING tree-sitter node at byte {}",
                 node.start_byte()
@@ -63,7 +63,7 @@ pub(in crate::parser) fn convert_word_node<'tree>(
         return Ok(LoweredWord::rejected());
     }
 
-    view::lower_word(typed, errors)
+    view::lower_word(typed, errors, cursor)
 }
 
 fn finish_word<'tree>(
@@ -85,7 +85,6 @@ fn finish_word<'tree>(
             errors.report(ParseError::new(
                 ErrorCode::InvalidFormType,
                 DiagnosticLocation::new(span),
-                ErrorContext::new(source, span, ""),
                 conflict.to_string(),
             ));
             return LoweredWord::rejected();
@@ -104,7 +103,6 @@ fn finish_word<'tree>(
                 ParseError::new(
                     ErrorCode::UnparsableContent,
                     DiagnosticLocation::new(span),
-                    ErrorContext::new(source, span, ""),
                     "Unparsable content: word node produced empty text after parser recovery",
                 )
                 .with_suggestion(
@@ -130,7 +128,6 @@ fn finish_word<'tree>(
                 ParseError::new(
                     ErrorCode::StressNotBeforeSpokenMaterial,
                     DiagnosticLocation::new(span),
-                    ErrorContext::new(source, span, ""),
                     format!(
                         "Word '{}' contains no spoken material after markers are stripped",
                         raw_text.as_str()

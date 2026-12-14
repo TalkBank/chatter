@@ -45,7 +45,7 @@ use crate::model::{
     ChatDate, DeclaredSpeaker, Header, IDHeader, Line, Participant, ParticipantEntries,
     ParticipantEntry, QualifiedKind, SpeakerCode,
 };
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 
 /// A borrowed join plan and its declaration/metadata diagnostics.
 ///
@@ -646,11 +646,6 @@ impl<'source> DeclaredParticipantHeaders<'source> {
                     ParseError::new(
                         ErrorCode::UndeclaredQualifiedParticipant,
                         DiagnosticLocation::from(reference.location),
-                        ErrorContext::new(
-                            speaker.as_str(),
-                            crate::Span::new(0, speaker.len()),
-                            speaker.as_str(),
-                        ),
                         format!(
                             "{keyword} references undeclared speaker '{speaker}'"
                         ),
@@ -688,7 +683,6 @@ impl<'source> DeclaredParticipantHeaders<'source> {
                 ParseError::new(
                     ErrorCode::SpeakerNotDefined,
                     DiagnosticLocation::from(participants_location),
-                    ErrorContext::new(speaker, crate::Span::new(0, speaker.len()), speaker),
                     format!(
                         "Speaker '{speaker}' declared in @Participants but has no matching @ID header"
                     ),
@@ -706,9 +700,8 @@ impl<'source> DeclaredParticipantHeaders<'source> {
 fn orphan_id_diagnostic(written: LocatedId<'_>) -> ParseError {
     let LocatedId { id, location } = written;
     // Blank speaker and undeclared speaker are distinct source observations.
-    let (speaker_str, message, suggestion) = match &id.speaker {
+    let (message, suggestion) = match &id.speaker {
         crate::model::RequiredIdField::Written(speaker) => (
-            speaker.as_str(),
             format!(
                 "@ID header for '{}' but speaker not in @Participants",
                 speaker.as_str()
@@ -716,7 +709,6 @@ fn orphan_id_diagnostic(written: LocatedId<'_>) -> ParseError {
             format!("Add to @Participants: {} <name> <role>", speaker.as_str()),
         ),
         crate::model::RequiredIdField::Blank => (
-            "",
             "@ID header has a blank speaker, so it names no speaker in @Participants".to_string(),
             "Write the code of a speaker declared in @Participants in the third @ID field"
                 .to_string(),
@@ -725,11 +717,6 @@ fn orphan_id_diagnostic(written: LocatedId<'_>) -> ParseError {
     ParseError::new(
         ErrorCode::OrphanIDHeader,
         DiagnosticLocation::from(location),
-        ErrorContext::new(
-            speaker_str,
-            crate::Span::new(0, speaker_str.len()),
-            speaker_str,
-        ),
         message,
     )
     .with_suggestion(suggestion)

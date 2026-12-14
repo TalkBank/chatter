@@ -269,11 +269,6 @@ fn parse_text_tier_in_condition(
         ParseError::new(
             talkbank_model::ErrorCode::UnparsableContent,
             DiagnosticLocation::from_offsets(0, input.len()),
-            talkbank_model::ErrorContext::new(
-                input,
-                talkbank_model::Span::new(0, input.len()),
-                "text-tier body",
-            ),
             message,
         )
     };
@@ -381,7 +376,6 @@ fn report_header_colon_without_tab(input: &str, errors: &impl ErrorSink) {
             ParseError::new(
                 talkbank_model::errors::codes::ErrorCode::SyntaxError,
                 DiagnosticLocation::new(physical_line.span()),
-                None,
                 format!("{found} after the header colon; CHAT requires a single TAB"),
             )
             .with_suggestion("Put exactly one TAB between the header's ':' and its value"),
@@ -445,7 +439,6 @@ fn report_unconsumed_mor_fragment(input: &str, errors: &impl ErrorSink) {
     errors.report(ParseError::new(
         talkbank_model::ErrorCode::UnparsableContent,
         DiagnosticLocation::from_offsets(0, input.len()),
-        talkbank_model::ErrorContext::new(input, Span::new(0, input.len()), "MOR fragment"),
         "Native MOR grammar cannot consume the complete caller input",
     ));
 }

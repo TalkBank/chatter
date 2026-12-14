@@ -143,9 +143,8 @@ its admission logic or test instrument is complete.
 - **Source-bound diagnostic indexes.** `SourceIndex<'source>` owns the line
   boundaries and immutably borrows their source; its constructor is the only
   way to pair them, so a line map from another source cannot be supplied.
-  Indexed callers use `enhance_errors_with_index`. One-off lookups scan the
-  source prefix; repeated batches use one explicit index (O(source bytes)
-  construction, O(log lines) lookup).
+  A display batch builds one index on its first finding (O(source bytes)
+  construction, O(log lines) lookup per finding).
 - **Checked diagnostic presentation.** `SourceDiagnostic` retains immutable
   original evidence and separately admits its primary/label ranges for display.
   Unavailable context carries a reason, not guessed coordinates; display-local

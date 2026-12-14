@@ -78,8 +78,11 @@ or `just examples`) validates every file through the same runner `chatter
 validate` uses, once per parser, and judges each report against its claim
 (`example_claims::judge`):
 
-- Tree-sitter must flag each place that claims an error, and report any
-  claimed warning by code and place. For a file claimed valid, reports must
+- Tree-sitter must report every claimed diagnostic under its claimed code
+  at its claimed place. Error codes matter because
+  users, the language server and downstream editors act on them. A place
+  holding only other errors is `Miscoded`; a place with no error at all is
+  `Unflagged`, the worse failure. For a file claimed valid, reports must
   stay at claimed places. A `nothing` claim requires silence;
 - re2c is judged by verdict only: on a file claimed invalid some error
   anywhere in the file suffices, whatever its code or place, because

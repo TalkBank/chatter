@@ -94,7 +94,7 @@ impl<'a> Turn<'a> {
     fn observe(utterance: &'a Utterance) -> Self {
         Self {
             utterance,
-            ending: Ending::observe(utterance.main.content.terminator.as_ref()),
+            ending: Ending::observe(utterance.main.content.ending.terminator()),
             linkers: Linkers::observe(utterance),
         }
     }

@@ -30,7 +30,7 @@
 ; ===== Main Tier Content =====
 
 ; Words
-(word_with_optional_annotations) @string
+(standalone_word) @string
 
 ; Pauses
 (pause_token) @comment.block
@@ -53,11 +53,11 @@
 ; Quotations ("...")
 (quotation) @string.delimiter
 
-; Groups with annotations (<content> [annotation])
-(group_with_annotations) @string
+; Groups (<content>)
+(group) @string
 
 ; CA elements and delimiters: coarsened into standalone_word token (Phase 2)
-; Highlighting handled at word level via (word_with_optional_annotations)
+; Highlighting handled at word level via (standalone_word)
 
 ; ===== Overlap Markers =====
 
@@ -106,8 +106,8 @@
 
 ; ===== Nonwords & Special Items =====
 
-; Nonwords with annotations (events and zero actions with optional scope)
-(nonword_with_optional_annotations) @tag
+; Nonwords (events and zero actions; marks are separate items)
+(nonword) @tag
 
 ; Long feature spans (&{l=label ... &}l=label)
 (long_feature) @attribute

@@ -18,12 +18,13 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Working_with_Media>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Media_Header>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, BulletNode, SourceBound, SourceMember, Verdict};
 use crate::parser::node_span::span_of;
 
 use talkbank_model::model::Bullet;
 use tree_sitter::Node;
+use tree_sitter::TreeCursor;
 
 /// Closed timestamp roles shared by field admission and diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,12 +54,11 @@ impl<'text> LeadingZeroTime<'text> {
         (component.len() > 1 && component.starts_with('0')).then_some(Self { component, which })
     }
 
-    fn report(self, node: Node, source: &str, errors: &impl ErrorSink) {
+    fn report(self, node: Node, errors: &impl ErrorSink) {
         let Self { component, which } = self;
         errors.report(ParseError::new(
             ErrorCode::LeadingZeroBulletTime,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), component),
             format!(
                 "Bullet {which} time '{component}' has a leading zero; \
                      bullet times are plain millisecond integers"
@@ -136,25 +136,16 @@ impl BulletRejection {
 /// [`BulletRejection`] that supplies it.
 pub(crate) fn report_bullet_rejection(
     node: Node,
-    source: &str,
     rejection: &BulletRejection,
     errors: &impl ErrorSink,
 ) {
     if let BulletRejection::Producer(fault) = rejection {
-        crate::parser::typed_cst::report_cst_failure(node, source, *fault, errors);
+        crate::parser::typed_cst::report_cst_failure(node, *fault, errors);
         return;
     }
-    // The context carries the bullet's text where it can be read; bytes that
-    // are not UTF-8 leave the node's kind as the context, a fact about the
-    // node rather than a text the parser invented.
-    let bullet_text = match source.get(node.byte_range()) {
-        Some(text) => text,
-        None => node.kind(),
-    };
     errors.report(ParseError::new(
         ErrorCode::InvalidMediaBullet,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(source, span_of(node), bullet_text),
         format!("Invalid media bullet: {}", rejection.describe()),
     ));
 }
@@ -167,9 +158,10 @@ pub(crate) fn report_bullet_rejection(
 pub(crate) fn parse_bullet_node<'tree>(
     typed: SourceBound<'tree, '_, BulletNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<Bullet, BulletRejection> {
     let span = crate::parser::node_span::span_of(typed.raw_node());
-    let (start_ms, end_ms) = parse_bullet_node_timestamps(typed, errors)?;
+    let (start_ms, end_ms) = parse_bullet_node_timestamps(typed, errors, cursor)?;
     Ok(Bullet::new(span, start_ms, end_ms))
 }
 
@@ -184,13 +176,13 @@ pub(crate) fn parse_bullet_node<'tree>(
 fn parse_bullet_node_timestamps<'tree>(
     typed: SourceBound<'tree, '_, BulletNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<(u64, u64), BulletRejection> {
     let node = typed.raw_node();
-    let source = typed.source();
     if node.has_error() {
         return Err(BulletRejection::ContainsRecoveryNode);
     }
-    let view = crate::generated_views::bullet::SourceView::of(typed)
+    let view = crate::generated_views::bullet::SourceView::of(typed, cursor)
         .map_err(|error| BulletRejection::Producer(error.into()))?;
     match view.walk().verdict() {
         Verdict::Clean => {}
@@ -232,7 +224,7 @@ fn parse_bullet_node_timestamps<'tree>(
     // overflow precedence and start-before-end diagnostic ordering.
     for (component, which) in [(start_text, BulletTime::Start), (end_text, BulletTime::End)] {
         if let Some(spelling) = LeadingZeroTime::admit(component, which) {
-            spelling.report(node, source, errors);
+            spelling.report(node, errors);
         }
     }
     Ok((start_ms, end_ms))
@@ -260,7 +252,6 @@ mod tests {
         let errors = ErrorCollector::new();
         report_bullet_rejection(
             parsed.root_node().node(),
-            source,
             &BulletRejection::Producer(crate::CstFailure::DeterministicRuleMismatch {
                 rule: "bullet",
             }),

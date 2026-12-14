@@ -10,21 +10,23 @@ use super::super::recovery::{ContentsPlace, Flank, SlotLayout, keep_view_sink};
 use crate::error::ErrorSink;
 use crate::generated_views::{AsRawNode, ContentsNode, SourceBound, SourceMember, SourceWalk};
 use crate::model::{BracketedContent, BracketedItem, UtteranceContent};
-use crate::parser::tree_parsing::main_tier::structure::contents::parse_main_tier_contents;
+use crate::parser::tree_parsing::main_tier::structure::contents::parse_enclosed_contents;
 use crate::parser::typed_cst::{
     CstFailure, GeneratedPosition, report_admission, required_view_member,
 };
 use talkbank_model::ParseOutcome;
+use tree_sitter::TreeCursor;
 
-/// Bracketed and top-level contents share the one source-bound walk.
+/// Bracketed and top-level contents share the one source-bound walk; this
+/// scope is the enclosed one.
 pub(crate) fn parse_group_contents<'tree>(
     contents: SourceBound<'tree, '_, ContentsNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> ParseOutcome<Vec<BracketedItem>> {
     match report_admission(
-        parse_main_tier_contents(contents, errors),
+        parse_enclosed_contents(contents, errors, cursor),
         contents.raw_node(),
-        contents.source(),
         errors,
     ) {
         Ok(items) => {
@@ -34,36 +36,54 @@ pub(crate) fn parse_group_contents<'tree>(
     }
 }
 
+/// The bracketed construct whose `contents` are being lowered: the rule that
+/// names it and the code a missing closing delimiter gets.
+#[derive(Clone, Copy)]
+pub(crate) struct Construct {
+    pub(crate) rule: &'static str,
+    pub(crate) close_fault: crate::error::ErrorCode,
+}
+
 /// Close a group or quotation around its source-owned contents.
 pub(crate) fn lower_bracketed_contents<'tree, R>(
     walk: &SourceWalk<'tree, '_, R>,
     contents: SourceMember<'tree, '_>,
     close: SourceMember<'tree, '_>,
-    rule: &'static str,
+    construct: Construct,
     errors: &impl ErrorSink,
     past: &mut Flank,
+    cursor: &mut TreeCursor<'tree>,
 ) -> ParseOutcome<BracketedContent> {
+    let Construct { rule, close_fault } = construct;
     let parent = walk.source();
     let projected = required_view_member::<ContentsNode>(contents, rule, "contents");
-    let Ok(contents) = report_admission(projected, parent.raw_node(), parent.source(), errors)
-    else {
+    let Ok(contents) = report_admission(projected, parent.raw_node(), errors) else {
         crate::parser::tree_parsing::parser_helpers::surface_view_displaced(walk, rule, errors);
         return ParseOutcome::Rejected;
     };
     let close_start = match close {
-        SourceMember::Present(close) | SourceMember::Missing(close) => {
-            close.raw_node().start_byte()
+        SourceMember::Present(close) => close.raw_node().start_byte(),
+        SourceMember::Missing(close) => {
+            // A delimiter the source does not hold is never fabricated into
+            // the model; the construct is refused with its own fault.
+            let span = crate::parser::node_span::span_of(close.raw_node());
+            errors.report(crate::error::ParseError::new(
+                close_fault,
+                crate::error::DiagnosticLocation::new(span),
+                "Missing closing delimiter".to_string(),
+            ));
+            return ParseOutcome::Rejected;
         }
         SourceMember::Absent => {
             let fault = CstFailure::AbsentRequiredPosition {
                 rule,
                 position: GeneratedPosition::new("closing delimiter"),
             };
-            let _ = report_admission::<()>(Err(fault), parent.raw_node(), parent.source(), errors);
+            let _ = report_admission::<()>(Err(fault), parent.raw_node(), errors);
             return ParseOutcome::Rejected;
         }
     };
-    let items = parse_group_contents(contents, errors);
+    let items = parse_group_contents(contents, errors, cursor);
     let layout = SlotLayout::new(
         None,
         ContentsPlace::At(contents.raw_node().byte_range()),

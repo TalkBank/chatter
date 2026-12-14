@@ -4,9 +4,7 @@ use crate::model::{
     Bullet, BulletState, KnownMediaStatus, KnownMediaType, MediaHeader, MediaStatus, MediaType,
     RecordedWorTiming, Utterance, WorTimingEvidence,
 };
-use crate::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, Header, Location, ParseError, Span,
-};
+use crate::{DiagnosticLocation, ErrorCode, ErrorSink, Header, Location, ParseError};
 use std::ops::ControlFlow;
 
 use super::super::{RecordedTranscriptTiming, TranscriptTimingEvidence};
@@ -416,7 +414,6 @@ fn media_diagnostic(code: ErrorCode, location: Location, message: &str) -> Parse
     ParseError::new(
         code,
         DiagnosticLocation::from(location.start_point()),
-        ErrorContext::new("", Span::new(0, 0), "media_linkage"),
         message,
     )
 }

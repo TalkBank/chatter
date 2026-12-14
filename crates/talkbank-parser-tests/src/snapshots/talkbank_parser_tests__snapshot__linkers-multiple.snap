@@ -197,8 +197,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "INV"
@@ -254,6 +258,13 @@ expression: snapshot
               "type": "word"
             }
           ],
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
+          },
           "linkers": [
             {
               "type": "lazy_overlap_precedes"
@@ -261,10 +272,7 @@ expression: snapshot
             {
               "type": "self_completion"
             }
-          ],
-          "terminator": {
-            "type": "period"
-          }
+          ]
         },
         "speaker": "CHI"
       }
@@ -308,6 +316,13 @@ expression: snapshot
               "type": "word"
             }
           ],
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "exclamation"
+              }
+            }
+          },
           "linkers": [
             {
               "type": "self_completion"
@@ -315,10 +330,7 @@ expression: snapshot
             {
               "type": "other_completion"
             }
-          ],
-          "terminator": {
-            "type": "exclamation"
-          }
+          ]
         },
         "speaker": "SIS"
       }
@@ -362,6 +374,13 @@ expression: snapshot
               "type": "word"
             }
           ],
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
+          },
           "linkers": [
             {
               "type": "lazy_overlap_precedes"
@@ -369,10 +388,7 @@ expression: snapshot
             {
               "type": "quotation_follows"
             }
-          ],
-          "terminator": {
-            "type": "period"
-          }
+          ]
         },
         "speaker": "MOT"
       }

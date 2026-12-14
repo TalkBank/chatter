@@ -211,13 +211,23 @@ pub(super) fn worker_loop_with_parser(
 /// and a path.
 struct ReadTranscript<'a> {
     stored: &'a StoredTranscript,
-    text: String,
+    /// The text, named by its path here, where it is read: every snippet
+    /// shown from it carries this name.
+    source: talkbank_model::NamedSource,
 }
 
 impl<'a> ReadTranscript<'a> {
     fn read(stored: &'a StoredTranscript) -> std::io::Result<Self> {
         let text = fs::read_to_string(stored.path())?;
-        Ok(Self { stored, text })
+        let name = talkbank_model::SourceName::of_path(stored.path());
+        Ok(Self {
+            stored,
+            source: talkbank_model::NamedSource::new(name, text),
+        })
+    }
+
+    fn text(&self) -> &str {
+        self.source.text()
     }
 }
 
@@ -268,7 +278,7 @@ fn process_file(
                 FileStatus::InternalFailure {
                     failure,
                     attempt: FailedAttempt::Validation {
-                        source: source.text,
+                        source: source.source,
                     },
                 },
                 cache_use,
@@ -287,7 +297,7 @@ fn process_file(
         .as_ref()
         .and_then(CacheBinding::writer)
         .map(|writer| writer.validated(checked.cache_outcome()));
-    let content = source.text;
+    let content = source.source;
 
     // The verdict is made; presentation is applied HERE, to what is shown,
     // at the boundary where the run hands results to a consumer. It changes
@@ -466,7 +476,7 @@ fn check_file(
     config: &ValidationConfig,
     parser: &ParserDispatch,
 ) -> Result<Checked, talkbank_model::InternalFailure> {
-    let attempt = SourceParseAttempt::parse(parser, &source.text);
+    let attempt = SourceParseAttempt::parse(parser, source.text());
     // Disk validation requires a stored identity. Argument spellings and
     // anonymous contexts cannot enter this function; resolution failures were
     // reported as read errors before cache admission.

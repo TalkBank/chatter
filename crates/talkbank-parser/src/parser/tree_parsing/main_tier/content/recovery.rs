@@ -114,26 +114,6 @@ impl Flank {
         }
     }
 
-    /// Keep `stretch` ahead of the item.
-    pub(crate) fn push_ahead(&mut self, stretch: UnreadableContent) {
-        self.ahead.push(stretch);
-        sort_by_start(&mut self.ahead);
-    }
-
-    /// Keep `stretch` past the item.
-    pub(crate) fn push_past(&mut self, stretch: UnreadableContent) {
-        self.past.push(stretch);
-        sort_by_start(&mut self.past);
-    }
-
-    /// Add `other`'s stretches, each on its own side.
-    pub(crate) fn append(&mut self, other: Self) {
-        self.ahead.extend(other.ahead);
-        sort_by_start(&mut self.ahead);
-        self.past.extend(other.past);
-        sort_by_start(&mut self.past);
-    }
-
     /// Add `past`'s stretches past the item.
     pub(crate) fn append_past(&mut self, past: Past) {
         self.past.extend(past.0);
@@ -159,12 +139,6 @@ impl<T> Bracketed<T> {
     /// `outcome`, with the stretches `flank` holds beside it.
     pub(crate) const fn new(outcome: talkbank_model::ParseOutcome<T>, flank: Flank) -> Self {
         Self { outcome, flank }
-    }
-
-    /// The outcome, with its stretches added to `flank`.
-    pub(crate) fn into_outcome(self, flank: &mut Flank) -> talkbank_model::ParseOutcome<T> {
-        flank.append(self.flank);
-        self.outcome
     }
 
     /// An outcome whose carriers hold no stretch beside it.
@@ -346,34 +320,6 @@ pub(crate) fn keep_view_sink<R>(
         }
     }
     kept
-}
-
-pub(crate) fn keep_view_beside<R>(
-    walk: &SourceWalk<'_, '_, R>,
-    rule: &str,
-    item: std::ops::Range<usize>,
-    errors: &impl ErrorSink,
-) -> Flank {
-    let mut flank = Flank::none();
-    for &(child, placement) in walk.children() {
-        let node = child.raw_node();
-        match placement {
-            Placement::Listed(Recovery::Error) => {
-                if let Some(stretch) = unreadable_item(node, child.source(), errors) {
-                    if node.end_byte() <= item.start {
-                        flank.push_ahead(stretch);
-                    } else {
-                        flank.push_past(stretch);
-                    }
-                }
-            }
-            Placement::Listed(Recovery::Unexpected) => {
-                surface_displaced_node(child.language_node(), child.source(), rule, errors);
-            }
-            Placement::Extra | Placement::Placed { .. } => {}
-        }
-    }
-    flank
 }
 
 /// Keep the ERROR `node` at its `place` in `kept`, reported as

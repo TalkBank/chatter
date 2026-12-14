@@ -7,7 +7,7 @@
 //! CHAT reference anchors:
 //! - <https://talkbank.org/0info/manuals/CHAT.html#User_Defined_Tiers>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, Placement, SourceBindingError, SourceBound, SourceMember, TextWithBulletsNode,
     TierSepNode, UnsupportedDependentTierNode, UnsupportedTierPrefixNode, XDependentTierNode,
@@ -15,9 +15,7 @@ use crate::generated_views::{
 };
 use crate::model::RecoveryText;
 use crate::model::dependent_tier::{DependentTier, DependentTierEntry};
-use crate::node_types::{
-    UNSUPPORTED_DEPENDENT_TIER, UNSUPPORTED_TIER_PREFIX, X_DEPENDENT_TIER, X_TIER_PREFIX,
-};
+use crate::node_types::{UNSUPPORTED_DEPENDENT_TIER, X_DEPENDENT_TIER};
 use crate::parser::tier_parsers::located::{
     FlatBody, LocatedFlatTier, TierLowered, content_range, locate_flat_tier, located_envelope,
 };
@@ -28,6 +26,7 @@ use crate::parser::tree_parsing::parser_helpers::{
     analyze_dependent_tier_error_with_context, check_not_missing, surface_view_displaced,
 };
 use crate::parser::typed_cst::{CstFailure, GeneratedPosition, ReportedCstFailure};
+use tree_sitter::TreeCursor;
 
 /// Decode an unsupported prefix without erasing its source owner.
 /// The readable token does not itself carry a proof of its lexical spelling.
@@ -35,7 +34,6 @@ fn prefix_name<'tree>(
     prefix: SourceBound<'tree, '_, UnsupportedTierPrefixNode<'tree>>,
     errors: &impl ErrorSink,
 ) -> Result<RecoveryText, RecoveryFinding> {
-    let input = prefix.source();
     let Some(name) = prefix.text().strip_prefix('%') else {
         let raw = prefix.raw_node();
         return Err(RecoveryFinding::report_refusal(
@@ -43,7 +41,6 @@ fn prefix_name<'tree>(
             ParseError::new(
                 ErrorCode::TreeParsingError,
                 DiagnosticLocation::new(span_of(raw)),
-                ErrorContext::new(prefix.source(), span_of(raw), UNSUPPORTED_TIER_PREFIX),
                 "Unsupported tier prefix does not begin with '%'",
             ),
         ));
@@ -55,7 +52,6 @@ fn prefix_name<'tree>(
             ParseError::new(
                 ErrorCode::TreeParsingError,
                 DiagnosticLocation::new(span_of(prefix)),
-                ErrorContext::new(input, span_of(prefix), UNSUPPORTED_TIER_PREFIX),
                 "Unsupported tier prefix declares no name after '%'",
             ),
         )
@@ -85,28 +81,28 @@ located_envelope!(
 pub(super) fn lower_x_tier<'tree, S: ErrorSink + ?Sized>(
     node: SourceBound<'tree, '_, XDependentTierNode<'tree>>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<TierLowered, CstFailure> {
-    let located = locate_flat_tier(node)?;
+    let located = locate_flat_tier(node, cursor)?;
     if let Some(marker) = located.unreadable_text(errors) {
         return Ok(Ok(located.into_entry(marker)));
     }
     located.report_displaced(X_DEPENDENT_TIER, errors);
-    let lowered = read_x_tier(&located, errors);
+    let lowered = read_x_tier(&located, errors, cursor);
     Ok(lowered.map(|tier| located.into_entry(tier)))
 }
 
 fn read_x_tier<'tree, 'source, S: ErrorSink + ?Sized>(
     located: &LocatedFlatTier<'tree, 'source, TextWithBulletsNode<'tree>>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<DependentTier, RecoveryFinding> {
     let owner = located.parent();
-    let input = owner.source();
     let span = located.span();
     let prefix = match located.prefix() {
         SourceMember::Present(prefix) => prefix.typed::<XTierPrefixNode>().ok_or_else(|| {
             ReportedCstFailure::report(
                 owner.raw_node(),
-                input,
                 CstFailure::DeterministicRuleMismatch {
                     rule: X_DEPENDENT_TIER,
                 },
@@ -117,7 +113,6 @@ fn read_x_tier<'tree, 'source, S: ErrorSink + ?Sized>(
         SourceMember::Absent => {
             return Err(ReportedCstFailure::report(
                 owner.raw_node(),
-                input,
                 CstFailure::AbsentRequiredPosition {
                     rule: X_DEPENDENT_TIER,
                     position: GeneratedPosition::new("x_tier_prefix"),
@@ -127,12 +122,7 @@ fn read_x_tier<'tree, 'source, S: ErrorSink + ?Sized>(
             .finding());
         }
         SourceMember::Missing(missing) => {
-            check_not_missing(
-                missing.raw_node(),
-                missing.source(),
-                errors,
-                X_DEPENDENT_TIER,
-            );
+            check_not_missing(missing.raw_node(), errors, X_DEPENDENT_TIER);
             return Err(errors.refusal(
                 span_of(missing.raw_node()),
                 "a MISSING user-defined tier prefix was not reported",
@@ -154,7 +144,6 @@ fn read_x_tier<'tree, 'source, S: ErrorSink + ?Sized>(
                 ParseError::new(
                     ErrorCode::TreeParsingError,
                     DiagnosticLocation::new(span_of(prefix.raw_node())),
-                    ErrorContext::new(input, span_of(prefix.raw_node()), X_TIER_PREFIX),
                     format!("Invalid generated custom-tier prefix: {error}"),
                 ),
             ));
@@ -170,16 +159,10 @@ fn read_x_tier<'tree, 'source, S: ErrorSink + ?Sized>(
             // media bullet like one in `%com`: its times are checked
             // (E748 leading zero, E360 too large). Inspection reads
             // the same typed leaves without materializing segments.
-            if let Err(fault) =
-                crate::parser::tree_parsing::bullet_content::inspect_bullet_text(node, errors)
-            {
-                return Err(ReportedCstFailure::report(
-                    node.raw_node(),
-                    node.source(),
-                    fault,
-                    errors,
-                )
-                .finding());
+            if let Err(fault) = crate::parser::tree_parsing::bullet_content::inspect_bullet_text(
+                node, errors, cursor,
+            ) {
+                return Err(ReportedCstFailure::report(node.raw_node(), fault, errors).finding());
             }
 
             Some(RecoveryText::free_text(node.text()).map_err(|_| {
@@ -188,7 +171,6 @@ fn read_x_tier<'tree, 'source, S: ErrorSink + ?Sized>(
                     ParseError::new(
                         ErrorCode::TreeParsingError,
                         DiagnosticLocation::new(span),
-                        ErrorContext::new(input, span, ""),
                         format!("Empty content in user-defined tier %{stored_label}"),
                     ),
                 )
@@ -208,7 +190,6 @@ fn read_x_tier<'tree, 'source, S: ErrorSink + ?Sized>(
                 ParseError::new(
                     ErrorCode::UnparsableContent,
                     DiagnosticLocation::new(span),
-                    ErrorContext::new(input, span, ""),
                     format!("Missing content in user-defined tier %{stored_label}"),
                 ),
             ));
@@ -229,9 +210,10 @@ fn read_x_tier<'tree, 'source, S: ErrorSink + ?Sized>(
 pub(super) fn lower_unsupported_tier<'tree, S: ErrorSink + ?Sized>(
     node: SourceBound<'tree, '_, UnsupportedDependentTierNode<'tree>>,
     errors: &TierFindings<'_, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<TierLowered, CstFailure> {
     let rule = UNSUPPORTED_DEPENDENT_TIER;
-    let view = crate::generated_views::unsupported_dependent_tier::SourceView::of(node)
+    let view = crate::generated_views::unsupported_dependent_tier::SourceView::of(node, cursor)
         .map_err(crate::CstFailure::from)?;
     let body = view.body();
     let span = span_of(node.raw_node());
@@ -241,7 +223,7 @@ pub(super) fn lower_unsupported_tier<'tree, S: ErrorSink + ?Sized>(
             .typed::<UnsupportedTierPrefixNode>()
             .ok_or(CstFailure::DeterministicRuleMismatch { rule })?,
         SourceMember::Missing(missing) => {
-            check_not_missing(missing.raw_node(), missing.source(), errors, rule);
+            check_not_missing(missing.raw_node(), errors, rule);
             return Ok(Err(errors.refusal(
                 span_of(missing.raw_node()),
                 "Missing unsupported tier prefix",

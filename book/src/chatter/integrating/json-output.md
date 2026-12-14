@@ -41,7 +41,7 @@ failed. `chatter validate` explains each diagnostic in full.
 
 Because only valid files are written, the JSON never holds a recovery shape
 (a header or tier that did not parse, a rejected bullet, an orphan
-annotation), and the published schema (`v0.2`) omits them; see
+annotation), and the published schema (`v0.3`) omits them; see
 [JSON Schema](json-schema.md#what-changed-in-v02).
 
 ## Top-Level Structure
@@ -273,7 +273,12 @@ An utterance line contains:
     "speaker": "CHI",
     "content": {
       "content": [ ... ],
-      "terminator": { "type": "period" },
+      "ending": {
+        "terminated": {
+          "terminator": { "type": "period" },
+          "postcodes": [ { "text": "bch" } ]
+        }
+      },
       "bullet": { "start_ms": 0, "end_ms": 3042 }
     }
   },
@@ -285,7 +290,12 @@ An utterance line contains:
 Key structural points:
 
 - The utterance body is under `"main"`, not `"utterance"`.
-- `content`, `terminator`, and `bullet` are nested inside `main.content`.
+- `content`, `ending`, and `bullet` are nested inside `main.content`.
+- `ending` holds the terminator and the postcodes written after it, as
+  `{"terminated": {"terminator": ..., "postcodes": [...]}}`. It is
+  **omitted** when the tier has no terminator (possible only under
+  `@Options: CA`); a postcode cannot appear without a terminator, so there
+  is no separate `postcodes` key. `postcodes` is omitted when empty.
 - `terminator` is an object with a `type` field (`"period"`, `"question"`,
   `"exclamation"`, etc.), not a bare string.
 - `bullet` (utterance-level timing) is inside `main.content`, **omitted

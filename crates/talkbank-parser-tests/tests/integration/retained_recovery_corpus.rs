@@ -237,7 +237,14 @@ fn recognized_empty_postcodes_retain_source_and_invalidity() {
 
             {
                 let retained = &file;
-                let postcodes = &retained.utterances().next().unwrap().main.content.postcodes;
+                let postcodes = retained
+                    .utterances()
+                    .next()
+                    .unwrap()
+                    .main
+                    .content
+                    .ending
+                    .postcodes();
                 assert_eq!(
                     postcodes.len(),
                     1,

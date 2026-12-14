@@ -17,7 +17,6 @@
 ; `chatter normalize` deleted it while exiting 0, and the narrowed replacement
 ; then dropped `word@k@st` to a generic E316. Both were CST mistakes that the
 ; layers above report only indirectly.
-
 ============================================================
 word_markers: two @ suffixes, form marker then language suffix (the ruled case)
 ============================================================
@@ -96,28 +95,25 @@ word_markers: two @ suffixes, form marker then language suffix (the ruled case)
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))
-                      (repeated_form_marker)))))
+                  (standalone_word
+                    (word_body
+                      (word_segment))
+                    (repeated_form_marker))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -200,14 +196,13 @@ word_markers: two @ suffixes, both form markers
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))
-                      (repeated_form_marker)))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment))
+                    (repeated_form_marker))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -290,14 +285,13 @@ word_markers: doubled @ sigil, empty first run
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))
-                      (repeated_form_marker)))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment))
+                    (repeated_form_marker))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -380,15 +374,13 @@ word_markers: two @ suffixes, second not a language suffix
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))
-                      (repeated_form_marker)))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment))
+                    (repeated_form_marker))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
-

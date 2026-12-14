@@ -43,6 +43,11 @@ enum ForbiddenSyntax {
     CurlyQuote,
     RepeatedFormMarker,
     TrailingCompoundMarkers,
+    /// The grammar's error production for a bracketed code no rule reads
+    /// where it stands, and its two parts; always refused (E207).
+    UnknownBracketedCode,
+    UnknownCodeMarker,
+    UnknownCodeRest,
 }
 
 impl ForbiddenSyntax {
@@ -52,6 +57,9 @@ impl ForbiddenSyntax {
             Self::CurlyQuote => "illegal_curly_quote",
             Self::RepeatedFormMarker => "repeated_form_marker",
             Self::TrailingCompoundMarkers => "trailing_compound_markers",
+            Self::UnknownBracketedCode => "unknown_bracketed_code",
+            Self::UnknownCodeMarker => "unknown_code_marker",
+            Self::UnknownCodeRest => "unknown_code_rest",
         }
     }
 
@@ -61,6 +69,7 @@ impl ForbiddenSyntax {
             Self::CurlyQuote => "E256",
             Self::RepeatedFormMarker => "E203",
             Self::TrailingCompoundMarkers => "E233",
+            Self::UnknownBracketedCode | Self::UnknownCodeMarker | Self::UnknownCodeRest => "E207",
         }
     }
 }
@@ -70,6 +79,9 @@ const INVALID_BY_CONSTRUCTION: &[ForbiddenSyntax] = &[
     ForbiddenSyntax::CurlyQuote,
     ForbiddenSyntax::RepeatedFormMarker,
     ForbiddenSyntax::TrailingCompoundMarkers,
+    ForbiddenSyntax::UnknownBracketedCode,
+    ForbiddenSyntax::UnknownCodeMarker,
+    ForbiddenSyntax::UnknownCodeRest,
 ];
 
 /// Nodes absent from the valid reference corpus, pending policy-aware review.

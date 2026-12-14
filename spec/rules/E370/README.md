@@ -1,6 +1,6 @@
 # E370: Structural order on the main tier
 
-**Last modified:** 2026-12-01 14:16 EST
+**Last modified:** 2026-12-14 05:51 EST
 
 Chatter reports E370 for three structural mistakes on a main tier. A retracing marker (`[/]`, `[//]`, `[///]`) that is not followed by the repeated or corrected material, because only the terminator follows it or because the turn ends there and the material was split into the next turn. A tab inside main-tier speech, where an ordinary space belongs. And a group that holds freecodes and nothing else.
 
@@ -25,7 +25,7 @@ CHAT manual:
 | `a-repetition-followed-only-by-the-terminator.cha` | A repetition followed only by the terminator | E370 line 6 |
 | `a-correction-followed-only-by-the-terminator.cha` | A correction followed only by the terminator | E370 line 6 |
 | `a-tab-inside-main-tier-speech-is-a-structural-error.cha` | A tab inside main-tier speech | E370 line 6 |
-| `a-tab-at-the-end-of-a-main-tier.cha` | A tab after the terminator, at the end of the line (re2c accepted it and now reports E370) | E316 line 6 |
+| `a-tab-at-the-end-of-a-main-tier.cha` | A tab after the terminator, at the end of the line (re2c accepted it and now reports E370) | E370 line 6 |
 | `a-continuation-line-tab-is-legal.cha` | A continuation-line tab | nothing |
 | `a-space-between-the-same-words-is-legal.cha` | A space between the same words | nothing |
 | `ca-repetition-has-following-speech-without-a-terminator.cha` | CA repetition has following speech without a terminator | nothing |
@@ -44,7 +44,6 @@ CHAT manual:
 | `split-repetition-with-non-lexical-material-needs-broad-repai.cha` | Split repetition with non-lexical material needs broad repair opt-in | E370 line 6 |
 | `adjacent-ordinary-turns-are-not-dangling-retraces.cha` | Adjacent ordinary turns are not dangling retraces | nothing |
 | `an-unclosed-language-precode.cha` | `[- spa hola .`: a language precode never closed | E342 line 6; E370 line 6 |
-| `a-quotation-precode-after-linkers.cha` | `[" zho]`: a quotation mark in place of the precode's dash, after linkers | E370 line 7 |
 | `a-header-spelling-glued-to-a-word.cha` | `Santa_Claus's@Comment:`: a header spelling glued to a word as its form marker | E203 line 6; E370 line 6 |
 | `an-angle-group-holding-only-a-freecode.cha` | `<[^ pw1]> [!]`: an annotated angle group holding only a freecode | E370 line 6 |
 | `fixed/an-angle-group-holding-only-a-freecode.cha` | The group holds the word the freecode is about | nothing |
@@ -56,4 +55,4 @@ CHAT manual:
 | `fixed/a-phonological-group-holding-only-a-freecode.cha` | The group holds a word before the freecode | nothing |
 | `a-sign-group-holding-only-a-freecode.cha` | `〔[^ pw1]〕`: a sign group holding only a freecode | E370 line 6 |
 | `fixed/a-sign-group-holding-only-a-freecode.cha` | The group holds a word before the freecode | nothing |
-| `a-sign-group-opener-on-the-main-tier.cha` | The `%sin` group opener `〔` on the main tier, under a `%sin` group | E342 line 8; E370 line 8 |
+| `a-sign-group-opener-on-the-main-tier.cha` | The `%sin` group opener `〔` on the main tier, under a `%sin` group | E342 line 7 |

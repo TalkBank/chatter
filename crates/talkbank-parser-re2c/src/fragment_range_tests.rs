@@ -260,16 +260,17 @@ fn fragment_ranges_keep_synthetic_material_outside_document_coordinates() {
     check(&crate::Re2cParser::new());
 }
 
-/// Guards: Rebased document errors retain snippet-relative context geometry.
+/// Guards: A rejected two-header fragment near the top of the 32-bit range
+///   reports its whole-input diagnostic at the input's document extent, on
+///   both parsers.
 /// Kind: boundary
-/// Not a type: `FragmentSource` admits byte length/origin before parsing, and `SourceSlice` retains
-///   local geometry. Closed fragment/leaf kinds select the actual API; diagnostics still originate
-///   from raw source bytes. The two-header malformed fragment specifies absolute outer extent while
-///   its original café context stays local.
+/// Not a type: `FragmentSource` admits byte length/origin before parsing.
+///   The claim is the actual placement arithmetic at an origin near
+///   `u32::MAX` with a multibyte input.
 /// State: [native-parser-embedded-bytes]
 /// Concurrency: none
 #[test]
-fn fragment_ranges_rebase_diagnostics_without_moving_their_snippet()
+fn fragment_ranges_place_whole_input_diagnostics_at_the_document_extent()
 -> Result<(), Box<dyn std::error::Error>> {
     fn check(parser: &impl ChatParser) -> Result<(), Box<dyn std::error::Error>> {
         let input = "@Languages:\teng\n@Comment:\tcafé";
@@ -288,9 +289,6 @@ fn fragment_ranges_rebase_diagnostics_without_moving_their_snippet()
                 .ok_or("expected a located diagnostic")?,
             Span::new(offset, offset + input.len())
         );
-        let context = error.context.as_ref().unwrap();
-        assert_eq!(context.source_text, input);
-        assert!(context.span.end() <= input.len());
         Ok(())
     }
     check(&talkbank_parser::TreeSitterParser::new().unwrap())?;

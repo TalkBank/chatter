@@ -2,7 +2,7 @@
 
 use talkbank_model::{Header, IDHeader, model};
 
-use super::REDACTED_CONTENT;
+use super::{REDACTED_CONTENT, REDACTED_DESCRIPTION};
 
 /// Sanitizes a single header in place.
 pub(crate) fn sanitize_header(header: &mut Header) -> Result<(), super::RedactError> {
@@ -23,28 +23,30 @@ pub(crate) fn sanitize_header(header: &mut Header) -> Result<(), super::RedactEr
         // Preserve each header's typed identity, replacing only its payload.
         // In particular, Birthplace's speaker reference is not free text.
         Header::Situation { text } => {
-            *text = model::SituationDescription::from_content(REDACTED_CONTENT)
+            *text = model::SituationDescription::from_content(REDACTED_DESCRIPTION)
         }
         Header::TapeLocation { location } => {
-            *location = model::TapeLocationDescription::from_content(REDACTED_CONTENT)
+            *location = model::TapeLocationDescription::from_content(REDACTED_DESCRIPTION)
         }
         Header::Location { location } => {
-            *location = model::LocationDescription::from_content(REDACTED_CONTENT)
+            *location = model::LocationDescription::from_content(REDACTED_DESCRIPTION)
         }
         Header::RoomLayout { layout } => {
-            *layout = model::RoomLayoutDescription::from_content(REDACTED_CONTENT)
+            *layout = model::RoomLayoutDescription::from_content(REDACTED_DESCRIPTION)
         }
         Header::Birthplace { place, .. } => {
             *place = model::BirthplaceDescription::from_content(REDACTED_CONTENT)
         }
         Header::Transcriber { transcriber } => {
-            *transcriber = model::TranscriberName::from_content(REDACTED_CONTENT)
+            *transcriber = model::TranscriberName::from_content(REDACTED_DESCRIPTION)
         }
         Header::Warning { text } => *text = model::WarningText::from_content(REDACTED_CONTENT),
         Header::Activities { activities } => {
-            *activities = model::ActivitiesDescription::from_content(REDACTED_CONTENT)
+            *activities = model::ActivitiesDescription::from_content(REDACTED_DESCRIPTION)
         }
-        Header::Bck { bck } => *bck = model::BackgroundDescription::from_content(REDACTED_CONTENT),
+        Header::Bck { bck } => {
+            *bck = model::BackgroundDescription::from_content(REDACTED_DESCRIPTION)
+        }
         // Explicit preservation policy, not a default for future variants.
         // Several of these can identify a person; sanitization is not a
         // complete de-identification guarantee. Unknown recovery is retained.

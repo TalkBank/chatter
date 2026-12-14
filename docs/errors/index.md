@@ -146,6 +146,7 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E553](E553.md) | Empty header content | Invalidity | ✅ |
 | [E554](E554.md) | Participant entry with extra words | Invalidity | ✅ |
 | [E555](E555.md) | More than two open gem ranges | Invalidity | ✅ |
+| [E556](E556.md) | A bracket in a free-text header | Invalidity | ✅ |
 | [E600](E600.md) | Header fragment not parsed | Invalidity | ✅ |
 | [E601](E601.md) | Invalid dependent tier content | Invalidity | ✅ |
 | [E602](E602.md) | Malformed dependent tier line | Invalidity | ✅ |
@@ -202,8 +203,8 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E753](E753.md) | Word made only of repetition segments | Invalidity | ✅ |
 | [E755](E755.md) | Utterance language not in @Languages | Invalidity | ✅ |
 | [E756](E756.md) | Empty dependent tier | Invalidity | ✅ |
-| [E757](E757.md) | Bracketed code glued to the next word | Invalidity | ✅ |
-| [E759](E759.md) | Annotation at the start of an utterance | Invalidity | ✅ |
+| [E757](E757.md) | Bracketed code glued to its neighbour | Invalidity | ✅ |
+| [E759](E759.md) | Annotation with no host | Invalidity | ✅ |
 | [E761](E761.md) | %gra relation not in Universal Dependencies | Invalidity | ✅ |
 | [E762](E762.md) | Prefix marker alone or opening a word | Invalidity | ✅ |
 | [E763](E763.md) | Prefix marker in a language that does not use it | Invalidity | ✅ |
@@ -221,6 +222,10 @@ Status: ✅ = active in the validator, 🔧 = active only when its rule option i
 | [E776](E776.md) | Plus terminator glued to the word before | Invalidity | ✅ |
 | [E777](E777.md) | Participant code glued to its header label | Invalidity | ✅ |
 | [E779](E779.md) | Flow tier terminator before the end | Invalidity | ✅ |
+| [E781](E781.md) | Replacement not directly after its word | Invalidity | ✅ |
+| [E782](E782.md) | Item after the utterance's ending | Invalidity | ✅ |
+| [E783](E783.md) | Postcode with no terminator before it | Invalidity | ✅ |
+| [E784](E784.md) | Terminator or postcode inside a group | Invalidity | ✅ |
 | [E999](E999.md) | Unknown error | InternalFailure | ✅ |
 | [W109](W109.md) | Media filename not in canonical Unicode form | Style | ✅ |
 | [W110](W110.md) | Media filename differs from the file name only in letter case | Style | ✅ |

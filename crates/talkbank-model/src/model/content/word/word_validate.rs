@@ -30,7 +30,6 @@ fn validate_word_leaves(
             crate::ParseError::new(
                 crate::ErrorCode::EmptyWordContent,
                 location,
-                None,
                 "Word content cannot be empty",
             )
             .with_suggestion("Add at least one word content element"),
@@ -92,7 +91,6 @@ impl crate::validation::Validate for Word {
             &context
                 .clone()
                 .with_field_location(self.location)
-                .with_field_text(self.raw_text())
                 .with_field_label("word"),
             errors,
         );

@@ -12,7 +12,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Speaker_ID>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Span};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError, Span};
 use crate::generated_views::{AsRawNode, SourceBound, SourceMember, SourceSlice, SpeakerNode};
 use crate::model::{NonEmptyStr, SpeakerCode};
 use crate::parser::node_span::span_of;
@@ -50,12 +50,10 @@ fn report_empty_speaker(
     errors: &impl ErrorSink,
 ) -> ReportedMainTierError {
     let node = speaker.raw_node();
-    let source = speaker.source();
     ReportedMainTierError::report(
         ParseError::new(
             ErrorCode::MissingSpeaker,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), ""),
             "Missing speaker in main tier",
         )
         .with_suggestion("Main tier should start with *SPEAKER:"),
@@ -74,7 +72,6 @@ pub(super) fn parse_prefix<'tree, 'source>(
         ReportedMainTierError::report(
             cst_failure_diagnostic(
                 parent.raw_node(),
-                parent.source(),
                 CstFailure::AbsentRequiredPosition {
                     rule: "main_tier",
                     position: GeneratedPosition::new(position),
@@ -115,7 +112,6 @@ fn report_empty_colon(colon: SourceSlice<'_, '_>, errors: &impl ErrorSink) {
         ParseError::new(
             ErrorCode::EmptyColon,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(colon.source(), span_of(node), ""),
             "Empty colon (zero-width node) in main tier".to_string(),
         )
         .with_suggestion("Add ':' after speaker code (e.g., '*CHI:')"),

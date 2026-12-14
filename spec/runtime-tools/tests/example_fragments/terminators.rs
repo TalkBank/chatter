@@ -40,8 +40,8 @@ impl UtteranceWitness<'_> {
         let main = utterance
             .main
             .content
-            .terminator
-            .as_ref()
+            .ending
+            .terminator()
             .ok_or("main terminator was dropped")?;
         let [entry] = utterance.dependent_tiers.as_slice() else {
             return Err("expected exactly one retained dependent tier".into());

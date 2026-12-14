@@ -280,9 +280,6 @@ fn declared_alignment_labels_preserve_original_coordinates_under_rebasing() {
         let local = produced;
         for error in &local {
             assert_eq!(error.labels.len(), 2, "{fixture}: {error:?}");
-            // Alignment produces raw source ranges; SourceDiagnostic owns
-            // later presentation enhancement. Never manufacture raw context.
-            assert!(error.context.is_none(), "raw alignment finding: {fixture}");
             for span in std::iter::once(error.location.span().expect("located diagnostic"))
                 .chain(error.labels.iter().map(|label| label.span))
             {

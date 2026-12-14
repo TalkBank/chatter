@@ -14,16 +14,6 @@ Err(
                     },
                     position: None,
                 },
-                context: Some(
-                    ErrorContext {
-                        source_text: "hello@z",
-                        span: Span {
-                            start: 0,
-                            end: 7,
-                        },
-                        found: "hello@z",
-                    },
-                ),
                 labels: [],
                 message: "Invalid or undeclared form marker '@z'",
                 suggestion: Some(

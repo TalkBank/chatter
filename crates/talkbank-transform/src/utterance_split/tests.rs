@@ -141,7 +141,7 @@ fn stated_boundary_terminators_end_the_earlier_children() {
         panic!("two children");
     };
     assert!(matches!(
-        first.main.content.terminator,
+        first.main.content.ending.terminator(),
         Some(Terminator::Exclamation { .. })
     ));
     assert!(matches!(
@@ -149,7 +149,7 @@ fn stated_boundary_terminators_end_the_earlier_children() {
         Some(Terminator::Exclamation { .. })
     ));
     assert!(matches!(
-        last.main.content.terminator,
+        last.main.content.ending.terminator(),
         Some(Terminator::Question { .. })
     ));
     assert!(

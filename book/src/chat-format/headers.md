@@ -229,6 +229,12 @@ Activities during the recording.
 @Activities:	toyplay, reading
 ```
 
+`@Location`, `@Situation`, `@Activities`, `@Bck`, `@Room Layout`,
+`@Tape Location` and `@Transcriber` hold free description, which takes no
+square or curly bracket: in CHAT a bracket begins a code. A bracket there
+reports `E556`; put a bracketed note in an `@Comment`, which takes any text.
+Parentheses and angle brackets are prose and are allowed.
+
 ### @Comment
 
 Free-form comments may occur in the preamble or between utterances, inside the

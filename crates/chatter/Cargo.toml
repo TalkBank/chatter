@@ -54,8 +54,12 @@ unicode-width = { workspace = true }
 talkbank-build = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
-# Native terminal restoration is a subprocess boundary, exercised through a PTY.
+# Raw process and file-status calls the integration tests make between fork
+# and exec (closed_stdout) and to provoke write failures.
 libc = "0.2"
+# The PTY itself (close-on-exec ends, window size, termios, controlling terminal)
+# through safe wrappers.
+rustix = { version = "1.1", features = ["fs", "process", "pty", "termios"] }
 
 [dev-dependencies]
 talkbank-repo = { path = "../talkbank-repo" }

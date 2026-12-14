@@ -404,17 +404,15 @@ impl MediaFilename {
         location: crate::Location,
         errors: &impl crate::ErrorSink,
     ) {
-        use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+        use crate::{DiagnosticLocation, ErrorCode, ParseError};
 
         let Some(problem) = Self::problem_with(self.as_str()) else {
             return;
         };
-        let text = self.as_str();
         errors.report(ParseError::new(
             ErrorCode::MediaFilenameNotRepresentable,
             // Point at the start of the filename, when it has one.
             DiagnosticLocation::from(location.start_point()),
-            ErrorContext::new(text, crate::Span::new(0, text.len()), "media_filename"),
             // The problem's own Display is already a full sentence naming the
             // subject, so it IS the message; prefixing it stutters.
             problem.to_string(),

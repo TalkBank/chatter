@@ -58,7 +58,6 @@ impl<'tokens, 'source> CursorToken<'tokens, 'source> {
             errors.report(talkbank_model::ParseError::new(
                 talkbank_model::ErrorCode::BlankLineNotAllowed,
                 talkbank_model::DiagnosticLocation::from_offsets(line.start, line.end),
-                None,
                 "Blank lines are not allowed",
             ));
             line

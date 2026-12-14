@@ -24,4 +24,3 @@ CHAT manual:
 | `pause-glued.cha` | `(.)and` | E765 line 6 |
 | `pause-glued-in-a-group.cha` | `<(.)and then>` | E765 line 6 |
 | `pause-in-a-group-control.cha` | `<(.) and then>` | nothing |
-| `an-interposed-word-with-a-doubled-colon.cha` | `&*MOT::café`: an interposed word with a doubled colon, an error marker glued to a pause | E316 line 7; E342 line 7; E765 line 7 |

@@ -243,9 +243,27 @@ pub struct TierBody<'a> {
     /// ```
     pub langcode: Option<talkbank_model::LanguagePrecode>,
     pub contents: Vec<ContentItem<'a>>,
-    pub terminator: Option<talkbank_model::Terminator>,
-    pub postcodes: Vec<crate::token::PostcodeToken<'a>>,
+    /// The terminator and the postcodes after it, as one admitted value: a
+    /// postcode is only ever read after a terminator, so the AST cannot hold
+    /// one without it.
+    pub ending: MainTierEnding<'a>,
     pub media_bullet: Option<crate::token::MediaBulletToken<'a>>,
+}
+
+/// The ending of a main tier as the re2c grammar read it.
+///
+/// Mirrors the shared model's [`talkbank_model::model::TierEnding`] at the
+/// token level: postcodes are lexed tokens here, lowered with their source
+/// later. The invariant is the same, so conversion is total.
+#[derive(Debug, Clone, Serialize)]
+pub enum MainTierEnding<'a> {
+    /// No terminator was written.
+    Unterminated,
+    /// A terminator, with the postcodes written after it.
+    Terminated {
+        terminator: talkbank_model::Terminator,
+        postcodes: Vec<crate::token::PostcodeToken<'a>>,
+    },
 }
 
 /// grammar.js: contents = repeat1(choice(whitespaces, `content_item`, separator, `overlap_point`))
@@ -298,7 +316,8 @@ pub enum ContentItem<'a> {
     /// Retrace: word(s) followed by [/], [//], [///], [/-], or [/?]
     /// The retraced content is wrapped here; the corrected content follows.
     Retrace(Retrace<'a>),
-    /// grammar.js: `group_with_annotations` = seq(<, contents, >, annotations)
+    /// grammar.js: `group` = seq(<, contents, >); annotations are separate
+    /// items of `contents`, folded here by re2c's own chain.
     Group(Group<'a>),
     /// grammar.js: quotation = `seq(left_double_quote`, contents, `right_double_quote`)
     Quotation(Quotation<'a>),
@@ -454,12 +473,13 @@ pub struct Retrace<'a> {
     /// The retrace marker as written (`[/]`, `[//]`, ...), for placement.
     pub marker: RetraceMarker<'a>,
     /// Non-retrace annotations that followed the retrace marker (e.g., `[?]` after `[/]`).
-    /// In grammar.js, annotations attach to `word_with_optional_annotations`, so
-    /// they belong to the retrace, not the word inside it.
+    /// In grammar.js, annotations are separate items of `contents`; this chain
+    /// attaches one written after a marker to the retrace, not to the word
+    /// inside it.
     pub annotations: Vec<ScopedAnnotationParsed<'a>>,
 }
 
-/// grammar.js: `group_with_annotations`
+/// grammar.js: `group` (its annotations are separate items of `contents`)
 #[derive(Debug, Clone, Serialize)]
 pub struct Group<'a> {
     /// The `<` and `>` as written.

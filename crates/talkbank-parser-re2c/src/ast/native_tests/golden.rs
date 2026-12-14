@@ -27,8 +27,11 @@ fn simple_utterance() {
     assert!(matches!(mt.speaker, Token::Speaker("CHI")));
     assert_eq!(mt.tier_body.contents.len(), 1);
     assert!(matches!(
-        mt.tier_body.terminator,
-        Some(Terminator::Period { .. })
+        mt.tier_body.ending,
+        MainTierEnding::Terminated {
+            terminator: Terminator::Period { .. },
+            ..
+        }
     ));
 }
 
@@ -60,7 +63,7 @@ fn terminator_optional() {
     // Terminator is optional per grammar.js
     let mt = super::ast_main_tier("*SPK:\trising to high \u{21D7}\n").unwrap();
     assert!(!mt.tier_body.contents.is_empty());
-    assert!(mt.tier_body.terminator.is_none());
+    assert!(matches!(mt.tier_body.ending, MainTierEnding::Unterminated));
 }
 
 // ── Word features ───────────────────────────────────────────────
@@ -329,16 +332,15 @@ fn linker_admission_preserves_reference_kinds_order_and_source_locations() {
 #[test]
 fn postcodes_after_terminator() {
     let mt = super::ast_main_tier("*CHI:\thello . [+ bch] [+ foo]\n").unwrap();
-    assert!(matches!(
-        mt.tier_body.terminator,
-        Some(Terminator::Period { .. })
-    ));
-    assert_eq!(
-        mt.tier_body.postcodes.len(),
-        2,
-        "got {:?}",
-        mt.tier_body.postcodes
-    );
+    let MainTierEnding::Terminated {
+        terminator,
+        postcodes,
+    } = mt.tier_body.ending
+    else {
+        panic!("a period terminator was written");
+    };
+    assert!(matches!(terminator, Terminator::Period { .. }));
+    assert_eq!(postcodes.len(), 2, "got {postcodes:?}");
 }
 
 // ── Groups ──────────────────────────────────────────────────────

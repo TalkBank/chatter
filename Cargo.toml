@@ -35,7 +35,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.39.0"
+version = "0.40.0"
 edition = "2024"
 authors = ["Franklin Chen <franklinchen@franklinchen.com>"]
 license = "MIT OR Apache-2.0"
@@ -139,10 +139,10 @@ jiff = { version = "1.1", features = ["static"] }
 crossbeam-channel = "0.5"
 dashmap = "6.2"
 dirs = "7.0"
-indexmap = { version = "2.14", features = ["serde"] }
+indexmap = { version = "2.15", features = ["serde"] }
 # Merging iterators already in order (the overlap relation's openings, tops
 # and bottoms in document order) without collecting and sorting.
-itertools = { version = "0.15", default-features = false }
+itertools = { version = "0.16", default-features = false }
 parking_lot = "0.13"
 sha2 = "0.11"
 # Canonical-equivalence comparison for `@Media` filenames: NFC vs. NFD
@@ -158,10 +158,10 @@ unicode-general-category = "1.1.0"
 # Script of a character (Han, kana, Hangul count as syllabic letters in the
 # language audit's minimum-text rule).
 unicode-script = "0.5.9"
-unicode-segmentation = "1.13.3"
+unicode-segmentation = "1.14.0"
 
 # Serialization, schema, error reporting
-jsonschema = { version = "0.64", default-features = false, features = ["resolve-file"] }
+jsonschema = { version = "0.66", default-features = false, features = ["resolve-file"] }
 miette = { version = "7.6.0", features = ["derive"] }
 schemars = { version = "1.2", features = ["indexmap2", "smol_str03"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
@@ -183,7 +183,7 @@ sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "migrate"] }
 tokio = { version = "1.54", features = ["full"] }
 
 # Tree-sitter parsing
-tree-sitter = "0.27.2"
+tree-sitter = "0.27.3"
 tree-sitter-talkbank = { path = "grammar", version = "0.1.0" }
 
 # CLI surface
@@ -223,34 +223,34 @@ lingua = { version = "=1.8.0", default-features = false, features = [
 ] }
 regex = "1.13"
 shellexpand = "3.1"
-walkdir = "^2.5"
+walkdir = "^3.1"
 same-file = "1.0.6"
 
 # LSP infrastructure
 tower-lsp = "0.20"
 tower-service = "0.3"
-tree-sitter-highlight = "0.27.2"
+tree-sitter-highlight = "0.27.3"
 
 # C compiler driver for send2clan
-cc = "1.13"
+cc = "1.14"
 
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # TalkBank crates, path for local dev, version for crates.io publishing
-send2clan = { path = "crates/send2clan", version = "0.39.0" }
-talkbank-cache = { path = "crates/talkbank-cache", version = "0.39.0" }
-talkbank-build = { path = "crates/talkbank-build", version = "0.39.0" }
-talkbank-derive = { path = "crates/talkbank-derive", version = "0.39.0" }
-talkbank-llm = { path = "crates/talkbank-llm", version = "0.39.0" }
-talkbank-lexer-re2c = { path = "crates/talkbank-lexer-re2c", version = "0.39.0" }
-talkbank-model = { path = "crates/talkbank-model", version = "0.39.0" }
-talkbank-parser = { path = "crates/talkbank-parser", version = "0.39.0" }
+send2clan = { path = "crates/send2clan", version = "0.40.0" }
+talkbank-cache = { path = "crates/talkbank-cache", version = "0.40.0" }
+talkbank-build = { path = "crates/talkbank-build", version = "0.40.0" }
+talkbank-derive = { path = "crates/talkbank-derive", version = "0.40.0" }
+talkbank-llm = { path = "crates/talkbank-llm", version = "0.40.0" }
+talkbank-lexer-re2c = { path = "crates/talkbank-lexer-re2c", version = "0.40.0" }
+talkbank-model = { path = "crates/talkbank-model", version = "0.40.0" }
+talkbank-parser = { path = "crates/talkbank-parser", version = "0.40.0" }
 talkbank-spec-vocabulary = { path = "spec/vocabulary" }
-talkbank-parser-re2c = { path = "crates/talkbank-parser-re2c", version = "0.39.0" }
-talkbank-transform = { path = "crates/talkbank-transform", version = "0.39.0" }
-talkbank-language-audit = { path = "crates/talkbank-language-audit", version = "0.39.0" }
+talkbank-parser-re2c = { path = "crates/talkbank-parser-re2c", version = "0.40.0" }
+talkbank-transform = { path = "crates/talkbank-transform", version = "0.40.0" }
+talkbank-language-audit = { path = "crates/talkbank-language-audit", version = "0.40.0" }
 
 # Testing
 assert_cmd = "2.2"

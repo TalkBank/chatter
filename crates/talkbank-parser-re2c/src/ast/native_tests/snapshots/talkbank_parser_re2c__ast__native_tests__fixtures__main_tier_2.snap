@@ -17,7 +17,9 @@ tier_body:
         pos_tag: ~
         annotations: []
         raw_text: look
-  terminator:
-    type: exclamation
-  postcodes: []
+  ending:
+    Terminated:
+      terminator:
+        type: exclamation
+      postcodes: []
   media_bullet: ~

@@ -140,8 +140,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -317,13 +321,17 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "postcodes": [
-            {
-              "text": "mlue"
+          "ending": {
+            "terminated": {
+              "postcodes": [
+                {
+                  "text": "mlue"
+                }
+              ],
+              "terminator": {
+                "type": "period"
+              }
             }
-          ],
-          "terminator": {
-            "type": "period"
           }
         },
         "speaker": "CHI"

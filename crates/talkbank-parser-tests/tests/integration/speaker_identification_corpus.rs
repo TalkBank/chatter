@@ -1045,30 +1045,36 @@ fn reference_lexical_ranking_retains_support_across_confidence_and_wire_boundari
     assert_eq!(wire["match_report"]["speakers"]["CHI"]["shared_tokens"], 0);
     assert_eq!(wire["match_report"]["speakers"]["MOT"]["shared_tokens"], 0);
 
-    // The current lexical matcher admits ASCII alphabetic tokens only. A
-    // non-Latin transcript must yield no information, even against itself;
-    // document order is not identity evidence when every bag is empty.
+    // Tokens may be in any script. The Mandarin transcript against itself
+    // ranks the child first on its two-character and longer words; the
+    // one-character words (这, 一, 个, 对, ...) fall under the hand-set
+    // minimum length. Until 2026-12-09 every bag here was empty.
     let chinese = CHINESE.document(&parser);
-    let SpeakerIdError::LowConfidence(report) =
-        identify_mapping(chinese, &anchor, chinese, threshold)
-            .expect_err("non-Latin-only speech has no admitted lexical evidence")
-    else {
-        panic!("expected no-information refusal");
-    };
-    assert!(matches!(report.margin(), ConfidenceMargin::NoInformation));
-    assert_eq!(report.lexical_evidence().len(), 2);
-    for (_, evidence) in report.lexical_evidence() {
-        assert_eq!(evidence.reference_tokens(), 0);
-        assert_eq!(evidence.donor_tokens(), 0);
-        assert_eq!(evidence.shared_tokens(), 0);
-        assert_eq!(evidence.union_tokens(), 0);
-    }
-    let wire = serde_json::to_value(RecordedSpeakerIdentificationAttempt::low_confidence(
-        &report,
-    ))
-    .expect("non-Latin refusal wire");
-    assert_eq!(wire["outcome"], "low_confidence");
-    assert_eq!(wire["match_report"]["margin"]["kind"], "no_information");
+    let matched = identify_mapping(chinese, &anchor, chinese, threshold)
+        .expect("non-Latin speech is lexical evidence");
+    assert_eq!(matched.winner(), &anchor);
+    let child = matched.evidence_for(&anchor).expect("child donor");
+    assert_eq!(
+        (
+            child.reference_tokens(),
+            child.donor_tokens(),
+            child.shared_tokens(),
+            child.union_tokens()
+        ),
+        (7, 7, 7, 7)
+    );
+    let father = matched
+        .evidence_for(&SpeakerCode::new("FAT"))
+        .expect("father donor");
+    assert_eq!(
+        (
+            father.reference_tokens(),
+            father.donor_tokens(),
+            father.shared_tokens(),
+            father.union_tokens()
+        ),
+        (7, 3, 3, 7)
+    );
 
     for removed in ["CHI", "MOT"] {
         let mapping = parse_mapping_spec(&format!("{removed}=drop")).expect("operator removal");

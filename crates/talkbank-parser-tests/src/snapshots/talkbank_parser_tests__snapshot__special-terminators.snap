@@ -205,8 +205,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "trailingoff"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "trailingoff"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -273,8 +277,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "interruption"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "interruption"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -341,8 +349,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -398,8 +410,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "selfinterruption"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "selfinterruption"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -466,8 +482,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "interruptedquestion"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "interruptedquestion"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -523,8 +543,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -602,8 +626,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "trailing_off_question"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "trailing_off_question"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -659,8 +687,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "brokenquestion"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "brokenquestion"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -716,8 +748,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "quoted_new_line"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "quoted_new_line"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -773,14 +809,18 @@ expression: snapshot
               "type": "word"
             }
           ],
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
+          },
           "linkers": [
             {
               "type": "quotation_follows"
             }
-          ],
-          "terminator": {
-            "type": "period"
-          }
+          ]
         },
         "speaker": "CHI"
       }
@@ -824,8 +864,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "quoted_period_simple"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "quoted_period_simple"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -892,8 +936,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "self_interrupted_question"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "self_interrupted_question"
+              }
+            }
           }
         },
         "speaker": "MOT"

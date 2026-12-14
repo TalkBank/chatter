@@ -209,20 +209,18 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (add_dependent_tier
           (add_tier_prefix)
@@ -243,20 +241,18 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (cod_dependent_tier
           (cod_tier_prefix)
@@ -285,27 +281,24 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (question))
             ending: (utterance_end
-              (question)
               (newline))))
         (spa_dependent_tier
           (spa_tier_prefix)
@@ -334,13 +327,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (gpx_dependent_tier
           (gpx_tier_prefix)
@@ -369,27 +361,24 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (alt_dependent_tier
           (alt_tier_prefix)
@@ -410,20 +399,18 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (flo_dependent_tier
           (flo_tier_prefix)
@@ -466,13 +453,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (eng_dependent_tier
           (eng_tier_prefix)
@@ -501,13 +487,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (sin_dependent_tier
           (sin_tier_prefix)
@@ -529,13 +514,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (sin_dependent_tier
           (sin_tier_prefix)
@@ -558,13 +542,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (act_dependent_tier
           (act_tier_prefix)
@@ -593,13 +576,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (par_dependent_tier
           (par_tier_prefix)
@@ -628,27 +610,24 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (exp_dependent_tier
           (exp_tier_prefix)
@@ -677,13 +656,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (tim_dependent_tier
           (tim_tier_prefix)
@@ -704,20 +682,18 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (x_dependent_tier
           (x_tier_prefix)
@@ -738,13 +714,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (com_dependent_tier
           (com_tier_prefix)
@@ -767,13 +742,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (com_dependent_tier
           (com_tier_prefix)
@@ -794,13 +768,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (com_dependent_tier
           (com_tier_prefix)
@@ -821,13 +794,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (com_dependent_tier
           (com_tier_prefix)
@@ -848,13 +820,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (com_dependent_tier
           (com_tier_prefix)
@@ -875,13 +846,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (com_dependent_tier
           (com_tier_prefix)
@@ -902,27 +872,24 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (mor_dependent_tier
           (mor_tier_prefix)
@@ -985,15 +952,14 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment)
-                        (underscore)
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (underscore)
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (mor_dependent_tier
           (mor_tier_prefix)
@@ -1020,41 +986,36 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (mor_dependent_tier
           (mor_tier_prefix)
@@ -1132,13 +1093,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (mor_dependent_tier
           (mor_tier_prefix)
@@ -1168,13 +1128,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (question))
             ending: (utterance_end
-              (question)
               (newline))))
         (mor_dependent_tier
           (mor_tier_prefix)
@@ -1207,14 +1166,13 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_prefix)
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_prefix)
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (mor_dependent_tier
           (mor_tier_prefix)
@@ -1235,13 +1193,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (mor_dependent_tier
           (mor_tier_prefix)
@@ -1295,27 +1252,24 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (question))
             ending: (utterance_end
-              (question)
               (newline))))
         (mor_dependent_tier
           (mor_tier_prefix)
@@ -1422,13 +1376,12 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (mor_dependent_tier
           (mor_tier_prefix)
@@ -1475,27 +1428,24 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (mor_dependent_tier
           (mor_tier_prefix)
@@ -1589,14 +1539,13 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment)
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (pho_dependent_tier
           (pho_tier_prefix)
@@ -1623,28 +1572,25 @@ tiers: every dependent tier kind
                   (contents
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment))))))
+                        (standalone_word
+                          (word_body
+                            (word_segment)))))
                     (whitespaces)
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment)))))))
+                        (standalone_word
+                          (word_body
+                            (word_segment))))))
                   (pho_end_group)))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (pho_dependent_tier
           (pho_tier_prefix)
@@ -1677,27 +1623,24 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (pho_dependent_tier
           (pho_tier_prefix)
@@ -1728,10 +1671,9 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
@@ -1739,13 +1681,12 @@ tiers: every dependent tier kind
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (pho_dependent_tier
           (pho_tier_prefix)
@@ -1776,20 +1717,18 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (pho_dependent_tier
           (pho_tier_prefix)
@@ -1816,27 +1755,24 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))
         (pho_dependent_tier
           (pho_tier_prefix)
@@ -1867,19 +1803,20 @@ tiers: every dependent tier kind
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
-            ending: (utterance_end
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
               (period)
-              (bullet_separator)
-              (bullet
-                (bullet_start)
-                start_time: (bullet_timestamp)
-                end_time: (bullet_timestamp)
-                (bullet_end))
+              (whitespaces)
+              (content_item
+                (base_content_item
+                  (bullet
+                    (bullet_start)
+                    start_time: (bullet_timestamp)
+                    end_time: (bullet_timestamp)
+                    (bullet_end)))))
+            ending: (utterance_end
               (newline))))
         (wor_dependent_tier
           (wor_tier_prefix)

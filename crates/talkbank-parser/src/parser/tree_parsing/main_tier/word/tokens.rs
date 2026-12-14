@@ -3,7 +3,7 @@
 //! lexical/registry validity remains separate from canonical tree admission.
 
 use super::super::content::report_tree_shape;
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, FormMarkerNode, PosTagNode, RepeatedFormMarkerNode, SourceBound, WordPrefixNode,
 };
@@ -37,7 +37,6 @@ fn after_marker<'tree, 'source, T: MarkedToken<'tree>>(
         errors.report(ParseError::new(
             ErrorCode::TreeParsingError,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(token.source(), span_of(node), T::KIND.name),
             format!("{} does not begin with '{}'", T::LABEL, T::MARKER),
         ));
         return None;
@@ -57,7 +56,6 @@ pub(super) fn word_category<'tree>(
             report_tree_shape(
                 token.raw_node(),
                 format!("Unknown word prefix {other:?}"),
-                token.source(),
                 errors,
             );
             None
@@ -92,11 +90,6 @@ pub(super) fn repeated_form_marker<'tree>(
         errors.report(ParseError::new(
             ErrorCode::TreeParsingError,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(
-                token.source(),
-                span_of(node),
-                RepeatedFormMarkerNode::KIND.name,
-            ),
             format!("repeated form marker token has no leading '@': {text:?}"),
         ));
         return None;
@@ -113,7 +106,7 @@ pub(super) fn part_of_speech<'tree>(
     match WordPosTag::new(payload) {
         Ok(tag) => Some(tag),
         Err(error) => {
-            report_tree_shape(token.raw_node(), error.to_string(), token.source(), errors);
+            report_tree_shape(token.raw_node(), error.to_string(), errors);
             None
         }
     }

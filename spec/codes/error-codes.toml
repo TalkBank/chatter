@@ -201,7 +201,13 @@ status = "implemented"
 [[code]]
 code = "E207"
 variant = "UnknownAnnotation"
-summary = "Unknown annotation type in word."
+summary = """
+A bracketed code in a main tier that no CHAT code's rule reads where it
+stands: an unknown marker (`[" zho]`, `[@ xyz]`, the retired `[x 2]`), a
+code that may stand only elsewhere (`[- spa]` after a word), or a malformed
+known code (`[<0]`). The grammar recognizes any bracketed code closed on its
+line, so the fault is reported at the code itself; an unclosed bracket is
+unparsable content (E316)."""
 kind = "Invalidity"
 status = "implemented"
 
@@ -1237,6 +1243,13 @@ summary = "An opening gem marker occurs while at least two gem ranges are alread
 kind = "Invalidity"
 status = "implemented"
 
+[[code]]
+code = "E556"
+variant = "BracketInFreeTextHeader"
+summary = "A free-text header (`@Situation`, `@Location`, `@Activities`, `@Bck`,\n`@Room Layout`, `@Tape Location`, `@Transcriber`) contains a square or\ncurly bracket. In CHAT a bracket begins a code, and only `@Comment` and\n`@Warning` take arbitrary bracketed text; move the note there."
+kind = "Invalidity"
+status = "implemented"
+
 # ---------------------------------------------------------------------
 # Tier Errors (E6xx)
 # ---------------------------------------------------------------------
@@ -1648,15 +1661,15 @@ status = "implemented"
 
 [[code]]
 code = "E757"
-variant = "CodeGluedToFollowingContent"
-summary = "Bracketed code's closing `]` glued to the following content with\nno space (`hello [/]x`), or a freecode glued to the word before it\n(`we[^ c] ll`). Codes are free-standing space-delimited items, as commas\n(E749) and pauses (E751) are. Matches CLAN CHECK errors 19 and 161."
+variant = "CodeGluedToNeighbour"
+summary = "Bracketed code glued to a neighbour with no space: its closing `]` to\nthe content after it (`hello [/]x`), or its opening `[` to the item before\nit (`hello[?]`, `hello[: hi]`, `[?][!]`, `.[+ bch]`, `we[^ c] ll`). Codes are free-standing space-delimited items, as commas\n(E749) and pauses (E751) are. Matches CLAN CHECK errors 19 and 161."
 kind = "Invalidity"
 status = "implemented"
 
 [[code]]
 code = "E759"
-variant = "AnnotationAtUtteranceStart"
-summary = "Postfix annotation without preceding material. The experimental re2c backend emits this dedicated diagnostic; tree-sitter rejects the construct through structural recovery (E375 or E316)."
+variant = "AnnotationWithoutHost"
+summary = "A postfix annotation, retrace marker or replacement with nothing before it\nto scope over: at the start of an utterance or group, or after an item that\ncannot host one (a separator, pause, linker, freecode, interposed word,\nlong-feature or nonvocal mark, overlap point, phonological or sign group,\nor bullet). The hosts are a word, a nonword event or action, a quotation\nand a group (maintainer ruling, 2026-12-09)."
 kind = "Invalidity"
 status = "implemented"
 
@@ -1684,7 +1697,7 @@ status = "implemented"
 [[code]]
 code = "E764"
 variant = "PrefixedFormGluedToPrecedingWord"
-summary = "A `&`-prefixed form runs directly into the preceding word\n(`dog&-um`, `dog&~gaga`, `dog&+fr`), including an event\n(`dog&=laughs`), another speaker's event (`dog&*MOT:yes`), or a long\nfeature or nonvocal marker (`am&{l=singing`).\n\n`&` cannot continue a word, so the shape parses as TWO words: the\nmissing space silently manufactures a word boundary that the\ntranscriber did not write and no other diagnostic reports. An\ninvalidity in the [`PauseGluedToWord`] / [`CodeGluedToFollowingContent`]\nfamily: the parse is unambiguous, which is exactly why the source\nmust be canonically spaced.\n\nGlued omission (`dog0is`) is a different shape and is not this\ncode: `0` is ordinary word text, so it yields ONE malformed word,\nalready rejected by `E220`.\n\nJuxtaposition-matrix cell 6, ruled REJECT 2026-07-18. Zero\nmain-tier attestations in the kept corpus at adoption.\n\n[`PauseGluedToWord`]: Self::PauseGluedToWord\n[`CodeGluedToFollowingContent`]: Self::CodeGluedToFollowingContent"
+summary = "A `&`-prefixed form runs directly into the preceding word\n(`dog&-um`, `dog&~gaga`, `dog&+fr`), including an event\n(`dog&=laughs`), another speaker's event (`dog&*MOT:yes`), or a long\nfeature or nonvocal marker (`am&{l=singing`).\n\n`&` cannot continue a word, so the shape parses as TWO words: the\nmissing space silently manufactures a word boundary that the\ntranscriber did not write and no other diagnostic reports. An\ninvalidity in the [`PauseGluedToWord`] / [`CodeGluedToNeighbour`]\nfamily: the parse is unambiguous, which is exactly why the source\nmust be canonically spaced.\n\nGlued omission (`dog0is`) is a different shape and is not this\ncode: `0` is ordinary word text, so it yields ONE malformed word,\nalready rejected by `E220`.\n\nJuxtaposition-matrix cell 6, ruled REJECT 2026-07-18. Zero\nmain-tier attestations in the kept corpus at adoption.\n\n[`PauseGluedToWord`]: Self::PauseGluedToWord\n[`CodeGluedToNeighbour`]: Self::CodeGluedToNeighbour"
 kind = "Invalidity"
 status = "implemented"
 
@@ -1777,6 +1790,34 @@ status = "implemented"
 code = "E779"
 variant = "FlowTierTerminatorNotAtEnd"
 summary = "A `%flo` tier holds a terminator character (`.`, `?` or `!`) before its\nend: `%flo:\tI wanna. I wanna go .`, `Mr. Smith`, `3.5`, or a second final\nterminator (`go . .`).\n\nThe flowing version of an utterance is one utterance and ends with its one\nterminator; the CHAT manual removes periods from abbreviations and writes\nnumbers out because a period reads as an utterance delimiter. A pause\n(`(.)`, `(1.5)`) is not a terminator. Matches CLAN CHECK errors 36 and 50\non `%flo`."
+kind = "Invalidity"
+status = "implemented"
+
+[[code]]
+code = "E781"
+variant = "ReplacementNotAfterWord"
+summary = "A replacement `[: text]` that does not stand directly after a bare word:\nafter an annotation (`hello [?] [: hi]`), after a group, event, action or\nquotation, or after another replacement (`hello [: hi] [: ho]`). A\nreplacement gives the standard form of the word it follows, so it follows\na word, once, before any annotation. Matches CLAN CHECK error 141."
+kind = "Invalidity"
+status = "implemented"
+
+[[code]]
+code = "E782"
+variant = "ItemAfterUtteranceEnding"
+summary = "Something written after the utterance's ending: content, an annotation or\nreplacement after the terminator (`hello . there`), a second terminator, a\nsecond bullet, or a postcode after the final bullet. A main tier ends with\none terminator, then its postcodes, then at most one bullet, and nothing\nafter. CLAN CHECK rejects these forms with errors 36, 72, 73, 108, 112 or\n149, by what follows the ending."
+kind = "Invalidity"
+status = "implemented"
+
+[[code]]
+code = "E783"
+variant = "PostcodeWithoutTerminator"
+summary = "A postcode `[+ code]` with no terminator before it: written before the\nterminator (`hello [+ bch] .`) or on an utterance with none\n(`hello [+ bch]`), in a CA transcript too. A postcode codes the whole\nutterance and follows its terminator (maintainer ruling, 2026-12-08).\nMatches CLAN CHECK error 75."
+kind = "Invalidity"
+status = "implemented"
+
+[[code]]
+code = "E784"
+variant = "EndingItemInsideScope"
+summary = "A terminator or postcode inside a group, quotation, phonological group\nor sign group (`<hello .> [/]`, `<hello [+ bch]> [/]`). Both belong to\nthe utterance's ending, outside every enclosed scope. Matches CLAN CHECK\nerrors 72 and 75."
 kind = "Invalidity"
 status = "implemented"
 

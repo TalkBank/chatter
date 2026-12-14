@@ -449,7 +449,6 @@ fn lexed_diagnostic(
         LexedCause::ClassDisagreement => crate::ParseError::new(
             crate::ErrorCode::MissingRequiredElement,
             crate::DiagnosticLocation::new(word),
-            None,
             format!(
                 "parser fault: a lexed %mor {part} is not admissible (lexer and model classes disagree): {refusal}"
             ),
@@ -481,7 +480,6 @@ fn unreadable_mor_item(
     crate::ParseError::new(
         crate::ErrorCode::InvalidMorphologyFormat,
         crate::DiagnosticLocation::new(word),
-        None,
         format!("Unreadable %mor item: {refusal}"),
     )
     .with_suggestion(help)

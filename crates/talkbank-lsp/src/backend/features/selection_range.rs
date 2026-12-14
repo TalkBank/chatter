@@ -4,48 +4,40 @@
 //! word → tier content → line → utterance block → file.
 //! Only levels containing the cursor and nested within their parent are offered.
 
+use talkbank_model::PhysicalLine;
 use tower_lsp::lsp_types::*;
 
-use crate::backend::utils::{offset_to_position, position_to_offset};
+use crate::backend::utils::{LineIndex, byte_in_line, utf16_width};
 
 /// Build nested selection ranges for CHAT structure at cursor positions.
-pub fn selection_range(document: &str, positions: &[Position]) -> Vec<SelectionRange> {
+pub fn selection_range(lines: &LineIndex<'_>, positions: &[Position]) -> Vec<SelectionRange> {
     if positions.is_empty() {
         return Vec::new();
     }
-    let document = SelectionDocument::new(document);
+    let document = SelectionDocument::new(lines);
     positions
         .iter()
         .map(|position| document.select(*position))
         .collect()
 }
 
-/// One immutable source decomposition shared by every cursor in a request.
-struct SelectionDocument<'source> {
-    lines: Vec<&'source str>,
+/// The revision's line index and its whole-file range, shared by every
+/// cursor in a request.
+struct SelectionDocument<'index, 'source> {
+    lines: &'index LineIndex<'source>,
     range: Range,
 }
 
-/// A line admitted against this document's retained decomposition.
-struct SelectedLine<'document, 'source> {
-    document: &'document SelectionDocument<'source>,
+/// A line admitted against this document's index.
+struct SelectedLine<'document, 'index, 'source> {
+    document: &'document SelectionDocument<'index, 'source>,
     position: Position,
-    text: &'source str,
+    line: PhysicalLine<'source>,
 }
 
-impl<'source> SelectionDocument<'source> {
-    fn new(source: &'source str) -> Self {
-        let (first, remaining) = crate::backend::utils::split_lines(source);
-        let mut last = first;
-        let mut lines = vec![first.text()];
-        for line in remaining {
-            last = line;
-            lines.push(line.text());
-        }
-        let end = Position::new(
-            u32::try_from(lines.len() - 1).unwrap_or(u32::MAX),
-            u32::try_from(last.text().encode_utf16().count()).unwrap_or(u32::MAX),
-        );
+impl<'index, 'source> SelectionDocument<'index, 'source> {
+    fn new(lines: &'index LineIndex<'source>) -> Self {
+        let end = lines.offset_to_position(lines.source().len());
         Self {
             lines,
             range: Range::new(Position::new(0, 0), end),
@@ -53,24 +45,24 @@ impl<'source> SelectionDocument<'source> {
     }
 
     fn select(&self, position: Position) -> SelectionRange {
-        let Some(&text) = self.lines.get(position.line as usize) else {
+        let Some(line) = self.lines.line(position.line) else {
             return point_range(position);
         };
         SelectedLine {
             document: self,
             position,
-            text,
+            line,
         }
         .selection()
     }
 }
 
-impl SelectedLine<'_, '_> {
+impl SelectedLine<'_, '_, '_> {
     fn selection(self) -> SelectionRange {
         let position = self.position;
-        let line = self.text;
+        let line = self.line.text();
         // Level 1: Current word (find word boundaries around cursor).
-        let col = position_to_offset(line, Position::new(0, position.character));
+        let col = byte_in_line(self.line, position.character);
         let word_range = find_word_range(line, col, position.line);
 
         // Level 2: Line content (after the tab delimiter, if any).
@@ -84,7 +76,7 @@ impl SelectedLine<'_, '_> {
             },
             end: Position {
                 line: position.line,
-                character: offset_to_position(line, line.len()).character,
+                character: utf16_width(line),
             },
         };
 
@@ -162,11 +154,11 @@ fn find_word_range(line: &str, col: usize, line_num: u32) -> Range {
     Range {
         start: Position {
             line: line_num,
-            character: offset_to_position(line, start).character,
+            character: utf16_width(&line[..start]),
         },
         end: Position {
             line: line_num,
-            character: offset_to_position(line, end).character,
+            character: utf16_width(&line[..end]),
         },
     }
 }
@@ -177,49 +169,47 @@ fn find_content_range(line: &str, line_num: u32) -> Range {
     Range {
         start: Position {
             line: line_num,
-            character: offset_to_position(line, content_start).character,
+            character: utf16_width(&line[..content_start]),
         },
         end: Position {
             line: line_num,
-            character: offset_to_position(line, line.len()).character,
+            character: utf16_width(line),
         },
     }
 }
 
 /// Find the utterance block containing the given line.
 /// A block starts at `*SPEAKER:` and extends through consecutive `%tier:` lines.
-impl SelectedLine<'_, '_> {
+impl SelectedLine<'_, '_, '_> {
     fn utterance_block(&self) -> Range {
-        let lines = self.document.lines.as_slice();
-        let mut block_start = self.position.line as usize;
-        for (index, line) in lines[..=self.position.line as usize]
-            .iter()
-            .enumerate()
-            .rev()
-        {
-            if line.starts_with('*') {
+        let lines = self.document.lines;
+        let row = self.position.line;
+        let mut block_start = row;
+        for index in (0..=row).rev() {
+            let Some(line) = lines.line(index) else { break };
+            let text = line.text();
+            if text.starts_with('*') {
                 block_start = index;
                 break;
             }
-            if line.starts_with('@') && index < self.position.line as usize {
+            if text.starts_with('@') && index < row {
                 break;
             }
         }
         // Carry the actual end line alongside its position. Admission gives a
         // real current line, so there is no missing-line fallback to fabricate.
-        let mut end = (self.position.line as usize, self.text);
-        for (index, line) in lines.iter().enumerate().skip(block_start + 1) {
-            if line.starts_with('*') || line.starts_with('@') {
+        let mut end = (row, self.line.text());
+        for index in block_start.saturating_add(1).. {
+            let Some(line) = lines.line(index) else { break };
+            let text = line.text();
+            if text.starts_with('*') || text.starts_with('@') {
                 break;
             }
-            end = (index, line);
+            end = (index, text);
         }
         Range::new(
-            Position::new(block_start as u32, 0),
-            Position::new(
-                end.0 as u32,
-                offset_to_position(end.1, end.1.len()).character,
-            ),
+            Position::new(block_start, 0),
+            Position::new(end.0, utf16_width(end.1)),
         )
     }
 }
@@ -274,7 +264,7 @@ mod tests {
     /// Concurrency: none
     #[test]
     fn tier_prefix_selection_skips_content() {
-        let ranges = selection_range("*CHI:\thello .\n", &[Position::new(0, 2)]);
+        let ranges = selection_range(&LineIndex::new("*CHI:\thello .\n"), &[Position::new(0, 2)]);
         let selection = &ranges[0];
         assert_eq!(
             selection.range,
@@ -302,7 +292,7 @@ mod tests {
             line: 3,
             character: 8,
         }; // on "hello"
-        let ranges = selection_range(doc, &[pos]);
+        let ranges = selection_range(&LineIndex::new(doc), &[pos]);
         assert_eq!(ranges.len(), 1);
 
         // Innermost should be word-level range.
@@ -317,7 +307,7 @@ mod tests {
         let unicode = doc.replace("hello world", "hello 😀 world");
         for ending in ["\n", "\r\n", "\r"] {
             let source = unicode.replace('\n', ending);
-            let ranges = selection_range(&source, &[Position::new(3, 13)]);
+            let ranges = selection_range(&LineIndex::new(&source), &[Position::new(3, 13)]);
             assert_eq!(
                 ranges[0].range,
                 Range::new(Position::new(3, 12), Position::new(3, 14))
@@ -341,7 +331,7 @@ mod tests {
             line: 0,
             character: 2,
         };
-        let ranges = selection_range(doc, &[pos]);
+        let ranges = selection_range(&LineIndex::new(doc), &[pos]);
         assert_eq!(ranges.len(), 1);
         // Should still produce nested ranges without panicking.
         assert!(ranges[0].parent.is_some());

@@ -100,7 +100,9 @@ these diagnostic records are **not** the transcript-model JSON from `to-json`.
 For feedback while editing, `chatter watch practice.cha` keeps running and
 revalidates on saves, including editors that replace the file when saving; stop
 it with Ctrl+C. A file watch follows its resolved filename by monitoring its
-parent directory. Monitoring failures are reported and exit with status 1.
+parent directory. When the operating system says file events were missed, the
+watch revalidates everything it covers; unchanged files come from the
+validation cache. Monitoring failures are reported and exit with status 1.
 
 - [Batch Workflows](batch-workflows.md): directory validation, exports and cache management
 - [CLI Reference](cli-reference.md): commands, options and policy choices

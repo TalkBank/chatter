@@ -4,7 +4,7 @@
 //!
 //! - <https://talkbank.org/0info/manuals/CHAT.html#CA_Option>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError, Span};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError, Span};
 use crate::generated_views::{AsRawNode, CaDelimiterNode, CaElementNode, SourceBound};
 use crate::model::{CADelimiter, CADelimiterType, CAElement, CAElementType};
 use crate::parser::node_span::span_of;
@@ -64,7 +64,6 @@ fn parse_ca_token<'tree, T: CaToken<'tree>>(
         return ParseOutcome::rejected();
     }
     let text = typed.text();
-    let source = typed.source();
     let span = span_of(node);
     // Present CA tokens are single symbols from the shared generated registry.
     // Empty or unknown text means a producer or source-association fault;
@@ -73,7 +72,6 @@ fn parse_ca_token<'tree, T: CaToken<'tree>>(
         errors.report(ParseError::new(
             ErrorCode::InternalError,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), ""),
             format!("Empty CA {} token", T::LABEL),
         ));
         return ParseOutcome::rejected();
@@ -84,7 +82,6 @@ fn parse_ca_token<'tree, T: CaToken<'tree>>(
             errors.report(ParseError::new(
                 ErrorCode::InternalError,
                 DiagnosticLocation::new(span_of(node)),
-                ErrorContext::new(source, span_of(node), ""),
                 format!("Unknown CA {} character '{ch}'", T::LABEL),
             ));
             ParseOutcome::rejected()

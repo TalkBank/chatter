@@ -57,6 +57,7 @@ use talkbank_model::ParseOutcome;
 
 use super::simple::content_header;
 use crate::parser::typed_cst::report_admission;
+use tree_sitter::TreeCursor;
 
 /// Why an `@Comment` whose nonblank body lowered to blank content is refused.
 const COMMENT_LOST_CONTENT: &str = "@Comment content lowered to nothing";
@@ -66,12 +67,13 @@ const COMMENT_LOST_CONTENT: &str = "@Comment content lowered to nothing";
 pub(super) fn comment<'tree>(
     typed: SourceBound<'tree, '_, CommentHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
     // The ordinary envelope proves this composite bullet body present.
     // Nested bullet recovery and source-read failures remain independent.
-    let view = crate::generated_views::comment_header::SourceView::of(typed)
+    let view = crate::generated_views::comment_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     let site = HeaderSite::from_walk(view.walk());
@@ -88,6 +90,7 @@ pub(super) fn comment<'tree>(
         view.body().part2(),
         &words,
         errors,
+        cursor,
     ) {
         Ok(Body::Empty(separator)) => {
             PlainKind::Structured(StructuredKind::Comment).empty(separator)
@@ -96,7 +99,7 @@ pub(super) fn comment<'tree>(
         // node and source come from this single admitted body.
         Ok(Body::Written { body, .. }) => {
             let body = body.into_inner();
-            match parse_bullet_content(body.into(), errors) {
+            match parse_bullet_content(body.into(), errors, cursor) {
                 Ok(ParseOutcome::Parsed(content)) => {
                     match model::CommentContent::try_from_bullets(content) {
                         Ok(content) => Header::Comment { content },
@@ -111,12 +114,7 @@ pub(super) fn comment<'tree>(
                 }
                 Ok(ParseOutcome::Rejected) => return ParseOutcome::Rejected,
                 Err(fault) => {
-                    crate::parser::typed_cst::report_cst_failure(
-                        body.raw_node(),
-                        body.source(),
-                        fault,
-                        errors,
-                    );
+                    crate::parser::typed_cst::report_cst_failure(body.raw_node(), fault, errors);
                     return ParseOutcome::Rejected;
                 }
             }
@@ -131,10 +129,11 @@ pub(super) fn comment<'tree>(
 pub(super) fn number<'tree>(
     typed: SourceBound<'tree, '_, NumberHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
-    let view = crate::generated_views::number_header::SourceView::of(typed)
+    let view = crate::generated_views::number_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     let site = HeaderSite::from_walk(view.walk());
@@ -147,6 +146,7 @@ pub(super) fn number<'tree>(
         },
         errors,
         TextKind::Number,
+        cursor,
     )
 }
 
@@ -155,10 +155,11 @@ pub(super) fn number<'tree>(
 pub(super) fn recording_quality<'tree>(
     typed: SourceBound<'tree, '_, RecordingQualityHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
-    let view = crate::generated_views::recording_quality_header::SourceView::of(typed)
+    let view = crate::generated_views::recording_quality_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     let site = HeaderSite::from_walk(view.walk());
@@ -171,6 +172,7 @@ pub(super) fn recording_quality<'tree>(
         },
         errors,
         TextKind::RecordingQuality,
+        cursor,
     )
 }
 
@@ -179,10 +181,11 @@ pub(super) fn recording_quality<'tree>(
 pub(super) fn transcription<'tree>(
     typed: SourceBound<'tree, '_, TranscriptionHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
-    let view = crate::generated_views::transcription_header::SourceView::of(typed)
+    let view = crate::generated_views::transcription_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     let site = HeaderSite::from_walk(view.walk());
@@ -195,6 +198,7 @@ pub(super) fn transcription<'tree>(
         },
         errors,
         TextKind::Transcription,
+        cursor,
     )
 }
 
@@ -207,6 +211,7 @@ fn participant_header<'tree, 'source, 'w, V>(
     value_words: &'w ContentSlot<'w>,
     errors: &impl ErrorSink,
     kind: QualifiedKind,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<Header, ContentReadError<'source, 'w>>
 where
     V: BoundKind<'tree>,
@@ -219,7 +224,7 @@ where
     };
     let participant = model::SpeakerCode::new(speaker.text());
     Ok(
-        match read_view_body::<V>(site, value, value_words, errors)? {
+        match read_view_body::<V>(site, value, value_words, errors, cursor)? {
             Body::Empty(separator) => kind.empty(participant, gap, separator, errors),
             Body::Written { text, .. } => kind.header(participant, gap, text, errors),
         },
@@ -236,10 +241,11 @@ struct ParticipantSlots<'tree, 'source, 'w> {
 pub(super) fn birth_of<'tree>(
     typed: SourceBound<'tree, '_, BirthOfHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
-    let view = crate::generated_views::birth_of_header::SourceView::of(typed)
+    let view = crate::generated_views::birth_of_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     let site = HeaderSite::from_walk(view.walk());
@@ -261,6 +267,7 @@ pub(super) fn birth_of<'tree>(
         },
         errors,
         QualifiedKind::Birth,
+        cursor,
     ) {
         Ok(header) => ParseOutcome::parsed(header),
         Err(failure) => failure.into_outcome(&site, errors),
@@ -273,10 +280,11 @@ pub(super) fn birth_of<'tree>(
 pub(super) fn birthplace_of<'tree>(
     typed: SourceBound<'tree, '_, BirthplaceOfHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
-    let view = crate::generated_views::birthplace_of_header::SourceView::of(typed)
+    let view = crate::generated_views::birthplace_of_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     let site = HeaderSite::from_walk(view.walk());
@@ -298,6 +306,7 @@ pub(super) fn birthplace_of<'tree>(
         },
         errors,
         QualifiedKind::Birthplace,
+        cursor,
     ) {
         Ok(header) => ParseOutcome::parsed(header),
         Err(failure) => failure.into_outcome(&site, errors),
@@ -311,10 +320,11 @@ pub(super) fn birthplace_of<'tree>(
 pub(super) fn l1_of<'tree>(
     typed: SourceBound<'tree, '_, L1OfHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
-    let view = crate::generated_views::l1_of_header::SourceView::of(typed)
+    let view = crate::generated_views::l1_of_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     let site = HeaderSite::from_walk(view.walk());
@@ -336,6 +346,7 @@ pub(super) fn l1_of<'tree>(
         },
         errors,
         QualifiedKind::L1Of,
+        cursor,
     ) {
         Ok(header) => ParseOutcome::parsed(header),
         Err(failure) => failure.into_outcome(&site, errors),
@@ -354,10 +365,11 @@ pub(super) fn l1_of<'tree>(
 pub(super) fn options<'tree>(
     typed: SourceBound<'tree, '_, OptionsHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut tree_sitter::TreeCursor<'tree>,
 ) -> ParseOutcome<Header> {
-    let view = crate::generated_views::options_header::SourceView::of(typed)
+    let view = crate::generated_views::options_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     let site = HeaderSite::from_walk(view.walk());
@@ -366,7 +378,8 @@ pub(super) fn options<'tree>(
         missing: "Missing @Options content",
         suggested_fix: None,
     };
-    match read_view_body::<OptionsContentsNode>(&site, view.body().part2(), &words, errors) {
+    match read_view_body::<OptionsContentsNode>(&site, view.body().part2(), &words, errors, cursor)
+    {
         Ok(Body::Empty(separator)) => {
             ParseOutcome::parsed(PlainKind::Structured(StructuredKind::Options).empty(separator))
         }

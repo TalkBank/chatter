@@ -561,7 +561,6 @@ impl crate::validation::Validate for ReplacedWord {
         let replacement_context = context
             .clone()
             .with_field_location(self.word.location)
-            .with_field_text(self.word.cleaned_text().to_string())
             .with_field_label("replacement");
         self.replacement.validate(&replacement_context, errors);
     }

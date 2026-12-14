@@ -263,6 +263,7 @@ fn map_by_id(id: u16) -> &'static [ErrorCode] {
         36 | 50 => &[
             ErrorCode::MissingTerminator,
             ErrorCode::FlowTierTerminatorNotAtEnd,
+            ErrorCode::ItemAfterUtteranceEnding,
         ],
         38 | 47 => &[ErrorCode::IllegalDigits],
         40 | 140 => &[
@@ -273,12 +274,34 @@ fn map_by_id(id: u16) -> &'static [ErrorCode] {
         ],
         41 | 155 => &[ErrorCode::InvalidWordFormat],
         51 => &[ErrorCode::UnbalancedOverlap, ErrorCode::StrayOverlapEnd],
-        52 => &[ErrorCode::StructuralOrderError],
+        52 => &[
+            ErrorCode::StructuralOrderError,
+            ErrorCode::AnnotationWithoutHost,
+            ErrorCode::UnknownAnnotation,
+        ],
         55 | 56 => &[ErrorCode::UnbalancedShortening],
         57 => &[ErrorCode::IllegalCharactersInWord],
         60 => &[ErrorCode::SpeakerNotDefined],
         69 => &[ErrorCode::EmptyLanguagesHeader],
         70 => &[ErrorCode::EmptyWordContent],
+        // 72 "must precede the utterance delimiter" and 75 "must follow after
+        // utterance delimiter": the main-tier ending order (spec/rules
+        // E782 to E784, whose examples CHECK rejects with these numbers).
+        72 => &[
+            ErrorCode::ItemAfterUtteranceEnding,
+            ErrorCode::EndingItemInsideScope,
+        ],
+        // 73 "must be preceded by text or '0'": a scoping code with nothing
+        // before it (`[*] hey .`, E759), and in its parity fixture the
+        // retired count `[x 2]`, a bracketed code no rule reads (E207).
+        73 => &[
+            ErrorCode::AnnotationWithoutHost,
+            ErrorCode::UnknownAnnotation,
+        ],
+        75 => &[
+            ErrorCode::PostcodeWithoutTerminator,
+            ErrorCode::EndingItemInsideScope,
+        ],
         81 => &[ErrorCode::InvalidMediaBullet],
         82 => &[ErrorCode::InvalidTimestamp],
         83 => &[
@@ -297,7 +320,7 @@ fn map_by_id(id: u16) -> &'static [ErrorCode] {
         92 | 93 | 160 | 161 => &[
             ErrorCode::IllegalCharactersInWord,
             ErrorCode::PauseGluedToWord,
-            ErrorCode::CodeGluedToFollowingContent,
+            ErrorCode::CodeGluedToNeighbour,
         ],
         94 => &[
             ErrorCode::MorCountMismatchTooFew,
@@ -339,6 +362,7 @@ fn map_by_id(id: u16) -> &'static [ErrorCode] {
             ErrorCode::ReplacementOnFragment,
             ErrorCode::ReplacementOnNonword,
             ErrorCode::ReplacementOnFiller,
+            ErrorCode::ReplacementNotAfterWord,
         ],
         142 => &[ErrorCode::InvalidParticipantRole],
         143 => &[ErrorCode::InvalidIDFormat],

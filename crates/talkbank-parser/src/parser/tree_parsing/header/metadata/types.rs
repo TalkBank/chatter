@@ -4,7 +4,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Types_Header>
 
 use crate::CstFailure;
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, Placement, SourceBound, SourceMember, TypesHeaderNode, Verdict,
 };
@@ -19,6 +19,7 @@ use talkbank_model::model::{
     ActivityType, DesignType, GroupType, Header, InvalidTypesField, PlainKind, StructuredKind,
     TypesHeader,
 };
+use tree_sitter::TreeCursor;
 
 const SUGGESTION: &str = "Expected @Types:\tdesign, activity, group";
 
@@ -28,8 +29,9 @@ const SUGGESTION: &str = "Expected @Types:\tdesign, activity, group";
 pub fn parse_types_header<'tree>(
     typed: SourceBound<'tree, '_, TypesHeaderNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<Header>, CstFailure> {
-    let view = crate::generated_views::types_header::SourceView::of(typed)
+    let view = crate::generated_views::types_header::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from)?;
     let site = HeaderSite::from_walk(view.walk());
     let walk = view.walk();
@@ -43,7 +45,7 @@ pub fn parse_types_header<'tree>(
     }
 
     let Some(group) = view.body().part2() else {
-        return Ok(match read_empty_body(&site) {
+        return Ok(match read_empty_body(&site, cursor) {
             Ok(separator) => {
                 ParseOutcome::Parsed(PlainKind::Structured(StructuredKind::Types).empty(separator))
             }
@@ -57,7 +59,6 @@ pub fn parse_types_header<'tree>(
 
     let Some(design) = read_field(
         group.types_design(),
-        &site,
         "types_design",
         DesignType::from_text,
         errors,
@@ -70,7 +71,6 @@ pub fn parse_types_header<'tree>(
     };
     let Some(activity) = read_field(
         group.types_activity(),
-        &site,
         "types_activity",
         ActivityType::from_text,
         errors,
@@ -83,7 +83,6 @@ pub fn parse_types_header<'tree>(
     };
     let Some(group) = read_field(
         group.types_group(),
-        &site,
         "types_group",
         GroupType::from_text,
         errors,
@@ -101,7 +100,6 @@ pub fn parse_types_header<'tree>(
 
 fn read_field<T>(
     member: SourceMember<'_, '_>,
-    site: &HeaderSite<'_, '_, '_>,
     position: &'static str,
     admit: impl FnOnce(&str) -> Result<T, InvalidTypesField>,
     errors: &impl ErrorSink,
@@ -131,7 +129,6 @@ fn read_field<T>(
             errors.report(ParseError::new(
                 ErrorCode::UnparsableContent,
                 DiagnosticLocation::new(span),
-                ErrorContext::new(site.input(), span, position),
                 reason.to_string(),
             ));
             Ok(None)

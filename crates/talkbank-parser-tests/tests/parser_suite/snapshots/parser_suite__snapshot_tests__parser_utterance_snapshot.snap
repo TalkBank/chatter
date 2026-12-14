@@ -42,8 +42,12 @@ expression: "rows.join(\"\\n\\n\")"
           ]
         }
       ],
-      "terminator": {
-        "type": "period"
+      "ending": {
+        "terminated": {
+          "terminator": {
+            "type": "period"
+          }
+        }
       }
     }
   },

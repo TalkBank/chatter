@@ -35,7 +35,7 @@ crates/chatter/tests/integration/command_matrix_tests.rs  # flush failure throug
 crates/chatter/tests/integration/command_outcome_tests.rs  # pseudo-terminal tests
 crates/chatter/tests/integration/common/closed_stdout.rs  # closed stdout through Unix process hooks
 crates/chatter/tests/integration/common/mod.rs  # pseudo-terminal helper module
-crates/chatter/tests/integration/common/terminal.rs  # pseudo-terminal through libc openpty
+crates/chatter/tests/integration/common/terminal.rs  # pseudo-terminal through rustix (posix_openpt, setsid, TIOCSCTTY)
 crates/chatter/tests/integration/integration_tests.rs  # unreadable directory through Unix modes
 crates/chatter/tests/integration/replacement_publication_tests.rs  # Unix-only cases
 crates/chatter/tests/integration/stack_limit_tests.rs  # Unix stack limit

@@ -1,23 +1,21 @@
 //! Admit and lower a grammar-proven flattened main tier at EOF.
 
 use crate::generated_views::{
-    AsRawNode, Bound, BulletNode, BulletSeparatorNode, ColonNode, ContentsNode, FinalCodesNode,
-    FromKind, Generated, LangcodeNode, LanguageNode, LinkersNode, Raw, SepTrailingSpaceNode,
-    SourceBound, SourceSlice, SpeakerNode, StarNode, TabNode, TerminatorChoice, WhitespacesNode,
+    AsRawNode, Bound, ColonNode, ContentsNode, FromKind, Generated, LangcodeNode, LanguageNode,
+    LinkersNode, NewlineNode, Raw, SepTrailingSpaceNode, SourceBound, SourceSlice, SpeakerNode,
+    StarNode, TabNode, WhitespacesNode,
 };
 use crate::parser::node_span::span_of;
+use crate::parser::tree_parsing::main_tier::content::Past;
 use crate::parser::tree_parsing::main_tier::structure::{
     contents::parse_main_tier_contents,
-    convert::{
-        TierBodyData, UtteranceEndTail, decode_language_precode, parse_final_codes, parse_linkers,
-        parse_tail_bullet, unreadable_ending,
-    },
-    terminator::terminator_from_choice,
+    convert::{TierBodyData, decode_language_precode, parse_linkers, unreadable_ending},
 };
 use crate::parser::typed_cst::{ReportedCstFailure, report_admission};
 use talkbank_model::model::{MainTier, SpeakerCode};
 use talkbank_model::{ErrorSink, Span, UnreadableLastLine};
 use tree_sitter::Node;
+use tree_sitter::TreeCursor;
 
 /// The backstop only needs to recognize the grammar shape. Lowering reads the
 /// same positions through generated source fields and retains their outcome.
@@ -64,38 +62,6 @@ where
     Some(slot)
 }
 
-/// Recognize the optional bullet and the rest of the terminal token run.
-enum FlatTiming<B> {
-    NoBullet,
-    Bullet(B),
-}
-
-impl<B> FlatTiming<B> {
-    fn bullet(self) -> Option<B> {
-        match self {
-            Self::NoBullet => None,
-            Self::Bullet(bullet) => Some(bullet),
-        }
-    }
-}
-
-fn recognize_timing<'tree, C: TerminalChild<'tree>>(
-    remaining: &mut std::iter::Peekable<impl Iterator<Item = C>>,
-    end: &mut usize,
-) -> Option<FlatTiming<C::Read<BulletNode<'tree>>>> {
-    let bullet = if take_present::<C, BulletSeparatorNode>(remaining, end).is_some() {
-        take_present(remaining, end)?
-    } else {
-        let _ = take_present::<C, WhitespacesNode>(remaining, end);
-        let Some(bullet) = take_present(remaining, end) else {
-            return Some(FlatTiming::NoBullet);
-        };
-        bullet
-    };
-    let _ = take_present::<C, WhitespacesNode>(remaining, end);
-    Some(FlatTiming::Bullet(bullet))
-}
-
 /// A typed final tier exposed as siblings by the EOF recovery wrapper.
 struct FlatTail<'tree, C: TerminalChild<'tree>> {
     star: C::Read<StarNode<'tree>>,
@@ -104,9 +70,6 @@ struct FlatTail<'tree, C: TerminalChild<'tree>> {
     linkers: Option<C::Read<LinkersNode<'tree>>>,
     language: Option<C::Read<LangcodeNode<'tree>>>,
     contents: C::Read<ContentsNode<'tree>>,
-    terminator: Option<C::Read<TerminatorChoice<'tree>>>,
-    postcodes: Option<C::Read<FinalCodesNode<'tree>>>,
-    timing: FlatTiming<C::Read<BulletNode<'tree>>>,
 }
 
 impl<'tree, C: TerminalChild<'tree>> FlatTail<'tree, C> {
@@ -129,9 +92,7 @@ impl<'tree, C: TerminalChild<'tree>> FlatTail<'tree, C> {
             None => None,
         };
         let contents = take_present(&mut remaining, &mut end)?;
-        let terminator = take_present(&mut remaining, &mut end);
-        let postcodes = take_present(&mut remaining, &mut end);
-        let timing = recognize_timing(&mut remaining, &mut end)?;
+        let _ = take_present::<C, NewlineNode>(&mut remaining, &mut end);
         if end != eof || remaining.next().is_some() {
             return None;
         }
@@ -142,9 +103,6 @@ impl<'tree, C: TerminalChild<'tree>> FlatTail<'tree, C> {
             linkers,
             language,
             contents,
-            terminator,
-            postcodes,
-            timing,
         })
     }
 }
@@ -158,9 +116,6 @@ pub(crate) struct FlattenedMainTier<'tree, 'source> {
     linkers: Option<SourceBound<'tree, 'source, LinkersNode<'tree>>>,
     language: Option<SourceBound<'tree, 'source, LangcodeNode<'tree>>>,
     contents: SourceBound<'tree, 'source, ContentsNode<'tree>>,
-    terminator: Option<TerminatorChoice<'tree, Bound<'source>>>,
-    postcodes: Option<SourceBound<'tree, 'source, FinalCodesNode<'tree>>>,
-    bullet: Option<SourceBound<'tree, 'source, BulletNode<'tree>>>,
 }
 
 impl<'tree, 'source> FlattenedMainTier<'tree, 'source> {
@@ -183,54 +138,44 @@ impl<'tree, 'source> FlattenedMainTier<'tree, 'source> {
             linkers: tail.linkers,
             language: tail.language,
             contents: tail.contents,
-            terminator: tail.terminator,
-            postcodes: tail.postcodes,
-            bullet: tail.timing.bullet(),
         })
     }
 
-    pub(crate) fn lower(self, errors: &impl ErrorSink) -> Result<MainTier, ReportedCstFailure> {
+    pub(crate) fn lower(
+        self,
+        errors: &impl ErrorSink,
+        cursor: &mut TreeCursor<'tree>,
+    ) -> Result<MainTier, ReportedCstFailure> {
         let source = self.contents.source();
-        let linkers = self.linkers.map(|slot| parse_linkers(slot, errors));
+        let linkers = self.linkers.map(|slot| parse_linkers(slot, errors, cursor));
         let language_code = self
             .language
             .and_then(|slot| decode_language_precode(slot, errors));
-        let content = parse_main_tier_contents(self.contents, errors);
-        let postcodes = self.postcodes.map(|slot| parse_final_codes(slot, errors));
-        let bullet = self.bullet.map(|slot| parse_tail_bullet(slot, errors));
-        // The ending's nodes: an ERROR inside one starts the tier's
-        // unreadable ending, as it does in a tier body's `utterance_end`.
-        let ending: Vec<Node<'_>> = self
-            .terminator
-            .as_ref()
-            .map(AsRawNode::raw_node)
-            .into_iter()
-            .chain(self.postcodes.as_ref().map(AsRawNode::raw_node))
-            .chain(self.bullet.as_ref().map(AsRawNode::raw_node))
-            .collect();
+        let contents = parse_main_tier_contents(self.contents, errors, cursor);
         let body = (|| -> Result<_, crate::CstFailure> {
-            let mut tail = UtteranceEndTail {
-                terminator: self.terminator.as_ref().map(terminator_from_choice),
-                postcodes: postcodes.transpose()?.unwrap_or_default(),
-                bullet: bullet.transpose()?,
-            };
+            let mut contents = contents?;
+            let trailing = std::mem::take(&mut contents.trailing);
+            // The ending items are inside `contents` now, so the unreadable
+            // tail is the pass's trailing stretches only.
+            let mut bullet = contents.bullet;
             let unreadable_ending = unreadable_ending(
-                crate::parser::tree_parsing::main_tier::content::Past::none(),
-                &ending,
+                Past::none(),
+                trailing,
+                &[],
                 source,
-                &mut tail,
+                &mut contents.ending,
+                &mut bullet,
             );
             Ok(TierBodyData {
                 linkers: linkers.transpose()?.unwrap_or_default(),
                 language_code,
-                content: content?,
-                terminator: tail.terminator,
-                postcodes: tail.postcodes,
-                bullet: tail.bullet,
+                content: contents.content,
+                ending: contents.ending,
+                bullet,
                 unreadable_ending,
             })
         })();
-        report_admission(body, self.star, source, errors)
+        report_admission(body, self.star, errors)
             .map(|body| body.into_main(self.locations, SpeakerCode::new(self.speaker)))
     }
 }

@@ -140,7 +140,7 @@ fn complete_node_presence_cannot_hide_recovery_or_excluded_syntax()
     run(&request)?.outcome()?;
 
     std::fs::copy(
-        root.join("spec/rules/E316/an-undelimited-timestamp-after-a-postcode.cha"),
+        root.join("spec/rules/E244/separated-stress-with-a-missing-shortening-close.cha"),
         &source_path,
     )?;
     let report = run(&request)?;

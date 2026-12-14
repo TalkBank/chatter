@@ -448,8 +448,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "SOF"
@@ -833,8 +837,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "exclamation"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "exclamation"
+              }
+            }
           }
         },
         "speaker": "SOF"

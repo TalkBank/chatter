@@ -12,7 +12,7 @@ use crate::node_types::SOURCE_FILE;
 use crate::parser::tree_parsing::parser_helpers::error_checking::RecoverySubtree;
 use crate::parser::typed_cst::CstFailure;
 
-use tree_sitter::Node;
+use tree_sitter::{Node, TreeCursor};
 
 /// The document position and its complete syntax-error scope, classified once.
 ///
@@ -62,16 +62,20 @@ impl<'tree> DocumentRoot<'tree> {
     /// document takes precedence over a recovery sibling; otherwise preserve
     /// the existing recovery classification at the document position. Every
     /// path retains the original syntax root for whole-input diagnostics.
-    pub fn classify(parsed: &'tree ParsedSource<'tree>) -> Result<Self, CstFailure> {
-        Self::classify_root(parsed.root()?)
+    pub fn classify(
+        parsed: &'tree ParsedSource<'tree>,
+        cursor: &mut TreeCursor<'tree>,
+    ) -> Result<Self, CstFailure> {
+        Self::classify_root(parsed.root()?, cursor)
     }
 
     /// Classify from the root of any produced tree, bound to its own text.
     pub(crate) fn classify_root(
         syntax_root: SourceSlice<'tree, 'tree>,
+        cursor: &mut TreeCursor<'tree>,
     ) -> Result<Self, CstFailure> {
         let document = if let Some(file) = syntax_root.typed::<SourceFileNode>() {
-            let view = source_file::SourceView::of(file)?;
+            let view = source_file::SourceView::of(file, cursor)?;
             match view.body() {
                 source_file::Choice0::Alternative0(SourceSelectedMember::Present(document)) => {
                     let document = document
@@ -143,11 +147,6 @@ impl<'tree> DocumentRoot<'tree> {
         RecoverySubtree::classify(self.syntax_root.language_node(), self.syntax_root.source())
     }
 
-    /// The complete input this classification's tree was parsed from.
-    pub(crate) const fn source(&self) -> &'tree str {
-        self.syntax_root.source()
-    }
-
     /// Whether the document position required structural recovery.
     #[must_use]
     pub fn recovered_at_root(&self) -> bool {
@@ -158,27 +157,28 @@ impl<'tree> DocumentRoot<'tree> {
     /// whole-tree backstop remains responsible for other missing/nested nodes.
     pub(crate) fn for_each_part(
         self,
-        mut visit: impl FnMut(DocumentPart<'tree>),
+        cursor: &mut TreeCursor<'tree>,
+        mut visit: impl FnMut(DocumentPart<'tree>, &mut TreeCursor<'tree>),
     ) -> Result<(), CstFailure> {
         const RULE: &str = "full_document";
         let (document, siblings) = match self.document {
             DocumentShape::Complete { document, siblings } => (document, siblings),
             DocumentShape::Recovered { error } => {
-                let view = full_document::RecoveredView::from_error(error)?;
-                visit(DocumentPart::Recovered(view));
+                let view = full_document::RecoveredView::from_error(error, cursor)?;
+                visit(DocumentPart::Recovered(view), cursor);
                 return Ok(());
             }
             DocumentShape::NotADocument { .. } => return Ok(()),
         };
         let selected = document.raw_node();
-        let view = crate::generated_views::full_document::SourceView::of(document)
+        let view = crate::generated_views::full_document::SourceView::of(document, cursor)
             .map_err(crate::CstFailure::from)?;
         if view.walk().verdict() == Verdict::Disagrees && !selected.has_error() {
             return Err(CstFailure::DeterministicRuleMismatch { rule: RULE });
         }
         let part = DocumentPart::Document(view);
         let Some(parent) = siblings else {
-            visit(part);
+            visit(part, cursor);
             return Ok(());
         };
 
@@ -186,10 +186,10 @@ impl<'tree> DocumentRoot<'tree> {
         for &(child, placement) in parent.walk().children() {
             if child.raw_node() == selected {
                 if let Some(part) = pending.take() {
-                    visit(part);
+                    visit(part, cursor);
                 }
             } else if let Placement::Listed(Recovery::Error) = placement {
-                visit(DocumentPart::Recovery(child));
+                visit(DocumentPart::Recovery(child), cursor);
             }
         }
         Ok(())

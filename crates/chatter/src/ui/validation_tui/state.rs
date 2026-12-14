@@ -295,10 +295,11 @@ impl TuiState {
             .ok_or(OpenInClanError::NoError)?;
         let error = selected.finding();
 
-        let location = error
-            .location()
-            .map_err(|reason| OpenInClanError::SourceContext(reason.clone()))?;
-        let clan_loc = resolve_clan_location(&location, selected.source())?;
+        let position = error
+            .presentation()
+            .map_err(|reason| OpenInClanError::SourceContext(reason.clone()))?
+            .position();
+        let clan_loc = resolve_clan_location(position, selected.source())?;
 
         // Shared with the desktop GUI: same resolved coordinates, same canonical
         // timeout, same bare `error.message` highlight, so the two surfaces issue

@@ -51,8 +51,11 @@ fn postcode_admission_matches_the_spec_at_file_and_fragment_boundaries() {
                 | talkbank_model::Line::Record(_) => None,
             })
             .expect("recovery preserves the main tier");
-        assert_eq!(tier.content.postcodes.len(), 1);
-        assert_eq!(tier.content.postcodes[0].unparsed_source(), Some("[+  ]"));
+        assert_eq!(tier.content.ending.postcodes().len(), 1);
+        assert_eq!(
+            tier.content.ending.postcodes()[0].unparsed_source(),
+            Some("[+  ]")
+        );
     }
 
     // The main-tier and utterance fragments refuse the recovered value and
@@ -94,7 +97,7 @@ fn postcode_admission_matches_the_spec_at_file_and_fragment_boundaries() {
         .unwrap();
     assert!(canonical.semantic_eq(actual));
     assert_eq!(
-        actual.content.postcodes[0]
+        actual.content.ending.postcodes()[0]
             .text()
             .expect("admitted postcode"),
         "bch"

@@ -33,6 +33,9 @@ use tsgu_kernel::{Arc, Child, KindId, Marks, Pos, RepeatId, Row, Table, TableErr
 use crate::node::LanguageNode;
 use crate::source::GrammarParser;
 
+mod bindings;
+use bindings::SymbolBindings;
+
 /// A node kind as Tree-sitter reports it: its name, and whether it is
 /// named. Ordered by name, then unnamed before named, which is the order
 /// of a generated catalogue.
@@ -86,15 +89,6 @@ pub struct RuleData {
     pub start_accepting: bool,
     /// One row per position.
     pub rows: &'static [Row<'static>],
-}
-
-/// The kind number of a kind given as `(name, named)`: its index in the
-/// sorted catalogue.
-fn catalogue_number<G: GeneratedGrammar>((name, named): (&str, bool)) -> Option<KindId> {
-    G::CATALOGUE
-        .binary_search_by(|kind| (kind.name, kind.named).cmp(&(name, named)))
-        .ok()
-        .map(KindId)
 }
 
 /// What a generated module states about its grammar. Implemented by the
@@ -279,7 +273,7 @@ struct Admitted<G: GeneratedGrammar> {
     language: Language,
     /// Each symbol's kind number; a symbol that is not visible, and every
     /// symbol past the kind table (such as ERROR), has none.
-    kinds: Vec<Option<KindId>>,
+    kinds: SymbolBindings,
     /// Each kind number's checked table, if the kind has a listed rule:
     /// what the clean-tree check reads, since it meets kinds as numbers.
     tables: Vec<Option<&'static Table<'static>>>,
@@ -323,53 +317,7 @@ impl<G: GeneratedGrammar> Grammar<G> {
     /// first kind found on one side only, and a language this build of
     /// Tree-sitter cannot parse with.
     pub fn admit(language: &Language) -> Result<(Self, GrammarParser<G>), GrammarError> {
-        // A kind's number is its index only in a strictly ordered
-        // catalogue; everything below searches it on that ground.
-        let disorder = G::CATALOGUE.windows(2).find_map(|pair| match pair {
-            [earlier, later] if earlier >= later => Some(*later),
-            _ => None,
-        });
-        if let Some(kind) = disorder {
-            return Err(GrammarError::Unordered(kind));
-        }
-        let count =
-            u16::try_from(language.node_kind_count()).map_err(|_| GrammarError::Unreadable)?;
-        // The language's visible kinds, as (name, named), and each symbol's
-        // kind number in the catalogue.
-        let mut visible: Vec<(&str, bool)> = Vec::new();
-        let mut kinds = Vec::with_capacity(usize::from(count));
-        for symbol in 0..count {
-            let name = language
-                .node_kind_for_id(symbol)
-                .ok_or(GrammarError::Unreadable)?;
-            let kind = (name, language.node_kind_is_named(symbol));
-            let bound = if language.node_kind_is_visible(symbol) {
-                visible.push(kind);
-                catalogue_number::<G>(kind)
-            } else {
-                None
-            };
-            kinds.push(bound);
-        }
-        visible.sort_unstable();
-        visible.dedup();
-        // Both lists are sorted and free of repeats, so each side
-        // containing the other is equality.
-        if let Some(&kind) = G::CATALOGUE
-            .iter()
-            .find(|kind| visible.binary_search(&(kind.name, kind.named)).is_err())
-        {
-            return Err(GrammarError::MissingKind(kind));
-        }
-        if let Some(&(name, named)) = visible
-            .iter()
-            .find(|&&kind| catalogue_number::<G>(kind).is_none())
-        {
-            return Err(GrammarError::ExtraKind {
-                name: name.to_owned(),
-                named,
-            });
-        }
+        let kinds = SymbolBindings::admit(language, G::CATALOGUE)?;
         // The parser this admission returns: a language no parser can
         // take is refused here, before anything is parsed.
         let mut parser = Parser::new();
@@ -424,11 +372,7 @@ impl<G: GeneratedGrammar> Grammar<G> {
     /// A node's kind number, through this admission's symbol bindings. The
     /// node must be of the admitted language.
     pub(crate) fn kind_of(&self, node: Node<'_>) -> Option<KindId> {
-        self.admitted
-            .kinds
-            .get(usize::from(node.kind_id()))
-            .copied()
-            .flatten()
+        self.admitted.kinds.resolve(node.kind_id())
     }
 
     /// The checked table of the rule whose nodes have this kind number, if

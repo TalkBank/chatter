@@ -1,105 +1,53 @@
-//! Immutable source ownership and borrowing views of its completed line geometry.
+//! Immutable source ownership and borrowing views of its line geometry.
+//!
+//! The line table is the model's: [`talkbank_model::IndexedSource`] owns a
+//! revision's text and its [`talkbank_model::LineMap`], and
+//! [`talkbank_model::SourceIndex`] reads lines from it. This module adds
+//! only what the protocol needs on top: UTF-16 columns.
 
-use super::{
-    ProtocolLine, ResolvedPosition, boundary_offset, position_on_line, resolve_column, split_lines,
-};
-use std::borrow::Cow;
-use std::sync::{Arc, OnceLock};
+use super::{ResolvedPosition, boundary_offset, position_on_line, resolve_column, resolve_on};
+use std::sync::Arc;
+use talkbank_model::{IndexedSource, PhysicalLine, SourceIndex};
 use tower_lsp::lsp_types::Position;
-
-/// Only splitting the original source creates this private geometry.
-#[derive(Clone, Copy)]
-struct LineExtent {
-    start: usize,
-    end: usize,
-}
-
-impl LineExtent {
-    fn observed(line: ProtocolLine<'_>) -> Self {
-        Self {
-            start: line.start(),
-            end: line.end(),
-        }
-    }
-
-    fn project(self, source: &str) -> ProtocolLine<'_> {
-        ProtocolLine::from_source_range(source, self.start..self.end)
-    }
-}
-
-struct LineLayout {
-    first: LineExtent,
-    remaining: Vec<LineExtent>,
-}
-
-impl LineLayout {
-    fn new(source: &str) -> Self {
-        let (first, remaining) = split_lines(source);
-        Self {
-            first: LineExtent::observed(first),
-            remaining: remaining.map(LineExtent::observed).collect(),
-        }
-    }
-}
 
 /// The immutable source and its lazily completed line geometry have one owner.
 /// Editor revisions and analysis share this source owner without a reference
 /// from analysis back to the editor's analysis cell.
-pub(crate) struct SourceCoordinates {
-    source: Arc<str>,
-    lines: OnceLock<LineLayout>,
-}
+pub(crate) struct SourceCoordinates(IndexedSource<Arc<str>>);
 
 impl SourceCoordinates {
     pub(crate) fn new(source: Arc<str>) -> Arc<Self> {
-        Arc::new(Self {
-            source,
-            lines: OnceLock::new(),
-        })
+        Arc::new(Self(IndexedSource::new(source)))
     }
 
     pub(crate) fn source(&self) -> &str {
-        &self.source
+        self.0.source()
     }
 
     /// The native parser receives the same allocation used by coordinate admission.
     pub(crate) fn source_arc(&self) -> Arc<str> {
-        Arc::clone(&self.source)
+        Arc::clone(self.0.owner())
     }
 
     /// Borrow completed geometry. Initialization reads this owner's exact source.
     pub(crate) fn index(&self) -> LineIndex<'_> {
-        let lines = self.lines.get_or_init(|| LineLayout::new(&self.source));
-        LineIndex {
-            text: &self.source,
-            first: lines.first,
-            remaining: Cow::Borrowed(&lines.remaining),
-        }
+        LineIndex(self.0.index())
     }
 }
 
-/// Source-bound line geometry. Revision views borrow their completed table.
-/// Standalone input can build an independent index at its own admission edge.
-pub struct LineIndex<'source> {
-    text: &'source str,
-    first: LineExtent,
-    remaining: Cow<'source, [LineExtent]>,
-}
+/// Source-bound line geometry with protocol (UTF-16) positions. Revision
+/// views borrow their owner's table; standalone input builds its own.
+pub struct LineIndex<'source>(SourceIndex<'source>);
 
 impl<'source> LineIndex<'source> {
     /// Admit standalone source geometry once in O(n) time.
     pub fn new(text: &'source str) -> Self {
-        let lines = LineLayout::new(text);
-        Self {
-            text,
-            first: lines.first,
-            remaining: Cow::Owned(lines.remaining),
-        }
+        Self(SourceIndex::new(text))
     }
 
     /// The original source, which cannot be replaced beside this geometry.
     pub fn source(&self) -> &'source str {
-        self.text
+        self.0.source()
     }
 
     /// Find the line in O(log n), then count UTF-16 units through the byte offset.
@@ -116,27 +64,27 @@ impl<'source> LineIndex<'source> {
     }
 
     fn resolve_position(&self, position: Position) -> ResolvedPosition {
-        match self.extent(position.line) {
-            Some(extent) => ResolvedPosition::Existing(resolve_column(
-                extent.project(self.text),
-                position.character,
-            )),
-            None => ResolvedPosition::MissingLine(self.text.len()),
-        }
+        resolve_on(self.line(position.line), self.source(), position)
     }
 
-    fn extent(&self, row: u32) -> Option<LineExtent> {
-        if row == 0 {
-            Some(self.first)
-        } else {
-            self.remaining.get(row as usize - 1).copied()
-        }
+    /// The line at zero-based protocol `row`, terminator excluded.
+    pub(crate) fn line(&self, row: u32) -> Option<PhysicalLine<'source>> {
+        self.0.line(row as usize)
+    }
+
+    /// The lines from row `first` through the line holding `offset`.
+    pub(crate) fn lines_through(
+        &self,
+        first: usize,
+        offset: usize,
+    ) -> impl Iterator<Item = PhysicalLine<'source>> + '_ {
+        self.0.lines_through(first, offset)
     }
 
     /// Retain the selected actual line and its clamped UTF-8 column boundary.
     /// An absent row is refused before a cursor or prefix can be constructed.
     pub(crate) fn line_cursor(&self, position: Position) -> Option<LineCursor<'source>> {
-        let line = self.extent(position.line)?.project(self.text);
+        let line = self.line(position.line)?;
         let column = resolve_column(line, position.character);
         Some(LineCursor {
             line,
@@ -146,9 +94,9 @@ impl<'source> LineIndex<'source> {
     }
 
     pub(crate) fn position_and_line(&self, offset: usize) -> (Position, &'source str) {
-        let offset = boundary_offset(self.text, offset);
-        let (line, content) = self.line_at(offset);
-        (position_on_line(line, content, offset), content.text())
+        let offset = boundary_offset(self.source(), offset);
+        let (row, line) = self.0.line_containing(offset);
+        (position_on_line(row, line, offset), line.text())
     }
 
     /// Refuse interior UTF-8/CRLF offsets and unrepresentable protocol positions.
@@ -162,7 +110,7 @@ impl<'source> LineIndex<'source> {
 
     /// Carry an exact protocol position together with its originating line.
     pub(crate) fn exact_cursor(&self, offset: usize) -> Option<LineCursor<'source>> {
-        let (row, line) = self.line_at(offset);
+        let (row, line) = self.0.line_containing(offset);
         let prefix = line.text().get(..offset.checked_sub(line.start())?)?;
         Some(LineCursor {
             line,
@@ -174,26 +122,16 @@ impl<'source> LineIndex<'source> {
         })
     }
 
-    fn line_at(&self, offset: usize) -> (usize, ProtocolLine<'source>) {
-        let line = self.byte_to_line(offset);
-        let extent = if line == 0 {
-            self.first
-        } else {
-            self.remaining[line - 1]
-        };
-        (line, extent.project(self.text))
-    }
-
     /// Zero-based protocol line, including the final empty line after a terminator.
     pub(crate) fn byte_to_line(&self, offset: usize) -> usize {
-        self.remaining.partition_point(|line| line.start <= offset)
+        self.0.line_col_of(offset).0
     }
 }
 
 /// The selected line, row and byte boundary were admitted from the same index.
 #[derive(Clone, Copy)]
 pub(crate) struct LineCursor<'source> {
-    line: ProtocolLine<'source>,
+    line: PhysicalLine<'source>,
     offset: usize,
     position: Position,
 }

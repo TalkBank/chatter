@@ -16,6 +16,7 @@ use talkbank_model::content::word::{
 use super::outcome::LoweredWord;
 use super::pieces::{Piece, push_piece};
 use super::{finish_word, language, tokens};
+use tree_sitter::TreeCursor;
 
 const WORD: &str = "standalone_word";
 const BODY: &str = "word_body";
@@ -23,11 +24,11 @@ const BODY: &str = "word_body";
 pub(super) fn lower_word<'tree>(
     typed: SourceBound<'tree, '_, StandaloneWordNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<LoweredWord, ReportedCstFailure> {
     let raw = typed.raw_node();
-    let source = typed.source();
     let projection = (|| -> Result<_, CstFailure> {
-        let view = crate::generated_views::standalone_word::SourceView::of(typed)
+        let view = crate::generated_views::standalone_word::SourceView::of(typed, cursor)
             .map_err(crate::CstFailure::from)?;
         if view.walk().verdict() == crate::generated_views::Verdict::Disagrees && !raw.has_error() {
             return Err(CstFailure::DeterministicRuleMismatch { rule: WORD });
@@ -59,10 +60,10 @@ pub(super) fn lower_word<'tree>(
         let pos = written(fields.part4(), WORD)?;
         Ok((category, word_body, suffix, pos))
     })();
-    let (category, word_body, suffix, pos) = report_admission(projection, raw, source, errors)?;
+    let (category, word_body, suffix, pos) = report_admission(projection, raw, errors)?;
     let mut items = WrittenWordBodyBuilder::default();
     let body_result = word_body
-        .map(|word_body| lower_body(word_body, errors, &mut items))
+        .map(|word_body| lower_body(word_body, errors, &mut items, cursor))
         .transpose();
     let part_of_speech: Option<WordPosTag> = match pos {
         Some(tag) => match tokens::part_of_speech(tag, errors) {
@@ -125,10 +126,11 @@ fn lower_body<'tree>(
     body: SourceBound<'tree, '_, WordBodyNode<'tree>>,
     errors: &impl ErrorSink,
     items: &mut WrittenWordBodyBuilder,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<(), ReportedCstFailure> {
     let view = report_admission(
         (|| -> Result<_, CstFailure> {
-            let view = crate::generated_views::word_body::SourceView::of(body)
+            let view = crate::generated_views::word_body::SourceView::of(body, cursor)
                 .map_err(crate::CstFailure::from)?;
             if view.walk().verdict() == crate::generated_views::Verdict::Disagrees
                 && !body.raw_node().has_error()
@@ -139,7 +141,6 @@ fn lower_body<'tree>(
             Ok(view)
         })(),
         body.raw_node(),
-        body.source(),
         errors,
     )?;
     macro_rules! piece {
@@ -148,14 +149,9 @@ fn lower_body<'tree>(
         };
         ($kind:ident, $node:expr, $read:ident) => {{
             let selected = $node;
-            let node = report_admission(
-                $read(selected, BODY),
-                body.raw_node(),
-                body.source(),
-                errors,
-            )?;
+            let node = report_admission($read(selected, BODY), body.raw_node(), errors)?;
             if let Some(node) = node {
-                push_piece(Piece::$kind(node), errors, items)?;
+                push_piece(Piece::$kind(node), errors, items, cursor)?;
             }
         }};
     }
@@ -236,10 +232,9 @@ fn lower_body<'tree>(
     if let Some(markers) = report_admission(
         written::<crate::generated_views::TrailingCompoundMarkersNode>(last, BODY),
         body.raw_node(),
-        body.source(),
         errors,
     )? {
-        lower_trailing_markers(markers, errors, items)?;
+        lower_trailing_markers(markers, errors, items, cursor)?;
     }
     Ok(())
 }
@@ -252,31 +247,27 @@ fn lower_trailing_markers<'tree, 'source>(
     >,
     errors: &impl ErrorSink,
     items: &mut WrittenWordBodyBuilder,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<(), ReportedCstFailure> {
     const RULE: &str = "trailing_compound_markers";
     let view = report_admission(
         (|| -> Result<_, CstFailure> {
-            let view = crate::generated_views::trailing_compound_markers::SourceView::of(markers)
-                .map_err(crate::CstFailure::from)?;
+            let view =
+                crate::generated_views::trailing_compound_markers::SourceView::of(markers, cursor)
+                    .map_err(crate::CstFailure::from)?;
             surface_view_displaced(view.walk(), RULE, errors);
             Ok(view)
         })(),
         markers.raw_node(),
-        markers.source(),
         errors,
     )?;
     let body = view.body();
     let read = |slot: SourceMember<'tree, 'source>| {
-        report_admission(
-            written::<PlusNode>(slot, RULE),
-            markers.raw_node(),
-            markers.source(),
-            errors,
-        )
+        report_admission(written::<PlusNode>(slot, RULE), markers.raw_node(), errors)
     };
     for marker in std::iter::once(body.part0()).chain(body.part1().iter()) {
         if let Some(marker) = read(marker)? {
-            push_piece(Piece::Plus(marker), errors, items)?;
+            push_piece(Piece::Plus(marker), errors, items, cursor)?;
         }
     }
     Ok(())

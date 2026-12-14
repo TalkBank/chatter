@@ -138,7 +138,6 @@ pub(in crate::parser) fn parse_dependent_tiers<'a>(
                         prefix_span.start,
                         prefix_span.end,
                     ),
-                    None,
                     fault.to_string(),
                 ));
                 None

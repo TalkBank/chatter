@@ -10,9 +10,8 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Retracing_Scope>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Comment_Scope>
 
-mod list;
 mod single;
 mod symbols;
 
-pub(in crate::parser) use list::parse_scoped_annotations;
 pub(crate) use single::ParsedAnnotation;
+pub(in crate::parser) use single::parse_single_annotation;

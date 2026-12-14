@@ -301,19 +301,16 @@ impl<'a> ShortcutObservation<'a> {
             Self::NoTierLanguage => Some(ParseError::new(
                 ErrorCode::MissingLanguageContext,
                 DiagnosticLocation::from(location),
-                None,
                 "Cannot use @s shortcut: no language context available",
             )),
             Self::Tertiary(current) => Some(ParseError::new(
                 ErrorCode::TertiaryLanguageNeedsExplicitCode,
                 DiagnosticLocation::from(location),
-                None,
                 format!("Language '{}' is tertiary, so @s shortcut needs explicit language code (e.g., @s:eng)", current.as_str()),
             )),
             Self::NoAlternate => Some(ParseError::new(
                 ErrorCode::MissingLanguageContext,
                 DiagnosticLocation::from(location),
-                None,
                 "No secondary language available for @s shortcut",
             ).with_suggestion("Either add a second language to @Languages header or use explicit language code (e.g., @s:spa)")),
         };

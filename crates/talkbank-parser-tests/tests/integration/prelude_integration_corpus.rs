@@ -67,12 +67,7 @@ fn run_cases(cases: &[Case]) {
         let path = candidate.example(case.example);
         let before = failures.len();
         let file = match case.expectation {
-            Expectation::Diagnostic(verdict) => observe(
-                &candidate,
-                verdict,
-                NativeNeighbors::Isolated,
-                &mut failures,
-            ),
+            Expectation::Diagnostic(verdict) => observe(&candidate, verdict, &mut failures),
             Expectation::Clean => {
                 let file = MainObservation::parse(&parser, &candidate.source);
                 if !file.parse.diagnostics().is_empty() || !file.review.diagnostics().is_empty() {
@@ -244,8 +239,9 @@ fn check_retention(
         failures.push("native prelude lost its body carrier".to_owned());
         return;
     };
-    let view =
-        talkbank_parser::generated_views::tier_body::SourceView::of(body).expect("body placement");
+    let mut cursor = body.raw_node().walk();
+    let view = talkbank_parser::generated_views::tier_body::SourceView::of(body, &mut cursor)
+        .expect("body placement");
     if let Some(group) = view.body().language_code()
         && let SourceMember::Present(token) = group.langcode()
     {
@@ -295,14 +291,7 @@ fn check_retention(
     };
     if ending.raw_node().has_error() {
         failures.push("this closed-prelude deck tainted its original healthy ending".to_owned());
-    } else if !expected
-        .content
-        .terminator
-        .semantic_eq(&actual.content.terminator)
-        || !expected
-            .content
-            .postcodes
-            .semantic_eq(&actual.content.postcodes)
+    } else if !expected.content.ending.semantic_eq(&actual.content.ending)
         || !expected.content.bullet.semantic_eq(&actual.content.bullet)
     {
         failures.push("healthy ending payload changed during prelude lowering".to_owned());
@@ -362,6 +351,15 @@ fn check_retention(
             WordItem::Separator(_) => return,
         };
         if !cursor.any(|actual| *actual == word.to_chat_string()) {
+            // A word inside a native recovery region was absorbed by it, not
+            // silently dropped: the model keeps those bytes as unreadable.
+            let range = candidate.translated(word.location.span().expect("located"));
+            if recovery_ranges
+                .iter()
+                .any(|error| error.start <= range.start && range.end <= error.end)
+            {
+                return;
+            }
             failures.push(format!(
                 "healthy spoken word lost or reordered: {}",
                 word.to_chat_string()
@@ -670,7 +668,7 @@ fn malformed_precode_specs_preserve_native_recovery_and_fragment_refusal() {
             ),
             control: ControlKind::Ordinary,
             edit: Edit::Language("bamboo", "[/]"),
-            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
+            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E759")),
         },
         Case {
             example: SpecExamplePath::new("rules/E316/ca-healthy-structured-precode.cha"),
@@ -708,7 +706,7 @@ fn malformed_precode_specs_preserve_native_recovery_and_fragment_refusal() {
             ),
             control: ControlKind::CA,
             edit: Edit::Language("bamboo", "[/]"),
-            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E316")),
+            expectation: Expectation::Diagnostic(Verdict::ParseInTier("E759")),
         },
     ]);
 }

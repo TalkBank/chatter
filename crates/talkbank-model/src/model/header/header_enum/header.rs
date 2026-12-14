@@ -177,7 +177,6 @@ impl LanguageCodes {
             errors.report(crate::ParseError::new(
                 crate::ErrorCode::EmptyLanguagesHeader,
                 location,
-                crate::ErrorContext::new("", crate::Span::new(0, 0), "languages"),
                 "@Languages header should specify at least one language code",
             ));
         }
@@ -286,7 +285,6 @@ impl ParticipantEntries {
             errors.report(crate::ParseError::new(
                 crate::ErrorCode::EmptyParticipantsHeader,
                 location.into(),
-                crate::ErrorContext::new("", crate::Span::new(0, 0), "participants"),
                 "@Participants header cannot be empty",
             ));
         }

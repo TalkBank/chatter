@@ -1,8 +1,12 @@
 //! Owned PTY sessions; input stays open until the child completes.
 
+use rustix::fs::{Mode, OFlags, open};
+use rustix::io::{FdFlags, fcntl_setfd};
+use rustix::process::{ioctl_tiocsctty, setsid};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ExitStatus};
 use std::sync::mpsc::{Receiver, channel};
@@ -12,37 +16,46 @@ use std::time::{Duration, Instant};
 pub struct Pty {
     pub master: File,
     pub slave: File,
-    pub original_flags: libc::tcflag_t,
+    pub original_flags: LocalModes,
 }
 
 impl Pty {
-    // Reason: POSIX terminal and process FFI (openpty, termios, pre_exec) has no safe std wrapper.
-    #[allow(unsafe_code)]
+    /// Open a terminal pair whose descriptors are close-on-exec, so a child a
+    /// concurrent test spawns never inherits them. An inherited copy of the
+    /// master or slave keeps the terminal open after this test's child exits:
+    /// its reader then never sees end of file, and the test waits out its
+    /// deadline. (`openpty(3)`, used before 2026-12-09, opens both ends
+    /// inheritable.)
+    ///
+    /// The slave is opened with `O_CLOEXEC`. The master comes from `posix_openpt`, which takes `O_CLOEXEC` only on some
+    /// systems (not Darwin), so the flag is set right after; a `fork` on
+    /// another thread inside that one-call window can still copy the master
+    /// (the same gap std's own `pipe` has on Darwin, see `closed_stdout`).
     pub fn open() -> Self {
-        let mut master = std::mem::MaybeUninit::uninit();
-        let mut slave = std::mem::MaybeUninit::uninit();
-        let mut size = libc::winsize {
-            ws_row: 24,
-            ws_col: 100,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        // SAFETY: openpty initializes both descriptors on success; no names or
-        // termios pointer are requested. Each descriptor is then owned once.
-        let result = unsafe {
-            libc::openpty(
-                master.as_mut_ptr(),
-                slave.as_mut_ptr(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                // libc declares this pointer const on Linux and mutable on
-                // Darwin. A mutable raw pointer type-checks against both ABIs.
-                &raw mut size,
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("posix_openpt");
+        fcntl_setfd(&master, FdFlags::CLOEXEC).expect("master close-on-exec");
+        grantpt(&master).expect("grantpt");
+        unlockpt(&master).expect("unlockpt");
+        let name = ptsname(&master, Vec::new()).expect("ptsname");
+        let slave = File::from(
+            open(
+                name.as_c_str(),
+                OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+                Mode::empty(),
             )
-        };
-        assert_eq!(result, 0, "openpty: {}", std::io::Error::last_os_error());
-        let master = unsafe { File::from_raw_fd(master.assume_init()) };
-        let slave = unsafe { File::from_raw_fd(slave.assume_init()) };
+            .expect("open the slave terminal"),
+        );
+        tcsetwinsize(
+            &slave,
+            Winsize {
+                ws_row: 24,
+                ws_col: 100,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )
+        .expect("window size");
+        let master = File::from(master);
         let original_flags = terminal_flags(&slave);
         assert_eq!(
             terminal_flags(&master),
@@ -56,7 +69,7 @@ impl Pty {
         }
     }
 
-    // Reason: POSIX terminal and process FFI (openpty, termios, pre_exec) has no safe std wrapper.
+    // Reason: `pre_exec` is std's only hook between fork and exec, and it is unsafe.
     #[allow(unsafe_code)]
     pub fn launch(
         self,
@@ -74,16 +87,14 @@ impl Pty {
                 super::closed_stdout::attach(&mut command);
             }
         }
-        // SAFETY: only async-signal-safe system calls run between fork and exec.
-        // The child has its own session and stdin is already the slave terminal.
+        // SAFETY: only async-signal-safe system calls run between fork and exec
+        // (`setsid`, then the `TIOCSCTTY` ioctl on descriptor 0), and nothing is
+        // allocated. The child has its own session and stdin is already the
+        // slave terminal.
         unsafe {
             command.pre_exec(|| {
-                // Darwin exposes the request as u32; Linux uses c_ulong.
-                #[allow(clippy::useless_conversion)]
-                let request: libc::c_ulong = libc::TIOCSCTTY.into();
-                if libc::setsid() == -1 || libc::ioctl(0, request, 0) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
+                setsid()?;
+                ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
                 Ok(())
             });
         }
@@ -111,19 +122,11 @@ impl Pty {
     }
 }
 
-// Reason: POSIX terminal and process FFI (openpty, termios, pre_exec) has no safe std wrapper.
-#[allow(unsafe_code)]
-pub fn terminal_flags(file: &File) -> libc::tcflag_t {
-    let mut attributes = std::mem::MaybeUninit::uninit();
-    // SAFETY: tcgetattr writes termios on success; the File owns a live PTY fd.
-    assert_eq!(
-        unsafe { libc::tcgetattr(file.as_raw_fd(), attributes.as_mut_ptr()) },
-        0,
-        "tcgetattr: {}",
-        std::io::Error::last_os_error()
-    );
-    let attributes = unsafe { attributes.assume_init() };
-    attributes.c_lflag & (libc::ICANON | libc::ECHO | libc::ISIG)
+/// The line-discipline flags the CLI must restore: canonical input, echo
+/// and signal keys.
+pub fn terminal_flags(file: &File) -> LocalModes {
+    tcgetattr(file).expect("tcgetattr").local_modes
+        & (LocalModes::ICANON | LocalModes::ECHO | LocalModes::ISIG)
 }
 
 pub enum TerminalOutput {

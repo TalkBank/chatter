@@ -48,7 +48,7 @@ impl ErrorSink for AsyncChannelErrorSink {
 mod tests {
     //! Async sink tests.
 
-    use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+    use crate::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 
     use super::AsyncChannelErrorSink;
 
@@ -69,7 +69,6 @@ mod tests {
         sink.report(ParseError::new(
             ErrorCode::IllegalUntranscribed,
             DiagnosticLocation::at_offset(0),
-            ErrorContext::new("test", crate::Span::new(0, 4), "test"),
             "Test error",
         ));
 

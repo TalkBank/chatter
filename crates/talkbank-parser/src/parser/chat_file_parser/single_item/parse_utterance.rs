@@ -83,7 +83,7 @@ pub(super) fn lower_utterance<'admission, S: ErrorSink>(
     };
     let parse = recorder.finish();
     let refuse = |code: ErrorCode, reason: UtteranceCardinalityError| {
-        errors.report(fragment.whole_input_error(code, input, reason.to_string()));
+        errors.report(fragment.whole_input_error(code, reason.to_string()));
     };
     match file.try_map(|file| findings.single_utterance(file)) {
         Ok(utterance) => reported(fragment.rebase_utterance(utterance), errors),

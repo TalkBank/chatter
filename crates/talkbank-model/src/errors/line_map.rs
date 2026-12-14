@@ -28,8 +28,17 @@
 /// 1-indexed values (e.g., for display) should add 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineMap {
-    /// Byte offset of the start of each line. `line_starts[0] == 0` always.
-    line_starts: Vec<usize>,
+    /// Each line's start and the end of its content (before its LF, CRLF or
+    /// CR), as [`PhysicalLines`](super::PhysicalLines) split them. The first
+    /// line starts at 0 and there is always at least one line.
+    lines: Vec<LineBounds>,
+}
+
+/// One line's byte range in its source, terminator excluded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LineBounds {
+    start: usize,
+    end: usize,
 }
 
 /// Line boundaries bound to the immutable source from which they were derived.
@@ -40,105 +49,75 @@ pub struct LineMap {
 /// boundaries to diagnostic enrichment.
 ///
 /// ```
-/// use talkbank_model::{SourceIndex, enhance_errors_with_index};
+/// use talkbank_model::SourceIndex;
 /// let index = SourceIndex::new("first\nsecond");
 /// assert_eq!(index.line_col_of(6), (1, 0));
-/// let projected: Vec<_> = enhance_errors_with_index(&[], &index).collect();
-/// assert!(projected.is_empty());
 /// ```
 ///
 /// ```compile_fail,E0502
-/// # use talkbank_model::{SourceIndex, enhance_errors_with_index};
+/// # use talkbank_model::SourceIndex;
 /// # let mut text = String::from("first\nsecond");
 /// # let index = SourceIndex::new(&text);
 /// text.clear();
-/// # let projected: Vec<_> = enhance_errors_with_index(&[], &index).collect();
+/// # let _ = index.line_col_of(0);
 /// ```
 #[derive(Debug)]
 pub struct SourceIndex<'source> {
     source: &'source str,
-    lines: LineMap,
+    /// Built here by [`Self::new`], or borrowed from the
+    /// [`IndexedSource`] that owns this same source.
+    lines: std::borrow::Cow<'source, LineMap>,
 }
 
-/// A borrowed view of one index and the exact text that produced it.
-#[derive(Clone, Copy)]
-pub(super) struct SourceGeometry<'a> {
-    source: &'a str,
-    lines: &'a LineMap,
-}
-
-impl<'a> SourceGeometry<'a> {
-    pub(super) const fn source(self) -> &'a str {
-        self.source
-    }
-
-    pub(super) fn position_of(self, byte_offset: usize) -> super::LineColumn {
-        let (line, column) = self.lines.line_col_of(byte_offset);
-        super::LineColumn::from_zero_based(line, column)
-    }
-
-    pub(super) fn line_at(self, offset: usize) -> IndexedLine<'a> {
-        IndexedLine {
-            index: self,
-            number: self.lines.line_of(offset),
-        }
-    }
-}
-
-/// The positioned batch owns its source. Delay allocation for empty or
-/// entirely unlocated diagnostic batches until a consumer needs geometry.
+/// An owned source and its line map, computed on first use and kept with
+/// it: `IndexedSource<NamedSource>` for a diagnostics batch that owns its file and its name,
+/// `IndexedSource<Arc<str>>` for an editor revision shared between threads.
+/// The map can be read only through [`Self::index`], against this source.
 #[derive(Debug, Clone)]
-pub(super) struct OwnedSourceIndex {
-    source: String,
+pub struct IndexedSource<S> {
+    source: S,
     lines: std::sync::OnceLock<LineMap>,
 }
 
-impl OwnedSourceIndex {
-    pub(super) fn new(source: String) -> Self {
+impl<S: AsRef<str>> IndexedSource<S> {
+    /// Own `source`; its lines are split on first use.
+    #[must_use]
+    pub const fn new(source: S) -> Self {
         Self {
             source,
             lines: std::sync::OnceLock::new(),
         }
     }
 
-    pub(super) fn source(&self) -> &str {
+    /// The source text.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        self.source.as_ref()
+    }
+
+    /// The owned source itself (to share an `Arc<str>` without copying it).
+    #[must_use]
+    pub const fn owner(&self) -> &S {
         &self.source
     }
 
-    pub(super) fn into_source(self) -> String {
+    /// Release the source.
+    #[must_use]
+    pub fn into_source(self) -> S {
         self.source
     }
 
-    pub(super) fn geometry(&self) -> SourceGeometry<'_> {
-        SourceGeometry {
+    /// The source's line index, borrowing the map computed once.
+    #[must_use]
+    pub fn index(&self) -> SourceIndex<'_> {
+        SourceIndex {
             source: self.source(),
-            lines: self.lines.get_or_init(|| LineMap::new(self.source())),
+            lines: std::borrow::Cow::Borrowed(self.map()),
         }
     }
-}
 
-/// A physical line selected from the index that owns its source bounds.
-pub(super) struct IndexedLine<'a> {
-    index: SourceGeometry<'a>,
-    number: usize,
-}
-
-impl IndexedLine<'_> {
-    pub(super) const fn number(&self) -> usize {
-        self.number
-    }
-
-    pub(super) fn start(&self) -> usize {
-        self.index.lines.line_start(self.number)
-    }
-
-    pub(super) fn end(&self) -> usize {
-        self.index
-            .lines
-            .line_starts
-            .get(self.number + 1)
-            .copied()
-            .unwrap_or(self.index.source().len())
+    fn map(&self) -> &LineMap {
+        self.lines.get_or_init(|| LineMap::new(self.source()))
     }
 }
 
@@ -148,8 +127,47 @@ impl<'source> SourceIndex<'source> {
     pub fn new(source: &'source str) -> Self {
         Self {
             source,
-            lines: LineMap::new(source),
+            lines: std::borrow::Cow::Owned(LineMap::new(source)),
         }
+    }
+
+    /// The line at zero-based `row`, terminator excluded, or `None` past the
+    /// last line.
+    #[must_use]
+    pub fn line(&self, row: usize) -> Option<super::PhysicalLine<'source>> {
+        let bounds = self.lines.lines.get(row)?;
+        Some(super::PhysicalLine::indexed(
+            self.source,
+            bounds.start,
+            bounds.end,
+        ))
+    }
+
+    /// The zero-based row of the line holding `byte_offset`, and that line.
+    /// A terminator byte belongs to the line it ends; an offset past the
+    /// source belongs to the last line.
+    #[must_use]
+    pub fn line_containing(&self, byte_offset: usize) -> (usize, super::PhysicalLine<'source>) {
+        let row = self.lines.line_of(byte_offset);
+        let bounds = self.lines.lines[row];
+        (
+            row,
+            super::PhysicalLine::indexed(self.source, bounds.start, bounds.end),
+        )
+    }
+
+    /// The lines from row `first` through the line holding `byte_offset`, in
+    /// order; none when `first` is already past that line.
+    pub fn lines_through(
+        &self,
+        first: usize,
+        byte_offset: usize,
+    ) -> impl Iterator<Item = super::PhysicalLine<'source>> + '_ {
+        let last = self.lines.line_of(byte_offset);
+        // A reversed range (`first` past `last`) selects nothing.
+        let rows = self.lines.lines.get(first..=last).unwrap_or_default();
+        rows.iter()
+            .map(|bounds| super::PhysicalLine::indexed(self.source, bounds.start, bounds.end))
     }
 
     /// The original immutable source, never a separately supplied replacement.
@@ -168,14 +186,8 @@ impl<'source> SourceIndex<'source> {
     /// person reads, and the one every diagnostic wire reports.
     #[must_use]
     pub fn position_of(&self, byte_offset: usize) -> super::LineColumn {
-        self.geometry().position_of(byte_offset)
-    }
-
-    pub(super) const fn geometry(&self) -> SourceGeometry<'_> {
-        SourceGeometry {
-            source: self.source,
-            lines: &self.lines,
-        }
+        let (line, column) = self.lines.line_col_of(byte_offset);
+        super::LineColumn::from_zero_based(line, column)
     }
 }
 
@@ -183,10 +195,13 @@ impl LineMap {
     /// Build a `LineMap` from source text. Single O(n) pass.
     #[must_use]
     pub fn new(source: &str) -> Self {
-        let line_starts = super::physical_lines::PhysicalLines::new(source)
-            .map(|line| line.start())
+        let lines = super::physical_lines::PhysicalLines::new(source)
+            .map(|line| LineBounds {
+                start: line.start(),
+                end: line.end(),
+            })
             .collect();
-        Self { line_starts }
+        Self { lines }
     }
 
     /// Return the 0-indexed line for a byte offset.
@@ -197,10 +212,10 @@ impl LineMap {
     #[inline]
     #[must_use]
     pub fn line_of(&self, byte_offset: usize) -> usize {
-        // partition_point returns the first index where line_starts[i] > byte_offset,
-        // so subtracting 1 gives us the line whose start is <= byte_offset.
-        self.line_starts
-            .partition_point(|&start| start <= byte_offset)
+        // partition_point returns the first line whose start is past
+        // byte_offset, so subtracting 1 gives the line whose start is <= it.
+        self.lines
+            .partition_point(|line| line.start <= byte_offset)
             .saturating_sub(1)
     }
 
@@ -213,7 +228,7 @@ impl LineMap {
     #[must_use]
     pub fn line_col_of(&self, byte_offset: usize) -> (usize, usize) {
         let line = self.line_of(byte_offset);
-        let col = byte_offset - self.line_starts[line];
+        let col = byte_offset - self.lines[line].start;
         (line, col)
     }
 
@@ -223,14 +238,14 @@ impl LineMap {
     #[inline]
     #[must_use]
     pub fn line_start(&self, line: usize) -> usize {
-        self.line_starts[line]
+        self.lines[line].start
     }
 
     /// Total number of lines (including a final empty line after a trailing terminator).
     #[inline]
     #[must_use]
     pub const fn line_count(&self) -> usize {
-        self.line_starts.len()
+        self.lines.len()
     }
 }
 
@@ -240,8 +255,8 @@ mod tests {
 
     /// Guards: Mixed LF, CRLF and CR retain every UTF-8 byte coordinate.
     /// Kind: boundary
-    /// Not a type: `SourceIndex` owns immutable line geometry and `IndexedLine` borrows its producing
-    ///   index. Raw physical terminator bytes require the correct line boundaries.
+    /// Not a type: `SourceIndex` owns immutable line geometry and every line it returns borrows that
+    ///   source. Raw physical terminator bytes require the correct line boundaries.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -266,20 +281,61 @@ mod tests {
         assert_eq!(index.lines.line_count(), 5);
         for (offset, position) in expected.into_iter().enumerate() {
             assert_eq!(index.line_col_of(offset), position, "byte {offset}");
-            let direct = crate::LineColumn::of_offset(offset, source);
-            assert_eq!(
-                (direct.line.get(), direct.column.get()),
-                (position.0 + 1, position.1 + 1),
-                "byte {offset}"
-            );
+        }
+    }
+
+    /// Guards: The index hands back exactly the lines the splitter made
+    ///   (content without terminator, same starts), by row and by any byte
+    ///   offset in them, terminator bytes and past-the-end offsets included;
+    ///   so the LSP, the CLI and the snippet window read one line table.
+    /// Kind: boundary
+    /// Not a type: `LineMap` stores the splitter's bounds and rebuilds lines
+    ///   from them; the stored representation, the binary search and the
+    ///   clamping are an algorithm over outside bytes (LF, CRLF, CR, a final
+    ///   terminator, empty input, multibyte text).
+    /// State: none
+    /// Concurrency: none
+    #[test]
+    fn the_index_returns_the_splitters_lines() {
+        for source in ["", "\n", "a", "é\r\n日\rx\n\r", "ab\r\n\r\ncd", "x\ry\n"] {
+            let index = SourceIndex::new(source);
+            let split: Vec<_> = super::super::PhysicalLines::new(source).collect();
+            for (row, line) in split.iter().enumerate() {
+                assert_eq!(index.line(row), Some(*line), "{source:?} row {row}");
+            }
+            assert_eq!(index.line(split.len()), None);
+            for offset in 0..=source.len() + 2 {
+                let (row, line) = index.line_containing(offset);
+                assert_eq!(line, split[row]);
+                // Every first row, before, at and past this one, selects
+                // the splitter's lines from there through this row.
+                for first in 0..=split.len() + 1 {
+                    let through: Vec<_> = index.lines_through(first, offset).collect();
+                    let expected = if first <= row {
+                        &split[first..=row]
+                    } else {
+                        &[][..]
+                    };
+                    assert_eq!(through, expected, "{source:?} {first}..@{offset}");
+                }
+                // The line holds the (clamped) offset: from its start up to,
+                // not including, the next line's start (its terminator bytes
+                // belong to it).
+                let held = offset.min(source.len());
+                let next_start = split.get(row + 1).map_or(usize::MAX, |next| next.start());
+                assert!(
+                    line.start() <= held && held < next_start,
+                    "{source:?} @{offset}"
+                );
+            }
         }
     }
 
     /// Empty input still has one logical line at offset 0.
     /// Guards: Empty text retains its single logical line at zero.
     /// Kind: boundary
-    /// Not a type: `SourceIndex` owns immutable line geometry and `IndexedLine` borrows its producing
-    ///   index. The index constructor must interpret the outside empty string correctly.
+    /// Not a type: `SourceIndex` owns immutable line geometry and every line it returns borrows that
+    ///   source. The index constructor must interpret the outside empty string correctly.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -294,8 +350,8 @@ mod tests {
     /// Single-line input without trailing newline.
     /// Guards: An unterminated hello line preserves its byte columns.
     /// Kind: boundary
-    /// Not a type: `SourceIndex` owns immutable line geometry and `IndexedLine` borrows its producing
-    ///   index. The raw line endpoint remains an input parsing decision.
+    /// Not a type: `SourceIndex` owns immutable line geometry and every line it returns borrows that
+    ///   source. The raw line endpoint remains an input parsing decision.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -310,8 +366,8 @@ mod tests {
     /// A trailing newline creates an extra empty terminal line.
     /// Guards: A final newline creates an empty terminal line.
     /// Kind: boundary
-    /// Not a type: `SourceIndex` owns immutable line geometry and `IndexedLine` borrows its producing
-    ///   index. EOF line assignment depends on actual terminator bytes.
+    /// Not a type: `SourceIndex` owns immutable line geometry and every line it returns borrows that
+    ///   source. EOF line assignment depends on actual terminator bytes.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -326,8 +382,8 @@ mod tests {
     /// Multi-line mapping across several newline boundaries.
     /// Guards: Three terminated lines preserve their starts and byte columns.
     /// Kind: boundary
-    /// Not a type: `SourceIndex` owns immutable line geometry and `IndexedLine` borrows its producing
-    ///   index. The binary search must agree with each observed byte boundary.
+    /// Not a type: `SourceIndex` owns immutable line geometry and every line it returns borrows that
+    ///   source. The binary search must agree with each observed byte boundary.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -358,8 +414,8 @@ mod tests {
     /// Offsets on a newline byte map to the preceding line.
     /// Guards: A newline byte belongs to its preceding line.
     /// Kind: policy
-    /// Not a type: `SourceIndex` owns immutable line geometry and `IndexedLine` borrows its producing
-    ///   index. The character-boundary convention is a semantic choice.
+    /// Not a type: `SourceIndex` owns immutable line geometry and every line it returns borrows that
+    ///   source. The character-boundary convention is a semantic choice.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -376,8 +432,8 @@ mod tests {
     /// UTF-8 code points are measured by bytes, not scalar index.
     /// Guards: Multibyte characters advance byte columns and preserve line boundaries.
     /// Kind: boundary
-    /// Not a type: `SourceIndex` owns immutable line geometry and `IndexedLine` borrows its producing
-    ///   index. UTF-8 byte counts differ from scalar counts in the supplied source.
+    /// Not a type: `SourceIndex` owns immutable line geometry and every line it returns borrows that
+    ///   source. UTF-8 byte counts differ from scalar counts in the supplied source.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -403,8 +459,8 @@ mod tests {
     /// Out-of-range offsets clamp to the final line.
     /// Guards: An out-of-range offset selects the final logical line.
     /// Kind: policy
-    /// Not a type: `SourceIndex` owns immutable line geometry and `IndexedLine` borrows its producing
-    ///   index. Untrusted offsets require the chosen clamping behavior at lookup.
+    /// Not a type: `SourceIndex` owns immutable line geometry and every line it returns borrows that
+    ///   source. Untrusted offsets require the chosen clamping behavior at lookup.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -417,8 +473,8 @@ mod tests {
     /// `line_start` matches expected per-line byte offsets.
     /// Guards: Each physical line exposes its actual start offset.
     /// Kind: boundary
-    /// Not a type: `SourceIndex` owns immutable line geometry and `IndexedLine` borrows its producing
-    ///   index. The source-bound proof still depends on correct initial indexing.
+    /// Not a type: `SourceIndex` owns immutable line geometry and every line it returns borrows that
+    ///   source. The source-bound proof still depends on correct initial indexing.
     /// State: none
     /// Concurrency: none
     #[test]
@@ -434,8 +490,8 @@ mod tests {
     /// Consecutive newlines produce consecutive empty lines.
     /// Guards: Consecutive terminators retain consecutive empty lines.
     /// Kind: boundary
-    /// Not a type: `SourceIndex` owns immutable line geometry and `IndexedLine` borrows its producing
-    ///   index. The raw byte sequence must produce the intended empty-line geometry.
+    /// Not a type: `SourceIndex` owns immutable line geometry and every line it returns borrows that
+    ///   source. The raw byte sequence must produce the intended empty-line geometry.
     /// State: none
     /// Concurrency: none
     #[test]

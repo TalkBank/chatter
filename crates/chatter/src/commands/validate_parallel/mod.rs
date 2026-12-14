@@ -272,19 +272,19 @@ pub fn validate_paths_parallel(
     runtime::run_validation_runtime(paths, summary_label, options)
 }
 
-/// Validate one changed file for `chatter watch`: the runner's one-file
-/// pipeline (stored name, cache, validation) with the watch's `run`, its
-/// cache opened once for the whole watch, its result rendered as quiet text
-/// (diagnostics and failures, no progress and no summary). Returns how the
-/// run ended, for the watch to say whether the file passed.
-pub(crate) fn validate_watched_file(
-    path: PathBuf,
+/// Validate a batch of changed files for `chatter watch` in one parallel
+/// run: the runner's pipeline (stored name, cache, validation) with the
+/// watch's `run`, its cache opened once for the whole watch, each file's
+/// result rendered as it completes (header, diagnostics or failure, and the
+/// passed line). Returns how the run ended.
+pub(crate) fn validate_watched_files(
+    paths: Vec<PathBuf>,
     run: &talkbank_transform::ValidationRun,
 ) -> crate::exit_codes::CommandResult<talkbank_transform::RunEnding> {
-    let mut renderer = renderer::lines_renderer(Verbosity::Quiet);
-    let label = path.clone();
+    let label = paths.first().cloned().unwrap_or_default();
+    let mut renderer = renderer::watch_renderer();
     let (events, canceller) =
-        talkbank_transform::validation_runner::validate_files_streaming(vec![path], run);
+        talkbank_transform::validation_runner::validate_files_streaming(paths, run);
     // Quiet text has no output that can fail apart from the run; the
     // ending is the result.
     Ok(renderer::render_run(
@@ -308,9 +308,9 @@ mod watch_tests {
     // Test state commands-validate-parallel-state: presentation matrices are pure values; watched-
     // file adapter reads a real immutable canonical source and an isolated missing temporary path.
 
-    /// A watched file goes through the runner's one-file pipeline: a
-    /// reference transcript passes, and a path that vanished mid-edit is the
-    /// runner's read error, a complete run that does not pass.
+    /// A watched batch goes through the runner's pipeline: a reference
+    /// transcript passes, and a path that vanished mid-edit is the runner's
+    /// read error, a complete run that does not pass.
     /// Guards: watched canonical source passes while vanished source is one failed file
     /// Kind: contract
     /// Not a type: ValidationPresentation and PresentationConflict classify raw requested modes
@@ -326,10 +326,10 @@ mod watch_tests {
             .to_owned();
         let reference = root.join("corpus/reference/core/basic-conversation.cha");
         let run = ValidationRun::uncached(ValidationConfig::default());
-        let ending = validate_watched_file(reference, &run).unwrap();
+        let ending = validate_watched_files(vec![reference], &run).unwrap();
         assert!(ending.passed(), "{ending:?}");
         let dir = tempfile::tempdir().expect("temporary directory");
-        let gone = validate_watched_file(dir.path().join("gone.cha"), &run).unwrap();
+        let gone = validate_watched_files(vec![dir.path().join("gone.cha")], &run).unwrap();
         assert!(
             matches!(&gone, RunEnding::Complete(stats) if stats.snapshot().invalid_files() == 1),
             "{gone:?}"

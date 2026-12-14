@@ -62,7 +62,10 @@ impl FileErrors {
             Some(shown) => {
                 let mut display = shown.into_display();
                 let transcript = RenderedTranscript {
-                    errors: display.by_ref().collect(),
+                    errors: display
+                        .by_ref()
+                        .map(talkbank_model::NamedDiagnostic::into_diagnostic)
+                        .collect(),
                     source: display.into_source(),
                 };
                 ListedEvidence::Report {

@@ -85,7 +85,6 @@ fn diagnostic_builder_preserves_fields_in_either_order() {
         .message("final")
         .finish();
     assert_eq!(other.location.span().expect("located diagnostic"), span);
-    assert!(other.context.is_none());
 }
 
 /// A downstream producer's out-of-range location is API-failure evidence, not
@@ -102,7 +101,7 @@ fn diagnostic_builder_preserves_fields_in_either_order() {
 #[test]
 fn diagnostic_source_admission_preserves_evidence_and_inclusive_eof() {
     use talkbank_model::{
-        DiagnosticSourceError, ErrorCode, ParseError, SourceIndex, Span, enhance_errors_with_index,
+        DiagnosticSourceError, ErrorCode, ParseError, SourceDiagnostic, SourceIndex, Span,
     };
 
     for source in ["ascii", "é", "字", "🙂", "a\né", "a\n"] {
@@ -120,8 +119,7 @@ fn diagnostic_source_admission_preserves_evidence_and_inclusive_eof() {
                 .message("downstream location boundary")
                 .at_span(input)
                 .finish()];
-            let rendered: Vec<_> = enhance_errors_with_index(&errors, &index).collect();
-            let error = &rendered[0];
+            let error = &SourceDiagnostic::with_index(errors[0].clone(), &index);
             assert_eq!(error.original(), &errors[0]);
             match error.presentation() {
                 Ok(presentation) => {
@@ -242,7 +240,6 @@ const _: () = {
     let _ = assert_nameable::<talkbank_model::model::annotation::EmptyReplacementWords>;
     let _ = assert_nameable::<talkbank_model::LanguageCodeError>;
     let _ = assert_nameable::<talkbank_model::SemanticWordIndexError>;
-    let _ = assert_nameable::<talkbank_model::SourceLocationError>;
     let _ = assert_nameable::<talkbank_model::ParseErrorBuilder>;
     let _ = assert_nameable::<
         talkbank_model::ParseErrorBuilder<String, talkbank_model::DiagnosticLocation>,
@@ -344,7 +341,6 @@ fn fragment_source_admission_checks_byte_extent_and_reports_once() {
         diagnostics[0].location,
         talkbank_model::DiagnosticLocation::Unlocated
     );
-    assert!(diagnostics[0].context.is_none());
 }
 
 /// Extreme caller coordinates are a boundary contract, not canonical CHAT
@@ -425,7 +421,6 @@ fn reference_tier_parsers_honor_the_full_admitted_coordinate_range() {
                 diagnostics[0].location,
                 talkbank_model::DiagnosticLocation::Unlocated
             );
-            assert!(diagnostics[0].context.is_none());
         }
     }
     assert_eq!(
@@ -434,28 +429,22 @@ fn reference_tier_parsers_honor_the_full_admitted_coordinate_range() {
     );
 }
 
-/// Document coordinates move; snippet-local context and diagnostic content do not.
-/// Guards: document origins translate diagnostics and labels while snippet-local highlights retain their bytes.
+/// Document coordinates move; diagnostic content does not.
+/// Guards: document origins translate a diagnostic's location and labels, and leave its code and message alone.
 /// Kind: wire
-/// Not a type: admitted ranges cannot establish the wire-facing choice to leave diagnostic context coordinates relative to their own source.
+/// Not a type: admitted ranges prove the arithmetic, but the sink must still apply it to every span a diagnostic carries and to nothing else.
 /// State: [re2c-compiled-in-inputs]
 /// Concurrency: [immutable-input-owned-models]
 #[test]
-fn fragment_source_rebases_labels_without_rebasing_snippets() {
+fn fragment_source_rebases_location_and_labels() {
     use talkbank_model::{
         ErrorCode, ErrorCollector, ErrorLabel, ErrorSink, FragmentSource, ParseError, Span,
     };
     let source = FragmentSource::new("a é", 17).expect("small admitted source");
-    let original = ParseError::from_source_span(
-        ErrorCode::ParseFailed,
-        Span::new(2, 4),
-        "a é",
-        "é",
-        "boundary witness",
-    )
-    .with_label(ErrorLabel::new(Span::new(0, 1), "related"))
-    // An unlocated value gets no label.
-    .with_label_at(talkbank_model::Location::Unlocated, "unknown location");
+    let original = ParseError::at_span(ErrorCode::ParseFailed, Span::new(2, 4), "boundary witness")
+        .with_label(ErrorLabel::new(Span::new(0, 1), "related"))
+        // An unlocated value gets no label.
+        .with_label_at(talkbank_model::Location::Unlocated, "unknown location");
     let errors = ErrorCollector::new();
     source.error_sink(&errors).report(original.clone());
     let diagnostics = errors.to_vec();
@@ -467,7 +456,6 @@ fn fragment_source_rebases_labels_without_rebasing_snippets() {
     );
     assert_eq!(actual.labels[0].span, Span::new(17, 18));
     assert_eq!(actual.labels.len(), 1, "an unlocated label is not attached");
-    assert_eq!(actual.context, original.context);
     assert_eq!(actual.message, original.message);
     assert_eq!(actual.code, original.code);
 

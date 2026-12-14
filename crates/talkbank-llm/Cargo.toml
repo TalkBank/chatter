@@ -26,7 +26,7 @@ doctest = false
 [dependencies]
 dunce = { workspace = true }
 talkbank-transform = { workspace = true }
-ureq = "3.5.2"
+ureq = "3.6.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

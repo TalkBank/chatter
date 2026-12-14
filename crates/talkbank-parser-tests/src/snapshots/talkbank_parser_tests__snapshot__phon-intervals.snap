@@ -682,8 +682,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "break_for_coding"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "break_for_coding"
+              }
+            }
           }
         },
         "speaker": "NAR"

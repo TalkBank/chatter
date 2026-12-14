@@ -33,7 +33,6 @@ impl RegionFault {
         errors.report(talkbank_model::ParseError::new(
             talkbank_model::ErrorCode::InternalError,
             talkbank_model::DiagnosticLocation::Unlocated,
-            None,
             self.to_string(),
         ));
         ReportedRegionFailure(self)
@@ -131,7 +130,7 @@ impl<'tokens, 'source> NonEmptyRegion<'tokens, 'source> {
         self.tokens.iter().zip(self.spans.iter().cloned())
     }
 
-    /// Diagnose this region using only its owning original source.
+    /// Report a diagnostic located at this region's extent.
     pub(crate) fn report_error(
         &self,
         code: talkbank_model::ErrorCode,
@@ -147,11 +146,6 @@ impl<'tokens, 'source> NonEmptyRegion<'tokens, 'source> {
         talkbank_model::ParseError::new(
             code,
             talkbank_model::DiagnosticLocation::new(extent),
-            talkbank_model::ErrorContext::new(
-                self.source.source().whole_slice().text(),
-                extent,
-                "native_region",
-            ),
             message,
         )
     }

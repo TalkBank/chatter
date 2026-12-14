@@ -51,7 +51,7 @@
 //! [`FloodedPopulation`] deadlocks on itself; nothing does that.
 
 use std::path::Path;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
@@ -164,7 +164,15 @@ impl Drop for PipelineDrain {
 
 /// Watch a fresh directory, write one sentinel file, and wait for its event.
 fn drain() -> Result<(), String> {
+    const SENTINEL: &str = "pipeline-drained";
     let directory = tempdir().map_err(|error| format!("sentinel directory: {error}"))?;
+    // The OS may report the resolved path (/private/var/...), which the
+    // temporary path need not be, so containment is tested against the
+    // canonical directory.
+    let watched = directory
+        .path()
+        .canonicalize()
+        .map_err(|error| format!("sentinel directory: {error}"))?;
     let (sender, events) = channel();
     let mut watcher = notify::recommended_watcher(move |event| {
         let _ = sender.send(event);
@@ -173,26 +181,38 @@ fn drain() -> Result<(), String> {
     watcher
         .watch(directory.path(), RecursiveMode::NonRecursive)
         .map_err(|error| format!("watch: {error}"))?;
-    const SENTINEL: &str = "pipeline-drained";
-    std::fs::write(directory.path().join(SENTINEL), b"")
-        .map_err(|error| format!("sentinel: {error}"))?;
+    let write_sentinel = || std::fs::write(directory.path().join(SENTINEL), b"");
+    write_sentinel().map_err(|error| format!("sentinel: {error}"))?;
+    // The OS may name the sentinel file, the directory, or either with the
+    // resolved `/private` prefix or without it, so all of those forms count.
+    // The directory is fresh and watched non-recursively: the sentinel is the
+    // only thing that can have changed there.
+    let names_sentinel = |path: &Path| {
+        path.file_name() == Some(SENTINEL.as_ref())
+            || path.starts_with(&watched)
+            || path.starts_with(directory.path())
+    };
     let deadline = Instant::now() + DRAIN_BOUND;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        match events.recv_timeout(remaining) {
-            // Compared by file name: FSEvents reports the resolved path
-            // (/private/var/...), which the temporary path need not be.
-            Ok(Ok(event))
-                if event
-                    .paths
-                    .iter()
-                    .any(|path| path.file_name() == Some(SENTINEL.as_ref())) =>
-            {
+        // A short wait lets a coalesced or lost event be written again rather
+        // than spending the whole bound on one notification that never comes.
+        let wait = remaining.min(Duration::from_secs(5));
+        match events.recv_timeout(wait) {
+            Ok(Ok(event)) if event.paths.iter().any(|path| names_sentinel(path)) => {
                 return Ok(());
             }
             Ok(Ok(_)) => {}
             Ok(Err(error)) => return Err(format!("watch event: {error}")),
-            Err(_) => return Err(format!("no sentinel event within {DRAIN_BOUND:?}")),
+            Err(RecvTimeoutError::Timeout) => {
+                if remaining <= wait {
+                    return Err(format!("no sentinel event within {DRAIN_BOUND:?}"));
+                }
+                write_sentinel().map_err(|error| format!("sentinel: {error}"))?;
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err("the sentinel watcher closed".to_string());
+            }
         }
     }
 }

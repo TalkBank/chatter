@@ -242,17 +242,26 @@ Consumers call `bind_wor_timing(main, wor)`. The data state is one of:
 - `CountMatched`: every recorded word has a unique provisional position. This
   state permits a lexical comparison and exposes no timing slots.
 
-A single placement pass retains each projected word with its recorded
-partner. A run of canonical `xxx`, `yyy` and `www` between required words
-binds in source order when the supply is complete and each written marker
-is the kind the main tier has at that position. An omitted run contributes no slots,
-and a partially supplied run refuses timing reuse. A matched marker
-without a bullet remains untimed. Metadata uses the same placement
-without allocating the pair list. It reports the paired word count for
-both unit inventories on success, and the required main count and
-physical sidecar count on refusal. A bound marker is in neither count, so a
-sidecar that writes the slot and one that omits it report the same
-numbers. Refusal leaves the parsed tier available.
+Placement (`alignment/wor/placement.rs`) decides the word count before,
+and in precedence over, any marker. When the counts agree, the n-th `%wor` word times the n-th main-tier word, so words are
+paired by position and never inside the placement walk. What the walk
+places is the optional markers, by *gap*: a marker written after k `%wor`
+words can only time a main-tier marker of the same kind standing after k
+main-tier words. A run of canonical `xxx`, `yyy` and `www` in one gap binds
+in source order when the supply is complete and each written marker is the
+kind the main tier has at that position. An omitted run contributes no
+slots, and a partially supplied run refuses timing reuse. A matched marker
+without a bullet remains untimed.
+
+A count difference takes precedence over a marker that failed to place
+(`WorTimingMisfit::WordCount` before `Untranscribed`): a timed fragment or a
+missing filler shifts every later slot, so the first marker that collides is
+a symptom. Metadata uses the same placement without allocating the pair
+list. It reports the word count for both unit inventories when the tier is
+placed or only a marker failed (the counts then agree), and the two counts
+when they differ. A marker is in no count, so a sidecar that writes the slot
+and one that omits it report the same numbers. Refusal leaves the parsed tier
+available.
 
 ### The untranscribed stretch is its own type
 
@@ -362,10 +371,8 @@ identifier. The state is therefore named `Corroborated`, not `Aligned` or
 
 Selective transforms must finish corroboration before proposing `%wor`
 changes. They derive replacement display text from the selected main-tier
-word, not a second name search over `%wor`. Count drift or lexical drift
-requires an explicit refusal/review path, not an independently guessed pairing.
-The `tiers/wor-drift.cha` reference file witnesses both count-drift directions
-and same-count lexical drift; these are stale sidecars in otherwise valid CHAT.
+word. The `tiers/wor-drift.cha` reference covers both count drift and
+same-count lexical drift. Neither grants a transform permission to pair words.
 
 Sequence assessment builds a complete hull and adjacency evidence while
 each interval is positive. The first defect ends that computation, releases
@@ -465,7 +472,7 @@ Its constructor is private to `MainTier::wor_projection()`. Generation derives
 the visible tier from this capability, and binding consumes the same capability
 to obtain lexical slots. There is no independent counter or generator whose
 agreement must be tested at runtime. Count drift between a parsed legacy tier
-and its main tier remains a real `Drifted` data state.
+and its main tier remains a `Drifted` data state.
 
 The projection also issues `WorSourceContent` for each selected word. Its
 private construction binds the root index to the immutable producing main tier;
@@ -529,9 +536,28 @@ not make the CHAT file invalid.
 
 ## Validation versus evidence admission
 
-A drifted `%wor` tier does not make a legacy CHAT file invalid. Editors may
-change the main tier without immediately rerunning forced alignment, and older
-corpora used different membership conventions.
+CHAT validation preserves a readable `%wor` tier even when a different word
+count or an unplaceable `xxx`, `yyy` or `www` prevents timing reuse.
+A successful validation therefore cannot authorize a timing operation.
+Read the stored sidecar to inspect placement. Use the binding of the exact
+tier to obtain positions. A consumer regenerating timing must explicitly
+choose replacement if it needs to discard a stale but readable tier.
+
+```mermaid
+flowchart TD
+    Valid[Validated CHAT with readable %wor] --> Bind{Unique placement?}
+    Bind -->|Count or marker mismatch| Drift[Drifted - no paired words]
+    Bind -->|Yes| Match{Display words agree?}
+    Match -->|No| Refuse[Uncorroborated]
+    Match -->|Yes| Use[Check intervals for the operation]
+```
+
+Placement compares the counts in `finish`, after the walk, rather than as a
+consuming transition into a count-matched state before it: the metadata path
+walks the main tier once, and its word count exists only after that walk, so
+a count-first transition would cost a second walk per utterance on the
+validation path. The walk never pairs a word, so it has no count arm either
+way.
 
 Evidence-consuming algorithms have a stricter contract. They must refuse
 `Missing`, `Drifted`, or `Uncorroborated` when their operation requires word

@@ -195,16 +195,10 @@ impl AnnotatedContentAnnotations {
     ) {
         for annotation in annotations {
             if let ContentAnnotation::Unknown(unknown) = annotation {
-                let marker = &unknown.marker;
                 errors.report(
                     crate::ParseError::new(
                         crate::ErrorCode::UnknownAnnotation,
                         crate::DiagnosticLocation::from(location),
-                        crate::ErrorContext::new(
-                            marker.as_str(),
-                            crate::Span::new(0, marker.len()),
-                            "annotation",
-                        ),
                         unknown.unreadable_message(),
                     )
                     .with_suggestion("Check CHAT manual for valid annotation types"),

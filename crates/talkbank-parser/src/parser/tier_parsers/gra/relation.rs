@@ -10,19 +10,20 @@ use crate::parser::node_span::span_of;
 use crate::parser::typed_cst::{require_clean_view, required_view_slice};
 use talkbank_model::ParseOutcome;
 use talkbank_model::model::{GraNumberFields, GrammaticalRelation, GrammaticalRelationType};
-use talkbank_model::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use talkbank_model::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
+use tree_sitter::TreeCursor;
 
 /// Admit the three named fields of a source-owned relation before modeling
 /// its numbers and label. The surrounding tier records each refusal and
 /// continues with the remaining relations.
-pub(super) fn parse_gra_relation(
-    source_node: SourceBound<'_, '_, GraRelationNode<'_>>,
+pub(super) fn parse_gra_relation<'tree>(
+    source_node: SourceBound<'tree, '_, GraRelationNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<GrammaticalRelation>, crate::CstFailure> {
     const RULE: &str = "gra_relation";
-    let source = source_node.source();
     let relation_span = span_of(source_node.raw_node());
-    let view = gra_relation::SourceView::of(source_node)?;
+    let view = gra_relation::SourceView::of(source_node, cursor)?;
     require_clean_view(view.walk(), RULE)?;
     let body = view.body();
     let index_text = required_view_slice(body.index(), RULE, "index")?.text();
@@ -35,7 +36,6 @@ pub(super) fn parse_gra_relation(
             let error = ParseError::new(
                 rejection.code(),
                 DiagnosticLocation::new(relation_span),
-                ErrorContext::new(source, relation_span, text),
                 rejection.message(text),
             )
             .with_suggestion(rejection.suggestion());
@@ -50,7 +50,6 @@ pub(super) fn parse_gra_relation(
             errors.report(ParseError::new(
                 ErrorCode::MalformedGrammarRelation,
                 DiagnosticLocation::new(relation_span),
-                ErrorContext::new(source, relation_span, relation_text),
                 error.to_string(),
             ));
             return Ok(ParseOutcome::rejected());

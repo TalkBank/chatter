@@ -10,8 +10,14 @@
 use std::borrow::Cow;
 use std::ops::Deref;
 
-use super::line_map::{OwnedSourceIndex, SourceGeometry};
-use crate::{DiagnosticLocation, LineColumn, ParseError, SourceDiagnostic, SourceIndex};
+use crate::{
+    DiagnosticLocation, IndexedSource, LineColumn, NamedDiagnostic, NamedSource, ParseError,
+    SourceDiagnostic, SourceIndex, SourceName,
+};
+
+/// A diagnostics batch's own copy of its file and that file's name, indexed
+/// on first use: the name is read from the same owner as the text.
+type NamedIndex = IndexedSource<NamedSource>;
 
 /// Diagnostics whose positions were set from the text they were reported
 /// against, or explicitly cleared because that input has no lines.
@@ -80,22 +86,24 @@ impl Deref for PositionedDiagnostics {
     }
 }
 
-/// One source and its diagnostics, positioned using their retained line map.
-/// Wire and display consumers borrow the same observation. Callers cannot
-/// attach a positioned batch to another source.
+/// One named source and its diagnostics, positioned using their retained
+/// line map. Wire and display consumers borrow the same observation.
+/// Callers cannot attach a positioned batch to another source, or give its
+/// snippets another source's name.
 #[derive(Debug, Clone)]
 pub struct SourceDiagnostics {
-    index: OwnedSourceIndex,
+    index: NamedIndex,
     errors: PositionedDiagnostics,
 }
 
 impl SourceDiagnostics {
     /// Admit the source and calculate any required positions.
     #[must_use]
-    pub fn new(errors: Vec<ParseError>, source: String) -> Self {
-        let index = OwnedSourceIndex::new(source);
-        let errors = PositionedDiagnostics::position(errors, index.source(), |offset| {
-            index.geometry().position_of(offset)
+    pub fn new(errors: Vec<ParseError>, source: NamedSource) -> Self {
+        let index = NamedIndex::new(source);
+        let lines = index.index();
+        let errors = PositionedDiagnostics::position(errors, lines.source(), |offset| {
+            lines.position_of(offset)
         });
         Self { index, errors }
     }
@@ -134,6 +142,7 @@ impl SourceDiagnostics {
         DisplayDiagnostics {
             errors: self.errors.iter(),
             source: DisplaySource::Positioned(&self.index),
+            name: self.index.owner().name().clone(),
         }
     }
 }
@@ -144,25 +153,26 @@ impl SourceDiagnostics {
 pub struct DisplayDiagnostics<'a> {
     errors: std::slice::Iter<'a, ParseError>,
     source: DisplaySource<'a>,
+    name: SourceName,
 }
 
 #[derive(Debug)]
 enum DisplaySource<'a> {
-    PositionUnknown {
-        source: &'a str,
-        index: Option<SourceIndex<'a>>,
-    },
-    Positioned(&'a OwnedSourceIndex),
+    /// A borrowed source, indexed on the first finding.
+    PositionUnknown(IndexedSource<&'a str>),
+    Positioned(&'a NamedIndex),
 }
 
 impl<'a> DisplayDiagnostics<'a> {
-    pub(super) fn from_unpositioned(errors: &'a [ParseError], source: &'a str) -> Self {
+    pub(super) fn from_unpositioned(
+        errors: &'a [ParseError],
+        source: &'a str,
+        name: SourceName,
+    ) -> Self {
         Self {
             errors: errors.iter(),
-            source: DisplaySource::PositionUnknown {
-                source,
-                index: None,
-            },
+            source: DisplaySource::PositionUnknown(IndexedSource::new(source)),
+            name,
         }
     }
 }
@@ -170,32 +180,32 @@ impl<'a> DisplayDiagnostics<'a> {
 /// One placed finding borrowed from the exact source owner that placed it.
 pub(super) struct PositionedFinding<'a> {
     original: Cow<'a, ParseError>,
-    geometry: SourceGeometry<'a>,
+    index: SourceIndex<'a>,
 }
 
 impl<'a> PositionedFinding<'a> {
-    pub(super) fn evidence(self) -> (Cow<'a, ParseError>, SourceGeometry<'a>) {
-        (self.original, self.geometry)
+    pub(super) fn evidence(self) -> (Cow<'a, ParseError>, SourceIndex<'a>) {
+        (self.original, self.index)
     }
 }
 
 impl Iterator for DisplayDiagnostics<'_> {
-    type Item = SourceDiagnostic;
+    type Item = NamedDiagnostic;
 
     fn next(&mut self) -> Option<Self::Item> {
         let original = self.errors.next()?;
-        Some(match &mut self.source {
-            DisplaySource::PositionUnknown { source, index } => {
-                let index = index.get_or_insert_with(|| SourceIndex::new(source));
-                SourceDiagnostic::with_index(original.clone(), index)
+        let shown = match &self.source {
+            DisplaySource::PositionUnknown(source) => {
+                SourceDiagnostic::with_index(original.clone(), &source.index())
             }
-            DisplaySource::Positioned(index) => {
+            DisplaySource::Positioned(source) => {
                 SourceDiagnostic::with_positioned(PositionedFinding {
                     original: Cow::Borrowed(original),
-                    geometry: index.geometry(),
+                    index: source.index(),
                 })
             }
-        })
+        };
+        Some(shown.named(self.name.clone()))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -212,7 +222,7 @@ impl std::iter::FusedIterator for DisplayDiagnostics<'_> {}
 #[derive(Debug)]
 pub struct OwnedDisplayDiagnostics {
     errors: std::vec::IntoIter<ParseError>,
-    index: OwnedSourceIndex,
+    index: NamedIndex,
     placement: Placement,
 }
 
@@ -226,10 +236,10 @@ impl OwnedDisplayDiagnostics {
     /// Keep a raw attempt's original diagnostics. Display positions are
     /// checked against its source without changing the original findings.
     #[must_use]
-    pub fn from_attempt(errors: Vec<ParseError>, source: String) -> Self {
+    pub fn from_attempt(errors: Vec<ParseError>, source: NamedSource) -> Self {
         Self {
             errors: errors.into_iter(),
-            index: OwnedSourceIndex::new(source),
+            index: NamedIndex::new(source),
             placement: Placement::OriginalAttempt,
         }
     }
@@ -243,23 +253,24 @@ impl OwnedDisplayDiagnostics {
     /// Release the same text after rendering.
     #[must_use]
     pub fn into_source(self) -> String {
-        self.index.into_source()
+        self.index.into_source().into_text()
     }
 }
 
 impl Iterator for OwnedDisplayDiagnostics {
-    type Item = SourceDiagnostic;
+    type Item = NamedDiagnostic;
 
     fn next(&mut self) -> Option<Self::Item> {
         let original = self.errors.next()?;
-        let geometry = self.index.geometry();
-        Some(match self.placement {
+        let index = self.index.index();
+        let shown = match self.placement {
             Placement::AlreadyPositioned => SourceDiagnostic::with_positioned(PositionedFinding {
                 original: Cow::Owned(original),
-                geometry,
+                index,
             }),
-            Placement::OriginalAttempt => SourceDiagnostic::with_geometry(original, geometry),
-        })
+            Placement::OriginalAttempt => SourceDiagnostic::with_index(original, &index),
+        };
+        Some(shown.named(self.index.owner().name().clone()))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

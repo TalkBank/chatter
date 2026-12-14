@@ -180,8 +180,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "SPK"
@@ -243,8 +247,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "SPK"
@@ -295,8 +303,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "SPK"
@@ -370,8 +382,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "SPK"
@@ -438,8 +454,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "trailingoff"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "trailingoff"
+              }
+            }
           }
         },
         "speaker": "SPK"
@@ -484,8 +504,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "interruption"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "interruption"
+              }
+            }
           }
         },
         "speaker": "LSN"
@@ -552,8 +576,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "SPK"
@@ -627,8 +655,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "SPK"
@@ -702,8 +734,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "LSN"

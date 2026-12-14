@@ -12,7 +12,7 @@ use crate::model::{
     FixedKind, GemEndFailure, GemEvent, GemState, Header, HeaderKind, ParticipantEntries,
     PlainKind, StructuredKind, TextKind,
 };
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, Location, ParseError, Span};
+use crate::{DiagnosticLocation, ErrorCode, ErrorSink, Location, ParseError};
 use std::collections::HashSet;
 
 use super::preamble::{BeginBoundary, HeaderRegion, ObservedHeaders, OpeningPrefix, body_finding};
@@ -169,7 +169,6 @@ impl PrologueSlots {
                 let err = ParseError::new(
                 ErrorCode::DuplicateHeader,
                 DiagnosticLocation::from(span),
-                ErrorContext::new(name, crate::Span::new(0, name.len()), name),
                 format!(
                     "Duplicate @{name} header: found {count} occurrences, but only one is allowed"
                 ),
@@ -191,7 +190,6 @@ impl PrologueSlots {
                     ParseError::new(
                         ErrorCode::MissingRequiredHeader,
                         DiagnosticLocation::at_offset(eof_offset),
-                        ErrorContext::new("", crate::Span::new(0, 0), ""),
                         format!("Missing required @{label} header in file preamble"),
                     )
                     .with_suggestion(format!(
@@ -207,7 +205,6 @@ impl PrologueSlots {
                 ParseError::new(
                     ErrorCode::MissingUTF8Header,
                     DiagnosticLocation::at_offset(eof_offset),
-                    ErrorContext::new("", crate::Span::new(0, 0), ""),
                     "Missing @UTF8 header: every CHAT file must declare its encoding",
                 )
                 .with_suggestion("Add @UTF8 as the very first line of the file"),
@@ -219,7 +216,6 @@ impl PrologueSlots {
                 ParseError::new(
                     ErrorCode::MissingEndHeader,
                     DiagnosticLocation::at_offset(eof_offset),
-                    ErrorContext::new("", crate::Span::new(0, 0), ""),
                     "Missing @End header at end of file",
                 )
                 .with_suggestion("Add @End as the last line of the file"),
@@ -337,7 +333,6 @@ impl PrologueCursor {
                 ParseError::new(
                     ErrorCode::ConstantHeaderOutOfOrder,
                     DiagnosticLocation::from(span),
-                    ErrorContext::new(keyword, crate::Span::new(0, keyword.len()), keyword),
                     format!(
                         "{keyword} must immediately follow the @ID block, before any changeable header"
                     ),
@@ -357,7 +352,6 @@ impl PrologueCursor {
                         ParseError::new(
                             ErrorCode::IdHeaderOutOfOrder,
                             DiagnosticLocation::from(span),
-                            ErrorContext::new("@ID", crate::Span::new(0, "@ID".len()), "@ID"),
                             "@ID must immediately follow @Participants / @Options (or another @ID), with no changeable header in between",
                         )
                         .with_suggestion(
@@ -370,11 +364,6 @@ impl PrologueCursor {
                         ParseError::new(
                             ErrorCode::OptionsHeaderOutOfOrder,
                             DiagnosticLocation::from(span),
-                            ErrorContext::new(
-                                "@Options",
-                                crate::Span::new(0, "@Options".len()),
-                                "@Options",
-                            ),
                             "@Options must immediately follow @Participants, before the @ID block or any other header",
                         )
                         .with_suggestion(
@@ -444,7 +433,6 @@ impl<'source> HeaderSpeakers<'source> {
                 speaker_finding(
                     ErrorCode::DuplicateSpeakerDeclaration,
                     location,
-                    code,
                     format!("Speaker '{code}' has more than one @ID header"),
                 )
                 .with_suggestion("Declare each speaker with exactly one @ID header"),
@@ -455,7 +443,6 @@ impl<'source> HeaderSpeakers<'source> {
                 speaker_finding(
                     ErrorCode::SpeakerNotDefined,
                     location,
-                    code,
                     format!(
                         "Speaker '{code}' referenced in @ID header but not declared in @Participants"
                     ),
@@ -476,7 +463,6 @@ impl<'source> HeaderSpeakers<'source> {
                     speaker_finding(
                         ErrorCode::DuplicateSpeakerDeclaration,
                         location,
-                        code,
                         format!("Speaker '{code}' is declared more than once in @Participants"),
                     )
                     .with_suggestion("Declare each participant exactly once in @Participants"),
@@ -497,18 +483,8 @@ impl<'source> HeaderSpeakers<'source> {
     }
 }
 
-fn speaker_finding(
-    error: ErrorCode,
-    location: Location,
-    code: &str,
-    message: String,
-) -> ParseError {
-    ParseError::new(
-        error,
-        DiagnosticLocation::from(location),
-        ErrorContext::new(code, Span::new(0, code.len()), code),
-        message,
-    )
+fn speaker_finding(error: ErrorCode, location: Location, message: String) -> ParseError {
+    ParseError::new(error, DiagnosticLocation::from(location), message)
 }
 
 /// Retain the gem events from the structural pass. Consuming the state
@@ -569,7 +545,6 @@ impl<'source> HeaderGems<'source> {
                 let err = ParseError::new(
                     ErrorCode::LazyGemInsideScope,
                     DiagnosticLocation::from(location),
-                    ErrorContext::new("", crate::Span::new(0, 0), ""),
                     if label_str.is_empty() {
                         "@G (lazy gem) cannot appear inside @Bg/@Eg scope".to_string()
                     } else {
@@ -593,7 +568,6 @@ impl<'source> HeaderGems<'source> {
                         let err = ParseError::new(
                             ErrorCode::GemLabelMismatch,
                             DiagnosticLocation::from(location),
-                            ErrorContext::new("", crate::Span::new(0, 0), ""),
                             if label_str.is_empty() {
                                 "Gem label mismatch between @Bg/@Eg markers".to_string()
                             } else {
@@ -608,7 +582,6 @@ impl<'source> HeaderGems<'source> {
                 let err = ParseError::new(
                     ErrorCode::UnmatchedEndGem,
                     DiagnosticLocation::from(location),
-                    ErrorContext::new("", crate::Span::new(0, 0), ""),
                     if label_str.is_empty() {
                         "Unmatched @Eg (no matching @Bg)".to_string()
                     } else {
@@ -635,7 +608,6 @@ impl<'source> HeaderGems<'source> {
             ParseError::new(
                 ErrorCode::UnmatchedBeginGem,
                 DiagnosticLocation::from(scope.first()),
-                ErrorContext::new("", crate::Span::new(0, 0), ""),
                 if label_str.is_empty() {
                     format!("Unmatched @Bg: {count} @Bg without matching @Eg")
                 } else {

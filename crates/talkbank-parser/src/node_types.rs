@@ -8,7 +8,7 @@
 //! node scripts/generate-node-types.js > crates/talkbank-parser/src/node_types.rs
 //! ```
 //!
-//! All 400 named node types from the tree-sitter CHAT grammar
+//! All 396 named node types from the tree-sitter CHAT grammar
 //! are available as compile-time `&str` constants.
 //!
 //! # Example
@@ -421,16 +421,12 @@ pub const CONTENT_ITEM: &str = "content_item";
 pub const CONTENTS: &str = "contents";
 /// Non-word element in utterance.
 pub const NONWORD: &str = "nonword";
-/// Non-word element with optional annotations.
-pub const NONWORD_WITH_OPTIONAL_ANNOTATIONS: &str = "nonword_with_optional_annotations";
 /// Remaining text to end of line.
 pub const REST_OF_LINE: &str = "rest_of_line";
 /// Standalone word in content.
 pub const STANDALONE_WORD: &str = "standalone_word";
 /// Text segment within content.
 pub const TEXT_SEGMENT: &str = "text_segment";
-/// Word with optional annotation brackets.
-pub const WORD_WITH_OPTIONAL_ANNOTATIONS: &str = "word_with_optional_annotations";
 
 // === Events ===
 
@@ -459,12 +455,8 @@ pub const OTHER_SPOKEN_EVENT: &str = "other_spoken_event";
 
 /// Base-level annotation on a content item.
 pub const BASE_ANNOTATION: &str = "base_annotation";
-/// Container for base annotations on a content item.
-pub const BASE_ANNOTATIONS: &str = "base_annotations";
-/// Final codes at end of utterance before terminator.
-pub const FINAL_CODES: &str = "final_codes";
-/// Angle-bracketed group with annotations `<...> [...]`.
-pub const GROUP_WITH_ANNOTATIONS: &str = "group_with_annotations";
+/// Angle-bracketed group `<...>`.
+pub const GROUP: &str = "group";
 /// Main phonological group aligned to `%pho` tier.
 pub const MAIN_PHO_GROUP: &str = "main_pho_group";
 /// Main group aligned to `%sin` tier.
@@ -759,8 +751,6 @@ pub const DOUBLE_QUOTE: &str = "double_quote";
 pub const GREATER_THAN: &str = "greater_than";
 /// Hyphen symbol `-`.
 pub const HYPHEN: &str = "hyphen";
-/// Left square bracket `[`.
-pub const LEFT_BRACKET: &str = "left_bracket";
 /// Left double quotation mark.
 pub const LEFT_DOUBLE_QUOTE: &str = "left_double_quote";
 /// Less-than symbol `<`.
@@ -813,8 +803,6 @@ pub const BLANK_LINE: &str = "blank_line";
 pub const BULLET: &str = "bullet";
 /// Closing U+0015 media-bullet delimiter.
 pub const BULLET_END: &str = "bullet_end";
-/// Whitespace before an utterance-ending media bullet.
-pub const BULLET_SEPARATOR: &str = "bullet_separator";
 /// Opening U+0015 media-bullet delimiter.
 pub const BULLET_START: &str = "bullet_start";
 /// Decimal spelling of one media-bullet endpoint; numeric range is checked during model admission.
@@ -867,8 +855,6 @@ pub const PADDED_RIGHT_BRACKET: &str = "padded_right_bracket";
 pub const PAGE_NUMBER: &str = "page_number";
 /// Immediate dollar-prefixed main-tier part-of-speech hint containing ASCII letters and colons.
 pub const POS_TAG: &str = "pos_tag";
-/// Quotation payload and its optional following base annotations in separate fields.
-pub const QUOTATION_WITH_OPTIONAL_ANNOTATIONS: &str = "quotation_with_optional_annotations";
 /// Recovery token retaining repeated @-suffix spellings for diagnosis, not an admitted single suffix.
 pub const REPEATED_FORM_MARKER: &str = "repeated_form_marker";
 /// Run of literal spaces following a structural separator, retained separately from body text.
@@ -893,6 +879,12 @@ pub const SYLLABLE_PAUSE: &str = "syllable_pause";
 pub const TRAILING_COMPOUND_MARKERS: &str = "trailing_compound_markers";
 /// CST node type: `underscore`.
 pub const UNDERSCORE: &str = "underscore";
+/// Bracketed code no known code's rule reads where it stands: a marker and the rest up to `]` on the same line (refused, E207).
+pub const UNKNOWN_BRACKETED_CODE: &str = "unknown_bracketed_code";
+/// The `[` and label of an unrecognized bracketed code, up to the first space or `]`.
+pub const UNKNOWN_CODE_MARKER: &str = "unknown_code_marker";
+/// The rest of an unrecognized bracketed code, from the label through its `]`.
+pub const UNKNOWN_CODE_REST: &str = "unknown_code_rest";
 /// Unrecognized line in document.
 pub const UNSUPPORTED_LINE: &str = "unsupported_line";
 /// Lexical word body containing text, shortenings, stress and in-word markers; prefixes, suffixes and POS hints are separate.
@@ -902,4 +894,4 @@ pub const WORD_LANG_SUFFIX: &str = "word_lang_suffix";
 /// Ordinary word-text run excluding the structural characters owned by the shared symbol registry; not a complete Word.
 pub const WORD_SEGMENT: &str = "word_segment";
 
-// Total node types: 400
+// Total node types: 396

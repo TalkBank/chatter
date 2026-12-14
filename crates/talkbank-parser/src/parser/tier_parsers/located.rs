@@ -16,6 +16,7 @@ use talkbank_model::model::dependent_tier::{
 };
 use talkbank_model::model::{FreeTextBody, UnreadableTextTier};
 use talkbank_model::{ErrorSink, ParseOutcome, RecoveryFinding, Span, TierFindings};
+use tree_sitter::TreeCursor;
 
 /// What lowering one dependent-tier line yields: its entry, or the
 /// [`RecoveryFinding`] of the error reported for the line when no tier is
@@ -122,6 +123,7 @@ pub(in crate::parser) trait FlatTierRule<'tree>: BoundKind<'tree> {
 
     fn locate<'source>(
         node: SourceBound<'tree, 'source, Self>,
+        cursor: &mut TreeCursor<'tree>,
     ) -> Result<LocatedFlatTier<'tree, 'source, Self::Body>, CstFailure>
     where
         Self: Sized;
@@ -129,8 +131,9 @@ pub(in crate::parser) trait FlatTierRule<'tree>: BoundKind<'tree> {
 
 pub(in crate::parser) fn locate_flat_tier<'tree, 'source, T: FlatTierRule<'tree>>(
     node: SourceBound<'tree, 'source, T>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<LocatedFlatTier<'tree, 'source, T::Body>, CstFailure> {
-    T::locate(node)
+    T::locate(node, cursor)
 }
 
 pub(in crate::parser) fn locate_view<'tree, 'source, B, R>(
@@ -197,11 +200,12 @@ macro_rules! located_envelope {
 
             fn locate<'source>(
                 node: $crate::generated_views::SourceBound<'tree, 'source, Self>,
+                cursor: &mut tree_sitter::TreeCursor<'tree>,
             ) -> Result<
                 $crate::parser::tier_parsers::located::LocatedFlatTier<'tree, 'source, Self::Body>,
                 $crate::CstFailure,
             > {
-                let view = $crate::generated_views::$rule::SourceView::of(node)?;
+                let view = $crate::generated_views::$rule::SourceView::of(node, cursor)?;
                 let body = view.body();
                 $crate::parser::tier_parsers::located::locate_view(
                     view.walk(),
@@ -253,6 +257,7 @@ pub(in crate::parser) type HealthyLowering<'tree, 'source, 'sink, B, S, T> =
     fn(
         HealthyTierEnvelope<'tree, 'source, B>,
         &TierFindings<'sink, S>,
+        &mut TreeCursor<'tree>,
     ) -> Result<ParseOutcome<T>, CstFailure>;
 
 /// Retain a rejected structured tier's exact line, or refuse it.
@@ -295,13 +300,14 @@ pub(in crate::parser) fn lower_structured<'tree, 'source, 'sink, W, T, L, S>(
     parsed: fn(T) -> DependentTier,
     rejected: fn(UnparsedStructuredTier<L>) -> DependentTier,
     errors: &TierFindings<'sink, S>,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<TierLowered, CstFailure>
 where
     W: FlatTierRule<'tree> + StandardTierNode,
     L: StructuredTierLabel,
     S: ErrorSink + ?Sized,
 {
-    let located = locate_flat_tier(node)?;
+    let located = locate_flat_tier(node, cursor)?;
     let span = located.span;
     let content = located.content;
     let raw = |source: SourceBound<'tree, 'source, W>| {
@@ -326,7 +332,7 @@ where
                 parent: located.parent,
                 span,
             };
-            match parse(envelope, errors)? {
+            match parse(envelope, errors, cursor)? {
                 ParseOutcome::Parsed(tier) => Ok(parsed(tier)),
                 ParseOutcome::Rejected => raw(healthy.node()),
             }

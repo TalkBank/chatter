@@ -108,8 +108,8 @@ impl<'source, 'name> AdmittedSeed<'source, 'name> {
             utterance
                 .main
                 .content
-                .terminator
-                .as_ref()
+                .ending
+                .terminator()
                 .and_then(|terminator| Some((terminator, terminator.location().span()?)))
                 .map(|(terminator, span)| {
                     let range = span.to_range();

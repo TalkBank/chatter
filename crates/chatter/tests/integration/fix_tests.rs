@@ -240,8 +240,10 @@ fn dry_run_is_an_unknown_argument() -> Result<(), TestError> {
 /// State: [chatter-fix-tests-state]
 /// Concurrency: [chatter-fix-tests-isolation]
 #[test]
-fn unstructured_following_main_tier_does_not_license_a_partial_fix() -> Result<(), TestError> {
-    let source = "@UTF8\n@Begin\n*CHI:\txx .\n*MOT:\t&- .\n@End\n";
+fn unstructured_following_content_does_not_license_a_partial_fix() -> Result<(), TestError> {
+    // The tier holding the fix target still needs native recovery after it:
+    // the shortening never closes.
+    let source = "@UTF8\n@Begin\n*CHI:\txx ˈhelˌl(o .\n@End\n";
     let fixture = FixFixture::write("recovered.cha", source)?;
     let output = fixture.run(&["--apply"])?;
     assert!(output.status.success());

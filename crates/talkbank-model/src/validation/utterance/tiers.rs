@@ -93,7 +93,7 @@ fn check_morphosyntax_needs_terminator(
     morphosyntax: Morphosyntax,
     errors: &impl ErrorSink,
 ) {
-    match (&utterance.main.content.terminator, morphosyntax) {
+    match (utterance.main.content.ending.terminator(), morphosyntax) {
         (Some(_), _) | (None, Morphosyntax::Absent) => {}
         (None, Morphosyntax::Carried(location)) => errors.report(
             ParseError::at_location(
@@ -313,7 +313,7 @@ fn check_wor_terminator(
     main: &crate::model::TierContent,
     errors: &impl ErrorSink,
 ) {
-    match (&tier.terminator, &main.terminator) {
+    match (&tier.terminator, main.ending.terminator()) {
         (Some(_), _) | (None, None) => {}
         (None, Some(_)) => errors.report(
             ParseError::at_location(

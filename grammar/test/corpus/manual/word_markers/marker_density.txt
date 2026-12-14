@@ -73,29 +73,26 @@ word_markers: lengthening interior x1 (attested U:m)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (lengthening)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (lengthening)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -175,28 +172,25 @@ word_markers: lengthening trailing x1 (attested a:)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (lengthening))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (lengthening)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -276,33 +270,30 @@ word_markers: lengthening interior x3 (attested m::)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (lengthening)
-                        (word_segment)
-                        (lengthening)
-                        (word_segment)
-                        (lengthening)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (lengthening)
+                      (word_segment)
+                      (lengthening)
+                      (word_segment)
+                      (lengthening)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -382,28 +373,25 @@ word_markers: lengthening trailing dense x4 (attested a::::)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (lengthening))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (lengthening)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -483,37 +471,34 @@ word_markers: lengthening interior dense x5
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (lengthening)
-                        (word_segment)
-                        (lengthening)
-                        (word_segment)
-                        (lengthening)
-                        (word_segment)
-                        (lengthening)
-                        (word_segment)
-                        (lengthening)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (lengthening)
+                      (word_segment)
+                      (lengthening)
+                      (word_segment)
+                      (lengthening)
+                      (word_segment)
+                      (lengthening)
+                      (word_segment)
+                      (lengthening)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -593,29 +578,26 @@ word_markers: syllable pause interior x1 (attested class)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -695,31 +677,28 @@ word_markers: syllable pause interior x2
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -799,33 +778,30 @@ word_markers: syllable pause interior x3
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -905,35 +881,32 @@ word_markers: syllable pause interior x4 (field-regression class)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -1013,39 +986,36 @@ word_markers: syllable pause interior x6 (cliff margin)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -1125,30 +1095,27 @@ word_markers: syllable pause with form marker (attested a^a@p)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment))
-                      (form_marker)))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment))
+                    (form_marker))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -1228,29 +1195,26 @@ word_markers: tilde clitic interior x1 (attested class)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (tilde)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (tilde)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -1330,29 +1294,26 @@ word_markers: compound interior x2 (attested I+C+E)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (word_segment)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (word_segment)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))
@@ -1432,37 +1393,34 @@ word_markers: mixed markers dense (pause + lengthening)
             (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment)
-                        (lengthening)
-                        (syllable_pause)
-                        (word_segment)
-                        (lengthening)
-                        (syllable_pause)
-                        (word_segment)
-                        (syllable_pause)
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)
+                      (lengthening)
+                      (syllable_pause)
+                      (word_segment)
+                      (lengthening)
+                      (syllable_pause)
+                      (word_segment)
+                      (syllable_pause)
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))

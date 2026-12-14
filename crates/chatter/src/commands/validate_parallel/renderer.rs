@@ -53,6 +53,72 @@ pub(super) fn lines_renderer(verbosity: Verbosity) -> Box<dyn ValidationRenderer
     Box::new(TextRenderer::new(verbosity))
 }
 
+/// The renderer for a watch batch: the quiet line renderer, with each
+/// completed file's own header and passed line around it.
+///
+/// A watch used to validate one file per run, so it printed the header before
+/// and the passed line after. A batch completes its files in any order, so
+/// both are said as each file completes, from the file's own event.
+pub(super) fn watch_renderer() -> Box<dyn ValidationRenderer> {
+    Box::new(WatchRenderer {
+        inner: TextRenderer::new(Verbosity::Quiet),
+    })
+}
+
+/// A watch batch's renderer: per-file lines over the quiet text renderer.
+struct WatchRenderer {
+    inner: TextRenderer,
+}
+
+impl ValidationRenderer for WatchRenderer {
+    fn handle_discovering(&mut self) -> crate::exit_codes::CommandResult {
+        self.inner.handle_discovering()
+    }
+
+    fn handle_started(&mut self, total_files: usize) -> crate::exit_codes::CommandResult {
+        self.inner.handle_started(total_files)
+    }
+
+    fn handle_file_complete(
+        &mut self,
+        file: FileCompleteEvent,
+        files_completed: usize,
+    ) -> crate::exit_codes::CommandResult {
+        outln!("📝 Validating: {}", file.path.display());
+        outln!("{}", "─".repeat(60));
+        if matches!(file.status, FileStatus::Valid { .. }) {
+            match file.cache {
+                CacheUse::Hit => outln!("✓ {} is valid (cached)", file.path.display()),
+                CacheUse::Miss | CacheUse::NotConsulted => {
+                    outln!("✓ {} is valid", file.path.display());
+                }
+            }
+            outln!();
+        }
+        self.inner.handle_file_complete(file, files_completed)
+    }
+
+    fn finish(
+        &mut self,
+        end: &RunEnding,
+        summary: SummaryContext<'_>,
+    ) -> crate::exit_codes::CommandResult<RenderedOutput> {
+        self.inner.finish(end, summary)
+    }
+
+    fn handle_notice(&mut self, notice: &RunNotice) -> crate::exit_codes::CommandResult {
+        self.inner.handle_notice(notice)
+    }
+
+    fn interrupt_report(&self) -> InterruptReport {
+        self.inner.interrupt_report()
+    }
+
+    fn handle_cache_event(&mut self, event: &CacheEvent) -> crate::exit_codes::CommandResult {
+        self.inner.handle_cache_event(event)
+    }
+}
+
 /// The stderr sentence for a run whose cache failed, for the renderers
 /// whose channel is a terminal. JSON mode carries `cache_errors` in its
 /// summary record instead, keeping stderr empty.

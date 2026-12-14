@@ -73,12 +73,19 @@ it does not patch the registry or name a Git source. The `tree-sitter-cli` npm p
 same upstream release and is one way to obtain the executable; the CI
 grammar job installs that release by the number in `tree-sitter-version`.
 
-This diagram shows the producer path and runtime path meeting at the parser
-consumer.
+Before running the CLI, `just grammar-gen` and `just grammar-generate-check`
+compare `tree-sitter-version` with the locked npm CLI and require one
+resolution each of `tree-sitter` and `tree-sitter-highlight` at that release
+in `Cargo.lock`. The language binding has its own version. A matching
+release number still requires the upstream executable check and generation
+replay.
 
 ```mermaid
 flowchart TD
     grammar["grammar/grammar.js<br/>Authored CHAT grammar"] --> producer["Upstream tree-sitter CLI<br/>TREE_SITTER_STOCK_CLI + tree-sitter-version"]
+    locks["Cargo.lock runtime and highlight<br/>grammar/package-lock.json CLI"] --> admission{"Match tree-sitter-version?"}
+    admission -->|Yes| producer
+    admission -->|No| stop["Stop before generation"]
     producer --> parser["grammar/src/parser.c<br/>Generated parser tables"]
     producer --> files["grammar/src/grammar.json and node-types.json"]
     files --> tsgu["tree-sitter-grammar-utils<br/>TSGU_DIR + tsgu-revision"]

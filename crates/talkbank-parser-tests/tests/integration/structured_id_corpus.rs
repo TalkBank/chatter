@@ -187,8 +187,10 @@ fn structured_id_required_field_deletions_preserve_invalid_fragment_payloads() {
         .find_map(|node| node.typed::<IdContentsNode>())
         .expect("ID payload");
     use talkbank_parser::generated_views::SourceMember;
-    let children = talkbank_parser::generated_views::id_contents::SourceView::of(contents)
-        .expect("ID placement");
+    let mut cursor = contents.raw_node().walk();
+    let children =
+        talkbank_parser::generated_views::id_contents::SourceView::of(contents, &mut cursor)
+            .expect("ID placement");
     let SourceMember::Present(speaker) = children.body().id_speaker() else {
         panic!("seed speaker")
     };

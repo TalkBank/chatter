@@ -151,31 +151,36 @@ fn reference_sanitization_is_parseable_deterministic_and_idempotent() {
             .zip(parsed.headers_with_locations())
         {
             assert_eq!(before.name(), after.name(), "header kind must survive");
+            // Each redacted header with the placeholder it must hold. A free
+            // description takes no bracket (E556), so its placeholder is a
+            // plain word; @Warning and @Birthplace keep `[redacted]`.
+            const DESCRIPTION: &str = "redacted";
+            const NOTE: &str = "[redacted]";
             let redacted = if let Header::Situation { text } = after {
-                Some(text.as_str())
+                Some((text.as_str(), DESCRIPTION))
             } else if let Header::TapeLocation { location } = after {
-                Some(location.as_str())
+                Some((location.as_str(), DESCRIPTION))
             } else if let Header::Location { location } = after {
-                Some(location.as_str())
+                Some((location.as_str(), DESCRIPTION))
             } else if let Header::RoomLayout { layout } = after {
-                Some(layout.as_str())
+                Some((layout.as_str(), DESCRIPTION))
             } else if let Header::Birthplace { place, .. } = after {
-                Some(place.as_str())
+                Some((place.as_str(), NOTE))
             } else if let Header::Transcriber { transcriber } = after {
-                Some(transcriber.as_str())
+                Some((transcriber.as_str(), DESCRIPTION))
             } else if let Header::Warning { text } = after {
-                Some(text.as_str())
+                Some((text.as_str(), NOTE))
             } else if let Header::Activities { activities } = after {
-                Some(activities.as_str())
+                Some((activities.as_str(), DESCRIPTION))
             } else if let Header::Bck { bck } = after {
-                Some(bck.as_str())
+                Some((bck.as_str(), DESCRIPTION))
             } else {
                 None
             };
-            if let Some(text) = redacted {
+            if let Some((text, expected)) = redacted {
                 assert_eq!(
                     text,
-                    "[redacted]",
+                    expected,
                     "free-text header {}: {}",
                     after.name(),
                     fixture.path().display()

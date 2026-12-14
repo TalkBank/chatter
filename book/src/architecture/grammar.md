@@ -26,7 +26,7 @@ lets each next kind select one grammar position without inspecting later
 children. Native parse success and CHAT model validity remain separate
 obligations.
 
-Repeated separators and trailing padding need distinct roles. Four named
+Repeated separators and trailing padding need distinct roles. Three named
 aliases retain Tree-sitter's completed positional choice while using the same
 `whitespaces` token expression.
 
@@ -35,11 +35,10 @@ aliases retain Tree-sitter's completed positional choice while using the same
 | `participant_word_separator` | Before a participant name or role word |
 | `mor_item_separator` | Before an additional MOR item |
 | `mor_terminator_separator` | Before the optional final MOR terminator |
-| `bullet_separator` | Before an utterance-ending media bullet |
 
 Trailing padding keeps `whitespaces`. These aliases add no wrapper node and
 change no source token pattern, repetition or optionality. Erasing the alias
-annotations recovers the original three rule expressions exactly. Consumers
+annotations recovers the original rule expressions exactly. Consumers
 retain the generated role-specific types through source and range admission.
 
 For each optional `@ID` field, leading padding precedes an optional sequence
@@ -109,8 +108,15 @@ and diagnosed later; this does not make their absence valid.
 ```text
 main_tier → star, speaker, colon, tab, tier_body
 tier_body → contents, utterance_end
-contents → content_item, (whitespace, content_item)...
+contents → every main-tier item, in written order: content items, separators,
+           overlap points, annotations, replacements, terminators, postcodes
+utterance_end → newline
 ```
+
+The grammar does not attach an annotation to its host or order the ending;
+the typed pass in the Rust lowering does (`main_tier/content/attach.rs`; see
+[parsing](../architecture/parsing.md)). A clean tree is therefore not a
+validity claim.
 
 ### MOR Tier (UD-style)
 

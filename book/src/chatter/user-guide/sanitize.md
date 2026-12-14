@@ -195,7 +195,8 @@ promise of byte-identical whitespace, line endings or original offsets.
 | Rejected `%wor` | raw tier dropped; no timing or word correspondence is inferred |
 | Rejected `@Participants`, `%mor`, `%gra` | operation refused; no output published |
 | Free-text dependent tiers (`%com` `%add` `%exp` `%sit` `%spa` `%int` `%gpx` `%act` `%cod` `%eng` `%gls` `%ort` `%flo` `%def` `%coh` `%fac` `%par` `%alt` `%err`) | `[redacted]` |
-| `@Comment`, `@Transcriber`, `@Birthplace`, `@Activities`, `@Situation`, `@RoomLayout`, `@Location`, `@TapeLocation`, `@Warning`, `@Bck` | `[redacted]`; header identity and any speaker reference are retained |
+| `@Comment`, `@Birthplace`, `@Warning` | `[redacted]`; header identity and any speaker reference are retained |
+| `@Transcriber`, `@Activities`, `@Situation`, `@Room Layout`, `@Location`, `@Tape Location`, `@Bck` | `redacted`, a plain word: a bracket in a free description begins a code (E556); header identity is retained |
 | User-defined and unsupported dependent-tier bodies | Existing body replaced by `[redacted]`; absent body stays absent |
 | `@Participants` participant-name field | dropped; speaker code and role retained, no replacement name inferred |
 | `@ID` `custom_field` and `education` | cleared |

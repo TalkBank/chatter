@@ -10,9 +10,7 @@ use super::TreeSitterParser;
 use super::helpers::{FragmentChoice, FragmentRoot};
 use crate::api::fragment::reported;
 use crate::api::fragment::{ParsedFragment, WrappedFragment};
-use crate::error::{
-    DiagnosticLocation, ErrorCode, ErrorContext, ParseError, ParseErrors, ParseResult,
-};
+use crate::error::{DiagnosticLocation, ErrorCode, ParseError, ParseErrors, ParseResult};
 use crate::generated_views::{AsRawNode, MainTierNode, SourceBound};
 use crate::model::MainTier;
 use crate::parser::tree_parsing::helpers::analyze_bound_error_node;
@@ -63,11 +61,7 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
         let parsed = parsed_fragment.parsed_source();
         let fragment = parsed_fragment.fragment();
         let failure = |code, message: &str| {
-            ParseErrors::from(vec![fragment.whole_input_error(
-                code,
-                fragment.input(),
-                message,
-            )])
+            ParseErrors::from(vec![fragment.whole_input_error(code, message)])
         };
         let root = FragmentRoot::inspect(parsed)
             .map_err(|error| {
@@ -122,8 +116,12 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
         // synthetic until the wrapper projects them. Every diagnostic of the
         // conversion reaches the caller; a tier lowered past an error is
         // returned for the fragment admission to refuse.
-        let main_tier =
-            parsed.lowered(convert_main_tier_node(source, &fragment.error_sink(errors)));
+        let mut cursor = source.raw_node().walk();
+        let main_tier = parsed.lowered(convert_main_tier_node(
+            source,
+            &fragment.error_sink(errors),
+            &mut cursor,
+        ));
         match main_tier.try_map(|lowered| lowered.map_err(drop)) {
             Ok(main_tier) => reported(fragment.rebase_main_tier(main_tier), errors),
             // A rejection carries evidence that its producer already reported
@@ -145,7 +143,6 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
                 Err(error) => {
                     errors.push(fragment.whole_input_error(
                         ErrorCode::InternalError,
-                        input,
                         format!("Main-tier recovery source binding failed: {error}"),
                     ));
                     continue;
@@ -153,8 +150,9 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
             };
             let node = bound.raw_node();
             // The node's synthetic span, clamped into the caller's input and
-            // expressed in input coordinates: the snippet below is cut from
-            // the caller's text, so no synthetic byte may reach it.
+            // expressed in input coordinates, which the fragment sink then
+            // moves into the caller's document: no synthetic byte may reach
+            // a location.
             let in_input = fragment.input_span(self.parsed.node_span(node));
             let (start, end) = (in_input.start(), in_input.end());
             if node.is_missing() {
@@ -162,7 +160,6 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
                     ParseError::new(
                         ErrorCode::MissingNode,
                         DiagnosticLocation::from_offsets(start, start),
-                        ErrorContext::new(input, talkbank_model::Span::new(start, start), ""),
                         format!("Missing '{}'", node.kind()),
                     )
                     .with_suggestion(format!("Add missing {}", node.kind())),
@@ -170,19 +167,13 @@ impl<'tree, 'source, 'input> MainTierFragment<'tree, 'source, 'input> {
             }
             if node.is_error() {
                 match input.get(start..end) {
-                    Some(found) => {
+                    Some(_) => {
                         let mut error = analyze_bound_error_node(bound, "parse tree");
                         error.location = DiagnosticLocation::from_offsets(start, end);
-                        error.context = Some(ErrorContext::new(
-                            input,
-                            talkbank_model::Span::new(start, end),
-                            found,
-                        ));
                         errors.push(error);
                     }
                     None => errors.push(fragment.whole_input_error(
                         ErrorCode::InternalError,
-                        input,
                         "Main-tier recovery range is not a UTF-8 slice of its caller input",
                     )),
                 }

@@ -3,6 +3,7 @@
 //! Auto-inserts a tab character after typing `:` when the line starts with
 //! `*SPEAKER:` or `%tier:`, matching CHAT format conventions.
 
+use crate::backend::utils::LineIndex;
 use tower_lsp::lsp_types::*;
 
 /// A tab insertion admitted against the current buffer and exact wire cursor.
@@ -10,13 +11,11 @@ use tower_lsp::lsp_types::*;
 struct TierSeparatorInsertion(Position);
 
 impl TierSeparatorInsertion {
-    fn at(document: &str, position: Position, ch: &str) -> Option<Self> {
+    fn at(lines: &LineIndex<'_>, position: Position, ch: &str) -> Option<Self> {
         if ch != ":" {
             return None;
         }
-        let line = crate::backend::utils::protocol_lines(document)
-            .map(|line| line.text())
-            .nth(position.line as usize)?;
+        let line = lines.line(position.line)?.text();
         if line.encode_utf16().count() != position.character as usize {
             return None;
         }
@@ -43,9 +42,13 @@ impl TierSeparatorInsertion {
 /// Insert a tab only immediately after the newly typed tier-prefix colon.
 /// Positions inconsistent with that prefix, including out-of-range and
 /// mid-character columns, do not authorize an edit.
-pub fn on_type_formatting(document: &str, position: Position, ch: &str) -> Option<Vec<TextEdit>> {
+pub fn on_type_formatting(
+    lines: &LineIndex<'_>,
+    position: Position,
+    ch: &str,
+) -> Option<Vec<TextEdit>> {
     Some(vec![
-        TierSeparatorInsertion::at(document, position, ch)?.into_edit(),
+        TierSeparatorInsertion::at(lines, position, ch)?.into_edit(),
     ])
 }
 
@@ -68,7 +71,7 @@ mod tests {
             line: 0,
             character: 5,
         };
-        let edits = on_type_formatting(doc, pos, ":");
+        let edits = on_type_formatting(&LineIndex::new(doc), pos, ":");
         assert_eq!(edits.expect("main prefix edit")[0].new_text, "\t");
     }
 
@@ -87,7 +90,7 @@ mod tests {
             line: 0,
             character: 5,
         };
-        let edits = on_type_formatting(doc, pos, ":");
+        let edits = on_type_formatting(&LineIndex::new(doc), pos, ":");
         assert!(edits.is_some());
     }
 
@@ -106,7 +109,7 @@ mod tests {
             line: 0,
             character: 11,
         };
-        let edits = on_type_formatting(doc, pos, ":");
+        let edits = on_type_formatting(&LineIndex::new(doc), pos, ":");
         assert!(edits.is_none());
     }
 
@@ -124,7 +127,7 @@ mod tests {
             line: 0,
             character: 5,
         };
-        let edits = on_type_formatting(doc, pos, "a");
+        let edits = on_type_formatting(&LineIndex::new(doc), pos, "a");
         assert!(edits.is_none());
     }
 }

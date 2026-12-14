@@ -3,12 +3,13 @@
 //! CHAT reference: <https://talkbank.org/0info/manuals/CHAT.html#Utterance_Linkers>
 
 use crate::CstFailure;
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, LinkerChoice, LinkersNode, Placement, SourceBound, SourceSlice, WhitespacesNode,
 };
 use crate::model::{Linker, LinkerKind};
 use crate::parser::node_span::span_of;
+use tree_sitter::TreeCursor;
 
 macro_rules! located_linker {
     ($choice:ident, $value:expr) => {
@@ -42,9 +43,10 @@ macro_rules! located_linker {
 pub(in crate::parser) fn parse_linkers<'tree>(
     typed: SourceBound<'tree, '_, LinkersNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<Vec<Linker>, CstFailure> {
-    let view =
-        crate::generated_views::linkers::SourceView::of(typed).map_err(crate::CstFailure::from)?;
+    let view = crate::generated_views::linkers::SourceView::of(typed, cursor)
+        .map_err(crate::CstFailure::from)?;
     let mut linkers = Vec::new();
     for &(child, placement) in view.walk().children() {
         if placement == Placement::Extra {
@@ -60,12 +62,10 @@ pub(in crate::parser) fn parse_linkers<'tree>(
 }
 
 fn report_unexpected(node: SourceSlice<'_, '_>, errors: &impl ErrorSink) {
-    let source = node.source();
     let node = node.raw_node();
     errors.report(ParseError::new(
         ErrorCode::StructuralOrderError,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(source, span_of(node), ""),
         format!(
             "Expected 'linker' or 'whitespaces' in linkers, found '{}'",
             node.kind()

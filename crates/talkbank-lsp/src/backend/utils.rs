@@ -1,16 +1,14 @@
 //! Source-bound byte offsets and UTF-16 LSP positions.
 //!
-//! LSP defaults to UTF-16 code units. Default indexed and standalone conversions share
-//! the same column calculation, clamp out-of-range positions to line/document
-//! ends, and round positions inside an encoded character down to its boundary.
-//! Exact projection instead refuses offsets that require rounding.
+//! LSP defaults to UTF-16 code units. Lines come from the model's one index
+//! ([`LineIndex`] wraps [`talkbank_model::SourceIndex`]); this module adds
+//! the UTF-16 column walk. Conversions clamp out-of-range positions to
+//! line/document ends and round positions inside an encoded character down
+//! to its boundary. Exact projection instead refuses offsets that require
+//! rounding.
 
+use talkbank_model::{PhysicalLine, PhysicalLines};
 use tower_lsp::lsp_types::*;
-
-mod lines;
-use lines::ProtocolLine;
-pub(crate) use lines::protocol_lines;
-pub(crate) use lines::split_lines;
 
 mod index;
 pub use index::LineIndex;
@@ -26,7 +24,7 @@ fn boundary_offset(text: &str, offset: usize) -> usize {
 }
 
 /// Offsets within an atomic line ending project to the preceding line end.
-fn position_on_line(line: usize, content: ProtocolLine<'_>, offset: usize) -> Position {
+fn position_on_line(line: usize, content: PhysicalLine<'_>, offset: usize) -> Position {
     let prefix = &content.text()[..offset.min(content.end()) - content.start()];
     Position {
         // Saturate only if the document exceeds the protocol's integer space.
@@ -35,30 +33,20 @@ fn position_on_line(line: usize, content: ProtocolLine<'_>, offset: usize) -> Po
     }
 }
 
-/// Convert one byte offset without allocating an index. O(n) worst case.
+/// Convert one byte offset of a text with no revision index. Builds a
+/// [`LineIndex`] for the one lookup: for a single line or a test, never for
+/// a document that is converted repeatedly.
 pub fn offset_to_position(text: &str, offset: usize) -> Position {
-    let offset = boundary_offset(text, offset);
-    let (mut content, remaining) = split_lines(text);
-    let mut number = 0;
-    for line in remaining {
-        if line.start() > offset {
-            break;
-        }
-        number += 1;
-        content = line;
-    }
-    position_on_line(number, content, offset)
+    LineIndex::new(text).offset_to_position(offset)
 }
 
-/// Convert a UTF-16 LSP position to a UTF-8 byte boundary in one pass.
+/// Convert a UTF-16 LSP position to a UTF-8 byte boundary of a text with no
+/// revision index, as [`offset_to_position`] does.
 ///
 /// Columns beyond a line clamp before its LF/CRLF/CR terminator. A column between
 /// surrogate units clamps to the character's start. Missing lines clamp to EOF.
 pub fn position_to_offset(text: &str, position: Position) -> usize {
-    match resolve_position(text, position) {
-        ResolvedPosition::Existing(column) => column.offset,
-        ResolvedPosition::MissingLine(offset) => offset,
-    }
+    LineIndex::new(text).position_to_offset(position)
 }
 
 /// Resolution retains whether a byte boundary required lossy rounding.
@@ -108,17 +96,39 @@ pub(crate) fn edit_position_to_offset(
     }
 }
 
+/// An edit's position, in a text being edited, which has no index: the row
+/// is found by the model's line splitter, stopping at it, with no allocation.
 fn resolve_position(text: &str, position: Position) -> ResolvedPosition {
-    for (line, content) in protocol_lines(text).enumerate() {
-        if line == position.line as usize {
-            return ResolvedPosition::Existing(resolve_column(content, position.character));
-        }
+    resolve_on(
+        PhysicalLines::new(text).nth(position.line as usize),
+        text,
+        position,
+    )
+}
+
+/// Resolve `position`'s column on its row, however the row was found; a
+/// missing row resolves to the end of `text`.
+fn resolve_on(line: Option<PhysicalLine<'_>>, text: &str, position: Position) -> ResolvedPosition {
+    match line {
+        Some(line) => ResolvedPosition::Existing(resolve_column(line, position.character)),
+        None => ResolvedPosition::MissingLine(text.len()),
     }
-    ResolvedPosition::MissingLine(text.len())
+}
+
+/// The byte offset within `line` of UTF-16 `character`, clamped to the
+/// line's end and rounded down inside a character.
+pub(crate) fn byte_in_line(line: PhysicalLine<'_>, character: u32) -> usize {
+    resolve_column(line, character).offset - line.start()
+}
+
+/// The UTF-16 width of `text`: the protocol column just past it, when it
+/// starts a line. Saturates beyond the protocol's integer space.
+pub(crate) fn utf16_width(text: &str) -> u32 {
+    u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
 /// Resolve a UTF-16 column on its admitted original protocol line.
-fn resolve_column(content: ProtocolLine<'_>, column: u32) -> ResolvedColumn {
+fn resolve_column(content: PhysicalLine<'_>, column: u32) -> ResolvedColumn {
     let mut units = 0;
     for (byte, ch) in content.text().char_indices() {
         // A Rust scalar occupies one or two UTF-16 units.
@@ -183,41 +193,31 @@ mod tests {
         }
     }
 
-    /// Guards: Indexed binary line lookup agrees with streaming lookup at every selected byte
-    ///   position.
+    /// Guards: A cursor taken from a revision's shared index keeps its line's
+    ///   prefix, offers a whole-line draft only at the line's actual end
+    ///   (never past the terminator), and is refused for a row the source
+    ///   does not have; an incoming edit position resolves to the same byte.
     /// Kind: boundary
-    /// Not a type: LineIndex retains source-owned protocol lines and exact projection refuses
-    ///   rounding. ResolvedPosition closes boundary split-character and missing-line outcomes
-    ///   before editor mutation can use an offset. All offsets through two bytes beyond the actual
-    ///   ASCII CJK emoji empty and newline sources must produce equal protocol positions under both
-    ///   algorithms. Retained and standalone tables also agree with streaming incoming conversion
-    ///   for long columns, missing rows and UTF-16 surrogate interiors in LF, CRLF and CR sources.
-    ///   A source-line cursor must retain the same offset/prefix and issue whole-line completion
-    ///   only at an actual end, while absent rows cannot issue a cursor.
+    /// Not a type: The rows, columns and terminators are outside input. The
+    ///   line itself comes from the model's index (checked against the
+    ///   splitter in `line_map.rs`); what is left here is the UTF-16 column
+    ///   walk and the cursor's line-end rule, on LF, CRLF and CR sources with
+    ///   surrogate pairs and CJK.
     /// State: none
     /// Concurrency: none
     #[test]
-    fn line_index_and_standalone_offset_conversion_match() {
+    fn a_line_cursor_completes_only_at_its_line_end() {
         for text in ["ab\ncd\n你z", "😀\r\n", "a😀\rb\r", "", "\n"] {
             let owner = SourceCoordinates::new(std::sync::Arc::from(text));
             let index = owner.index();
-            let standalone_index = LineIndex::new(text);
             for row in [0, 1, 2, 3, u32::MAX] {
                 for column in [0, 1, 2, 3, 4, u32::MAX] {
                     let position = Position::new(row, column);
-                    assert_eq!(
-                        index.position_to_offset(position),
-                        position_to_offset(text, position)
-                    );
-                    assert_eq!(
-                        standalone_index.position_to_offset(position),
-                        index.position_to_offset(position)
-                    );
                     match index.line_cursor(position) {
                         Some(cursor) => {
-                            assert_eq!(cursor.offset(), position_to_offset(text, position));
                             assert_eq!(cursor.prefix(), &text[cursor.start()..cursor.offset()]);
-                            let line_end = protocol_lines(text).nth(row as usize).unwrap().end();
+                            let line_end =
+                                PhysicalLines::new(text).nth(row as usize).unwrap().end();
                             assert_eq!(cursor.complete().is_some(), cursor.offset() == line_end);
                             if let Some(line) = cursor.complete() {
                                 assert_eq!(line.text(), cursor.prefix());
@@ -227,15 +227,13 @@ mod tests {
                                     index.offset_to_position(cursor.offset())
                                 );
                             }
+                            if let Ok(offset) = edit_position_to_offset(text, position) {
+                                assert_eq!(offset, cursor.offset());
+                            }
                         }
-                        None => assert!(protocol_lines(text).nth(row as usize).is_none()),
+                        None => assert!(PhysicalLines::new(text).nth(row as usize).is_none()),
                     }
                 }
-            }
-            for offset in 0..=text.len() + 2 {
-                let indexed = index.offset_to_position(offset);
-                let standalone = offset_to_position(text, offset);
-                assert_eq!(indexed, standalone, "text={text:?}, offset={offset}");
             }
         }
     }

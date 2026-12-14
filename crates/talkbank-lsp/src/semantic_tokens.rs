@@ -11,8 +11,9 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#DependentTiers>
 
 use crate::backend::LspBackendError;
-use crate::backend::utils::{LineCursor, LineIndex, protocol_lines};
+use crate::backend::utils::{LineCursor, LineIndex};
 use crate::highlight::{HighlightConfig, HighlightedText, TokenType};
+use talkbank_model::PhysicalLines;
 use tower_lsp::lsp_types::*;
 
 /// Lift a stringly error from the `tree-sitter-highlight` boundary into
@@ -95,7 +96,7 @@ struct TokenEncoder<'index, 'source> {
 impl TokenEncoder<'_, '_> {
     fn append(&mut self, capture: HighlightedText<'_>) -> Result<(), String> {
         let token_type = LegendKind::from(capture.token_type()) as u32;
-        for part in protocol_lines(capture.text()) {
+        for part in PhysicalLines::new(capture.text()) {
             let text = part.text();
             if text.is_empty() {
                 continue;

@@ -6,7 +6,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Morphological_Tier>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#GrammaticalRelations_Tier>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ParseError};
 use crate::parser::tree_parsing::helpers::ReadableRecovery;
 use talkbank_model::generated::dependent_tier_labels::StandardDependentTierKind;
 use tree_sitter::Node;
@@ -23,7 +23,6 @@ pub(crate) fn analyze_dependent_tier_error_with_context(
         None => {
             return crate::parser::typed_cst::cst_failure_diagnostic(
                 error_node,
-                source,
                 crate::generated_views::SourceBindingError::InvalidRange,
             );
         }
@@ -74,7 +73,6 @@ pub(crate) fn analyze_readable_dependent_error(
     ParseError::new(
         ErrorCode::UnparsableContent,
         DiagnosticLocation::from_offsets(start, end),
-        ErrorContext::new(source, talkbank_model::Span::new(start, end), error_text),
         format!(
             "Unparsable content on dependent tier: '{}'",
             match error_text.lines().next() {

@@ -130,14 +130,13 @@ fn test_error_spans_point_to_problem_locations() {
 /// That historical recovery used a fragment-local span. This public regression
 /// checks the diagnostics emitted by the current parser, not that a particular
 /// missing-child fallback still runs. Reporter ownership has separate direct
-/// boundary controls. Context highlights must also be readable in their own
-/// source, independently of the document location.
-/// Guards: Recovery diagnostics and snippets remain on their offending source line.
+/// boundary controls.
+/// Guards: Recovery diagnostics remain on their offending source line.
 /// Kind: boundary
 /// Not a type: Source-bound native recovery retains actual CST ranges and explicit model recovery
 ///   variants. ParseHealth withdraws the affected alignment domains before validation can consume
 ///   uncertain content. The raw split filler prefix in the INV utterance must produce located
-///   findings bounded by that line and at least one valid displayed context.
+///   findings bounded by that line.
 /// State: [malformed-chat-observations]
 /// Concurrency: [malformed-chat-isolation]
 #[test]
@@ -162,7 +161,6 @@ fn test_recovery_diagnostics_are_located_on_the_offending_line() {
         !errors.is_empty(),
         "the split filler prefix must produce diagnostics"
     );
-    let mut contexts = 0;
     for error in &errors {
         let span = error.location.span().expect("located diagnostic");
         assert!(
@@ -172,19 +170,7 @@ fn test_recovery_diagnostics_are_located_on_the_offending_line() {
             span.end(),
             error
         );
-        if let Some(context) = &error.context {
-            let range = context.span.start()..context.span.end();
-            assert!(
-                context.source_text.get(range).is_some(),
-                "context range must belong to its stored UTF-8 source: {error:?}"
-            );
-            contexts += 1;
-        }
     }
-    assert!(
-        contexts > 0,
-        "the regression must exercise a displayed context"
-    );
 }
 
 /// A parse-recovered main tier must not cascade into structural claims

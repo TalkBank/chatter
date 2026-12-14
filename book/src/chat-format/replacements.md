@@ -37,7 +37,7 @@ and contains one or more replacement words inside the brackets:
 ```
 
 The grammar rules are
-`word_with_optional_annotations` and `replacement` in
+`standalone_word` and `replacement` in
 [`grammar/grammar.js`](https://github.com/TalkBank/chatter/blob/main/grammar/grammar.js)
 grep for the rule names rather than line numbers so this stays
 accurate as the grammar evolves. Replacement words can be separated
@@ -264,7 +264,7 @@ Keep these distinctions when building or consuming replacement-bearing CHAT.
 | Concern | Source owner |
 |---------|-----------|
 | Grammar rule (`replacement`) | `grammar/grammar.js`, `replacement` |
-| Word-with-replacement rule | `grammar/grammar.js`, `word_with_optional_annotations` |
+| Word-with-replacement rule | `grammar/grammar.js`, `standalone_word` and `replacement` (attached by `main_tier/content/attach.rs`) |
 | `ReplacedWord` struct | `crates/talkbank-model/src/model/annotation/replacement.rs` (search `pub struct ReplacedWord`) |
 | Per-domain alignment | `crates/talkbank-model/src/alignment/helpers/count.rs` (`walk_alignable_replaced_word`); Wor projection described in the timing contract |
 | Replacement validation | `crates/talkbank-model/src/model/annotation/replacement.rs` (search `impl ... Validate for ReplacementWords`) |

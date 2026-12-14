@@ -25,10 +25,6 @@ impl<'tokens, 'source> LocatedTokens<'tokens, 'source> {
         self.ranges.source()
     }
 
-    pub(crate) fn source(&self) -> &'source str {
-        self.source_text().whole_slice().text()
-    }
-
     pub(crate) const fn tokens(&self) -> &'tokens [Token<'source>] {
         self.tokens
     }
@@ -331,7 +327,10 @@ mod tests {
         let sink = ErrorCollector::new();
         for at in [0, count] {
             let selected = lexed.admit_tokens(at..at, &sink)?;
-            assert!(std::ptr::eq(selected.source(), input));
+            assert!(std::ptr::eq(
+                selected.source_text().whole_slice().text(),
+                input
+            ));
             assert!(selected.tokens().is_empty());
         }
         assert!(sink.is_empty());

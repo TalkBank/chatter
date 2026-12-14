@@ -125,35 +125,31 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
-                (group_with_annotations
+                (group
                   (less_than)
                   content: (contents
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment)))))))
-                  (greater_than)
-                  annotations: (base_annotations
-                    (whitespaces)
-                    (indexed_overlap_follows))))
-              (whitespaces))
+                        (standalone_word
+                          (word_body
+                            (word_segment))))))
+                  (greater_than)))
+              (whitespaces)
+              (indexed_overlap_follows)
+              (whitespaces)
+              (question))
             ending: (utterance_end
-              (question)
               (newline))))))
     (line
       (utterance
@@ -166,41 +162,37 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment)))
-                    annotations: (base_annotations
-                      (whitespaces)
-                      (alt_annotation
-                        (space)
-                        text: (annotation_content)
-                        (right_bracket))
-                      (whitespaces)
-                      (percent_annotation
-                        (space)
-                        text: (annotation_content)
-                        (right_bracket))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (alt_annotation
+                (space)
+                text: (annotation_content)
+                (right_bracket))
+              (whitespaces)
+              (percent_annotation
+                (space)
+                text: (annotation_content)
+                (right_bracket))
               (whitespaces)
               (content_item
-                (group_with_annotations
+                (group
                   (less_than)
                   content: (contents
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment)))))))
-                  (greater_than)
-                  annotations: (base_annotations
-                    (whitespaces)
-                    (scoped_uncertain)
-                    (whitespaces)
-                    (indexed_overlap_precedes))))
-              (whitespaces))
+                        (standalone_word
+                          (word_body
+                            (word_segment))))))
+                  (greater_than)))
+              (whitespaces)
+              (scoped_uncertain)
+              (whitespaces)
+              (indexed_overlap_precedes)
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (line
       (utterance
@@ -213,53 +205,47 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
-                (group_with_annotations
+                (group
                   (less_than)
                   content: (contents
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment))
-                            (word_lang_suffix)))))
+                        (standalone_word
+                          (word_body
+                            (word_segment))
+                          (word_lang_suffix))))
                     (whitespaces)
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment))))))
+                        (standalone_word
+                          (word_body
+                            (word_segment)))))
                     (whitespaces)
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment)))))))
-                  (greater_than)
-                  annotations: (base_annotations
-                    (whitespaces)
-                    (code_switch_annotation
-                      (colon)
-                      code: (language_code)
-                      (code_switch_close)))))
-              (whitespaces))
+                        (standalone_word
+                          (word_body
+                            (word_segment))))))
+                  (greater_than)))
+              (whitespaces)
+              (code_switch_annotation
+                (colon)
+                code: (language_code)
+                (code_switch_close))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (line
       (utterance
@@ -272,36 +258,32 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
-                (group_with_annotations
+                (group
                   (less_than)
                   content: (contents
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment))))))
+                        (standalone_word
+                          (word_body
+                            (word_segment)))))
                     (whitespaces)
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment)))))))
-                  (greater_than)
-                  annotations: (base_annotations
-                    (whitespaces)
-                    (code_switch_annotation
-                      (right_bracket)))))
-              (whitespaces))
+                        (standalone_word
+                          (word_body
+                            (word_segment))))))
+                  (greater_than)))
+              (whitespaces)
+              (code_switch_annotation
+                (right_bracket))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (line
       (utterance
@@ -313,51 +295,45 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
           (tier_body
             content: (contents
               (content_item
-                (group_with_annotations
+                (group
                   (less_than)
                   content: (contents
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment))))))
+                        (standalone_word
+                          (word_body
+                            (word_segment)))))
                     (whitespaces)
                     (content_item
                       (base_content_item
-                        (word_with_optional_annotations
-                          word: (standalone_word
-                            (word_body
-                              (word_segment)))))))
-                  (greater_than)
-                  annotations: (base_annotations
-                    (whitespaces)
-                    (retrace_complete))))
+                        (standalone_word
+                          (word_body
+                            (word_segment))))))
+                  (greater_than)))
+              (whitespaces)
+              (retrace_complete)
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
               (whitespaces)
               (content_item
                 (base_content_item
-                  (nonword_with_optional_annotations
-                    nonword: (nonword
-                      (event
-                        (event_marker)
-                        description: (event_segment))))))
-              (whitespaces))
+                  (nonword
+                    (event
+                      (event_marker)
+                      description: (event_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (line
       (utterance
@@ -370,13 +346,12 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (trailing_off))
             ending: (utterance_end
-              (trailing_off)
               (newline))))))
     (line
       (utterance
@@ -389,13 +364,12 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (trailing_off_question))
             ending: (utterance_end
-              (trailing_off_question)
               (newline))))))
     (line
       (utterance
@@ -408,13 +382,12 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (interruption))
             ending: (utterance_end
-              (interruption)
               (newline))))))
     (line
       (utterance
@@ -427,13 +400,12 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (interrupted_question))
             ending: (utterance_end
-              (interrupted_question)
               (newline))))))
     (line
       (utterance
@@ -446,13 +418,12 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (self_interruption))
             ending: (utterance_end
-              (self_interruption)
               (newline))))))
     (line
       (utterance
@@ -465,13 +436,12 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (self_interrupted_question))
             ending: (utterance_end
-              (self_interrupted_question)
               (newline))))))
     (line
       (utterance
@@ -484,13 +454,12 @@ main_tier: scoped annotations, code-switch spans, retrace, event, terminators
             content: (contents
               (content_item
                 (base_content_item
-                  (word_with_optional_annotations
-                    word: (standalone_word
-                      (word_body
-                        (word_segment))))))
-              (whitespaces))
+                  (standalone_word
+                    (word_body
+                      (word_segment)))))
+              (whitespaces)
+              (period))
             ending: (utterance_end
-              (period)
               (newline))))))
     (end_header
       (newline))))

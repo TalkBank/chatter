@@ -49,12 +49,12 @@ pub(super) fn trailing_base_annotations<'tokens, 'a: 'tokens>(
 
 /// Parse a bare annotation token as content.
 ///
-/// An annotation with nothing to its left is not grammatical: `grammar.js`'s
-/// `base_content_item` offers only `word_with_optional_annotations` and
-/// `nonword_with_optional_annotations`, so an annotation is always ATTACHED.
-/// This production exists solely so the re2c side can carry the invalid
-/// construct far enough to report E759 with a useful message, which is what
-/// the tree-sitter side does through its error nodes.
+/// An annotation with nothing to its left is not grammatical: in
+/// `grammar.js` an annotation is a separate item of `contents`, and the typed
+/// pass attaches it to the host before it, so an annotation is always
+/// ATTACHED. This production exists solely so the re2c side can carry the
+/// invalid construct far enough to report E759 with a useful message; the
+/// tree-sitter pass keeps the same bytes as an unreadable stretch with E316.
 pub(super) fn bare_annotation<'tokens, 'a: 'tokens>(
     source: SourceText<'a>,
 ) -> impl Parser<'tokens, Tokens<'tokens, 'a>, ContentItem<'a>, Faulted> + Clone {

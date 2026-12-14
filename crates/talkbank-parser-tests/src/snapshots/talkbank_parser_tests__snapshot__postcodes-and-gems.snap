@@ -126,13 +126,17 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "postcodes": [
-            {
-              "text": "bch"
+          "ending": {
+            "terminated": {
+              "postcodes": [
+                {
+                  "text": "bch"
+                }
+              ],
+              "terminator": {
+                "type": "period"
+              }
             }
-          ],
-          "terminator": {
-            "type": "period"
           }
         },
         "speaker": "CHI"
@@ -166,8 +170,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -216,8 +224,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"
@@ -251,13 +263,17 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "postcodes": [
-            {
-              "text": "ask"
+          "ending": {
+            "terminated": {
+              "postcodes": [
+                {
+                  "text": "ask"
+                }
+              ],
+              "terminator": {
+                "type": "question"
+              }
             }
-          ],
-          "terminator": {
-            "type": "question"
           }
         },
         "speaker": "MOT"
@@ -302,16 +318,20 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "postcodes": [
-            {
-              "text": "pref"
-            },
-            {
-              "text": "food"
+          "ending": {
+            "terminated": {
+              "postcodes": [
+                {
+                  "text": "pref"
+                },
+                {
+                  "text": "food"
+                }
+              ],
+              "terminator": {
+                "type": "period"
+              }
             }
-          ],
-          "terminator": {
-            "type": "period"
           }
         },
         "speaker": "CHI"
@@ -392,8 +412,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "MOT"
@@ -431,13 +455,17 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "postcodes": [
-            {
-              "text": "bch"
+          "ending": {
+            "terminated": {
+              "postcodes": [
+                {
+                  "text": "bch"
+                }
+              ],
+              "terminator": {
+                "type": "period"
+              }
             }
-          ],
-          "terminator": {
-            "type": "period"
           }
         },
         "speaker": "CHI"
@@ -497,8 +525,12 @@ expression: snapshot
               "type": "word"
             }
           ],
-          "terminator": {
-            "type": "period"
+          "ending": {
+            "terminated": {
+              "terminator": {
+                "type": "period"
+              }
+            }
           }
         },
         "speaker": "CHI"

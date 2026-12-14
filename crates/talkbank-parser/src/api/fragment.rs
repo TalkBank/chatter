@@ -4,7 +4,7 @@
 //!
 //! A fragment parse touches three byte-offset spaces: the caller's DOCUMENT
 //! (where the caller says its input sits), the caller's INPUT (offsets into
-//! the string it handed over, which is where diagnostic snippets live), and
+//! the string it handed over), and
 //! the SYNTHETIC source this wrapper assembles around that input so the
 //! grammar sees a complete line or file. Node spans from the tree, and every
 //! model value lowered from it, are synthetic until this wrapper moves them.
@@ -17,15 +17,14 @@
 //! [`ParsedFragment::node_span`]) and can only leave through
 //! [`WrappedFragment::rebase`] (or its clamping variants), so forgetting the
 //! move, or moving twice, does not compile. Input-space coordinates arise only
-//! where a snippet is cut from the caller's text: [`WrappedFragment::input_span`]
-//! and the diagnostic sink, which rewrites a snippet span when the snippet is
-//! the synthetic source itself.
+//! in [`WrappedFragment::input_span`], for a span clamped into the caller's
+//! text; a diagnostic is moved straight into document coordinates.
 
 use crate::generated_views::ParsedSource;
 use crate::parser::TreeSitterParser;
 use talkbank_model::{
-    DependentTier, DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, FragmentCoordinates,
-    FragmentSource, MainTier, ParseError, ParseErrors, Span, SpanShift,
+    DependentTier, DiagnosticLocation, ErrorCode, ErrorSink, FragmentCoordinates, FragmentSource,
+    MainTier, ParseError, ParseErrors, Span, SpanShift,
 };
 
 /// A value whose spans are in a wrapper's synthetic coordinate space.
@@ -239,21 +238,18 @@ impl<'input> WrappedFragment<'input> {
         self.coordinates.source().whole_span()
     }
 
-    /// A diagnostic about the caller's whole input: placed at its document
-    /// range, quoting the whole input with `found` as the offending text. The
-    /// one owner of this shape; the lowerers used to build it by hand, each
-    /// at `0..len`, which is right only when the document origin is zero.
+    /// A diagnostic about the caller's whole input, placed at its document
+    /// range. The one owner of this shape; the lowerers used to build it by
+    /// hand, each at `0..len`, which is right only when the document origin
+    /// is zero.
     pub(crate) fn whole_input_error(
         &self,
         code: ErrorCode,
-        found: &str,
         message: impl Into<String>,
     ) -> ParseError {
-        let input = self.coordinates.source().input();
         ParseError::new(
             code,
             DiagnosticLocation::new(self.input_document_span()),
-            ErrorContext::new(input, Span::new(0, input.len()), found),
             message,
         )
     }
@@ -357,7 +353,7 @@ impl<'input> WrappedFragment<'input> {
     }
 
     /// A synthetic span clamped into the caller's input and expressed in
-    /// INPUT coordinates, for cutting a snippet out of the caller's text.
+    /// INPUT coordinates.
     pub(crate) fn input_span(&self, span: Synthetic<Span>) -> Span {
         self.input_span_of(span.0)
     }
@@ -433,12 +429,6 @@ impl<S: ErrorSink> ErrorSink for FragmentErrorSink<'_, '_, S> {
         for label in &mut error.labels {
             label.span = self.fragment.document_span(label.span);
         }
-        if let Some(context) = &mut error.context
-            && context.source_text == self.fragment.source
-        {
-            context.span = self.fragment.input_span_of(context.span);
-            context.source_text = self.fragment.coordinates.source().input().to_owned();
-        }
         self.inner.report(error);
     }
 }
@@ -478,19 +468,18 @@ mod tests {
         .expect("assembled")
     }
 
-    /// Guards: wrapper diagnostics translate locations and labels while projecting only snippets that quote the exact synthetic source.
+    /// Guards: wrapper diagnostics translate their location and related labels into the caller's document, for an input longer than the wrapper.
     /// Kind: wire
-    /// Not a type: retained coordinate ranges prove arithmetic while each external diagnostic owns independent snippet text that selects projection at the sink.
-    /// State: one admitted wrapper and two in-memory diagnostic observations, with no filesystem or process effects.
-    /// Concurrency: none, each collector and the immutable wrapper are local to this test.
+    /// Not a type: retained coordinate ranges prove arithmetic, but the sink must still apply the translation to every span a diagnostic carries.
+    /// State: one admitted wrapper and an in-memory diagnostic observation, with no filesystem or process effects.
+    /// Concurrency: none, the collector and the immutable wrapper are local to this test.
     #[test]
-    fn projects_full_source_context_and_related_labels_even_for_long_inputs() {
+    fn translates_location_and_related_labels_even_for_long_inputs() {
         let input = "word ".repeat(100);
         let fragment = wrapped(&["@Begin\n"], &input, "\n@End", 200);
         let mut error = ParseError::new(
             ErrorCode::UnparsableContent,
             DiagnosticLocation::from_offsets(12, 16),
-            ErrorContext::new(&fragment.source, Span::new(12, 16), "word"),
             "example",
         );
         error
@@ -504,53 +493,25 @@ mod tests {
             Span::new(205, 209)
         );
         assert_eq!(errors[0].labels[0].span, Span::new(200, 204));
-        assert_eq!(
-            errors[0]
-                .context
-                .as_ref()
-                .map(|context| (context.source_text.as_str(), context.span)),
-            Some((input.as_str(), Span::new(5, 9)))
-        );
-        // A separate diagnostic owns its snippet, even when it is longer
-        // than this wrapper's input. Only exact source identity selects projection.
-        let context = ErrorContext::new("another source ".repeat(100), Span::new(0, 7), "another");
-        let error = ParseError::new(
-            ErrorCode::UnparsableContent,
-            DiagnosticLocation::from_offsets(12, 16),
-            context.clone(),
-            "example",
-        );
-        let errors = ErrorCollector::new();
-        fragment.error_sink(&errors).report(error);
-        let errors = errors.into_vec();
-        assert_eq!(errors[0].location.span(), Some(Span::new(205, 209)));
-        assert_eq!(errors[0].context, Some(context));
     }
 
     /// The whole-input diagnostic is placed in the caller's document, whatever
-    /// the wrapper's prefix, and quotes the caller's text, not the wrapper's.
-    /// Guards: whole-input findings quote caller text and use its admitted document range, including empty input.
+    /// the wrapper's prefix.
+    /// Guards: whole-input findings use the caller input's admitted document range, including empty input.
     /// Kind: wire
-    /// Not a type: the coordinate map fixes the ranges while diagnostic construction must still choose caller-owned text and insertion-point semantics.
+    /// Not a type: the coordinate map fixes the ranges while diagnostic construction must still choose the caller's extent and insertion-point semantics.
     /// State: admitted wrapper values and in-memory diagnostic observations, with no filesystem or process effects.
     /// Concurrency: none, the wrappers and findings have local ownership.
     #[test]
     fn whole_input_errors_are_placed_at_the_callers_document_range() {
         let fragment = wrapped(&["@Begin\n"], "abc", "\n@End", 200);
-        let error = fragment.whole_input_error(ErrorCode::ParseFailed, "header", "example");
+        let error = fragment.whole_input_error(ErrorCode::ParseFailed, "example");
         assert_eq!(
             error.location.span().expect("located diagnostic"),
             Span::new(200, 203)
         );
-        assert_eq!(
-            error
-                .context
-                .as_ref()
-                .map(|context| (context.source_text.as_str(), context.span)),
-            Some(("abc", Span::new(0, 3)))
-        );
         let empty = wrapped(&["prefix"], "", "suffix", 200);
-        let error = empty.whole_input_error(ErrorCode::ParseFailed, "", "empty input");
+        let error = empty.whole_input_error(ErrorCode::ParseFailed, "empty input");
         assert_eq!(error.location.span(), Some(Span::at(200)));
         assert_eq!(empty.document_span(Span::new(0, 12)), Span::at(200));
     }

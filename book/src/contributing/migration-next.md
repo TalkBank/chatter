@@ -1,4 +1,4 @@
-# Migrating to the next Chatter release
+# Migrating through Chatter 0.40.0
 
 **Last modified:** {{git-dates:page}}
 
@@ -10,6 +10,25 @@ the mechanical edits listed; code that built an illegal value now gets a
 refusal where it used to get a wrong file. The re2c lexer moved to its own
 crate with renamed token types, and the speaker timing rules gained public
 functions; neither changes a verdict.
+
+## Upgrading from 0.39
+
+- Update JSON consumers to [schema v0.3](../chatter/integrating/json-schema.md).
+  The [ending migration](#a-tiers-terminator-and-postcodes-are-one-ending)
+  covers both Rust and JSON. Regenerate serialized models from CHAT when
+  possible. The previous sibling fields are rejected.
+- Keep a single `NamedSource` with each input. Render findings with its
+  display iterator and use `SourceIndex::position_of` for offsets.
+  [Diagnostic ownership](../architecture/errors-and-validation/diagnostics-hold-no-source.md)
+  lists changed signatures. LSP integrations should reuse the document index.
+- Match `AnnotationWithoutHost` (E759) and `CodeGluedToNeighbour` (E757)
+  in place of `AnnotationAtUtteranceStart` and `CodeGluedToFollowingContent`.
+  Run validation after parsing. A clean Tree-sitter tree can contain a
+  misplaced replacement, ending or group mark (E781 through E784).
+  A postcode requires a preceding terminator even under CA.
+- Check timing admission before splitting. A successful validation does
+  not establish exact word timing. Handle [timing refusals](#a-wor-tier-that-does-not-fit-names-its-misfit)
+  at the operation that needs those timings.
 
 ## Check enforcement is a property of the code
 
@@ -623,7 +642,7 @@ top-level internal bullets.
 | `start_ms: Some(a), end_ms: Some(b)` | `timing: Some(MediaTiming::try_new(a, b)?)` (or `.with_timing(..)`), an admitted interval; half a timing, or an empty or backward one, cannot be stated |
 | `lang: Some("spa".into())`, written only when it differed from the primary language | `language: Some(LanguageCode::new("spa")?)` (or `.with_language(..)`), a secondary language the description declares; the primary language is refused (`UtteranceBuildError::PrimaryLanguage`), as is an undeclared one (`UndeclaredLanguage`), so state no precode for the primary language |
 | a `[- code]` precode or terminal bullet in `text` plus `lang` or `start_ms`/`end_ms`, the field overwriting the text | refused with `UtteranceBuildError::StatedTwice`, naming `UtteranceFact::Language` or `Timing`; state each fact once |
-| CHAT text rendered from typed values, then parsed | `MainTierInput::Typed(TypedMainTier::new(content, terminator))` with `with_linkers` and `with_postcodes`, `content` a `NonEmptyVec<UtteranceContent>` built with the model's constructors |
+| CHAT text rendered from typed values, then parsed | `MainTierInput::Typed(TypedMainTier::new(content, ending))` with `with_linkers`, `ending` a `TierEnding` (a bare `Terminator` converts; `TierEnding::terminated_with(terminator, postcodes)` adds postcodes), `content` a `NonEmptyVec<UtteranceContent>` built with the model's constructors |
 | `Err(BuildChatError::Build(message))` for an utterance | `Err(BuildChatError::Utterance { position, speaker, error })`, `speaker` a `MainTierSpeaker`, `error` an `UtteranceBuildError`: `TextRefused { diagnostics }`, `BlankText`, `StatedTwice(fact)` (`UtteranceFact::Language` or `Timing`), `PrimaryLanguage { language }`, `UndeclaredLanguage { language }` or `NeedsCaOption { location }` |
 
 The typed route applies what the fragment parser applies beyond reading
@@ -881,6 +900,37 @@ transcript wrote (`Number`, ..., `ParticipantRole`), which is `Known(K)` or
 | `matches!(flag, ChatOptionFlag::Ca)` | `*flag == KnownChatOptionFlag::Ca` |
 | `MediaType::Unsupported(s)` | unchanged; `s.as_str()` is the text |
 | matching on the known variants | `match value.known() { Some(KnownMediaType::Audio) => .., None => .. }` |
+
+## A tier's terminator and postcodes are one ending
+
+A postcode follows the terminator (CLAN CHECK error 75), so `TierContent`
+holds one `ending: TierEnding` instead of a `terminator` and a `postcodes`
+list: either `Unterminated`, or `Terminated` with the terminator and the
+postcodes after it. A postcode with no terminator cannot be built or read.
+
+| Before | After |
+| --- | --- |
+| `content.terminator` (an `Option<Terminator>`) | `content.ending.terminator()` |
+| `content.postcodes` | `content.ending.postcodes()` (empty when unterminated) |
+| `content.terminator = Some(t)` | `content.ending = t.into()`, or `content = content.with_terminator(t)` to keep postcodes already there |
+| `content.postcodes = ps` with a terminator | `content.ending = TierEnding::terminated_with(t, ps)` |
+| `MainTier::with_postcodes(ps)`, `with_postcode(p)`, `TierContent::with_postcodes(ps)` | removed: build the ending whole as above |
+| JSON `"terminator": {...}, "postcodes": [...]` in `main.content` | `"ending": {"terminated": {"terminator": {...}, "postcodes": [...]}}`, omitted when unterminated |
+
+## A `%wor` tier that does not fit names its misfit
+
+A placement failure prevents timing reuse and remains independent of CHAT
+validity. Placement resolves the word count before reporting any marker mismatch.
+
+| Before | After |
+| --- | --- |
+| `WorTimingDrift::wor_count()` (markers counted only when a marker failed) | `WorTimingDrift::misfit()`: `WorTimingMisfit::WordCount(count)` or `Untranscribed(reason)` |
+| `WorTimingDrift::untranscribed_placement()` | `WorTimingMisfit::Untranscribed(reason)` |
+| `WordSpeakerSplitRefusal::WordCount { main, wor }` | `WordSpeakerSplitRefusal::DoesNotFit(drift)`, which also covers an unplaced marker (it was reported as a word count) |
+| JSON `{"kind": "unplaced_untranscribed", "main_count", "wor_count", "reason"}` | `{"kind": "unplaced_untranscribed", "count", "reason"}`: the counts agree |
+| JSON `units.wor` for a tier with an unplaced marker: words and markers | words only, as for a placed tier |
+
+`WorTimingDrift` displays the reason for refusing timing.
 
 ## Smaller changes
 

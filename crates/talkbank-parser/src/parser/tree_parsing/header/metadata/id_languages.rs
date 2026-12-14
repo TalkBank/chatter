@@ -8,12 +8,12 @@
 //! calls with the same items.
 
 use crate::CstFailure;
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, CommaNode, GenericIdLanguageNode, IdLanguageNode, IdLanguagesNode, LanguageCodeNode,
     Placement, SourceBound, SourceSelectedMember, TabNode, id_language::Choice0,
 };
-use crate::node_types::{ID_LANGUAGE, ID_LANGUAGES};
+use crate::node_types::ID_LANGUAGE;
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::parser_helpers::surface_view_displaced;
 use crate::parser::typed_cst::selected_view_member;
@@ -21,6 +21,7 @@ use talkbank_model::{
     ParseOutcome, Span,
     model::{IdLanguageItem, IdLanguageItems, IdLanguages, LanguageCode},
 };
+use tree_sitter::TreeCursor;
 
 /// The items read so far, as the walk meets components and commas.
 ///
@@ -53,7 +54,6 @@ impl ItemWalk {
         &mut self,
         code: ParseOutcome<Option<LanguageCode>>,
         node: tree_sitter::Node<'_>,
-        source: &str,
         errors: &impl ErrorSink,
     ) {
         let Some(current) = self.current() else {
@@ -66,7 +66,7 @@ impl ItemWalk {
             }
             // A second code with no comma before it.
             (ParseOutcome::Parsed(Some(_)), IdLanguageItem::Code(_)) => {
-                report_recovery(node, source, errors);
+                report_recovery(node, errors);
                 *self = Self::Refused;
             }
             (ParseOutcome::Rejected, _) => *self = Self::Refused,
@@ -100,11 +100,11 @@ impl ItemWalk {
     /// A tab inside the field: refused (E316). A tab before anything has
     /// been read is whitespace after the separator's tab, which both
     /// parsers leave to the whitespace policy, as for every header.
-    fn tab(&mut self, node: tree_sitter::Node<'_>, source: &str, errors: &impl ErrorSink) {
+    fn tab(&mut self, node: tree_sitter::Node<'_>, errors: &impl ErrorSink) {
         if let Self::First(IdLanguageItem::Empty) = self {
             return;
         }
-        report_tab(node, source, errors);
+        report_tab(node, errors);
         self.refuse();
     }
 
@@ -133,8 +133,9 @@ impl ItemWalk {
 fn component<'tree>(
     typed: SourceBound<'tree, '_, IdLanguageNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<Option<LanguageCode>>, CstFailure> {
-    let view = crate::generated_views::id_language::SourceView::of(typed)
+    let view = crate::generated_views::id_language::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from)?;
     surface_view_displaced(view.walk(), ID_LANGUAGE, errors);
     if view
@@ -165,7 +166,7 @@ fn component<'tree>(
         | Choice0::Alternative1(SourceSelectedMember::Missing(child)) => child.raw_node(),
         Choice0::Absent => typed.raw_node(),
     };
-    report_recovery(recovered, typed.source(), errors);
+    report_recovery(recovered, errors);
     Ok(ParseOutcome::Rejected)
 }
 
@@ -173,11 +174,10 @@ fn component<'tree>(
 /// reported under the code of the construct it broke. Reached by no authored
 /// file (module doc of the ID parser); it stays for the states the slot types
 /// admit.
-fn report_recovery(node: tree_sitter::Node<'_>, source: &str, errors: &impl ErrorSink) {
+fn report_recovery(node: tree_sitter::Node<'_>, errors: &impl ErrorSink) {
     errors.report(ParseError::new(
         ErrorCode::EmptyIDLanguage,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(source, span_of(node), ID_LANGUAGES),
         "Malformed language component in @ID header",
     ));
 }
@@ -186,11 +186,10 @@ fn report_recovery(node: tree_sitter::Node<'_>, source: &str, errors: &impl Erro
 /// a line (CLAN CHECK 132), as in every other `@ID` field, whose grammar
 /// pattern admits none. The language list's grammar takes a tab as its own
 /// node, so the refusal is made here.
-fn report_tab(node: tree_sitter::Node<'_>, source: &str, errors: &impl ErrorSink) {
+fn report_tab(node: tree_sitter::Node<'_>, errors: &impl ErrorSink) {
     errors.report(ParseError::new(
         ErrorCode::UnparsableContent,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(source, span_of(node), "\t"),
         "A tab inside an @ID field; a tab marks only the start of a line",
     ));
 }
@@ -198,8 +197,9 @@ fn report_tab(node: tree_sitter::Node<'_>, source: &str, errors: &impl ErrorSink
 pub(crate) fn parse_id_languages<'tree>(
     typed: SourceBound<'tree, '_, IdLanguagesNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<IdLanguages>, CstFailure> {
-    let view = crate::generated_views::id_languages::SourceView::of(typed)
+    let view = crate::generated_views::id_languages::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from)?;
     let mut walk = ItemWalk::First(IdLanguageItem::Empty);
     for &(child, placement) in view.walk().children() {
@@ -207,16 +207,16 @@ pub(crate) fn parse_id_languages<'tree>(
             Placement::Extra => {}
             Placement::Placed { .. } if !child.raw_node().is_missing() => {
                 if let Some(value) = child.typed::<IdLanguageNode>() {
-                    let code = component(value, errors)?;
-                    walk.component(code, child.raw_node(), child.source(), errors);
+                    let code = component(value, errors, cursor)?;
+                    walk.component(code, child.raw_node(), errors);
                 } else if child.typed::<CommaNode>().is_some() {
                     walk.comma(span_of(child.raw_node()));
                 } else if child.typed::<TabNode>().is_some() {
-                    walk.tab(child.raw_node(), child.source(), errors);
+                    walk.tab(child.raw_node(), errors);
                 }
             }
             Placement::Placed { .. } | Placement::Listed(_) => {
-                report_recovery(child.raw_node(), child.source(), errors);
+                report_recovery(child.raw_node(), errors);
                 walk.refuse();
             }
         }

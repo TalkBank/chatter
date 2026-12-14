@@ -117,6 +117,53 @@ fn missing_terminator_is_ambiguous_and_offers_every_alternative() -> Result<(), 
     Ok(())
 }
 
+/// A missing terminator with a terminal bullet is inserted before the bullet,
+/// not after it: since the lenient main-tier grammar the bullet is an item of
+/// `contents` and `utterance_end` is only the newline, so anchoring at the
+/// newline would silently move the terminator past the timing.
+/// Guards: The E305 splice anchors before the ending.
+/// Kind: policy
+/// Not a type: FixDiagnosis owns exact source bytes, the parsed model and completed findings.
+///   Finding-bound catalog resolution keeps a proposal associated with that observation. The
+///   supplied unterminated hi with a bullet must offer alternatives that insert before it.
+/// State: none
+/// Concurrency: none
+#[test]
+fn missing_terminator_inserts_before_the_terminal_bullet() -> Result<(), String> {
+    // A postcode cannot stand without a terminator (the ending type holds
+    // them together), so the ending run this anchors before is the bullet.
+    let source = "@UTF8\n@Begin\n*CHI:\thi \u{15}100_200\u{15}\n@End\n";
+    let diagnosis = diagnose(source)?;
+    let finding = diagnosis
+        .findings()
+        .find(|error| error.code.as_str() == "E305")
+        .ok_or("actual finding absent")?;
+    let fix = finding
+        .catalog()
+        .into_offer()
+        .ok_or("no catalog entry for E305")?;
+    let FixKind::Alternatives(alts) = fix.into_kind() else {
+        return Err("E305 must not be deterministic".to_string());
+    };
+    let mut texts: Vec<String> = Vec::new();
+    for alt in alts {
+        texts.push(apply_edits(source, &alt.edits).map_err(|error| error.to_string())?);
+    }
+    for text in &texts {
+        let terminator = text
+            .find(['.', '?', '!'])
+            .ok_or_else(|| format!("no terminator inserted: {text:?}"))?;
+        let bullet = text
+            .find('\u{15}')
+            .ok_or_else(|| format!("the bullet was lost: {text:?}"))?;
+        assert!(
+            terminator < bullet,
+            "the terminator must go before the bullet: {text:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Guards the classification itself: a future entry cannot quietly become
 /// batch-applicable by being added to the wrong tier.
 /// Guards: Deleting an illegal comma retains its semantic-review classification.
@@ -279,24 +326,24 @@ fn e258_collapses_the_comma_pair_not_a_noop_replace() -> Result<(), String> {
 }
 
 /// The terminator-only specimen of E306 requires E342.
-/// Missing content does not authorize deleting the recovered main tier.
-/// Guards: Missing speech content cannot gain an invented repair.
+/// An empty utterance is repaired only by deleting it.
+/// Guards: An empty utterance cannot gain an invented content repair.
 /// Kind: policy
 /// Not a type: FixDiagnosis owns exact source bytes, the parsed model and completed findings.
 ///   Finding-bound catalog resolution keeps a proposal associated with that observation, and closed
 ///   fix kinds carry mechanical semantic or alternative policy. Cases select their actual finding
-///   once without a duplicate existence preflight. The supplied bare terminator source must retain
-///   actual CST recovery and return Unsupported for its E342 finding.
+///   once without a duplicate existence preflight. The supplied bare terminator source now
+///   parses as an empty utterance, whose E306 finding is the only repair offered.
 /// State: none
 /// Concurrency: none
 #[test]
-fn e342_missing_content_has_no_catalog_repair() -> Result<(), String> {
+fn e306_empty_utterance_offers_only_the_utterance_repair() -> Result<(), String> {
     let source = "@UTF8\n@Begin\n@Languages:\teng\n@Participants:\tCHI Child\n\
                   @ID:\teng|corpus|CHI|||||Child|||\n*CHI:\t.\n@End";
     let diagnosis = diagnose(source)?;
     let finding = diagnosis
         .findings()
-        .find(|error| error.code.as_str() == "E342")
+        .find(|error| error.code.as_str() == "E306")
         .ok_or("actual finding absent")?;
     let node = diagnosis
         .parsed_source()
@@ -304,7 +351,7 @@ fn e342_missing_content_has_no_catalog_repair() -> Result<(), String> {
         .root_node()
         .node();
     assert!(node.has_error(), "the refusal witness must retain recovery");
-    assert!(matches!(finding.catalog(), CatalogResolution::Unsupported));
+    assert!(matches!(finding.catalog(), CatalogResolution::Offered(_)));
     Ok(())
 }
 

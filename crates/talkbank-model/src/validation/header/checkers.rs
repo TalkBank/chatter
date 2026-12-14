@@ -9,7 +9,7 @@ use crate::model::{
     AgeProblem, EmptyHeader, IDHeader, PlainKind, QualifiedKind, RequiredIdField, TextKind,
 };
 use crate::validation::{SpeakerSpelling, report_invalid_speaker};
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 
 use super::participant::report_unrecognized_role;
 
@@ -23,7 +23,6 @@ pub(super) fn check_id_header(
         let err = ParseError::new(
             ErrorCode::EmptyIDLanguage,
             DiagnosticLocation::from(location),
-            ErrorContext::new("", crate::Span::new(0, 0), "id_language"),
             "ID header language field cannot be empty",
         );
         errors.report(err);
@@ -33,7 +32,6 @@ pub(super) fn check_id_header(
         let err = ParseError::new(
             ErrorCode::EmptyIDCorpus,
             DiagnosticLocation::from(location),
-            ErrorContext::new("", crate::Span::new(0, 0), "id_corpus"),
             "ID header corpus field (2nd field) cannot be empty: every @ID names its corpus",
         );
         errors.report(err);
@@ -44,7 +42,6 @@ pub(super) fn check_id_header(
             let err = ParseError::new(
                 ErrorCode::EmptyIDSpeaker,
                 DiagnosticLocation::from(location),
-                ErrorContext::new("", crate::Span::new(0, 0), "id_speaker"),
                 "ID header speaker field cannot be empty",
             );
             errors.report(err);
@@ -63,7 +60,6 @@ pub(super) fn check_id_header(
             let err = ParseError::new(
                 ErrorCode::EmptyIDRole,
                 DiagnosticLocation::from(location),
-                ErrorContext::new("", crate::Span::new(0, 0), "id_role"),
                 "Empty role field in @ID header: the role (8th field) must not be blank",
             )
             .with_suggestion(
@@ -73,12 +69,7 @@ pub(super) fn check_id_header(
         }
         RequiredIdField::Written(role) => match &**role {
             crate::model::ParticipantRole::Unsupported(role) => {
-                report_unrecognized_role(
-                    role,
-                    DiagnosticLocation::from(location),
-                    "id_role",
-                    errors,
-                );
+                report_unrecognized_role(role, DiagnosticLocation::from(location), errors);
             }
             crate::model::ParticipantRole::Known(_) => {}
         },
@@ -91,7 +82,6 @@ pub(super) fn check_id_header(
         let err = ParseError::new(
             ErrorCode::InvalidAgeFormat,
             DiagnosticLocation::from(location),
-            ErrorContext::new(raw, crate::Span::new(0, raw.len()), "id_age"),
             match problem {
                 AgeProblem::Unreadable => {
                     format!("Age should be in format years;months.days, got: {raw}")
@@ -173,7 +163,6 @@ pub(super) fn check_empty_header_content(
     errors.report(ParseError::new(
         ErrorCode::EmptyHeaderContent,
         DiagnosticLocation::from(location),
-        ErrorContext::new("", crate::Span::new(0, 0), "header"),
         format!("{written} header has no content after its colon; {remedy}"),
     ));
 }

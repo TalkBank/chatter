@@ -53,9 +53,9 @@ grammatical-relation fields use that one boundary rather than attributing a
 failed source read to malformed CHAT. This reader proves readable coordinates,
 not tree/source identity; generated source-bound admission remains the stronger
 contract. Structural recovery and lexical validation retain their own findings.
-Postcode decoding requires `SourceBound<PostcodeNode>`: final-code groups
-project their generated source fields and admit the selected token range before
-decoding. The decoder takes no independent source string and retains the token's
+Postcode decoding requires `SourceBound<PostcodeNode>`: the postcode item is
+admitted from the `contents` walk, and its selected token range is admitted
+before decoding. The decoder takes no independent source string and retains the token's
 exact span. First and repeated groups share one leaf-slot decoder; displaced
 diagnostics retain their existing per-group order. Error/Absent recovery still
 contributes no postcode, while source-field failures propagate as `CstFailure`
@@ -137,7 +137,7 @@ slots. No word-position counter is needed to describe an impossible
 composite Missing state. Zero-width words, unreadable source, delimiter recovery,
 Error/Absent slots and refusal of an empty replacement remain separate checks.
 
-Main-tier linkers, endings, final-code groups and bullet timestamp fields also
+Main-tier linkers, endings, postcodes and bullet timestamp fields also
 consume selected-range admission at their producers. Linker decoding accepts
 only its source-owned node, not a node plus independently chosen text; its
 failure prevents tier-body construction after sibling recovery is reported.
@@ -895,8 +895,9 @@ range before parsing and owns this translation for both backends. Admission
 checks `origin + input.len()` without overflowing. Input lengths beyond
 `u32::MAX` are rejected with E310 and an unknown location. Document origins
 can exceed that parser input limit when their complete range fits `usize`.
-A diagnostic's `ErrorContext` owns its own
-source text, so its highlight remains relative to that text. Wrapper removal
+A diagnostic holds no source text, only its location and labels in document
+coordinates; its snippet is cut from the document at presentation (see
+[Diagnostics hold no source](errors-and-validation/diagnostics-hold-no-source.md)). Wrapper removal
 is a separate operation owned by `WrappedFragment`; it projects the synthetic
 source before applying any document origin.
 
@@ -936,8 +937,7 @@ The wrapper takes the caller's admitted `FragmentSource` rather than an
 `whole_input_error` is the one owner of a diagnostic about the caller's whole
 input, placed in document coordinates at any origin. Forgetting the move, or moving twice, does not compile;
 coverage checks (`require_complete_input`, `require_complete_tier_input`)
-take `Synthetic<Span>` for the same reason. The third space, INPUT-relative
-snippet coordinates, arises only inside the diagnostic sink. Introducing the
+take `Synthetic<Span>` for the same reason. Introducing the
 type on 2026-10-18 surfaced one omission: `parse_header` returned the lowered
 header without the move, so payload spans (the `@Media` comma whitespace) came
 back in wrapper coordinates. The participant-entry and MOR-word fragment APIs,
@@ -945,11 +945,10 @@ which used to hand their synthetic source to another public fragment API as if
 it were a document (a second wrapper around the first), lower inside one
 wrapper now.
 
-The same ownership rule applies to `SpanShift` on `ParseError`: document
-locations and secondary labels shift, but the retained `ErrorContext` text and
-its relative highlight do not. Rebasing a diagnostic cannot rewrite an
-independent context snapshot. Corpus fragment contracts check this public
-operation against parser-produced rebasing, including the inverse shift.
+`SpanShift` on `ParseError` shifts its document location and secondary
+labels, which are all the coordinates a diagnostic has. Corpus fragment
+contracts check this public operation against parser-produced rebasing,
+including the inverse shift.
 
 The re2c text-tier APIs share source admission and rebasing. The return
 type selects its body grammar. `ComTier` uses the comment lexer condition,

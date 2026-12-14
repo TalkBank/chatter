@@ -19,7 +19,7 @@
 
 use crate::model::{ChatString, ChatWriter};
 use crate::{ChatFile, ErrorSink};
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+use crate::{DiagnosticLocation, ErrorCode, ParseError};
 
 /// One forbidden character, located by byte offset in the input.
 ///
@@ -97,7 +97,6 @@ impl ControlCharacter<'_> {
         ParseError::new(
             ErrorCode::InvalidControlCharacter,
             DiagnosticLocation::from_offsets(self.offset, end),
-            ErrorContext::new(self.source, crate::Span::new(self.offset, end), ""),
             format!(
                 "Control character U+{:04X} is not a permitted CHAT delimiter or underline marker",
                 self.ch as u32
@@ -110,14 +109,11 @@ impl ControlCharacter<'_> {
 impl ControlCharacter<'_> {
     /// The E315 diagnostic for a character in the text a model with no
     /// source writes: unlocated, since an offset into that text names no
-    /// position in anything the reader holds, with the written text as
-    /// context.
+    /// position in anything the reader holds.
     fn into_written_diagnostic(self) -> ParseError {
-        let end = self.offset + self.ch.len_utf8();
         ParseError::new(
             ErrorCode::InvalidControlCharacter,
             DiagnosticLocation::Unlocated,
-            ErrorContext::new(self.source, crate::Span::new(self.offset, end), ""),
             format!(
                 "Control character U+{:04X} is not a permitted CHAT delimiter or underline \
                  marker (in the text this model writes)",

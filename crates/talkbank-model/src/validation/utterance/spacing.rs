@@ -26,7 +26,7 @@ impl CodeEnd {
             let location = crate::Span::new(end, end);
             errors.report(
                 ParseError::at_span(
-                    ErrorCode::CodeGluedToFollowingContent,
+                    ErrorCode::CodeGluedToNeighbour,
                     location,
                     "Bracketed code must be separated from the following word by a space",
                 )
@@ -146,7 +146,7 @@ fn check_code_sequence(items: &[impl CodeSpacingSource], errors: &impl ErrorSink
         {
             errors.report(
                 ParseError::at_span(
-                    ErrorCode::CodeGluedToFollowingContent,
+                    ErrorCode::CodeGluedToNeighbour,
                     crate::Span::new(end, end),
                     "Bracketed code must be separated from the following code by a space",
                 )
@@ -176,7 +176,7 @@ pub(crate) fn check_spacing(utterance: &Utterance, errors: &impl ErrorSink) {
 /// are never diagnosed.
 fn check_plus_terminator_glued_to_word(utterance: &Utterance, errors: &impl ErrorSink) {
     let content = &utterance.main.content;
-    let Some(terminator) = &content.terminator else {
+    let Some(terminator) = content.ending.terminator() else {
         return;
     };
     match terminator.spacing() {

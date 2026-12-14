@@ -8,7 +8,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Time_Duration_Header>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Time_Start_Header>
 
-use crate::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 
 use super::checkers::DateHeader;
 
@@ -34,44 +34,31 @@ pub(super) fn report_invalid_date(
     let error_code = header.error_code();
     let name = header.header_name();
     let date = invalid.as_str();
-    let make_err = |context_label: &str, message: String| {
-        ParseError::new(
-            error_code,
-            DiagnosticLocation::from(location),
-            ErrorContext::new(date, crate::Span::new(0, date.len()), context_label),
-            message,
-        )
-    };
+    let make_err =
+        |message: String| ParseError::new(error_code, DiagnosticLocation::from(location), message);
     for refusal in invalid.refusals() {
         let err = match refusal {
-            DateRefusal::Shape(text) => make_err(
-                text,
-                format!("Invalid @{name} format '{text}': expected DD-MMM-YYYY with hyphens"),
-            )
+            DateRefusal::Shape(text) => make_err(format!(
+                "Invalid @{name} format '{text}': expected DD-MMM-YYYY with hyphens"
+            ))
             .with_suggestion(
                 "Use format: 01-JAN-2024 (two-digit day, uppercase month, four-digit year)",
             ),
             DateRefusal::Day(day, DayProblem::Digits(DateDigitProblem::Width)) => make_err(
-                day,
                 format!("Invalid @{name} day '{day}': must be exactly two digits"),
             )
             .with_suggestion("Use two-digit day (e.g., 01, 02, 15)"),
             DateRefusal::Day(day, DayProblem::Digits(DateDigitProblem::NonDigit)) => make_err(
-                day,
                 format!("Invalid @{name} day '{day}': must contain only ASCII digits"),
             )
             .with_suggestion("Day must contain two ASCII digits (01-31), without a sign"),
-            DateRefusal::Day(day, DayProblem::OutOfRange) => make_err(
-                day,
-                format!("Invalid @{name} day '{day}': must be between 01 and 31"),
-            )
+            DateRefusal::Day(day, DayProblem::OutOfRange) => make_err(format!(
+                "Invalid @{name} day '{day}': must be between 01 and 31"
+            ))
             .with_suggestion("Use a valid day between 01 and 31"),
-            DateRefusal::Month(month, problem) => make_err(
-                month,
-                format!(
-                    "Invalid @{name} month '{month}': must be an uppercase three-letter abbreviation"
-                ),
-            )
+            DateRefusal::Month(month, problem) => make_err(format!(
+                "Invalid @{name} month '{month}': must be an uppercase three-letter abbreviation"
+            ))
             .with_suggestion(match problem {
                 MonthProblem::NotUppercase(upper) => {
                     format!("Use uppercase month: {}", upper.as_str())
@@ -85,21 +72,18 @@ pub(super) fn report_invalid_date(
                         .to_owned()
                 }
             }),
-            DateRefusal::Year(year, DateDigitProblem::Width) => make_err(
-                year,
-                format!("Invalid @{name} year '{year}': must be exactly four digits"),
-            )
+            DateRefusal::Year(year, DateDigitProblem::Width) => make_err(format!(
+                "Invalid @{name} year '{year}': must be exactly four digits"
+            ))
             .with_suggestion("Use four-digit year (e.g., 2024)"),
-            DateRefusal::Year(year, DateDigitProblem::NonDigit) => make_err(
-                year,
-                format!("Invalid @{name} year '{year}': must contain only ASCII digits"),
-            )
+            DateRefusal::Year(year, DateDigitProblem::NonDigit) => make_err(format!(
+                "Invalid @{name} year '{year}': must contain only ASCII digits"
+            ))
             .with_suggestion("Year must contain four ASCII digits, without a sign"),
-            DateRefusal::Day(component, DayProblem::Digits(DateDigitProblem::TrailingWhitespace))
-            | DateRefusal::Year(component, DateDigitProblem::TrailingWhitespace) => make_err(
-                component,
-                format!("Invalid @{name}: trailing whitespace after the value '{date}'"),
-            )
+            DateRefusal::Day(_, DayProblem::Digits(DateDigitProblem::TrailingWhitespace))
+            | DateRefusal::Year(_, DateDigitProblem::TrailingWhitespace) => make_err(format!(
+                "Invalid @{name}: trailing whitespace after the value '{date}'"
+            ))
             .with_suggestion("Remove the spaces or tabs after the date"),
         };
         errors.report(err);
@@ -126,7 +110,6 @@ pub(super) fn check_time_duration_format(
     let err = ParseError::new(
         ErrorCode::InvalidTimeDuration,
         DiagnosticLocation::from(location),
-        ErrorContext::new(duration, crate::Span::new(0, duration.len()), "time_duration"),
         format!(
             "Invalid @Time Duration: '{duration}'. Must be one of the depfile.cut forms (HH:MM:SS, HH:MM-HH:MM, HH:MM:SS-HH:MM:SS) with legal clock values (hours 00-23, minutes/seconds 00-59)"
         ),
@@ -150,7 +133,6 @@ pub(super) fn check_time_start_format(
     let err = ParseError::new(
         ErrorCode::InvalidTimeStart,
         DiagnosticLocation::from(location),
-        ErrorContext::new(start, crate::Span::new(0, start.len()), "time_start"),
         format!(
             "Invalid @Time Start: '{start}'. Use HH:MM:SS or MM:SS with legal clock values (hours 00-23, minutes/seconds 00-59)"
         ),

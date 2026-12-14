@@ -42,12 +42,18 @@ impl Backend {
             Self::Re2c => "re2c",
         }
     }
+
+    /// The one refusal this backend gives the unknown marker: Tree-sitter's
+    /// grammar reads it as an unknown bracketed code (E207, 2026-12-10);
+    /// re2c refuses the stretch as unreadable content (E316).
+    fn refusal(self) -> &'static str {
+        match self {
+            Self::TreeSitter => "error[E207]",
+            Self::Re2c => "error[E316]",
+        }
+    }
 }
 const BACKENDS: &[Backend] = &[Backend::TreeSitter, Backend::Re2c];
-
-/// The one refusal both backends give the unreadable stretch: the model's
-/// `UnreadableContent::diagnostic`.
-const REFUSAL: &str = "error[E316]";
 
 /// A REPLACED word's unknown annotation is reported ONCE, not twice.
 ///
@@ -67,8 +73,8 @@ const REFUSAL: &str = "error[E316]";
 /// Not a type: CliHarness owns isolated child-only home and cache roots. Public argument parsing
 ///   and source admission establish typed command and transcript capabilities. Native outcomes must
 ///   still be observed at the actual filesystem process descriptor or OS boundary. Backend is a
-///   closed enum carrying its actual argument; both backends build the refusal through one model
-///   constructor. Two native CLI runs must each emit exactly one E316 for the replacement source.
+///   closed enum carrying its actual argument and its refusal code. Two native CLI runs must each
+///   emit exactly one refusal for the replacement source.
 /// State: [cli-harness-private-files]
 /// Concurrency: [cli-harness-children]
 #[test]
@@ -81,10 +87,8 @@ fn a_replaced_words_unknown_annotation_is_reported_once() -> Result<(), TestErro
         let output =
             harness.run_validate(&path, &["--parser", backend.argument(), "--refresh-cache"])?;
         let rendered = combined_output(&output);
-        // The primary grammar rejects the unknown marker structurally (E207
-        // spec, replacement variant); re2c's grammar refuses the same stretch.
-        // Neither backend may duplicate that finding.
-        let diagnostic = REFUSAL;
+        // Neither backend may duplicate its finding.
+        let diagnostic = backend.refusal();
         let backend = backend.argument();
         assert!(!output.status.success(), "{rendered}");
         let count = rendered.matches(diagnostic).count();

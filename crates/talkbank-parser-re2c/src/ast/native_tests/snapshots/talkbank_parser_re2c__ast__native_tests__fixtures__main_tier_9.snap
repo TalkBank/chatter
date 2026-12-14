@@ -35,7 +35,9 @@ tier_body:
         pos_tag: ~
         annotations: []
         raw_text: one
-  terminator:
-    type: trailingoff
-  postcodes: []
+  ending:
+    Terminated:
+      terminator:
+        type: trailingoff
+      postcodes: []
   media_bullet: ~

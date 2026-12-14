@@ -16,5 +16,5 @@
 mod contents;
 mod parser;
 
-pub(crate) use contents::{convert_to_group_content, lower_bracketed_contents};
+pub(crate) use contents::{Construct, convert_to_group_content, lower_bracketed_contents};
 pub(crate) use parser::parse_group_content;

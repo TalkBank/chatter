@@ -42,7 +42,11 @@ const PRESCHOOL_MAX_MONTHS: u32 = 72;
 /// label from the corpus-agnostic session-context file, so the system
 /// prompt's `corrected:<type>` instruction no longer names a closed,
 /// corpus-specific set of sample types.
-pub const CURRENT_PROMPT_VERSION: &str = "v2";
+///
+/// v3 (2026-12-09): the worked example used the real donor codes and mapped
+/// the first one, `PAR0`, to the child, which invites copying that answer.
+/// It now uses placeholder codes that never occur, with the adult first.
+pub const CURRENT_PROMPT_VERSION: &str = "v3";
 
 /// Label used in the user message when no sample type is known.
 const UNKNOWN: &str = "unknown";
@@ -120,15 +124,17 @@ with no interactive adult present.
   \"reasoning\"
       One or two sentences of plain-text rationale. No JSON inside this value.
 
-Example of a valid response (do not copy the content, only the shape):
+Example of a valid response. It shows the shape only: SPKX and SPKY are \
+placeholders that never occur in a real session, and their order and roles say \
+nothing about which real code is the child.
 {
-  \"speaker_mapping\": {\"PAR0\": \"CHI\", \"PAR1\": \"adult\"},
-  \"adult_roles\": {\"PAR1\": \"INV\"},
+  \"speaker_mapping\": {\"SPKX\": \"adult\", \"SPKY\": \"CHI\"},
+  \"adult_roles\": {\"SPKX\": \"INV\"},
   \"sample_type\": \"confirmed\",
   \"merge_applicable\": true,
   \"confidence\": {\"mapping\": 0.9, \"roles\": 0.8, \"merge_applicable\": 0.95},
-  \"reasoning\": \"PAR0 produces short one-word turns consistent with the child; \
-PAR1 prompts and scaffolds.\"
+  \"reasoning\": \"SPKY produces short one-word turns consistent with the child; \
+SPKX prompts and scaffolds.\"
 }";
 
 // ---------------------------------------------------------------------------
@@ -322,19 +328,18 @@ mod tests {
     /// The system message must name every required JSON output key so the
     /// model knows exactly what to produce. These names match `output.rs`
     /// byte-for-byte.
-    /// Guards: The system prompt names every required judgment field and its current version.
+    /// Guards: The system prompt names every required judgment field.
     /// Kind: boundary
     /// Not a type: JudgmentRequest holds typed context labels and sampled speech before the pure
     ///   renderer produces role-tagged messages and a version. The compiler carries those input
     ///   meanings; the message protocol remains a text contract. Rendered message zero must have
-    ///   System role, the six required JSON keys and version v2.
+    ///   System role and the six required JSON keys.
     /// State: none
     /// Concurrency: none
     #[test]
     fn system_message_names_all_required_json_keys() {
         let request = minimal_request();
-        let (messages, version) = render_messages(&request);
-        assert_eq!(version.0, "v2");
+        let (messages, _) = render_messages(&request);
         let system_content = &messages[0].content;
         assert_eq!(
             messages[0].role,

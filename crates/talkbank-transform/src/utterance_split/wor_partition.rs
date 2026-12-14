@@ -34,9 +34,9 @@ impl<'source> SplitWordTiming<'source> {
             Ok(matched) => matched,
             Err(drift) => {
                 tracing::debug!(
-                    parent_wor_words = drift.wor_count().get(),
+                    misfit = ?drift.misfit(),
                     main_eligible_words = drift.main_count().get(),
-                    "%wor count mismatch on split, dropping tier (stale %wor expected after prior edits)"
+                    "%wor does not fit the main tier on split, dropping tier"
                 );
                 return None;
             }
@@ -150,7 +150,7 @@ impl PartitionedWorTiers<'_> {
             let tiers = child.edit_tiers();
             let tier = WorTier::new(self.parent.location, partition.items)
                 .with_language_code(self.parent.language_code.clone())
-                .with_terminator(tiers.main.content.terminator.clone());
+                .with_terminator(tiers.main.content.ending.terminator().cloned());
             tiers.main.content.bullet = main_timing.bullet(partition.timing).map(Into::into);
             tiers.dependent_tiers.push(DependentTier::Wor(tier).into());
         }

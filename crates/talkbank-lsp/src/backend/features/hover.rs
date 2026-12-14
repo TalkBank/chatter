@@ -7,6 +7,7 @@
 
 use crate::alignment::{find_alignment_hover_info, format_alignment_info};
 use crate::backend::state::ParseState;
+use crate::backend::utils::LineIndex;
 use tower_lsp::lsp_types::*;
 
 /// Markdown footer appended to alignment-consuming hover cards when the
@@ -24,7 +25,7 @@ pub(crate) fn hover(
     position: Position,
     parse_state: ParseState,
 ) -> Option<Hover> {
-    let document = syntax.source();
+    let lines = syntax.line_index();
     // Try alignment hover first (main tier words, dependent tier items).
     if let Some(alignment_info) = find_alignment_hover_info(syntax, position) {
         let mut hover_text = format_alignment_info(&alignment_info);
@@ -41,7 +42,7 @@ pub(crate) fn hover(
     }
 
     // Try header hover.
-    if let Some(text) = header_hover(document, position) {
+    if let Some(text) = header_hover(&lines, position) {
         return Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -52,7 +53,7 @@ pub(crate) fn hover(
     }
 
     // Try timing bullet hover.
-    if let Some(text) = bullet_hover(document, position) {
+    if let Some(text) = bullet_hover(&lines, position) {
         return Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -66,10 +67,8 @@ pub(crate) fn hover(
 }
 
 /// Hover for CHAT headers, shows documentation for the header type.
-fn header_hover(document: &str, position: Position) -> Option<String> {
-    let line = crate::backend::utils::protocol_lines(document)
-        .map(|line| line.text())
-        .nth(position.line as usize)?;
+fn header_hover(lines: &LineIndex<'_>, position: Position) -> Option<String> {
+    let line = lines.line(position.line)?.text();
     if !line.starts_with('@') {
         return None;
     }
@@ -119,11 +118,10 @@ fn header_hover(document: &str, position: Position) -> Option<String> {
 /// Hover for timing bullets, shows formatted duration.
 ///
 /// CHAT bullets use U+0015 (NAK) as the delimiter: `\x15NNN_NNN\x15`.
-fn bullet_hover(document: &str, position: Position) -> Option<String> {
-    let line = crate::backend::utils::protocol_lines(document)
-        .map(|line| line.text())
-        .nth(position.line as usize)?;
-    let col = crate::backend::utils::position_to_offset(line, Position::new(0, position.character));
+fn bullet_hover(lines: &LineIndex<'_>, position: Position) -> Option<String> {
+    let physical = lines.line(position.line)?;
+    let line = physical.text();
+    let col = crate::backend::utils::byte_in_line(physical, position.character);
 
     const BULLET: char = '\u{0015}';
 
@@ -187,7 +185,7 @@ mod tests {
             line: 2,
             character: 3,
         };
-        let hover = header_hover(doc, pos);
+        let hover = header_hover(&LineIndex::new(doc), pos);
         assert!(hover.expect("language hover").contains("ISO 639"));
     }
 
@@ -205,7 +203,7 @@ mod tests {
             line: 2,
             character: 3,
         };
-        assert!(header_hover(doc, pos).is_none());
+        assert!(header_hover(&LineIndex::new(doc), pos).is_none());
     }
 
     /// Guards: Timing hover reports the supplied interval and computed duration.
@@ -223,7 +221,7 @@ mod tests {
             line: 0,
             character: 14,
         };
-        let hover = bullet_hover(doc, pos);
+        let hover = bullet_hover(&LineIndex::new(doc), pos);
         let text = hover.expect("bullet hover");
         assert!(text.contains("1.000s to 2.500s"));
         assert!(text.contains("duration: 1.500s"));

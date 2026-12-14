@@ -5,6 +5,7 @@ use crate::generated_views::{AsRawNode, PhoGroupsNode};
 use crate::parser::tier_parsers::located::{HealthyTierEnvelope, located_envelope};
 use talkbank_model::model::{PhoTier, PhoTierType, PhoWordError};
 use talkbank_model::{ErrorSink, ParseOutcome};
+use tree_sitter::TreeCursor;
 
 /// Why a `%pho` or `%mod` tier node did not become a [`PhoTier`].
 ///
@@ -42,20 +43,18 @@ impl PhoTierFailure {
         self,
         tier: PhoTierType,
         tier_node: tree_sitter::Node<'_>,
-        source: &str,
         errors: &impl ErrorSink,
     ) {
-        use talkbank_model::{DiagnosticLocation, ErrorCode, ErrorContext, ParseError};
+        use talkbank_model::{DiagnosticLocation, ErrorCode, ParseError};
         match self {
             Self::Cst(failure) => {
-                crate::parser::typed_cst::report_cst_failure(tier_node, source, failure, errors);
+                crate::parser::typed_cst::report_cst_failure(tier_node, failure, errors);
             }
             Self::Word => {
                 let span = crate::parser::node_span::span_of(tier_node);
                 errors.report(ParseError::new(
                     ErrorCode::UnparsableContent,
                     DiagnosticLocation::new(span),
-                    ErrorContext::new(source, span, tier_node.kind()),
                     tier.unreadable_body_message(),
                 ));
             }
@@ -72,16 +71,12 @@ macro_rules! healthy_phonology_tier {
         pub(in crate::parser) fn $name<'tree, 'source>(
             selected: HealthyTierEnvelope<'tree, 'source, PhoGroupsNode<'tree>>,
             errors: &impl ErrorSink,
+            cursor: &mut TreeCursor<'tree>,
         ) -> ParseOutcome<PhoTier> {
-            selected.lower(|body, source, span| match lower_pho_groups(body) {
+            selected.lower(|body, source, span| match lower_pho_groups(body, cursor) {
                 Ok(items) => ParseOutcome::Parsed(PhoTier::new(span, items)),
                 Err(failure) => {
-                    failure.report(
-                        PhoTierType::$kind,
-                        source.raw_node(),
-                        source.source(),
-                        errors,
-                    );
+                    failure.report(PhoTierType::$kind, source.raw_node(), errors);
                     ParseOutcome::Rejected
                 }
             })

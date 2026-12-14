@@ -29,7 +29,9 @@ tier_body:
           lexeme: "[: block]"
         annotations: []
         raw_text: box
-  terminator:
-    type: period
-  postcodes: []
+  ending:
+    Terminated:
+      terminator:
+        type: period
+      postcodes: []
   media_bullet: ~

@@ -24,7 +24,6 @@ application failures may use separate error types. Its main public fields are:
 pub struct ParseError {
     pub code: ErrorCode,
     pub location: DiagnosticLocation,
-    pub context: Option<ErrorContext>,
     pub labels: Vec<ErrorLabel>,
     pub message: String,
     pub suggestion: Option<String>,
@@ -53,9 +52,10 @@ cannot be written from diagnostics nobody positioned.
 
 `ParseError::build(code)` returns a required-field typestate builder. Supply a
 message and a location in either order, then call `finish()` to obtain the
-diagnostic directly. Optional context, suggestion and labels survive
-these transitions. Typestate guarantees field presence, not source validity;
-use the source-aware `DiagnosticLocation` constructors when admitting byte ranges.
+diagnostic directly. An optional suggestion and labels survive these
+transitions. Typestate guarantees field presence, not source validity: a
+span is checked against its source only when `SourceDiagnostic` attaches
+the file's source for presentation.
 
 ```rust
 use talkbank_model::{ErrorCode, ParseError};
@@ -169,7 +169,7 @@ inverted range in every build profile: such a range is a producer bug, and it
 fails where it is made rather than slicing wrongly later (wrappers that pass
 offsets through are `#[track_caller]`, so the panic names the producer). In the
 tree-sitter parser the span of a single CST node, for a model value, a
-`DiagnosticLocation` or an `ErrorContext`, comes from one adapter, `span_of(node)`.
+or a `DiagnosticLocation`, comes from one adapter, `span_of(node)`.
 Bounds taken from two different tokens whose order is not guaranteed are
 admitted with `Span::try_new` by the type that needs them.
 Untrusted offsets use `Span::try_new` or `Span::try_from(range)`, which refuse
@@ -244,24 +244,16 @@ edit keeps it.
 conversion helpers; do not copy CLI/source columns directly into protocol
 ranges.
 
-### `ErrorContext`
+### No source text in a diagnostic
 
-Carries the source fragment around the error location:
-
-```rust,ignore
-pub struct ErrorContext {
-    pub source_text: String,
-    pub span: Span, // Relative to source_text, not the document location.
-    pub expected: SmallVec<[String; 2]>,
-    pub found: String,
-    pub line_offset: Option<NonZeroUsize>,
-}
-```
-
-The optional starting line is one-based. `NonZeroUsize` prevents zero in Rust
-and JSON input; omission keeps an excerpt-local origin at line one. Source-backed
-presentation carries the same proof into the renderer. The renderer still
-checks whether the full requested context fits the line-number range.
+A `ParseError` holds no source text: no snippet, no copy of the line, no
+`found` string. Until 2026-12-10 it could carry an `ErrorContext` with its
+own copy of the source, and some producers put the whole document there, so
+a file with N findings held N copies of itself and peak memory grew with the
+square of its length (2.4 GB for 10,000 repeated E342 lines). The snippet is
+now cut from the file's one source at presentation, by `SourceDiagnostic`,
+and named by the file's `SourceName`. Why, what was measured and what was
+removed: [Diagnostics hold no source](diagnostics-hold-no-source.md).
 
 ## `ErrorSink` Trait
 
@@ -310,10 +302,6 @@ Module layout in `talkbank-model`:
 - `errors/error_sink.rs`: trait and lightweight forwarding sinks.
 - `errors/collectors.rs`: in-memory collectors and counters.
 - `errors/async_channel_sink.rs`: Tokio-channel streaming.
-- `errors/offset_adjusting_sink.rs`: remove synthetic wrapper offsets.
-- `errors/rebased_sink.rs`: translate raw document locations and labels while
-  retaining the diagnostic's self-contained source context. Use before display
-  enhancement converts secondary labels into snippet-relative coordinates.
 - `errors/tee_sink.rs`: forward diagnostics to both sinks.
 
 Suppression is not a sink: `SuppressedCodes` (what a reader is shown)

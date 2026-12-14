@@ -423,7 +423,7 @@ impl Validate for RecoveryText {
         let code = context.field_error_code.unwrap_or(ErrorCode::EmptyString);
 
         errors.report(
-            ParseError::new(code, location, None, format!("{label} cannot be empty"))
+            ParseError::new(code, location, format!("{label} cannot be empty"))
                 .with_suggestion("Provide a non-empty value"),
         );
     }

@@ -262,7 +262,7 @@ fn reference_merge_withdrawal_keeps_the_line_and_records_assembled_timing() {
         (
             utterance.main.speaker.clone(),
             utterance.main.content.content.clone(),
-            utterance.main.content.terminator.clone(),
+            utterance.main.content.ending.terminator().cloned(),
         )
     };
     let words = main_before(&edited);

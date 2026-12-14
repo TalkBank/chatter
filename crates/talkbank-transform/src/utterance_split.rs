@@ -556,9 +556,9 @@ fn rebuild_split<'source, Affiliation>(
     content_groups.rebuild(|position, group| {
         let ending = match position {
             ChildPosition::First(ending) | ChildPosition::Interior(ending) => {
-                Some(ending.terminator(parent_main_span))
+                talkbank_model::model::TierEnding::from(ending.terminator(parent_main_span))
             }
-            ChildPosition::Last => utt.main.content.terminator.clone(),
+            ChildPosition::Last => utt.main.content.ending.clone(),
         };
         let mut main = MainTier::new(
             talkbank_model::MainTierLocations {
@@ -571,8 +571,9 @@ fn rebuild_split<'source, Affiliation>(
             ending,
         );
         // Language code applies to every child (utterance-scope), set
-        // it at construction time. Linkers, terminator and postcodes use the
-        // admitted position below; word-derived bullets follow tier attachment.
+        // it at construction time. Linkers use the admitted position below;
+        // the ending (terminator with its postcodes) is the child's own, and
+        // word-derived bullets follow tier attachment.
         if let Some(ref lang) = utt.main.content.language_code {
             main.content = main.content.with_language_code(lang.clone());
         }
@@ -580,10 +581,8 @@ fn rebuild_split<'source, Affiliation>(
             ChildPosition::First(_) => {
                 main.content.linkers = utt.main.content.linkers.clone();
             }
-            ChildPosition::Interior(_) => {}
-            ChildPosition::Last => {
-                main.content.postcodes = utt.main.content.postcodes.clone();
-            }
+            // The last child's ending already carries the source's postcodes.
+            ChildPosition::Interior(_) | ChildPosition::Last => {}
         }
         Utterance::new(main)
     })

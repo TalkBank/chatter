@@ -62,14 +62,17 @@ fn reference_and_spec_header_tokens_preserve_whole_value_selection() {
         for node in parsed.root().expect("source-bound root").descendants() {
             let node = node.expect("readable native descendant");
             let (kind, value) = if let Some(date) = node.typed::<DateContentsNode>() {
-                let view = date_contents::SourceView::of(date).expect("date body");
+                let mut cursor = date.raw_node().walk();
+                let view = date_contents::SourceView::of(date, &mut cursor).expect("date body");
                 match view.body() {
                     date_contents::Choice0::Alternative0(value) => (StrictDate, value),
                     date_contents::Choice0::Alternative1(value) => (GenericDate, value),
                     date_contents::Choice0::Absent => panic!("expected date token"),
                 }
             } else if let Some(time) = node.typed::<TimeDurationContentsNode>() {
-                let view = time_duration_contents::SourceView::of(time).expect("time body");
+                let mut cursor = time.raw_node().walk();
+                let view =
+                    time_duration_contents::SourceView::of(time, &mut cursor).expect("time body");
                 match view.body() {
                     time_duration_contents::Choice0::Alternative0(value) => (StrictTime, value),
                     time_duration_contents::Choice0::Alternative1(value) => (GenericTime, value),
@@ -236,9 +239,12 @@ fn participant_recovery_repeat_preserves_source_without_admitting_a_damaged_list
                 continue;
             };
             contents_count += 1;
-            let view =
-                talkbank_parser::generated_views::participants_contents::SourceView::of(contents)
-                    .expect("list placement");
+            let mut cursor = contents.raw_node().walk();
+            let view = talkbank_parser::generated_views::participants_contents::SourceView::of(
+                contents,
+                &mut cursor,
+            )
+            .expect("list placement");
             for &(child, placement) in view.walk().children() {
                 if let Placement::Listed(_) = placement {
                     assert_eq!(child.text(), ",");
@@ -341,8 +347,10 @@ fn participant_recovery_empty_header_retains_without_invented_entries() {
         let Some(participant) = node.typed::<ParticipantNode>() else {
             continue;
         };
-        let view = talkbank_parser::generated_views::participant::SourceView::of(participant)
-            .expect("entry placement");
+        let mut cursor = participant.raw_node().walk();
+        let view =
+            talkbank_parser::generated_views::participant::SourceView::of(participant, &mut cursor)
+                .expect("entry placement");
         let SourceMember::Missing(missing) = view.body().code() else {
             panic!("the authored empty header carries a MISSING speaker");
         };

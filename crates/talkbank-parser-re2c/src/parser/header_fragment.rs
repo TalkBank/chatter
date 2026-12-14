@@ -2,7 +2,7 @@
 
 use crate::ast::{Line, LocatedHeader};
 use crate::token::Token;
-use talkbank_model::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use talkbank_model::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 
 /// Only admission can produce a header accounting for the complete fragment.
 pub(crate) struct HeaderFragment<'source> {
@@ -55,7 +55,6 @@ impl<'source> HeaderFragment<'source> {
         errors.report(ParseError::new(
             ErrorCode::TierValidationError,
             DiagnosticLocation::from_offsets(0, input.len()),
-            ErrorContext::new(input, talkbank_model::Span::new(0, input.len()), "header"),
             "Expected exactly one complete header fragment",
         ));
         None

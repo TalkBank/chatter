@@ -1,10 +1,11 @@
 //! Parser for structured `bullet` nodes in tier text.
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{AsRawNode, BulletNode, SourceBound};
 use crate::parser::node_span::span_of;
 use crate::parser::tree_parsing::media_bullet::parse_bullet_node;
 use talkbank_model::ParseOutcome;
+use tree_sitter::TreeCursor;
 
 /// Inline-tier policy excludes the all-zero pair, independently of time ordering.
 struct InlineBulletTimes((u64, u64));
@@ -27,12 +28,12 @@ impl InlineBulletTimes {
 pub(super) fn parse_inline_bullet<'tree>(
     typed: SourceBound<'tree, '_, BulletNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<ParseOutcome<(u64, u64)>, crate::CstFailure> {
     let node = typed.raw_node();
-    let source = typed.source();
     // Text-tier bullet content keeps only the times; its own span is the
     // enclosing segment's.
-    let (start_ms, end_ms) = match parse_bullet_node(typed, errors) {
+    let (start_ms, end_ms) = match parse_bullet_node(typed, errors, cursor) {
         Ok(bullet) => (bullet.timing.start_ms, bullet.timing.end_ms),
         Err(crate::parser::tree_parsing::media_bullet::BulletRejection::Producer(fault)) => {
             return Err(fault);
@@ -41,9 +42,7 @@ pub(super) fn parse_inline_bullet<'tree>(
         // and its context carried an empty string where the bullet text
         // belongs. The rejection knows which of the four routes it took.
         Err(why) => {
-            crate::parser::tree_parsing::media_bullet::report_bullet_rejection(
-                node, source, &why, errors,
-            );
+            crate::parser::tree_parsing::media_bullet::report_bullet_rejection(node, &why, errors);
             return Ok(ParseOutcome::rejected());
         }
     };
@@ -52,7 +51,6 @@ pub(super) fn parse_inline_bullet<'tree>(
         errors.report(ParseError::new(
             ErrorCode::InvalidMediaBullet,
             DiagnosticLocation::new(span_of(node)),
-            ErrorContext::new(source, span_of(node), ""),
             "Invalid bullet: both start and end timestamps are 0",
         ));
         return Ok(ParseOutcome::rejected());
@@ -97,7 +95,8 @@ mod tests {
                     continue;
                 };
                 let errors = ErrorCollector::new();
-                let result = parse_inline_bullet(bullet, &errors)
+                let mut cursor = region.raw_node().walk();
+                let result = parse_inline_bullet(bullet, &errors, &mut cursor)
                     .expect("source-bound bullet producer")
                     .into_option();
                 let diagnostics = errors.into_vec();

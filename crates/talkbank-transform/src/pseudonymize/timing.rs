@@ -59,7 +59,7 @@ pub struct TimingReview<'input> {
 }
 
 impl TimingReview<'_> {
-    /// Protected original tier, retained even for drift refusals.
+    /// Protected original tier, retained even for refusals.
     pub fn original(&self) -> &WorTier {
         self.original
     }

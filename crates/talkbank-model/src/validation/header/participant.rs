@@ -33,19 +33,16 @@ fn suggest_similar_role(invalid_role: &str) -> &'static str {
     }
 }
 
-/// Report one unrecognized role (E532), at `location`, naming the field it
-/// was written in (`role` for `@Participants`, `id_role` for `@ID`).
+/// Report one unrecognized role (E532), at `location`.
 pub(crate) fn report_unrecognized_role(
     role: &crate::model::UnsupportedSpelling<crate::model::ParticipantRole>,
     location: crate::DiagnosticLocation,
-    field: &'static str,
     errors: &impl crate::ErrorSink,
 ) {
     errors.report(
         crate::ParseError::new(
             crate::ErrorCode::InvalidParticipantRole,
             location,
-            crate::ErrorContext::new(role.as_str(), crate::Span::new(0, 0), field),
             format!("Invalid participant role: '{}'", role.as_str()),
         )
         .with_suggestion(format!(

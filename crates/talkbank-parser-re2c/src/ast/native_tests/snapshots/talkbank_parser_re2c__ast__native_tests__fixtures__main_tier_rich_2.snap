@@ -96,7 +96,9 @@ tier_body:
         pos_tag: ~
         annotations: []
         raw_text: there
-  terminator:
-    type: period
-  postcodes: []
+  ending:
+    Terminated:
+      terminator:
+        type: period
+      postcodes: []
   media_bullet: ~

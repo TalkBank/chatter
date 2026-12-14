@@ -3,7 +3,9 @@
 
 use super::admitted::EndingField;
 use super::*;
-use talkbank_parser::generated_views::{BulletNode, PostcodeNode, TierBodyNode, UtteranceEndNode};
+use talkbank_parser::generated_views::{
+    BulletNode, PostcodeNode, TerminatorChoice, TierBodyNode, UtteranceEndNode,
+};
 
 const CONTROL: &str = include_str!("../../../../corpus/reference/content/body-ending-controls.cha");
 const WORDS: [&str; 4] = ["alder", "maple", "pine", "larch"];
@@ -36,7 +38,7 @@ fn check_candidate(
     let label = path
         .file_stem()
         .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-    let file = observe(candidate, verdict, NativeNeighbors::Isolated, failures);
+    let file = observe(candidate, verdict, failures);
     let parser = TreeSitterParser::new().expect("parser");
     let root = file.native.root().expect("source owner");
     let mut main = None;
@@ -62,14 +64,15 @@ fn check_candidate(
     let main = main.expect("this deck retains a main carrier");
     let body = body.expect("this deck retains a body carrier");
     let ending = ending.expect("this deck retains an ending carrier");
-    let main_view =
-        talkbank_parser::generated_views::main_tier::SourceView::of(main).expect("main placement");
+    let mut cursor = main.raw_node().walk();
+    let main_view = talkbank_parser::generated_views::main_tier::SourceView::of(main, &mut cursor)
+        .expect("main placement");
     let SourceMember::Present(positioned_body) = main_view.body().tier_body() else {
         panic!("the authored tier has a positioned body");
     };
     assert_eq!(positioned_body.raw_node(), body.raw_node());
-    let body_view =
-        talkbank_parser::generated_views::tier_body::SourceView::of(body).expect("body placement");
+    let body_view = talkbank_parser::generated_views::tier_body::SourceView::of(body, &mut cursor)
+        .expect("body placement");
     assert!(matches!(
         body_view.body().content(),
         SourceMember::Present(_)
@@ -104,57 +107,93 @@ fn check_candidate(
             utterance.main.location.span().expect("located").start() == candidate.tier.start
         })
         .map(|utterance| &utterance.main);
-    let healthy_ending = !ending.raw_node().has_error();
+    let tier_range = candidate.tier.clone();
+    let text_of = |raw: tree_sitter::Node<'_>| {
+        candidate
+            .source
+            .get(raw.byte_range())
+            .expect("owned ending bytes")
+            .to_owned()
+    };
+    // Something inside a recovery region or an unclosed replacement is not an
+    // item of the tier, even though its node kind may look like one.
+    let inside_recovery = |mut node: tree_sitter::Node<'_>| {
+        while let Some(parent) = node.parent() {
+            if parent.is_error() || parent.kind() == "replacement" {
+                return true;
+            }
+            node = parent;
+        }
+        false
+    };
+    // The ending items are items of `contents` since the lenient main-tier
+    // grammar: observe them from the native tree by kind, within this tier.
+    let mut terminator = None;
+    let mut postcode_nodes = Vec::new();
+    let mut bullet_node = None;
+    for node in root.descendants() {
+        let node = node.expect("source-owned ending descendant");
+        let raw = node.raw_node();
+        if raw.start_byte() < tier_range.start
+            || tier_range.end < raw.end_byte()
+            || inside_recovery(raw)
+        {
+            continue;
+        }
+        if node.typed::<TerminatorChoice>().is_some() {
+            assert!(terminator.replace(raw).is_none(), "one terminator per tier");
+        }
+        if node.typed::<PostcodeNode>().is_some() {
+            postcode_nodes.push(raw);
+        }
+        if node.typed::<BulletNode>().is_some() {
+            assert!(bullet_node.replace(raw).is_none(), "one terminal slot");
+        }
+    }
+    // The ending's own items are healthy when none of them holds an ERROR. A
+    // body fault elsewhere on the tier does not make the ending unhealthy.
+    let healthy_ending = !terminator.is_some_and(|node| node.has_error())
+        && !postcode_nodes.iter().any(|node| node.has_error())
+        && !bullet_node.is_some_and(|node| node.has_error());
     match policy {
         TailPolicy::NativeCarrier => {
             assert!(
                 healthy_ending,
                 "body cases have healthy actual ending carriers"
             );
-            let view = talkbank_parser::generated_views::utterance_end::SourceView::of(ending)
-                .expect("ending placement");
-            let terminator = match view.body().part0() {
-                SourceMember::Present(child) => Some(child.text().to_owned()),
-                SourceMember::Absent => None,
-                other => panic!("healthy ending's terminator: {other:?}"),
-            };
-            let range = ending.raw_node().byte_range();
-            let mut codes = Vec::new();
-            let mut bullet = None;
-            for node in root.descendants() {
-                let node = node.expect("source-owned ending descendant");
-                let raw = node.raw_node();
-                if raw.start_byte() < range.start || range.end < raw.end_byte() {
-                    continue;
-                }
-                if let Some(code) = node.typed::<PostcodeNode>() {
-                    codes.push(code.text().to_owned());
-                }
-                if let Some(timing) = node.typed::<BulletNode>() {
-                    assert!(bullet.replace(timing).is_none(), "one terminal slot");
-                }
-            }
+            let codes: Vec<String> = postcode_nodes.iter().map(|node| text_of(*node)).collect();
             let actual = actual.expect("positioned body's retained model");
-            assert_eq!(
-                actual
-                    .content
-                    .terminator
-                    .as_ref()
-                    .map(WriteChat::to_chat_string),
-                terminator,
-                "{label}: actual native terminator"
-            );
-            assert_eq!(
-                actual
-                    .content
-                    .postcodes
-                    .iter()
-                    .map(WriteChat::to_chat_string)
-                    .collect::<Vec<_>>(),
-                codes,
-                "{label}: actual native final codes"
-            );
-            if let Some(bullet) = bullet {
+            // A postcode needs a terminator before it, so only a native ending
+            // that has one can be compared. With none, the ending type holds no
+            // codes whatever the recovery left beside it.
+            if terminator.is_some() {
+                assert_eq!(
+                    actual
+                        .content
+                        .ending
+                        .terminator()
+                        .map(WriteChat::to_chat_string),
+                    terminator.map(text_of),
+                    "{label}: actual native terminator"
+                );
+                assert_eq!(
+                    actual
+                        .content
+                        .ending
+                        .postcodes()
+                        .iter()
+                        .map(WriteChat::to_chat_string)
+                        .collect::<Vec<_>>(),
+                    codes,
+                    "{label}: actual native final codes"
+                );
+            } else {
+                assert!(
+                    actual.content.ending.is_unterminated(),
+                    "{label}: no native terminator, so the ending holds no codes"
+                );
+            }
+            if let Some(bullet) = bullet_node {
                 let expected = expected
                     .content
                     .bullet
@@ -162,7 +201,7 @@ fn check_candidate(
                     .and_then(talkbank_model::BulletState::as_parsed)
                     .expect("unchanged timing control");
                 assert_eq!(
-                    bullet.raw_node().byte_range(),
+                    bullet.byte_range(),
                     candidate.translated(expected.location.span().expect("located"))
                 );
                 assert!(
@@ -177,19 +216,26 @@ fn check_candidate(
             }
         }
         TailPolicy::MissingTerminator => {
-            if !healthy_ending
-                || !actual.is_some_and(|actual| {
-                    actual.content.terminator.is_none()
-                        && expected
-                            .content
-                            .postcodes
-                            .semantic_eq(&actual.content.postcodes)
-                        && expected.content.bullet.semantic_eq(&actual.content.bullet)
-                })
-            {
-                failures.push(format!(
-                    "{label}: terminator omission lost its ending payload"
-                ));
+            if let Some(actual) = actual {
+                assert!(
+                    actual.content.ending.is_unterminated(),
+                    "{label}: a postcode cannot invent an ending"
+                );
+                // Refused is not dropped: every code and the timing are still
+                // written, as unreadable content and the terminal bullet.
+                let written = actual.to_chat();
+                for node in &postcode_nodes {
+                    assert!(
+                        written.contains(&text_of(*node)),
+                        "{label}: kept bytes lost: {written}"
+                    );
+                }
+                if let Some(bullet) = bullet_node {
+                    assert!(
+                        written.contains(&text_of(bullet)),
+                        "{label}: terminal timing lost: {written}"
+                    );
+                }
             }
         }
         TailPolicy::RejectedBullet(boundary) => {
@@ -199,14 +245,7 @@ fn check_candidate(
                 "native syntax and numeric decoder boundaries"
             );
             if !actual.is_some_and(|actual| {
-                expected
-                    .content
-                    .terminator
-                    .semantic_eq(&actual.content.terminator)
-                    && expected
-                        .content
-                        .postcodes
-                        .semantic_eq(&actual.content.postcodes)
+                expected.content.ending.semantic_eq(&actual.content.ending)
                     && matches!(
                         actual.content.bullet,
                         Some(talkbank_model::BulletState::Unparsed { .. })
@@ -299,20 +338,23 @@ fn admit_body_control() -> AdmittedControl {
                     == expected.main.location.span().expect("located").start()
             })
             .expect("admitted native main");
-        let main = talkbank_parser::generated_views::main_tier::SourceView::of(tier)
+        let mut cursor = tier.raw_node().walk();
+        let main = talkbank_parser::generated_views::main_tier::SourceView::of(tier, &mut cursor)
             .expect("main placement");
         let SourceMember::Present(body) = main.body().tier_body() else {
             panic!("control has a positioned body");
         };
+        let mut cursor = body.raw_node().walk();
         let body = talkbank_parser::generated_views::tier_body::SourceView::of(
             body.typed::<talkbank_parser::generated_views::TierBodyNode>()
                 .expect("a tier body at the body position"),
+            &mut cursor,
         )
         .expect("body placement");
         assert!(matches!(body.body().content(), SourceMember::Present(_)));
         assert!(matches!(body.body().ending(), SourceMember::Present(_)));
-        assert!(expected.main.content.terminator.is_some());
-        assert!(!expected.main.content.postcodes.is_empty());
+        assert!(!expected.main.content.ending.is_unterminated());
+        assert!(!expected.main.content.ending.postcodes().is_empty());
         assert!(expected.main.content.bullet.is_some());
     }
     control
@@ -373,13 +415,21 @@ fn body_marker_and_unclosed_replacement_specs_preserve_healthy_endings() {
             (unclosed, format!("{word} [: branch"), unclosed_verdict),
         ] {
             let candidate = Candidate::word(control, word, &replacement);
+            // larch's control ends with an unclosed outer group, so after the
+            // lenient grammar its ending is inside the group's contents and is
+            // refused with them: the native ending is no longer preserved as
+            // payload, only as unreadable bytes.
+            let policy = match (word, example == bare_marker) {
+                ("larch", true) => TailPolicy::Recovery,
+                _ => TailPolicy::NativeCarrier,
+            };
             check_candidate(
                 &candidate,
                 candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
                     example,
                 )),
                 verdict,
-                TailPolicy::NativeCarrier,
+                policy,
                 &mut failures,
             );
         }
@@ -458,21 +508,26 @@ fn empty_replacements_and_unmatched_delimiters_keep_specific_routing() {
 fn malformed_ending_tokens_remain_source_owned_recovery() {
     let control = body_control();
     let mut failures = Vec::new();
-    for (example, field, replacement) in [
+    // A word after the terminator is readable but misplaced, so it has its
+    // own rule (E782); the malformed postcode and bullet are unreadable (E316).
+    for (example, field, replacement, code) in [
         (
-            "rules/E316/a-word-after-the-final-terminator.cha",
+            "rules/E782/a-word-after-the-final-terminator.cha",
             EndingField::Terminator,
             ". stray",
+            "E782",
         ),
         (
             "rules/E316/malformed-first-final-postcode.cha",
             EndingField::FirstPostcode,
             "[+]",
+            "E316",
         ),
         (
             "rules/E316/malformed-terminal-bullet-syntax.cha",
             EndingField::Bullet,
             "\u{15}500x600\u{15}",
+            "E316",
         ),
     ] {
         let candidate = Candidate::replace(control.ending_edit("hazel", field), replacement);
@@ -481,7 +536,7 @@ fn malformed_ending_tokens_remain_source_owned_recovery() {
             candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
                 example,
             )),
-            Verdict::Parse("E316"),
+            Verdict::Parse(code),
             TailPolicy::Recovery,
             &mut failures,
         );
@@ -489,18 +544,19 @@ fn malformed_ending_tokens_remain_source_owned_recovery() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Guards: Terminator omission preserves ordered codes and original timing
+/// Guards: Terminator omission refuses the codes instead of inventing an ending
 /// Kind: policy
 /// Not a type: AdmittedControl retains its producing CST and validated source. Its private edit
 ///   issuers bind complete tokens to that owner. MainObservation retains the producing candidate
 ///   CST, completed parse diagnostics and alignment ModelReview together, and shared control
-///   admission establishes the finite ending-carrier prerequisites once. Removing the admitted
-///   period must select E305 during validation while native ending and model preserve the existing
-///   postcodes and terminal bullet.
+///   admission establishes the finite ending-carrier prerequisites once. The ending type admits
+///   no postcode without a terminator, so removing the admitted period refuses the codes
+///   (E783, a postcode with no terminator before it): the model's ending is unterminated, and
+///   the written tier still holds every code and the timing.
 /// State: [talkbank-parser-tests-body-ending-recovery-corpus-state]
 /// Concurrency: [talkbank-parser-tests-body-ending-recovery-corpus-isolation]
 #[test]
-fn omitted_terminator_retains_ordered_codes_and_terminal_timing() {
+fn omitted_terminator_refuses_its_postcodes_without_an_ending() {
     let control = body_control();
     let candidate = Candidate::replace(control.ending_edit("hazel", EndingField::Terminator), "");
     let mut failures = Vec::new();
@@ -509,7 +565,7 @@ fn omitted_terminator_retains_ordered_codes_and_terminal_timing() {
         candidate.example(talkbank_parser_tests::repo_paths::SpecExamplePath::new(
             "rules/E305/no-terminator-before-postcodes-and-bullet.cha",
         )),
-        Verdict::Validation("E305"),
+        Verdict::ParseInTier("E783"),
         TailPolicy::MissingTerminator,
         &mut failures,
     );

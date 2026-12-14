@@ -60,8 +60,10 @@ pub(super) fn fields<'input>(
     if word_node.raw_node().byte_range() != span.to_range() || word_node.text() != word.raw_text() {
         return Err(refused);
     }
-    let view = talkbank_parser::generated_views::standalone_word::SourceView::of(word_node)
-        .map_err(|_| refused)?;
+    let mut cursor = word_node.raw_node().walk();
+    let view =
+        talkbank_parser::generated_views::standalone_word::SourceView::of(word_node, &mut cursor)
+            .map_err(|_| refused)?;
     if view.walk().verdict() != Verdict::Clean {
         return Err(refused);
     }

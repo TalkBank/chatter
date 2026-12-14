@@ -97,8 +97,7 @@ function categorize(type) {
   }
   // Content items and words
   if (['content_item', 'base_content_item', 'contents', 'standalone_word',
-       'word_with_optional_annotations', 'nonword', 'nonword_with_optional_annotations',
-       'text_segment', 'rest_of_line', 'anything'].includes(type)) {
+       'nonword', 'text_segment', 'rest_of_line', 'anything'].includes(type)) {
     return '09_content_items';
   }
   // Events
@@ -108,8 +107,8 @@ function categorize(type) {
     return '10_events';
   }
   // Groups and annotations
-  if (['group_with_annotations', 'quotation', 'main_pho_group', 'main_sin_group',
-       'base_annotation', 'base_annotations', 'final_codes'].includes(type)) {
+  if (['group', 'quotation', 'main_pho_group', 'main_sin_group',
+       'base_annotation'].includes(type)) {
     return '11_groups';
   }
   // Annotations (brackets)

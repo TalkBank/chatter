@@ -25,8 +25,8 @@ use talkbank_model::model::{
     AgeValue, BlankContent, ChatDate, ChatOptionFlags, ComTier, CommentContent, CorpusName,
     CustomIdField, EducationDescription, GroupName, HeaderContent, KnownMediaStatus,
     KnownMediaType, LanguageCode, Linker, MediaFilename, MediaFilenameError, MediaHeader,
-    MediaTiming, NonEmptyVec, PidValue, Postcode, SesValue, Sex, SituationDescription,
-    StandardRole, Terminator, TranscriberName, UtteranceContent,
+    MediaTiming, NonEmptyVec, PidValue, SesValue, Sex, SituationDescription, StandardRole,
+    TierEnding, TranscriberName, UtteranceContent,
 };
 use talkbank_model::validation::{MainTierSpeaker, SpeakerSpelling};
 
@@ -438,23 +438,24 @@ pub struct TypedMainTier {
     /// The content: words, groups, events, pauses, overlap points and the
     /// rest. Nonempty: an utterance with nothing in it cannot be stated.
     pub content: NonEmptyVec<UtteranceContent>,
-    /// The terminator. Optional, as in CHAT: a CA transcript may end an
-    /// utterance without one when it has no postcodes, and validation
-    /// decides where that is legal.
-    pub terminator: Option<Terminator>,
-    /// Postcodes after the terminator (`[+ bch]`, ...).
-    pub postcodes: Vec<Postcode>,
+    /// The ending. Optional terminator, as in CHAT: a CA transcript may end
+    /// an utterance without one, and validation decides where that is legal.
+    /// Postcodes live inside it, so they cannot be stated without one.
+    pub ending: TierEnding,
 }
 
 impl TypedMainTier {
-    /// A main tier with this content and terminator, and no linkers or
-    /// postcodes.
-    pub fn new(content: NonEmptyVec<UtteranceContent>, terminator: Option<Terminator>) -> Self {
+    /// A main tier with this content and ending, and no linkers.
+    ///
+    /// The ending is taken as any of its admitted forms, so a caller holding
+    /// only a terminator (`Some(terminator)` or the terminator itself) still
+    /// writes it directly, and one holding a terminator with postcodes
+    /// passes the whole [`TierEnding`].
+    pub fn new(content: NonEmptyVec<UtteranceContent>, ending: impl Into<TierEnding>) -> Self {
         Self {
             linkers: Vec::new(),
             content,
-            terminator,
-            postcodes: Vec::new(),
+            ending: ending.into(),
         }
     }
 
@@ -462,13 +463,6 @@ impl TypedMainTier {
     #[must_use]
     pub fn with_linkers(mut self, linkers: Vec<Linker>) -> Self {
         self.linkers = linkers;
-        self
-    }
-
-    /// Sets the postcodes.
-    #[must_use]
-    pub fn with_postcodes(mut self, postcodes: Vec<Postcode>) -> Self {
-        self.postcodes = postcodes;
         self
     }
 }

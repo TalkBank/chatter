@@ -4,7 +4,7 @@
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Utterances>
 //! - <https://talkbank.org/0info/manuals/CHAT.html#Terminators>
 
-use crate::error::{DiagnosticLocation, ErrorCode, ErrorContext, ErrorSink, ParseError};
+use crate::error::{DiagnosticLocation, ErrorCode, ErrorSink, ParseError};
 use crate::generated_views::{
     AsRawNode, NonColonSeparatorNode, Placement, Recovery, SeparatorNode, SourceBound,
     SourceSelectedMember, SourceWalk, non_colon_separator, separator,
@@ -15,15 +15,17 @@ use crate::parser::tree_parsing::parser_helpers::{check_not_missing, surface_vie
 use crate::parser::typed_cst::report_admission;
 use talkbank_model::ParseOutcome;
 use tree_sitter::Node;
+use tree_sitter::TreeCursor;
 
 fn parse_non_colon_separator<'tree>(
     typed: SourceBound<'tree, '_, NonColonSeparatorNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> ParseOutcome<Separator> {
     const RULE: &str = "non_colon_separator";
-    let view = crate::generated_views::non_colon_separator::SourceView::of(typed)
+    let view = crate::generated_views::non_colon_separator::SourceView::of(typed, cursor)
         .map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     surface_view_displaced(view.walk(), RULE, errors);
@@ -34,7 +36,7 @@ fn parse_non_colon_separator<'tree>(
                     location: span_of(child.raw_node()).into(),
                 }),
                 SourceSelectedMember::Missing(child) => {
-                    check_not_missing(child.raw_node(), child.source(), errors, RULE);
+                    check_not_missing(child.raw_node(), errors, RULE);
                     ParseOutcome::Rejected
                 }
             }
@@ -71,13 +73,11 @@ fn reject_empty<R>(
     }) {
         Some(error) => reject(
             error.raw_node(),
-            error.source(),
             errors,
             format!("{rule} contains an ERROR node"),
         ),
         None => reject(
             parent.raw_node(),
-            parent.source(),
             errors,
             format!("{rule} has no separator content"),
         ),
@@ -87,14 +87,12 @@ fn reject_empty<R>(
 /// Report a tree-parsing rejection at `node`.
 fn reject(
     node: Node,
-    source: &str,
     errors: &impl ErrorSink,
     message: impl Into<String>,
 ) -> ParseOutcome<Separator> {
     errors.report(ParseError::new(
         ErrorCode::TreeParsingError,
         DiagnosticLocation::new(span_of(node)),
-        ErrorContext::new(source, span_of(node), ""),
         message.into(),
     ));
     ParseOutcome::rejected()
@@ -107,6 +105,7 @@ fn reject(
 pub(crate) fn parse_separator_node<'tree>(
     typed: SourceBound<'tree, '_, SeparatorNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> ParseOutcome<Separator> {
     let node = typed.raw_node();
     // Preserve the childless recovery policy: only the three punctuation
@@ -127,9 +126,9 @@ pub(crate) fn parse_separator_node<'tree>(
         };
     }
     const RULE: &str = "separator";
-    let view =
-        crate::generated_views::separator::SourceView::of(typed).map_err(crate::CstFailure::from);
-    let Ok(view) = report_admission(view, typed.raw_node(), typed.source(), errors) else {
+    let view = crate::generated_views::separator::SourceView::of(typed, cursor)
+        .map_err(crate::CstFailure::from);
+    let Ok(view) = report_admission(view, typed.raw_node(), errors) else {
         return ParseOutcome::Rejected;
     };
     surface_view_displaced(view.walk(), RULE, errors);
@@ -137,9 +136,9 @@ pub(crate) fn parse_separator_node<'tree>(
     match view.body() {
         C::Alternative0(SourceSelectedMember::Present(member)) => {
             let Some(non_colon) = member.typed::<NonColonSeparatorNode>() else {
-                return reject(node, typed.source(), errors, "Expected non_colon_separator");
+                return reject(node, errors, "Expected non_colon_separator");
             };
-            parse_non_colon_separator(non_colon, errors)
+            parse_non_colon_separator(non_colon, errors, cursor)
         }
         C::Alternative1(SourceSelectedMember::Present(colon)) => {
             ParseOutcome::parsed(Separator::Colon {
@@ -148,7 +147,7 @@ pub(crate) fn parse_separator_node<'tree>(
         }
         C::Alternative0(SourceSelectedMember::Missing(child))
         | C::Alternative1(SourceSelectedMember::Missing(child)) => {
-            check_not_missing(child.raw_node(), child.source(), errors, RULE);
+            check_not_missing(child.raw_node(), errors, RULE);
             ParseOutcome::Rejected
         }
         C::Absent => reject_empty(view.walk(), RULE, errors),

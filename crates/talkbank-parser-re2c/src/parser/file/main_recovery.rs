@@ -34,7 +34,6 @@ impl MainTierFinding<'_> {
             Self::CurlyQuote { spelling, span } => ParseError::new(
                 ErrorCode::IllegalCurlyQuote,
                 DiagnosticLocation::from_offsets(span.start, span.end),
-                None,
                 format!(
                     "Curly single quotation mark ({spelling}) is not a legal word \
                      character; CHAT requires the ASCII apostrophe (')"
@@ -44,7 +43,6 @@ impl MainTierFinding<'_> {
             Self::MisplacedLinker(span) => ParseError::new(
                 ErrorCode::LinkerNotUtteranceInitial,
                 DiagnosticLocation::from_offsets(span.start, span.end),
-                None,
                 "Linker must be utterance-initial; it links this utterance \
                  to the previous one and cannot follow content",
             )

@@ -15,6 +15,7 @@ use talkbank_model::model::dependent_tier::{
     DependentTier, DependentTierContentSpan, DependentTierEntry, WorTier,
 };
 use talkbank_model::{ErrorSink, Span};
+use tree_sitter::TreeCursor;
 
 /// A concrete word tier's source through rejection or completed lowering.
 pub(crate) enum WorDisposition<'tree, 'source> {
@@ -78,8 +79,9 @@ impl<'tree, 'source> ReadyWorTier<'tree, 'source> {
     fn lower(
         self,
         errors: &impl ErrorSink,
+        cursor: &mut TreeCursor<'tree>,
     ) -> Result<WorDisposition<'tree, 'source>, crate::CstFailure> {
-        match lower_body(self.source.span, &self.body, errors) {
+        match lower_body(self.source.span, &self.body, errors, cursor) {
             Ok(tier) => Ok(WorDisposition::Lowered(LoweredWorTier {
                 tier,
                 content: self.source.content,
@@ -96,8 +98,9 @@ impl<'tree, 'source> ReadyWorTier<'tree, 'source> {
 pub(crate) fn parse_wor_tier<'tree, 'source>(
     node: SourceBound<'tree, 'source, WorDependentTierNode<'tree>>,
     errors: &impl ErrorSink,
+    cursor: &mut TreeCursor<'tree>,
 ) -> Result<WorDisposition<'tree, 'source>, crate::CstFailure> {
-    let envelope = crate::generated_views::wor_dependent_tier::SourceView::of(node)
+    let envelope = crate::generated_views::wor_dependent_tier::SourceView::of(node, cursor)
         .map_err(crate::CstFailure::from)?;
     let fields = envelope.body();
     let separator =
@@ -107,7 +110,7 @@ pub(crate) fn parse_wor_tier<'tree, 'source>(
         WOR_DEPENDENT_TIER,
         "wor_tier_body",
     )?;
-    let body = crate::generated_views::wor_tier_body::SourceView::of(body)
+    let body = crate::generated_views::wor_tier_body::SourceView::of(body, cursor)
         .map_err(crate::CstFailure::from)?;
     let newline = match body.body().newline() {
         SourceMember::Present(newline) | SourceMember::Missing(newline) => {
@@ -134,7 +137,7 @@ pub(crate) fn parse_wor_tier<'tree, 'source>(
                 span,
                 content,
             };
-            ReadyWorTier { source, body }.lower(errors)
+            ReadyWorTier { source, body }.lower(errors, cursor)
         }
     }
 }
