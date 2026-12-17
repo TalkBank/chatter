@@ -109,15 +109,17 @@ chatter validate /path/to/corpus/ --refresh-cache
 
 ### Filtering Output
 
-Hide progress and the success summary while retaining diagnostics:
+Show errors without progress, warnings or a summary.
 
 ```bash
 chatter validate /path/to/corpus/ --quiet
 ```
 
-`--quiet` does not filter diagnostic severity: warnings are retained if emitted,
-as are errors and operational failures. It does not change validation rules or
-the exit status. Use the exit status to decide whether the run succeeded.
+For a separate review, use `chatter validate --warnings /path/to/corpus/`.
+This includes optional findings such as unresolved unnumbered overlap
+openings. Use `--format json` for all findings in automation. These display
+choices preserve the validation rules and verdict. Choose either
+`--quiet` or `--warnings` for text output.
 
 Stop after the first reported error:
 
@@ -153,7 +155,7 @@ into a new CHAT file:
 
 ```bash
 chatter convert from-json corpus-json/example.json --output restored.cha
-chatter --tui-mode disable validate restored.cha
+chatter validate --tui-mode disable restored.cha
 ```
 
 Single-file `to-json --output` and `from-json --output` refuse an output that

@@ -178,23 +178,30 @@ fn test_validate_invalid_file_text_mode_uses_stderr_for_diagnostics() -> Result<
     Ok(())
 }
 
-/// Guards: A redundant word-language marker is printed as a warning and the process succeeds.
+/// Guards: Default text omits language advice and an opt-in run recovers it from the same cache.
 /// Kind: boundary
-/// Not a type: CliHarness/TestProgram retain admitted program identity and cache isolation.
-///   SuccessfulJson carries completed status and decoded output where JSON consumers need it.
-///   Filesystem discovery, selected command wiring and process descriptors remain external
-///   observations. The authored W257 bytes must succeed and show a warning without an
-///   error headline or structural hint.
-/// State: [cli-owned-tempdir]
-/// Concurrency: [cli-shared-test-cache]
+/// Not a type: The warning mode cannot establish which bytes the child writes on a warm
+///   cache hit. W257 must remain recoverable without an error headline or structural hint.
+/// State: Three processes read the same fixture and reuse one cache to exercise that transition.
+/// Concurrency: The harness owns its cache and home, and the input directory is unique to this test.
 #[test]
 fn test_validate_warnings_only_file_not_headlined_as_error() -> Result<(), TestError> {
     let dir = tempdir()?;
     let file_path = dir.path().join("warnings_only.cha");
     fs::write(&file_path, WARNINGS_ONLY_CHAT)?;
 
-    crate::common::chatter_cmd()
-        .arg("validate")
+    let harness = crate::common::CliHarness::new()?;
+    let usual = harness.run_validate(&file_path, &[])?;
+    assert!(usual.status.success());
+    assert!(usual.stderr.is_empty(), "{usual:?}");
+    let quiet = harness.run_validate(&file_path, &["--quiet"])?;
+    assert!(
+        quiet.status.success() && quiet.stderr.is_empty() && quiet.stdout.is_empty(),
+        "{quiet:?}"
+    );
+    harness
+        .chatter_cmd()
+        .args(["validate", "--warnings"])
         .arg(&file_path)
         .assert()
         .success()

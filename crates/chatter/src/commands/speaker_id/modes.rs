@@ -576,7 +576,9 @@ pub(crate) fn run_holistic_mode(args: HolisticModeArgs<'_>) -> crate::exit_codes
     // 7. Build the HTTP provider config; flags override the provider's built-in
     //    timeout / retry defaults only when supplied.
     let mut config = HttpProviderConfig::new(EndpointUrl(endpoint.clone()), ModelId(model.clone()));
-    config.api_key = api_key.map(ApiKey);
+    config.api_key = api_key.map(ApiKey::new);
+    // Logging is off by default, and a retry can wait two minutes: say so.
+    config.notify = |notice| eprintln!("Note: {notice}");
     if let Some(secs) = llm_timeout_secs {
         config.timeout = TimeoutSecs(secs);
     }

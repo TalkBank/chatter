@@ -2,18 +2,30 @@
 
 **Last modified:** [Git history](https://github.com/TalkBank/chatter/commits/main/docs/strategy/coordinated-release.md)
 
-The cargo-dist configuration places GitHub publication in the final announce
-phase. Its required reusable desktop job creates an unpublished candidate,
-builds signed/notarized macOS installers and signed updater bundles, uploads
-desktop assets, and checks the updater's version, platform set and asset
-references. CLI artifact builds must already have succeeded before this job
-runs. Only then does cargo-dist upload its CLI assets and publish the draft.
+The cargo-dist plan starts the CLI target matrix and desktop builders together.
+The desktop workflow checks the explicit tag against the source commit before
+creating an unpublished candidate. Its platform jobs upload the signed assets
+using the admitted draft tag and retain their updater sidecars in the run.
+After both builds succeed, the candidate workflow assembles the updater
+manifest and verifies the CLI installer inputs and the draft's desktop assets.
+The final announce job uploads the CLI assets and publishes the draft.
+
+```mermaid
+flowchart TD
+    Plan[Plan exact release] --> CLI[Build CLI targets]
+    Plan --> Draft[Admit tag and create unpublished draft]
+    Draft --> Desktop[Build and stage desktop assets]
+    CLI --> Join[Receive CLI installers and desktop evidence]
+    Desktop --> Join
+    Join --> Verify[Verify release candidate]
+    Verify --> Publish[Publish and verify downloads]
+```
 
 ### Built inputs are not uploaded assets
 
 The global CLI artifact from the same workflow run owns the current installer
 pair. Before announcement, those files are **built inputs**, not GitHub Release
-assets: the generated announcer owns their single upload. The desktop job
+assets: the generated announcer owns their single upload. The candidate job
 downloads that Actions artifact, admits its exact release identity and stages the
 canonical installer bytes without wrappers or settings translations.
 
@@ -27,7 +39,8 @@ announcer subsequently uploads the CLI/LSP artifacts and publishes.
 Tag pushes dispatch the same `release.yml` workflow used for manual releases.
 For a manual release, select the tag as the workflow ref and give that same tag
 as the input. Desktop publication verifies that the tag resolves to the exact
-checkout. Direct manual dispatch of `release-desktop.yml` remains build-only.
+checkout. A dry run uses an implicit tag and creates no draft. Direct manual
+dispatch of `release-desktop.yml` is also build-only.
 
 Missing desktop jobs, failed builds, missing installer inputs, missing updater
 bundles/signatures, or a mismatched updater version prevent publication.

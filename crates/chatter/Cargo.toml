@@ -46,6 +46,9 @@ talkbank-model = { workspace = true }
 talkbank-transform = { workspace = true }
 talkbank-parser = { workspace = true }
 thiserror = { workspace = true } #unified
+# Named only to compile out TRACE in dependencies that use `log`; the reason is
+# in src/cli/logging.rs.
+log = { version = "0.4", features = ["max_level_debug"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 unicode-width = { workspace = true }

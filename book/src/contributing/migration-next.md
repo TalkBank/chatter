@@ -1,4 +1,4 @@
-# Migrating through Chatter 0.40.0
+# Migrating through Chatter 0.41.0
 
 **Last modified:** {{git-dates:page}}
 
@@ -10,6 +10,36 @@ the mechanical edits listed; code that built an illegal value now gets a
 refusal where it used to get a wrong file. The re2c lexer moved to its own
 crate with renamed token types, and the speaker timing rules gained public
 functions; neither changes a verdict.
+
+## Upgrading from 0.40
+
+### Validation output
+
+Plain text and the terminal UI show errors and skipped checks (W600).
+For media spelling, language markers and unnumbered overlap findings,
+add `--warnings`. Use `--quiet` for errors only. Combining the two flags
+is a usage error (exit 2).
+
+Scripts that previously read warnings from stderr should use
+`chatter validate --format json PATH`. JSON and audit records retain
+warnings unless explicitly suppressed. For invalid files, inspect each
+diagnostic's severity in the `errors` array. Validation rules, the cache
+and exit statuses for existing invocations are unchanged.
+
+### Speaker identification
+
+If you enabled trace logging for model requests with an earlier CLI,
+treat any retained logs as sensitive. Rotate exposed keys and review access
+to logged transcript content. Library users should follow the
+[logging guidance](https://github.com/TalkBank/chatter/blob/main/crates/talkbank-llm/README.md).
+An unusable cached completion can now trigger a fresh request on the next
+model-assisted run. Check endpoint permissions and cost before rerunning.
+
+- Build a `talkbank_llm::ApiKey` with `ApiKey::new(key)`; its field is private.
+- An `HttpProviderConfig` written as a struct literal needs `notify`, a
+  `fn(&ProviderNotice)`. `HttpProviderConfig::new` fills it in.
+- An OpenAI-compatible endpoint must send `finish_reason` `"stop"` with a whole
+  reply. `HttpJudgmentProvider` refuses any other reason, and a missing one.
 
 ## Upgrading from 0.39
 

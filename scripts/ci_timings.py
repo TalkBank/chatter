@@ -188,16 +188,67 @@ def summarize(runs: list[Run], limit: int) -> None:
             )
 
 
+@dataclass(frozen=True)
+class ReleaseTiming:
+    """Elapsed intervals for a single successful candidate and its tagged release."""
+
+    sha: str
+    gate: Finished
+    mac_ready: Finished
+    published: Finished
+    last_gate_job: str
+
+    @classmethod
+    def from_runs(cls, runs: list[Run]) -> ReleaseTiming:
+        by_name = {run.name: run for run in runs}
+        if len(runs) != 3 or set(by_name) != {"CI", "Cross-platform", "Release"}:
+            raise ValueError("provide one CI, Cross-platform and Release run")
+        release = by_name["Release"]
+        gates = (by_name["CI"], by_name["Cross-platform"])
+        if any(run.sha != release.sha or run.conclusion != "success" for run in runs):
+            raise ValueError("all three runs must be green on the same commit")
+        if release.event != "workflow_dispatch" or not release.branch.startswith("v"):
+            raise ValueError("use the release dispatched on the version tag")
+        if any(
+            run.event != "push" or run.branch != "candidate/" + release.branch[1:]
+            for run in gates
+        ):
+            raise ValueError("use candidate pushes for the tagged version")
+        jobs = {job.name: job.elapsed for job in release.jobs if job.conclusion == "success"}
+        mac = jobs["build-local-artifacts (aarch64-apple-darwin)"]
+        announce = jobs["announce"]
+        start = min(run.started for run in gates)
+        last = max((run.last_job for run in gates), key=lambda job: job.elapsed.end)
+        return cls(
+            release.sha, Finished(start, last.elapsed.end), Finished(start, mac.end),
+            Finished(start, announce.end), last.name,
+        )
+
+    def report(self) -> None:
+        print(f"{self.sha} elapsed from first candidate run")
+        print(f"  gates passed  {self.gate.seconds:5}s  last: {self.last_gate_job}")
+        print(f"  Mac CLI ready {self.mac_ready.seconds:5}s  Apple Silicon artifact")
+        print(f"  announced     {self.published.seconds:5}s  GitHub Release")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs", nargs="+", type=RunRef.parse)
     parser.add_argument("--repo", default="TalkBank/chatter")
     parser.add_argument("--limit", type=int, default=5)
+    parser.add_argument(
+        "--release", action="store_true",
+        help="join CI, Cross-platform and Release attempts on one version and commit",
+    )
     args = parser.parse_args()
     if args.limit < 1 or len(set(args.runs)) != len(args.runs):
         parser.error("provide distinct attempts and a positive limit")
     try:
-        summarize([fetch(args.repo, ref) for ref in args.runs], args.limit)
+        runs = [fetch(args.repo, ref) for ref in args.runs]
+        if args.release:
+            ReleaseTiming.from_runs(runs).report()
+        else:
+            summarize(runs, args.limit)
     except (
         OSError,
         TypeError,

@@ -6,6 +6,11 @@
 This page documents the machine-readable JSON surfaces currently exposed by the
 top-level `chatter` CLI.
 
+Since 0.41, ordinary terminal output omits advisory warnings. JSON and
+audit output keep all severities by default. A script that requires zero
+diagnostics should check the exit status and read both `warnings` and
+`errors` on file records without using `--suppress`.
+
 ## Stability policy
 
 - Treat field names documented here as the public contract.

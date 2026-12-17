@@ -2,9 +2,8 @@
 //!
 //! These exercise the real HTTP path against an `httpmock` stub: request
 //! shape (URL path, method, JSON body), happy-path parse of a canned model
-//! completion into a `HolisticJudgment`, and the typed-error mapping for
-//! HTTP 5xx, malformed model content, and empty `choices`. The retry test
-//! pins the attempt count via the mock's hit counter.
+//! completion into a `HolisticJudgment`, and what the adapter passes to the
+//! retry policy. The policy itself is tested in the library without a server.
 //!
 //! The workspace denies `unwrap_used` / `expect_used` / `panic` here as in
 //! production code, so each test returns `Result` and propagates failures.
@@ -12,23 +11,11 @@
 use httpmock::{Method, MockServer};
 
 use talkbank_llm::{ApiKey, HttpJudgmentProvider, HttpProviderConfig, RetryCount, TimeoutSecs};
-use talkbank_model::SpeakerCode;
-use talkbank_transform::speaker_id::DonorCode;
 use talkbank_transform::speaker_id::{
-    AdultRole, EndpointUrl, JudgmentError, JudgmentProvider, JudgmentRequest, ModelId, SessionId,
-    SpeakerVerdict,
+    AdultRole, DonorCode, EndpointUrl, JudgmentError, JudgmentProvider, ModelId, SpeakerVerdict,
 };
 
-/// The canned holistic JSON the stub returns as the assistant message
-/// content. This is exactly the shape `HolisticJudgment` deserializes.
-const HOLISTIC_JSON: &str = r#"{
-  "speaker_mapping": { "PAR0": "CHI", "PAR1": "adult" },
-  "adult_roles": { "PAR1": "INV" },
-  "sample_type": "confirmed",
-  "merge_applicable": true,
-  "confidence": { "mapping": 0.9, "roles": 0.8, "merge_applicable": 0.95 },
-  "reasoning": "PAR1 prompts; PAR0 answers."
-}"#;
+use crate::fixture::{completion, minimal_request};
 
 /// Model identifier asserted in the request-body test and used in every
 /// provider config below.
@@ -38,31 +25,16 @@ const TEST_MODEL: &str = "deepseek-v4-flash";
 /// provider appends `/chat/completions` to the configured `/v1` endpoint.
 const COMPLETIONS_PATH: &str = "/v1/chat/completions";
 
-/// Build a minimal `JudgmentRequest`. Empty samples are enough to exercise
-/// the HTTP path; the prompt renderer still produces a non-empty system +
-/// user message pair.
-fn minimal_request() -> JudgmentRequest {
-    JudgmentRequest {
-        session_id: SessionId("itest_session".into()),
-        sample_type: None,
-        declared_roles: Vec::new(),
-        consent_tier: None,
-        age_months: None,
-        anchor: SpeakerCode::new("CHI"),
-        samples: Vec::new(),
-    }
-}
-
 /// Build a provider config pointing at the mock server's `/v1` endpoint with
 /// the given retry budget. The mock speaks plain HTTP, so no TLS is needed.
 fn config_for(server: &MockServer, max_retries: RetryCount) -> HttpProviderConfig {
-    HttpProviderConfig {
-        endpoint: EndpointUrl(format!("{}/v1", server.base_url())),
-        model: ModelId(TEST_MODEL.into()),
-        api_key: None,
-        timeout: TimeoutSecs(5),
-        max_retries,
-    }
+    let mut config = HttpProviderConfig::new(
+        EndpointUrl(format!("{}/v1", server.base_url())),
+        ModelId(TEST_MODEL.into()),
+    );
+    config.timeout = TimeoutSecs(5);
+    config.max_retries = max_retries;
+    config
 }
 
 // Test concurrency talkbank-llm-http-provider-tests-isolation: independent ephemeral loopback
@@ -70,7 +42,7 @@ fn config_for(server: &MockServer, max_retries: RetryCount) -> HttpProviderConfi
 // with its local server.
 
 // Test state talkbank-llm-http-provider-tests-state: each adapter contract owns an isolated
-// loopback httpmock server and real ureq Agent. The status matrix observes actual request counts;
+// loopback httpmock server and real ureq Agent. The refusal cases observe actual request counts;
 // no paid endpoint or environment credential is consulted.
 
 /// A 200 with a well-formed completion whose content is `HOLISTIC_JSON`
@@ -78,9 +50,8 @@ fn config_for(server: &MockServer, max_retries: RetryCount) -> HttpProviderConfi
 /// Guards: The HTTP adapter sends the configured authenticated JSON request and admits the response
 ///   judgment.
 /// Kind: contract
-/// Not a type: The HTTP adapter classifies actual statuses before the private consuming `RetryBudget`
-///   policy. Pure retry matrices and response-decoding cases use finite scripted outcomes or
-///   literal bytes in the library tests. The actual loopback POST must match URL auth model zero
+/// Not a type: The retry policy and response decoding are tested on scripted outcomes and literal
+///   bytes in the library. What reaches the wire is the HTTP client's. The actual loopback POST must match URL auth model zero
 ///   temperature response format and messages, returning the expected adult mapping in exactly one
 ///   call.
 /// State: [talkbank-llm-http-provider-tests-state]
@@ -93,15 +64,11 @@ fn judge_parses_canned_completion() -> Result<(), Box<dyn std::error::Error>> {
             .header("authorization", "Bearer sk-test-123")
             .json_body_includes(r#"{"model":"deepseek-v4-flash","temperature":0,"response_format":{"type":"json_object"}}"#)
             .body_includes("\"messages\"");
-        then.status(200).json_body(serde_json::json!({
-            "choices": [
-                { "message": { "role": "assistant", "content": HOLISTIC_JSON } }
-            ]
-        }));
+        then.status(200).json_body(completion("stop"));
     });
 
     let mut config = config_for(&server, RetryCount(0));
-    config.api_key = Some(ApiKey("sk-test-123".into()));
+    config.api_key = Some(ApiKey::new("sk-test-123".into()));
     let provider = HttpJudgmentProvider::new(config);
     let judgment = provider
         .judge(&minimal_request())
@@ -120,31 +87,35 @@ fn judge_parses_canned_completion() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// An HTTP 500 maps to `JudgmentError::Provider`.
-/// Guards: Actual HTTP statuses are classified into the retryable and fatal outcomes used by
-///   policy.
+/// A refused request makes one call, whatever its retry budget: HTTP 400 is
+/// final, and this 429 asks for a longer wait than the policy accepts.
+/// Guards: The adapter passes the real status and `Retry-After` header to the retry policy.
 /// Kind: contract
-/// Not a type: The HTTP adapter classifies actual statuses before the private consuming `RetryBudget`
-///   policy. Pure retry matrices and response-decoding cases use finite scripted outcomes or
-///   literal bytes in the library tests. Loopback 500 must cause three attempts with budget two
-///   while 400 must cause one despite budget three; both yield Provider refusal.
+/// Not a type: Status and header arrive as bytes through the HTTP client; the policy over them is
+///   tested in the library. A dropped header would show here as three calls and real waits.
 /// State: [talkbank-llm-http-provider-tests-state]
 /// Concurrency: [talkbank-llm-http-provider-tests-isolation]
 #[test]
-fn http_500_is_provider_error() -> Result<(), Box<dyn std::error::Error>> {
-    for (status, retries, expected_calls) in [(500, 2, 3), (400, 3, 1)] {
+fn status_and_retry_after_reach_the_policy() -> Result<(), Box<dyn std::error::Error>> {
+    for (status, retry_after, expected) in [(400, "1", "HTTP 400"), (429, "3600", "wait of 3600 s")]
+    {
         let server = MockServer::start();
         let mock = server.mock(|when, then| {
             when.method(Method::POST).path(COMPLETIONS_PATH);
-            then.status(status).body("endpoint refusal");
+            then.status(status)
+                .header("retry-after", retry_after)
+                .body("endpoint refusal");
         });
-        let provider = HttpJudgmentProvider::new(config_for(&server, RetryCount(retries)));
+        let provider = HttpJudgmentProvider::new(config_for(&server, RetryCount(2)));
         let error = provider
             .judge(&minimal_request())
             .err()
             .ok_or("HTTP refusal")?;
-        assert!(matches!(error, JudgmentError::Provider(_)));
-        assert_eq!(mock.calls(), expected_calls);
+        assert!(
+            matches!(&error, JudgmentError::Provider(reason) if reason.contains(expected)),
+            "{error:?}"
+        );
+        assert_eq!(mock.calls(), 1);
     }
     Ok(())
 }

@@ -44,6 +44,11 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: short
+  # One-shot CI jobs. Keep debug assertions and overflow checks but avoid
+  # writing line tables and incremental objects for discarded workspaces.
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
 
 jobs:
   rust:

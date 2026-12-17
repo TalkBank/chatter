@@ -24,7 +24,7 @@ impl Endpoint {
             when = when.method(POST).path("/v1/chat/completions");
             for label in labels { when = when.body_includes(*label); }
             then.status(200).header("content-type", "application/json")
-                .json_body(serde_json::json!({"choices":[{"message":{"role":"assistant","content":RESPONSE}}]}));
+                .json_body(serde_json::json!({"choices":[{"message":{"role":"assistant","content":RESPONSE},"finish_reason":"stop"}]}));
         }).id();
         Self { server, mock_id }
     }

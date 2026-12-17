@@ -22,7 +22,7 @@ Start with the [practice tutorial](quick-start.md) if this is your first use.
 3. Compare each diagnostic with the documented rule and intended transcription.
    Investigate a possible tool defect before changing data just to silence it.
 4. Resolve structural issues first (headers, tier markers, unmatched delimiters).
-5. Review the diff, revalidate, and inspect warnings. Treat normalization as a
+5. Review the diff, revalidate, and inspect warnings with `chatter validate --warnings PATH`. Treat normalization as a
    separate, reviewable change.
 
 ## Error Triage Heuristic

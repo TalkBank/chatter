@@ -28,7 +28,7 @@ failure or an incomplete run, not just invalid CHAT; retain stderr when diagnosi
 chatter validate corpus/ --quiet --tui-mode disable
 ```
 
-- `--quiet` suppresses per-file success output
+- `--quiet` hides warnings, progress and the summary. Use `--format json` to audit all findings.
 - `--tui-mode disable` keeps the interactive TUI away even on a terminal. A
   run whose stdout is not a terminal, or that asks for `--quiet`,
   `--format json` or `--audit`, never opens the TUI anyway.

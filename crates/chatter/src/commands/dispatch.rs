@@ -9,9 +9,7 @@ use crate::cli::{
 
 use super::cache::run_cache_command;
 use super::validate::run_validate_command;
-use super::validate_parallel::{
-    RunNotice, ValidateDirectoryOptions, ValidationExecution, ValidationRules,
-};
+use super::validate_parallel::{ValidateDirectoryOptions, ValidationExecution, ValidationRules};
 use super::{
     ValidationPresentation, chat_to_json, clean_file, create_new_file, json_to_chat,
     normalize_chat, run_fix, run_schema, run_update, show_alignment, watch_files,
@@ -26,6 +24,7 @@ pub fn dispatch_command(command: Commands) -> crate::exit_codes::CommandResult {
             cache_refresh: Flag(cache_refresh),
             jobs,
             quiet,
+            warnings: Flag(warnings),
             max_errors,
             roundtrip: Flag(roundtrip),
             parser,
@@ -74,7 +73,7 @@ pub fn dispatch_command(command: Commands) -> crate::exit_codes::CommandResult {
             run_validate_command(
                 paths,
                 ValidateDirectoryOptions {
-                    notices: RunNotice::for_suppression(&suppress),
+                    warnings,
                     rules: ValidationRules {
                         alignment,
                         roundtrip,

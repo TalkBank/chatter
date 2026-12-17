@@ -10,22 +10,28 @@ import { cliInstallers } from './cli-installers.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-// Reuse the gate's literal-run reader, not another YAML parser. Selection only
-// locates the real boundary; the test executes its commands against an empty
-// draft and actual built installer files.
-function runBody(workflow, marker) {
+// Use the same YAML loader as the CI gate so this fixture executes the real
+// workflow steps and can check where the generated workflow joins the builds.
+function readWorkflows(files) {
   const reader = `
-import importlib.util, json, sys, textwrap
+import importlib.util, json, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location('gate_sync', sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-workflow = module.read_workflow(sys.argv[2], Path(sys.argv[2]).read_text(encoding='utf-8'))
-print(json.dumps([textwrap.dedent(step.run) for job in workflow.jobs for step in job.steps if step.run]))
+print(json.dumps([module._load_yaml(Path(file).read_text(encoding='utf-8')) for file in sys.argv[2:]]))
 `;
-  const bodies = JSON.parse(execFileSync('uv', ['run', '--locked', '--project', join(root, 'scripts'), 'python', '-c', reader,
-    join(root, 'scripts/check_ci_gate_sync.py'), join(root, workflow)], { encoding: 'utf8' }));
-  const matches = bodies.filter(body => body.includes(marker));
+  return JSON.parse(execFileSync('uv', ['run', '--locked', '--project', join(root, 'scripts'), 'python', '-c', reader,
+    join(root, 'scripts/check_ci_gate_sync.py'), ...files.map(file => join(root, file))], { encoding: 'utf8' }));
+}
+
+const [release, desktop, candidate] = readWorkflows([
+  '.github/workflows/release.yml', '.github/workflows/release-desktop.yml', '.github/workflows/release-candidate.yml',
+]);
+
+function runBody(workflow, marker) {
+  const steps = Object.values(workflow.jobs).flatMap(job => job.steps ?? []);
+  const matches = steps.map(step => step.run).filter(body => body?.includes(marker));
   assert.equal(matches.length, 1, `expected one executable boundary containing ${marker}`);
   return matches[0];
 }
@@ -128,9 +134,9 @@ function fixture(t) {
     assert.ok(!expanded.includes('${{'), 'unadmitted workflow expression in executed boundary');
     return spawnSync('/bin/bash', ['-e', '-u', '-o', 'pipefail', '-c', expanded], { cwd: work, env, encoding: 'utf8' });
   }
-  const retain = () => execute(runBody('.github/workflows/release-desktop.yml', 'cli_installers='));
-  const verify = () => execute(runBody('.github/workflows/release-desktop.yml', 'candidate-release.json'));
-  const announce = () => execute(runBody('.github/workflows/release.yml', 'gh release upload'));
+  const retain = () => execute(runBody(candidate, 'cli_installers='));
+  const verify = () => execute(runBody(candidate, 'candidate-release.json'));
+  const announce = () => execute(runBody(release, 'gh release upload'));
   return { directory, runtime, work, store, env, plan, retain, verify, announce };
 }
 
@@ -169,17 +175,37 @@ test('pre-uploading an original is not treated as safe announcement evidence', t
   assert.ok(!existsSync(join(f.store, '.published')));
 });
 
-test('the consumer requests the global artifact emitted by the actual producer, not a release asset', () => {
-  const producer = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
-  const consumer = readFileSync(join(root, '.github/workflows/release-desktop.yml'), 'utf8');
-  // These are transport wire identities; the executable test above proves what
-  // the received files do. A missing/misrouted action must not be hidden by the
-  // fake transport's prepared fixture directory.
-  const emitted = /name: "?(artifacts-build-global)"?\s*\n/.exec(producer);
-  assert.ok(emitted, 'producer must emit its global artifact');
-  const downloaded = /- name: Download built CLI installer inputs from this run\n([\s\S]*?)(?=\n      - name:)/.exec(consumer);
-  assert.ok(downloaded, 'consumer must acquire built evidence before preparation');
-  assert.match(downloaded[1], /uses: actions\/download-artifact@/);
-  assert.match(downloaded[1], new RegExp(`name: ${emitted[1]}\\s*\\n`));
-  assert.match(downloaded[1], /path: \$\{\{ runner.temp \}\}\/cli-dist-global/);
+// Guards: Native CLI and desktop builds can start together. Candidate
+// verification sees both outputs before announcement can begin.
+// Kind: contract
+// Not a type: cargo-dist generates this graph from independently editable
+// configuration. GitHub interprets the emitted dependencies and artifact names.
+// State: Reads only the generated and source-controlled workflow definitions.
+// Concurrency: Immutable workflow definitions parsed once for the suite.
+test('parallel builders join at verification before release announcement', () => {
+  const jobs = release.jobs;
+  const cli = jobs['build-local-artifacts'];
+  const desktopBuild = jobs['custom-release-desktop'];
+  assert.deepEqual(cli.needs, ['plan']);
+  assert.deepEqual(desktopBuild.needs, ['plan']);
+  assert.ok(jobs.host.needs.includes('custom-release-desktop'));
+  assert.ok(jobs.host.needs.includes('build-global-artifacts'));
+  assert.ok(jobs['custom-release-candidate'].needs.includes('host'));
+  assert.ok(jobs.announce.needs.includes('custom-release-candidate'));
+
+  const draft = desktop.jobs['version-guard'];
+  assert.match(draft.env.REQUESTED_RELEASE_TAG, /toJSON\(fromJson\(inputs\.plan\)\.announcement_tag_is_implicit\) == 'false'/);
+  assert.equal(draft.outputs['release-tag'], '${{ steps.draft.outputs.release-tag }}');
+  for (const target of ['macos', 'linux', 'windows']) {
+    const upload = desktop.jobs[target].steps.find(step => step.run?.includes('gh release upload'));
+    assert.equal(upload.if, "needs.version-guard.outputs.release-tag != ''");
+    assert.equal(upload.env.RELEASE_TAG, '${{ needs.version-guard.outputs.release-tag }}');
+  }
+
+  const emitted = jobs['build-global-artifacts'].steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(emitted.with.name, 'artifacts-build-global');
+  const downloads = candidate.jobs['updater-manifest'].steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
+  assert.ok(downloads.some(step => step.with.pattern === 'updater-sidecar-*'));
+  const downloaded = downloads.find(step => step.with.name === emitted.with.name);
+  assert.equal(downloaded?.with.path, '${{ runner.temp }}/cli-dist-global');
 });

@@ -10,4 +10,5 @@
 //! Add a test file by dropping it in this directory and declaring it below.
 
 mod cache_tests;
+mod fixture;
 mod http_provider_tests;

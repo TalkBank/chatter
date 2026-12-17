@@ -32,8 +32,10 @@ pub fn run_validation_runtime(
         execution,
         presentation,
         suppress,
-        notices,
+        warnings,
     } = options;
+    let notices = RunNotice::for_suppression(&suppress);
+    let suppress = presentation.visible_diagnostics(warnings, suppress);
 
     // The two halves of what the user asked for, kept apart because they are
     // different kinds of thing and only one of them may reach the cache key.

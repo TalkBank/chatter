@@ -11,6 +11,19 @@ ordinary CHAT parsing and validation remain in the shared, model-free crates.
 `CachePath` support response caching. Transport and response failures are
 returned through the transform's provider error contract.
 
+A reply counts only if the endpoint says the model finished it
+(`finish_reason` `stop`) and its text is a judgment. Anything else is an error
+and is not cached. Transport errors and HTTP 408, 409, 429 and 5xx are retried
+after a wait that starts near a second and levels off at 8 to 16 seconds. An
+endpoint's own `Retry-After` is followed instead, unless it asks for more than
+two minutes, which is an error. `HttpProviderConfig::notify` receives a
+`ProviderNotice` for each retry and for each unusable cached reply.
+
+`ApiKey` never prints its value. The HTTP client's own trace log does: it
+writes the raw request, key included, through the `log` crate. The Chatter CLI
+compiles that level out (the `log` crate's `max_level_debug` feature). A
+program of your own that uses this crate should do the same.
+
 Model-assisted requests send their supplied content to the configured endpoint.
 Review data-sharing permissions before enabling them. Do not put API keys or
 private transcript content in bug reports or checked-in configuration.

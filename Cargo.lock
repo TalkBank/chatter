@@ -346,6 +346,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "backon"
+version = "1.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb749c29d5eec277b9d87fa91883d43b3c11057adf8c4c6e1a257943ecbcdf9b"
+dependencies = [
+ "fastrand",
+]
+
+[[package]]
 name = "backtrace"
 version = "0.3.77"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -738,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "chatter-desktop"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "ansi-to-html",
  "arc-swap",
@@ -2016,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "generators"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5775,6 +5784,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "secrecy"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e891af845473308773346dc847b2c23ee78fe442e0472ac50e22a18a93d3ae5a"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "security-framework"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5837,7 +5855,7 @@ dependencies = [
 
 [[package]]
 name = "send2clan"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "cc",
 ]
@@ -6207,7 +6225,7 @@ dependencies = [
 
 [[package]]
 name = "spec-runtime-tools"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6679,7 +6697,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-build"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "dunce",
  "talkbank-repo",
@@ -6689,7 +6707,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-cache"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "blake3",
  "dirs 7.0.0",
@@ -6705,7 +6723,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-chatter"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -6721,6 +6739,7 @@ dependencies = [
  "indicatif",
  "jiff",
  "libc",
+ "log",
  "notify",
  "predicates",
  "ratatui",
@@ -6749,7 +6768,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-chatter-languages"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "clap",
  "crossbeam-channel",
@@ -6765,7 +6784,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-derive"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6779,7 +6798,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-language-audit"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "lingua",
  "serde",
@@ -6794,7 +6813,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-lexer-re2c"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "serde",
  "strum 0.28.0",
@@ -6803,10 +6822,13 @@ dependencies = [
 
 [[package]]
 name = "talkbank-llm"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
+ "backon",
  "dunce",
+ "httpdate",
  "httpmock",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -6814,12 +6836,13 @@ dependencies = [
  "talkbank-transform",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
  "ureq",
 ]
 
 [[package]]
 name = "talkbank-lsp"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "dashmap 6.2.1",
  "insta",
@@ -6843,7 +6866,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-model"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "crossbeam-channel",
  "dashmap 6.2.1",
@@ -6874,7 +6897,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-parser"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "divan",
  "indexmap 2.15.0",
@@ -6895,7 +6918,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-parser-re2c"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "chumsky",
  "divan",
@@ -6921,7 +6944,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-parser-tests"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "clap",
  "crossbeam-channel",
@@ -6978,7 +7001,7 @@ dependencies = [
 
 [[package]]
 name = "talkbank-transform"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "blake3",
  "crossbeam-channel",
@@ -9265,7 +9288,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "serde",
  "serde_json",

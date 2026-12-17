@@ -224,6 +224,14 @@ def observe(version: Version) -> Observed:
     branch = read("git", "symbolic-ref", "--quiet", "--short", "HEAD")
     if branch != "main":
         raise ReleaseRefused(f"releases are cut on the local main, not {branch!r}")
+    # A squash can preserve the code without retaining the topic tip. List
+    # such branches for human review, never merge or delete by ancestry alone.
+    omitted = read(
+        "git", "for-each-ref", "--no-merged=HEAD",
+        "--format=%(refname:short) %(objectname:short) %(subject)", "refs/heads/",
+    )
+    if omitted:
+        print(f"release: local branch tips outside main (review for omitted work):\n{omitted}", flush=True)
     read("git", "fetch", "--quiet", "origin", "main")
     head = Commit(read("git", "rev-parse", "HEAD"))
     origin_main = Commit(read("git", "rev-parse", "origin/main"))

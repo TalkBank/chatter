@@ -32,11 +32,14 @@ dispatch-releases = true
 # it, after the reusable desktop publication job has completed successfully.
 github-release = "announce"
 create-release = false
-publish-jobs = ["./release-desktop"]
+# Build desktop installers next to the CLI artifacts. A separate job admits
+# both sets of outputs before cargo-dist may announce the release.
+local-artifacts-jobs = ["./release-desktop"]
+publish-jobs = ["./release-candidate"]
 # The app banner edits the published release notes, so it runs after announce.
 post-announce-jobs = ["./release-app-banner"]
 publish-prereleases = true
-github-custom-job-permissions = { release-desktop = { contents = "write" }, release-app-banner = { contents = "write" } }
+github-custom-job-permissions = { release-desktop = { contents = "write" }, release-candidate = { contents = "write" }, release-app-banner = { contents = "write" } }
 
 # Do NOT ship a standalone self-updater binary. `chatter update` self-updates
 # IN-PROCESS: it embeds axoupdater as a library, reads the cargo-dist install
@@ -88,3 +91,10 @@ targets = [
 # fire on actual `git tag v*` pushes. PR sanity is already covered by
 # ci.yml's cargo build/test/clippy.
 pr-run-mode = "skip"
+
+# Build the same Intel CLI artifacts on Apple Silicon. Rust targets x86_64
+# explicitly while dist and the host tools run as ARM64. The desktop build
+# already cross-compiles its Intel bundle on the Apple Silicon runner.
+[dist.github-custom-runners.x86_64-apple-darwin]
+runner = "macos-15"
+host = "aarch64-apple-darwin"

@@ -82,7 +82,7 @@ their own LSP client's configuration rather than pasting Lua into their settings
    `:lua vim.diagnostic.open_float()` opens the diagnostic at the cursor.
 4. Restore the period. E305 should clear after the editor sends the change.
 5. Save the restored file. If you also have the CLI, validate the saved copy
-   with `chatter --tui-mode disable validate practice.cha`.
+   with `chatter validate --tui-mode disable practice.cha`.
 
 The language server sees the editor's current buffer; the CLI sees saved bytes.
 Incremental edit endpoints must fall between complete UTF-16 characters on

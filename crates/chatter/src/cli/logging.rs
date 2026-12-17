@@ -14,6 +14,13 @@ use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberI
 
 use super::LogFormat;
 
+// The HTTP client (`ureq`) writes raw requests to the `log` crate at TRACE,
+// the API key and the transcript sample included. `-vvvv` and `RUST_LOG` would
+// print them, so that level is compiled out of `log` for this program by the
+// `max_level_debug` feature in Cargo.toml. Chatter's own events use `tracing`
+// and keep every level. This line fails the build if the feature is dropped.
+const _: () = assert!(log::STATIC_MAX_LEVEL as usize <= log::LevelFilter::Debug as usize);
+
 /// Initialize tracing/logging based on verbosity level and format
 ///
 /// Logging is OFF by default. Use verbosity flags to enable:

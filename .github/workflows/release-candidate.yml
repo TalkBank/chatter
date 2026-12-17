@@ -1,0 +1,89 @@
+# Finish the unpublished candidate after cargo-dist has built the CLI installers
+# and the parallel desktop jobs have supplied every platform's updater evidence.
+name: Verify release candidate
+
+permissions:
+  contents: write
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ fromJson(inputs.plan).announcement_tag }}
+
+jobs:
+  # Aggregate the per-platform sidecars into the static latest.json the Tauri
+  # updater reads from the release. Runs only on a real tag (it uploads to the
+  # release) and only after all three build jobs have published their bundles +
+  # sidecars. The structure-building logic is unit-tested
+  # (apps/chatter-desktop/scripts/generate-latest-json.mjs + latestJson.test.mjs).
+  updater-manifest:
+    name: Updater manifest (latest.json)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        timeout-minutes: 10
+        with:
+          node-version: '24'
+
+      - name: Download updater sidecars
+        uses: actions/download-artifact@v8
+        with:
+          pattern: updater-sidecar-*
+          path: sidecars
+          merge-multiple: true
+
+      - name: Generate latest.json
+        run: |
+          set -euo pipefail
+          # Separate declare + assign so the date(1) exit status is not masked
+          # by `export` (shellcheck SC2155).
+          UPDATER_PUB_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export UPDATER_PUB_DATE
+          export UPDATER_VERSION="${RELEASE_TAG#v}"
+          export UPDATER_TAG="$RELEASE_TAG"
+          export UPDATER_REPO="$GITHUB_REPOSITORY"
+          node apps/chatter-desktop/scripts/generate-latest-json.mjs sidecars latest.json
+          echo "Generated latest.json:"
+          cat latest.json
+
+      - name: Upload latest.json to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" latest.json --repo "$GITHUB_REPOSITORY"
+
+      - name: Download built CLI installer inputs from this run
+        uses: actions/download-artifact@v8
+        with:
+          name: artifacts-build-global
+          path: ${{ runner.temp }}/cli-dist-global
+
+      - name: Stage current CLI installer inputs
+        timeout-minutes: 5
+        env:
+          DIST_PLAN: ${{ inputs.plan }}
+        run: |
+          set -euo pipefail
+          cli_installers="$RUNNER_TEMP/cli-installers"
+          mkdir -p "$cli_installers"
+          printf '%s' "$DIST_PLAN" > "$RUNNER_TEMP/cli-dist-plan.json"
+          node scripts/release/cli-installers.mjs stage \
+            "$RUNNER_TEMP/cli-dist-global" "$cli_installers" "$RUNNER_TEMP/cli-dist-plan.json"
+
+      - name: Verify candidate downloads and updater references
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --json tagName,isDraft,assets > "$RUNNER_TEMP/candidate-release.json"
+          node scripts/release/verify-desktop-candidate.mjs pre-announcement \
+            "$RUNNER_TEMP/candidate-release.json" latest.json "$RELEASE_TAG" "$GITHUB_REPOSITORY" \
+            "$RUNNER_TEMP/cli-installers" "$RUNNER_TEMP/cli-dist-plan.json"

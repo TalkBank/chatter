@@ -332,28 +332,31 @@ processes produce those observations. Retain real journeys for interactions
 that cross these boundaries. A double must preserve the effect protocol and
 fail when a consumer requests an observation outside its admitted script.
 
-The HTTP provider now passes classified `AttemptOutcome` values into one retry
-policy. A private `RetryBudget` consumes its remaining authority after each
-retryable failure. Fatal status ends the attempt graph immediately. The final
-error carries the actual failure reason, eliminating the empty last-error
-sentinel. Total attempts use `u64`, which represents every supported `u32`
-retry count plus its initial attempt. Four existing policy/decoder controls
-now use finite `ScriptedAttempts` or literal response bytes without sockets.
-Two retained HTTP adapter controls verify authenticated request serialization
-and real 500/400 classification, including actual attempt counts. The cache-hit
-journey retains its loopback server and persistent cache because suppression of
-an actual second request is its claim.
+The HTTP provider classifies each response once, in
+`AttemptOutcome::from_refusal`, and one policy acts on the outcome. Each retry
+draws its authority and its wait as one pair. The policy is tested on finite
+scripts with recorded waits, and byte decoding on literal bodies, without
+sockets or sleeping. `JudgedReply::admit` is the only route from a body to a
+judgment, for fresh and cached bodies alike. Two HTTP adapter controls verify
+authenticated request serialization and that the real status and `Retry-After`
+header reach the policy. Two cache journeys keep a loopback server and a
+persistent cache: one shows a second request suppressed, the other that a reply
+without a judgment is neither stored nor served.
 
 ```mermaid
 flowchart TB
-    HTTP[HTTP status and body observation] --> Outcome[Closed AttemptOutcome]
-    Script[Finite ScriptedAttempts double] --> Outcome
-    Outcome --> Policy[Consuming RetryBudget policy]
-    Policy -->|Retryable and authority remains| Next[Next attempt]
+    HTTP[HTTP status, header and body] --> Outcome[Closed AttemptOutcome]
+    Script[Finite scripted outcomes] --> Outcome
+    Outcome --> Policy[Retry policy]
+    Policy -->|Retryable and a retry remains| Wait[Announce and wait]
+    Wait --> Next[Next attempt]
     Next --> Outcome
-    Policy -->|Body| Decode[Completion byte admission]
     Policy -->|Fatal or exhausted| Refusal[Provider refusal with observed reason]
-    Decode --> Judgment[Typed judgment or decoding refusal]
+    Policy -->|Body| Admit[JudgedReply admission]
+    Stored[Cached body] --> Admit
+    Admit --> Judgment[Typed judgment, then cache]
+    Admit -->|No judgment in a fresh body| Refusal
+    Admit -->|No judgment in a cached body| Policy
 ```
 
 The cache fixture `FileSnapshot` resolves one canonical location and hashes the

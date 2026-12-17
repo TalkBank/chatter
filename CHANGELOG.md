@@ -9,6 +9,41 @@ version and are listed under "Changed" / "Removed".
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-17
+
+Use `chatter validate --warnings PATH` to review optional findings. Scripts
+that need all diagnostics can keep using `--format json`. This release also
+protects speaker identification requests in trace logs. See the
+[migration guide](https://github.com/TalkBank/chatter/blob/v0.41.0/book/src/contributing/migration-next.md).
+
+### Fixed
+
+- Earlier versions could log the LLM API key and transcript sample at
+  trace level during `chatter experimental speakers suggest`. If you enabled
+  `-vvvv` or `RUST_LOG=trace` for model requests, rotate exposed keys and
+  review access to retained logs. The CLI now disables the HTTP client's
+  trace output while retaining Chatter's own trace events.
+- Speaker identification rejects incomplete replies, even when their
+  text parses. It caches only completed judgments. If an earlier run cached
+  an unusable reply, Chatter reports it and requests a replacement.
+- The model client spaces retries and now retries HTTP 408, 409 and 429
+  within `--llm-max-retries`. It honors `Retry-After` up to two minutes.
+  Longer waits, redirects and malformed endpoint URLs stop the request.
+
+### Changed
+
+- **Breaking CLI output change.** `chatter validate` shows errors and
+  skipped checks (W600) in text and the terminal UI. Add `--warnings` for
+  media spelling, redundant language markers and unresolved unnumbered
+  overlaps. `--quiet` omits warnings and conflicts with `--warnings`.
+  JSON and audit records retain warnings by default. Validation rules,
+  cache identity and existing exit statuses are unchanged.
+- **Breaking Rust API change.** Build `talkbank_llm::ApiKey` with
+  `ApiKey::new(key)`. Its field is private and its `Debug` output hides
+  the key. The new `HttpProviderConfig::notify` callback receives a
+  `ProviderNotice` on retries and unusable cache entries.
+  `HttpProviderConfig::new` defaults to logging a warning.
+
 ## [0.40.0] - 2026-12-14
 
 This release gives misplaced CHAT annotations more precise diagnostics and
@@ -6813,7 +6848,8 @@ release because the book did not record one; dates are those the book gave.
   once file and fragment participant recovery agreed and both lexers preserved
   single logical line breaks.
 
-[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/TalkBank/chatter/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/TalkBank/chatter/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/TalkBank/chatter/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/TalkBank/chatter/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/TalkBank/chatter/compare/v0.37.0...v0.38.0

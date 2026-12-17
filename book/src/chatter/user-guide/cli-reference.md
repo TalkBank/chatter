@@ -85,8 +85,14 @@ if writing fails; always preserve the exit status.
 Validation `--format json` currently emits **JSON Lines**, one typed record
 per line, including completion. It is not transcript-model JSON. See the
 [diagnostic contract](../integrating/diagnostic-contract.md).
-`--quiet` suppresses successful text output. Terminal presentation belongs to
-validation: `--tui-mode auto|force|disable` and `--theme PRESET` are not global
+Text and the terminal UI show errors and skipped checks (W600). Use
+`chatter validate --warnings PATH` to include advice about media spelling,
+language markers and overlap pairing. JSON and audit output already include
+these findings. Explicit `--suppress` codes still apply in every mode.
+`--quiet` shows only errors and omits the summary. It conflicts with
+`--warnings`. These choices leave validation and the exit status unchanged.
+
+Terminal presentation belongs to validation: `--tui-mode auto|force|disable` and `--theme PRESET` are not global
 options. JSON output cannot force a TUI.
 
 `watch PATH` continuously validates changes, with its own `--parser`,

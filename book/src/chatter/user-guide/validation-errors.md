@@ -3,13 +3,19 @@
 **Status:** Current
 **Last modified:** {{git-dates:page}}
 
-The CHAT validator produces diagnostics at two severity levels: **errors** (must fix) and **warnings** (should fix). Each diagnostic has an error code that maps back to a documented spec and validator rule.
+**Errors** prevent a valid result. **Warnings** flag a question for review
+or a check that could not run. A warning alone does not establish that
+the transcript needs an edit. Each code maps to a documented rule.
+
+Ordinary text and the terminal UI show errors and W600 (a skipped tier
+check). Use `chatter validate --warnings PATH` for all warnings. JSON and
+audit records include warnings by default.
 
 `chatter validate` with the default tree-sitter backend is the production
 validation surface. Its result is scoped to the selected checks and policies;
 suppressed or disabled checks cannot be inferred to have passed.
 
-**But that is a conclusion, not a reflex, and it cuts both ways.** chatter is
+Chatter is
 under active development and its current behaviour is not sacred. If a
 diagnostic does not make sense against your file, the fault may be ours, and we
 would rather hear about it than have you edit a transcript to silence it. Tells
@@ -17,8 +23,7 @@ that a diagnostic is a chatter bug: the message names a construct your line does
 not contain, the code is a generic "unparsable content" rather than a specific
 rule, or no documented rule justifies it. Report it with the smallest file that
 reproduces it, using synthetic content safe to share publicly. Editing data to quiet a wrong check destroys the evidence and
-leaves the bug in place for the next person. A **warning** flags a questionable
-but parseable construct you should review. Disagreements with CLAN's `check`
+leaves the bug in place for the next person. Disagreements with CLAN's `check`
 must be adjudicated against the documented CHAT rules, not by blindly copying
 either tool's behavior. The [CHECK Parity Audit](../../architecture/errors-and-validation/check-parity-audit.md)
 records those decisions; the [backend policy](../../architecture/parser-backends.md)
@@ -287,9 +292,11 @@ example, `⌉2` closes the speaker's open `⌈2` region even if `⌈3` is also
 open. A bare close pairs with a bare opening. An opening may stand alone
 when the end of the overlap is unknown.
 
-E347 reports an unresolved numbered opening, W347 warns about an
-unresolved unnumbered opening, and E348 reports a close with no
-compatible opening. CLAN CHECK can accept a transcript with missing
+E347 reports an unresolved numbered opening and E348 reports a close
+with no compatible opening. Use `chatter inspect overlaps PATH` to review
+pairings or `chatter validate --warnings PATH` to see W347. An unnumbered
+opening can remain unresolved because of the search window or competing
+partners. Check the source before changing any mark. CLAN CHECK can accept a transcript with missing
 partners, mismatched numbers, or a stray close. Use Chatter to check
 those relationships. [Developer comparison](../../architecture/overlap-pairing.md#what-clan-check-establishes)
 
@@ -323,6 +330,8 @@ languages, not every language that appears. Mirrors CLAN CHECK error
 152.
 
 ### W780 and W257: a language marker repeating the language in force
+
+Use `chatter validate --warnings PATH` to review these optional findings.
 
 Every utterance without a precode is in the first language of
 `@Languages`, so a `[- CODE]` precode naming that language switches

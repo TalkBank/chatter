@@ -40,8 +40,12 @@ pub enum Commands {
         jobs: Option<std::num::NonZeroUsize>,
 
         /// Suppress success output (errors still print)
-        #[arg(long, help = "Quiet mode (only emit errors, rely on exit codes)")]
+        #[arg(long, conflicts_with = "warnings", help = "Only show errors, without progress or a summary")]
         quiet: bool,
+
+        /// Include optional findings in terminal output.
+        #[command(flatten)]
+        warnings: Flag<crate::commands::validate_parallel::WarningRequest>,
 
         /// Stop once this many errors have been found, across all files.
         /// Errors only: warnings never count. Files already being validated

@@ -64,7 +64,8 @@ fn w109_fix_preserves_stored_name_and_unrelated_bytes() -> Result<(), TestError>
             .map(|entry| entry.map(|e| e.file_name()))
             .collect::<Result<_, _>>()?;
         assert_eq!(names, [std::ffi::OsString::from(stored_name)]);
-        let after = combined_output(&harness.run_validate(&path, &["--refresh-cache"])?);
+        let after =
+            combined_output(&harness.run_validate(&path, &["--warnings", "--refresh-cache"])?);
         assert!(!after.contains("E531"), "{after}");
         assert!(!after.contains("The @Media name uses"), "{after}");
         assert_eq!(
@@ -103,7 +104,8 @@ fn w109_uses_stored_name_for_nfc_nfd_and_directory_arguments() -> Result<(), Tes
         return Ok(());
     }
     for input in [&nfc, &nfd, &dir.path().to_path_buf()] {
-        let text = combined_output(&harness.run_validate(input, &["--refresh-cache"])?);
+        let text =
+            combined_output(&harness.run_validate(input, &["--warnings", "--refresh-cache"])?);
         assert!(text.contains("W109"), "{text}");
         assert!(text.contains("The @Media name uses"), "{text}");
         assert!(text.contains("The file name"), "{text}");
@@ -329,7 +331,7 @@ fn nfd_media_name_matching_an_nfc_datafile_name_is_not_a_mismatch() -> Result<()
         &format!("{nfc_name}.cha"),
         &fixture_with_media(nfd_name),
     )?;
-    let output = harness.run_validate(&path, &["--refresh-cache"])?;
+    let output = harness.run_validate(&path, &["--warnings", "--refresh-cache"])?;
     let text = combined_output(&output);
     assert!(
         !text.contains("E531"),
@@ -358,7 +360,7 @@ fn case_only_media_name_difference_is_w110_not_a_mismatch() -> Result<(), TestEr
     let harness = CliHarness::new()?;
     let dir = tempdir().map_err(|e| TestError::Failure(format!("tempdir: {e}")))?;
     let path = write_fixture(dir.path(), "Session.cha", &fixture_with_media("session"))?;
-    let output = harness.run_validate(&path, &["--refresh-cache"])?;
+    let output = harness.run_validate(&path, &["--warnings", "--refresh-cache"])?;
     let text = combined_output(&output);
     assert!(
         !text.contains("E531"),
@@ -390,7 +392,7 @@ fn case_and_unicode_differences_are_reported_independently() -> Result<(), TestE
         "Schl\u{fc}ssel4.cha",
         &fixture_with_media("schlu\u{308}ssel4"),
     )?;
-    let output = harness.run_validate(&path, &["--refresh-cache"])?;
+    let output = harness.run_validate(&path, &["--warnings", "--refresh-cache"])?;
     let text = combined_output(&output);
     assert!(!text.contains("E531"), "{text}");
     assert!(text.contains("W110"), "{text}");
@@ -418,7 +420,7 @@ fn matching_nfc_media_filename_has_no_canonicalization_warning() -> Result<(), T
         &format!("{nfc_name}.cha"),
         &fixture_with_media(nfc_name),
     )?;
-    let output = harness.run_validate(&path, &["--refresh-cache"])?;
+    let output = harness.run_validate(&path, &["--warnings", "--refresh-cache"])?;
     let text = combined_output(&output);
     assert!(!text.contains("E531"), "identical NFC names: {text}");
     assert!(

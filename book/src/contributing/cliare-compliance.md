@@ -12,7 +12,7 @@ evidence, not certification of correctness or complete surface coverage.
 
 ## Compliance ledger
 
-The latest measurement covers the native macOS ARM64 archive built locally
+The latest packaged measurement covers the native macOS ARM64 archive built locally
 for 0.38.0. The matching release artifacts, other platforms, terminal
 contexts and file effects need their own evidence. The linked tests identify
 each contract's owner.
@@ -84,6 +84,30 @@ custom-tier and empty-tier examples, plus a W257 control, exercise diagnostic
 reporting, process outcomes and argument admission.
 
 ## Latest measurement
+
+The development build `0.40.0-source-d0fa3a4687922ed4` was measured on
+2026-12-17 with Rust 1.100.1 on macOS 27.3 ARM64. The source was
+`7666cf0b8` plus the CLI crate diff with SHA-256
+`d43374a04a331a6eb39a1427f31b05a61087a191ea472da41fced18f08fe112c`.
+The debug executable had SHA-256
+`2d7e0ec44de375e8fd3b4ef294955ff1319934c0fc0bc504ac77f4e339081538`.
+
+Using the same CLIARE 0.1.9 binary and isolation settings as the archive
+below, traversal converged after 183 probes with zero file changes.
+Readiness was 89/100 and shape confidence 67/100. The same three findings
+and dispositions below apply. Independent probes reproduced the root usage
+refusal and equivalent validation help forms.
+
+The warning display change affects discovery and terminal output.
+`integration_tests.rs` exercises default, quiet and opt-in text against
+one W257 input with a shared cache. Independent probes covered all six
+warning examples on both parsers in text, quiet, opt-in, explicit
+suppression, JSON and audit modes. On the doubled-percent fixture
+tree-sitter reported E324 with W600, while re2c reported E309 alone.
+Both failed in every mode. Packaged binaries and interactive display
+still need their own assessment.
+
+## Latest packaged measurement
 
 Measured 2026-12-05 against the local, unsigned cargo-dist 0.34.0 ARM64 packet
 for 0.38.0. The executable was produced by the `dist` profile with Rust

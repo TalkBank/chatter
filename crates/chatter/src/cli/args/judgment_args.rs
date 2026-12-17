@@ -26,7 +26,9 @@ pub struct JudgmentArgs {
     #[arg(long = "llm-timeout-secs")]
     pub llm_timeout_secs: Option<u64>,
 
-    /// LLM max retries on transport / 5xx errors.
+    /// LLM max retries on transport errors and HTTP 408, 409, 429 and 5xx.
+    /// Retries are spaced out, or wait as long as the endpoint asks; one
+    /// that asks for more than two minutes ends the command.
     #[arg(long = "llm-max-retries")]
     pub llm_max_retries: Option<u32>,
 

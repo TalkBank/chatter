@@ -27,10 +27,17 @@ doctest = false
 dunce = { workspace = true }
 talkbank-transform = { workspace = true }
 ureq = "3.6.0"
+# The retry waits. Default features would add async sleepers for tokio and wasm.
+backon = { version = "1.7", default-features = false, features = ["std"] }
+# Dates in `Retry-After`.
+httpdate = "1"
+# Keeps the API key out of `Debug` output.
+secrecy = "0.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

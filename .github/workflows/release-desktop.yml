@@ -1,6 +1,6 @@
-# Release Desktop: reusable publication prerequisite for cargo-dist. It builds
-# installers into an unpublished candidate; release.yml publishes only after
-# this entire workflow succeeds. Direct manual dispatch remains build-only.
+# Build desktop installers alongside the cargo-dist CLI targets. Release
+# candidate verification assembles the updater manifest and checks both sets
+# of artifacts. Direct manual dispatch remains build-only.
 #
 # The plan supplies the tag in both tag-dispatched and manual release runs.
 # The candidate must resolve to the exact checkout; published releases are not
@@ -50,7 +50,6 @@ on:
 
 env:
   DESKTOP_DIR: apps/chatter-desktop
-  RELEASE_TAG: ${{ inputs.plan && fromJson(inputs.plan).announcement_tag || '' }}
 
 # Every step that installs over the network carries `timeout-minutes`, so a
 # stalled mirror fails the job in minutes instead of holding it for the
@@ -71,20 +70,27 @@ jobs:
     name: Versions in sync (and tag match)
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # A dist dry run infers a tag from the checkout. Only an explicitly
+      # selected tag in the producer plan may create or mutate a draft.
+      REQUESTED_RELEASE_TAG: ${{ inputs.plan && toJSON(fromJson(inputs.plan).announcement_tag_is_implicit) == 'false' && fromJson(inputs.plan).announcement_tag || '' }}
+    outputs:
+      release-tag: ${{ steps.draft.outputs.release-tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0
       - name: Assert app versions are in sync (and match the tag on a tag push)
         run: |
           set -euo pipefail
-          if [[ -n "$RELEASE_TAG" ]]; then
-            uv run --locked --project scripts python scripts/sync-app-version.py --release-tag "$RELEASE_TAG"
+          if [[ -n "$REQUESTED_RELEASE_TAG" ]]; then
+            uv run --locked --project scripts python scripts/sync-app-version.py --release-tag "$REQUESTED_RELEASE_TAG"
           else
             uv run --locked --project scripts python scripts/sync-app-version.py --check
           fi
 
       - name: Create unpublished candidate for this exact tag
-        if: inputs.plan != ''
+        id: draft
+        if: env.REQUESTED_RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
           # dist's announcement title and body for this tag (the CHANGELOG entry
@@ -94,16 +100,17 @@ jobs:
           ANNOUNCEMENT_BODY: ${{ inputs.plan && fromJson(inputs.plan).announcement_github_body || '' }}
         run: |
           set -euo pipefail
-          git fetch origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
-          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+          git fetch origin "refs/tags/$REQUESTED_RELEASE_TAG:refs/tags/$REQUESTED_RELEASE_TAG"
+          test "$(git rev-parse "$REQUESTED_RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
           test -n "$ANNOUNCEMENT_TITLE"
           test -n "$ANNOUNCEMENT_BODY"
-          if gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/release-draft-state"; then
+          if gh release view "$REQUESTED_RELEASE_TAG" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/release-draft-state"; then
             test "$(< "$RUNNER_TEMP/release-draft-state")" = true
           else
             printf '%s\n' "$ANNOUNCEMENT_BODY" > "$RUNNER_TEMP/notes.txt"
-            gh release create "$RELEASE_TAG" --verify-tag --draft --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt"
+            gh release create "$REQUESTED_RELEASE_TAG" --verify-tag --draft --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt"
           fi
+          printf 'release-tag=%s\n' "$REQUESTED_RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
   macos:
     name: macOS (${{ matrix.target }})
@@ -133,6 +140,8 @@ jobs:
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         with:
+          # Later release tags cannot restore a cache scoped to this tag.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           shared-key: release-desktop-${{ matrix.target }}
 
       - name: Install frontend dependencies
@@ -250,9 +259,10 @@ jobs:
           if-no-files-found: error
 
       - name: Upload dmg and updater bundle to the GitHub Release
-        if: inputs.plan != ''
+        if: needs.version-guard.outputs.release-tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version-guard.outputs.release-tag }}
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
@@ -294,6 +304,8 @@ jobs:
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         with:
+          # Later release tags cannot restore a cache scoped to this tag.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           shared-key: release-desktop-windows
 
       - name: Install frontend dependencies
@@ -353,10 +365,11 @@ jobs:
           if-no-files-found: error
 
       - name: Upload installer and updater bundle to the GitHub Release
-        if: inputs.plan != ''
+        if: needs.version-guard.outputs.release-tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version-guard.outputs.release-tag }}
         run: |
           set -euo pipefail
           # UPDATER_BUNDLE is the same -setup.exe as INSTALLER, so upload the
@@ -393,6 +406,8 @@ jobs:
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         with:
+          # Later release tags cannot restore a cache scoped to this tag.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           shared-key: release-desktop-linux
 
       - name: Install frontend dependencies
@@ -440,9 +455,10 @@ jobs:
           if-no-files-found: error
 
       - name: Upload bundles and updater signature to the GitHub Release
-        if: inputs.plan != ''
+        if: needs.version-guard.outputs.release-tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version-guard.outputs.release-tag }}
         run: |
           set -euo pipefail
           gh release upload "$RELEASE_TAG" "$DEB" "$APPIMAGE" "$UPDATER_SIG" \
@@ -454,77 +470,3 @@ jobs:
             "$RUNNER_TEMP/Chatter-linux-x86_64.deb" \
             "$RUNNER_TEMP/Chatter-linux-x86_64.AppImage" \
             --repo "$GITHUB_REPOSITORY"
-
-  # Aggregate the per-platform sidecars into the static latest.json the Tauri
-  # updater reads from the release. Runs only on a real tag (it uploads to the
-  # release) and only after all three build jobs have published their bundles +
-  # sidecars. The structure-building logic is unit-tested
-  # (apps/chatter-desktop/scripts/generate-latest-json.mjs + latestJson.test.mjs).
-  updater-manifest:
-    name: Updater manifest (latest.json)
-    needs: [macos, windows, linux]
-    if: inputs.plan != ''
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        timeout-minutes: 10
-        with:
-          node-version: '24'
-
-      - name: Download updater sidecars
-        uses: actions/download-artifact@v8
-        with:
-          pattern: updater-sidecar-*
-          path: sidecars
-          merge-multiple: true
-
-      - name: Generate latest.json
-        run: |
-          set -euo pipefail
-          # Separate declare + assign so the date(1) exit status is not masked
-          # by `export` (shellcheck SC2155).
-          UPDATER_PUB_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          export UPDATER_PUB_DATE
-          export UPDATER_VERSION="${RELEASE_TAG#v}"
-          export UPDATER_TAG="$RELEASE_TAG"
-          export UPDATER_REPO="$GITHUB_REPOSITORY"
-          node apps/chatter-desktop/scripts/generate-latest-json.mjs sidecars latest.json
-          echo "Generated latest.json:"
-          cat latest.json
-
-      - name: Upload latest.json to the GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload "$RELEASE_TAG" latest.json --repo "$GITHUB_REPOSITORY"
-
-      - name: Download built CLI installer inputs from this run
-        uses: actions/download-artifact@v8
-        with:
-          name: artifacts-build-global
-          path: ${{ runner.temp }}/cli-dist-global
-
-      - name: Stage current CLI installer inputs
-        timeout-minutes: 5
-        env:
-          DIST_PLAN: ${{ inputs.plan }}
-        run: |
-          set -euo pipefail
-          cli_installers="$RUNNER_TEMP/cli-installers"
-          mkdir -p "$cli_installers"
-          printf '%s' "$DIST_PLAN" > "$RUNNER_TEMP/cli-dist-plan.json"
-          node scripts/release/cli-installers.mjs stage \
-            "$RUNNER_TEMP/cli-dist-global" "$cli_installers" "$RUNNER_TEMP/cli-dist-plan.json"
-
-      - name: Verify candidate downloads and updater references
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release view "$RELEASE_TAG" --json tagName,isDraft,assets > "$RUNNER_TEMP/candidate-release.json"
-          node scripts/release/verify-desktop-candidate.mjs pre-announcement \
-            "$RUNNER_TEMP/candidate-release.json" latest.json "$RELEASE_TAG" "$GITHUB_REPOSITORY" \
-            "$RUNNER_TEMP/cli-installers" "$RUNNER_TEMP/cli-dist-plan.json"

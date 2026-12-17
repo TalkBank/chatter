@@ -1307,6 +1307,13 @@ flowchart TD
     ending --> exit["ValidationOutcome::failed(): !RunEnding::passed()"]
 ```
 
+The runtime combines the resolved surface and `WarningRequest` with
+explicitly suppressed codes before handing the selection to the worker.
+JSON and audit retain all severities by default. Text and the TUI retain
+errors and W600, quiet text retains errors, and `--warnings` requests all
+severities. Only explicit suppressions generate a notice. The cache holds
+the same findings for all of these views.
+
 Ordinary run outcomes (a stop, a loss, an abort, an input with nothing in it)
 travel through `RunEnding` and the renderer rather than a separate ad hoc
 stderr message. This keeps those outcomes in JSON mode's structured channel;

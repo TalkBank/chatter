@@ -336,6 +336,9 @@ All other navigation is mouse-driven (click files, scroll errors).
 
 ### Window title
 
+The desktop summary includes advisory findings. For the same level of
+detail on the command line, run `chatter validate --warnings PATH`.
+
 The window title updates to reflect the current state:
 
 - **Idle:** "Chatter"

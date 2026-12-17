@@ -18,7 +18,7 @@ use crate::cli::{OutputFormat, TuiMode};
 use crate::ui::Theme;
 use talkbank_transform::validation_runner::ParserKind;
 
-pub use shared::{RunNotice, RunPhase, ValidationOutcome};
+pub use shared::{RunPhase, ValidationOutcome};
 
 /// Cache policy for one validation run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,7 +167,42 @@ impl std::fmt::Display for PresentationConflict {
     }
 }
 
+/// The user's choice before resolving the output surface.
+#[derive(Clone, Copy, Debug)]
+pub enum WarningRequest {
+    /// Keep machine records complete and terminal output actionable.
+    SurfaceDefault,
+    /// Include advisories in terminal output too.
+    All,
+}
+
 impl ValidationPresentation {
+    /// Apply the surface policy at the same boundary as explicit suppression.
+    /// The cache retains the complete findings. Only user-named codes warrant
+    /// a suppression notice. W600 records a gap in coverage.
+    fn visible_diagnostics(
+        &self,
+        request: WarningRequest,
+        explicit: talkbank_transform::SuppressedCodes,
+    ) -> talkbank_transform::SuppressedCodes {
+        use StreamedPresentation::{Audit, Json, Lines};
+        use talkbank_model::{ErrorCode, Severity};
+        let verbosity = match (self, request) {
+            (Self::Streamed(Json | Audit { .. }), _) | (_, WarningRequest::All) => return explicit,
+            (Self::Streamed(Lines { verbosity }), _) => *verbosity,
+            (Self::Tui { .. }, _) => Verbosity::Normal,
+        };
+        let mut hidden = explicit.codes().to_vec();
+        hidden.extend(ErrorCode::iter().copied().filter(|code| {
+            match (code.severity(), code, verbosity) {
+                (Severity::Error, _, _)
+                | (_, ErrorCode::AlignmentNotChecked, Verbosity::Normal) => false,
+                (Severity::Warning, _, _) => true,
+            }
+        }));
+        talkbank_transform::SuppressedCodes::of(&hidden)
+    }
+
     /// The one presentation the flags name. Clap already refuses `--audit`
     /// beside `--format` or `--quiet`; this decides the rest, and the TUI is
     /// chosen automatically only for plain text with stdout a terminal.
@@ -249,8 +284,8 @@ pub struct ValidateDirectoryOptions {
     pub presentation: ValidationPresentation,
     /// Error codes to suppress: the `--suppress` values, sorted, each once.
     pub suppress: talkbank_transform::SuppressedCodes,
-    /// Facts to say before the run starts, through the renderer.
-    pub notices: Vec<RunNotice>,
+    /// Warning visibility requested at the command line.
+    pub warnings: WarningRequest,
 }
 
 /// Validate the files the command-line `paths` name: the one runtime for

@@ -7,37 +7,9 @@
 use httpmock::{Method, MockServer};
 
 use talkbank_llm::{CachePath, HttpJudgmentProvider, HttpProviderConfig, ResponseCache};
-use talkbank_model::SpeakerCode;
-use talkbank_transform::speaker_id::{
-    EndpointUrl, JudgmentProvider, JudgmentRequest, ModelId, SessionId,
-};
+use talkbank_transform::speaker_id::{EndpointUrl, JudgmentProvider, ModelId};
 
-/// The canned holistic JSON the stub returns as the assistant message
-/// content. Copied from `http_provider_tests.rs`: test crates do not share
-/// code with each other.
-const HOLISTIC_JSON: &str = r#"{
-  "speaker_mapping": { "PAR0": "CHI", "PAR1": "adult" },
-  "adult_roles": { "PAR1": "INV" },
-  "sample_type": "confirmed",
-  "merge_applicable": true,
-  "confidence": { "mapping": 0.9, "roles": 0.8, "merge_applicable": 0.95 },
-  "reasoning": "PAR1 prompts; PAR0 answers."
-}"#;
-
-/// Build a minimal `JudgmentRequest`. Empty samples are enough to exercise
-/// the HTTP path; the prompt renderer still produces a non-empty system +
-/// user message pair.
-fn minimal_request() -> JudgmentRequest {
-    JudgmentRequest {
-        session_id: SessionId("itest_session".into()),
-        sample_type: None,
-        declared_roles: Vec::new(),
-        consent_tier: None,
-        age_months: None,
-        anchor: SpeakerCode::new("CHI"),
-        samples: Vec::new(),
-    }
-}
+use crate::fixture::{completion, minimal_request};
 
 // Test concurrency talkbank-llm-cache-tests-isolation: unique roots isolate cases. The writer
 // contract uses scoped threads and a sixteen-party barrier. The ownership child receives its path
@@ -139,10 +111,7 @@ fn second_judge_call_is_served_from_cache() -> Result<(), Box<dyn std::error::Er
     let server = MockServer::start();
     let mock = server.mock(|when, then| {
         when.method(Method::POST).path("/v1/chat/completions");
-        then.status(200).json_body(serde_json::json!({
-            "choices": [{"message": {"role": "assistant",
-                                     "content": HOLISTIC_JSON}}]
-        }));
+        then.status(200).json_body(completion("stop"));
     });
     let dir = tempfile::tempdir().map_err(|error| format!("tempdir: {error:?}"))?;
     let cache = ResponseCache::open(CachePath(dir.path().join("c.json")))
@@ -162,6 +131,55 @@ fn second_judge_call_is_served_from_cache() -> Result<(), Box<dyn std::error::Er
     assert!(first.merge_applicable());
     assert!(second.merge_applicable());
     mock.assert_calls(1); // the second call never reached the server
+    Ok(())
+}
+
+/// A cut-off reply is refused and leaves no cache entry, and one that an
+/// earlier version stored is asked for again instead of being served.
+/// Guards: A reply without a judgment is neither stored nor served. One used to be stored and
+///   then answer every later run.
+/// Kind: journey
+/// Not a type: `JudgedReply` is the only value the provider stores, but the cache file is bytes
+///   that another version or program may have written.
+/// State: [talkbank-llm-cache-tests-state]
+/// Concurrency: [talkbank-llm-cache-tests-isolation]
+#[test]
+fn a_reply_without_a_judgment_is_neither_stored_nor_served()
+-> Result<(), Box<dyn std::error::Error>> {
+    let server = MockServer::start();
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("c.json");
+    let open_provider = || -> Result<_, talkbank_llm::CacheError> {
+        Ok(HttpJudgmentProvider::with_cache(
+            HttpProviderConfig::new(
+                EndpointUrl(format!("{}/v1", server.base_url())),
+                ModelId("test-model".into()),
+            ),
+            ResponseCache::open(CachePath(path.clone()))?,
+        ))
+    };
+    let request = minimal_request();
+
+    let mut cut_off = server.mock(|when, then| {
+        when.method(Method::POST).path("/v1/chat/completions");
+        then.status(200).json_body(completion("length"));
+    });
+    assert!(open_provider()?.judge(&request).is_err());
+    assert!(!path.exists(), "a refused reply must not be stored");
+    cut_off.delete();
+
+    let finished = server.mock(|when, then| {
+        when.method(Method::POST).path("/v1/chat/completions");
+        then.status(200).json_body(completion("stop"));
+    });
+    open_provider()?.judge(&request)?;
+    let stored = std::fs::read_to_string(&path)?;
+    let as_cut_off = stored.replace("stop", "length");
+    assert_ne!(as_cut_off, stored, "the stop reason must be in the file");
+    std::fs::write(&path, as_cut_off)?;
+    open_provider()?.judge(&request)?;
+    finished.assert_calls(2);
+    assert_eq!(std::fs::read_to_string(&path)?, stored);
     Ok(())
 }
 

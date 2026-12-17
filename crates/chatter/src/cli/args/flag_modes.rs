@@ -128,6 +128,17 @@ impl FlagMode for crate::commands::json::OrphanJson {
     }
 }
 
+impl FlagMode for crate::commands::validate_parallel::WarningRequest {
+    const LONG: &'static str = "warnings";
+    const HELP: &'static str = "Show all warnings (text and TUI normally show only errors and skipped checks, JSON and audit already include warnings)";
+    fn absent() -> Self {
+        Self::SurfaceDefault
+    }
+    fn present() -> Self {
+        Self::All
+    }
+}
+
 impl FlagMode for talkbank_model::LinkerChecks {
     const LONG: &'static str = "strict-linkers";
     const HELP: &'static str =

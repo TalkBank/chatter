@@ -12,7 +12,7 @@ existing files. The commands work in a checkout-free installation.
 
 ```bash
 chatter new --output practice.cha --speaker CHI --language eng --utterance 'hello .'
-chatter --tui-mode disable validate practice.cha
+chatter validate --tui-mode disable practice.cha
 ```
 
 `new-file` supplies the CHAT headers and tab separators. Validation should
@@ -26,7 +26,7 @@ Open `practice.cha` in a text editor. On the `*CHI:` line, remove only the
 final period, save, and run validation again:
 
 ```bash
-chatter --tui-mode disable validate practice.cha
+chatter validate --tui-mode disable practice.cha
 ```
 
 This ordinary, non-CA utterance now lacks a terminator. Expect an `E305`
@@ -37,6 +37,8 @@ suppress the code merely to silence a genuine defect.
 
 Errors prevent a successful validation result. Warnings request review but do
 not make an otherwise valid file invalid. A warnings-only run exits `0`.
+Use `chatter validate --warnings practice.cha` to see optional findings.
+Ordinary validation still reports when a tier check could not run.
 Fixing an early structural error can reveal later errors, so counts need not
 decrease on each edit. If a diagnostic conflicts with the documented CHAT
 rule, preserve the original and investigate before changing its meaning.
@@ -44,8 +46,8 @@ See [Validation Errors](validation-errors.md) and the
 [editor's playbook](chat-processing-playbook.md).
 
 For scripts, exit `0` means success, `1` means validation or operational
-failure, and `2` means invalid command-line usage. `--quiet` suppresses success
-output, **not errors**. See [CI Integration](ci-integration.md) for automation.
+failure, and `2` means invalid command-line usage. `--quiet` shows errors only.
+See [CI Integration](ci-integration.md) for automation.
 
 ## 3. Preview repairs; normalize into a separate file
 
@@ -65,7 +67,7 @@ not written) or preserve every original byte.
 
 ```bash
 chatter format practice.cha --output practice.normalized.cha
-chatter --tui-mode disable validate practice.normalized.cha
+chatter validate --tui-mode disable practice.normalized.cha
 ```
 
 Both commands should succeed. This practice file has no `@Media` header.
@@ -78,7 +80,7 @@ change, not just a new filename.
 ```bash
 chatter convert to-json practice.cha --output practice.json
 chatter convert from-json practice.json --output restored.cha
-chatter --tui-mode disable validate restored.cha
+chatter validate --tui-mode disable restored.cha
 ```
 
 The restored file should validate. The JSON represents the typed CHAT model;
